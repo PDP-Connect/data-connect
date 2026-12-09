@@ -8,8 +8,10 @@ import {
   lockOwnerPasswordVerifierRevision,
   ownerPasswordVerifierRevision,
 } from "./owner-password-verifier-store.ts";
+import { activePersonWhere } from "./people-store.ts";
 import type { OwnerBearerSummary, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
 import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
+import { zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
 
 interface SessionRow {
   created_at: number | string;
@@ -38,9 +40,9 @@ interface VerifierFenceRow {
   verifier_json: string;
 }
 
-/** Session admission requires its person to exist and not be removed. Same SQL on both backends. */
-const ACTIVE_PERSON =
-  "EXISTS (SELECT 1 FROM people p WHERE p.subject_id = owner_sessions.subject_id AND p.removed_at IS NULL AND p.paused_at IS NULL)";
+/** Session admission requires its person to exist and be active. Same SQL on both backends. */
+const HAS_ACTIVE_PERSON =
+  `EXISTS (SELECT 1 FROM people p WHERE p.subject_id = owner_sessions.subject_id AND ${activePersonWhere("p")})`;
 
 function toSessionRecord(row: SessionRow): OwnerSessionRecord {
   return {
@@ -62,13 +64,6 @@ function publicBearerId(token: string): string {
   return `tok_${createHash("sha256").update(token).digest("base64url")}`;
 }
 
-function toUtcTimestamp(value: string | null): string | null {
-  if (value === null) return null;
-  const normalized = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/u.test(value) ? value : `${value.replace(" ", "T")}Z`;
-  const timestamp = Date.parse(normalized);
-  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : value;
-}
-
 function effectiveBearerExpiry(row: OwnerBearerRow): number {
   const tokenExpiry = row.expires_at === null ? Infinity : Date.parse(row.expires_at);
   return row.owner_session_expires_at === null
@@ -83,8 +78,8 @@ function projectBearer(row: OwnerBearerRow): OwnerBearerSummary {
     label: row.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID
       ? LEGACY_POLYFILL_OWNER_KEY_LABEL
       : row.client_name || row.client_id || "Command line app",
-    createdAt: toUtcTimestamp(row.created_at) ?? row.created_at,
-    expiresAt: row.owner_session_expires_at === null ? toUtcTimestamp(row.expires_at) : new Date(expiry).toISOString(),
+    createdAt: zoneStoredUtcTimestamp(row.created_at),
+    expiresAt: row.owner_session_expires_at === null ? zoneStoredUtcTimestamp(row.expires_at) : new Date(expiry).toISOString(),
   };
 }
 
@@ -108,7 +103,7 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
          ${sessionJoin}
         WHERE t.subject_id = $1 AND t.token_kind = 'owner' AND t.revoked = FALSE AND ${hasSession}
           ${consoleBindingFilter} ${sessionFilter}
-        ORDER BY t.created_at DESC`
+        ORDER BY t.created_at::timestamp DESC`
     : `SELECT t.token_id, t.client_id, t.created_at, t.expires_at, s.expires_at AS owner_session_expires_at,
               COALESCE(NULLIF(json_extract(o.metadata_json, '$.client_name'), ''), NULLIF(json_extract(o.metadata_json, '$.name'), '')) AS client_name
          FROM tokens AS t
@@ -116,7 +111,7 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
          ${sessionJoin}
         WHERE t.subject_id = ? AND t.token_kind = 'owner' AND t.revoked = 0 AND ${hasSession}
           ${consoleBindingFilter} ${sessionFilter}
-        ORDER BY t.created_at DESC`;
+        ORDER BY julianday(t.created_at) DESC`;
 }
 
 function providerLinkQuery([revision, issuer, oidcSubject, personSubject]: string[]): string {
@@ -153,7 +148,7 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
             // Activation excludes writers of the config before taking People locks.
             await client.query("LOCK TABLE people_oidc_config IN ROW EXCLUSIVE MODE");
           }
-          const person = await client.query("SELECT 1 FROM people WHERE subject_id = $1 AND removed_at IS NULL AND paused_at IS NULL FOR NO KEY UPDATE", [record.sub]);
+          const person = await client.query(`SELECT 1 FROM people WHERE subject_id = $1 AND ${activePersonWhere()} FOR NO KEY UPDATE`, [record.sub]);
           if (person.rows.length === 0) return false;
           if (providerProof) {
             const link = await client.query(providerLinkQuery(["$1", "$2", "$3", "$4"]), [
@@ -164,7 +159,7 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
           if (expectedCredentialRevision !== undefined) {
             const row = (
               await client.query<VerifierFenceRow>(
-                "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL FOR UPDATE",
+                `SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL AND ${activePersonWhere()} FOR UPDATE`,
                 [record.sub]
               )
             ).rows[0];
@@ -184,13 +179,13 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       }
       return getDb()
         .transaction(() => {
-          if (!getDb().prepare("SELECT 1 AS found FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL").get(record.sub)) return false;
+          if (!getDb().prepare(`SELECT 1 AS found FROM people WHERE subject_id = ? AND ${activePersonWhere()}`).get(record.sub)) return false;
           if (providerProof && !getDb().prepare(providerLinkQuery(["?", "?", "?", "?"])).get(
             providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
           )) return false;
           if (expectedCredentialRevision !== undefined) {
             const row = getDb()
-              .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL")
+              .prepare(`SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL AND ${activePersonWhere()}`)
               .get<VerifierFenceRow>(record.sub);
             if (!row || ownerPasswordVerifierRevision(row.verifier_json) !== expectedCredentialRevision) return false;
           }
@@ -212,11 +207,11 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
     async readSession(idHash, nowSeconds): Promise<OwnerSessionRecord | null> {
       const row = isPostgresStorageBackend()
         ? (await postgresQuery<SessionRow>(
-            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2 AND ${ACTIVE_PERSON}`,
+            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2 AND ${HAS_ACTIVE_PERSON}`,
             [idHash, nowSeconds]
           )).rows[0]
         : getDb()
-            .prepare(`SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`)
+            .prepare(`SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND ${HAS_ACTIVE_PERSON}`)
             .get<SessionRow>(idHash, nowSeconds);
       return row ? toSessionRecord(row) : null;
     },
@@ -231,7 +226,7 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       // Only a live session of an active person is touched, so using a session never revives one that ended.
       const staleBefore = nowSeconds - 30;
       if (isPostgresStorageBackend()) {
-        const live = `WHERE id_hash = $2 AND last_seen_at <= $3 AND revoked_at IS NULL AND expires_at > $1 AND ${ACTIVE_PERSON}`;
+        const live = `WHERE id_hash = $2 AND last_seen_at <= $3 AND revoked_at IS NULL AND expires_at > $1 AND ${HAS_ACTIVE_PERSON}`;
         await postgresQuery(
           rolling
             ? `UPDATE owner_sessions SET last_seen_at = $1,
@@ -243,7 +238,7 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
             : [nowSeconds, idHash, staleBefore]
         );
       } else {
-        const live = `WHERE id_hash = ? AND last_seen_at <= ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`;
+        const live = `WHERE id_hash = ? AND last_seen_at <= ? AND revoked_at IS NULL AND expires_at > ? AND ${HAS_ACTIVE_PERSON}`;
         if (rolling) {
           getDb()
             .prepare(

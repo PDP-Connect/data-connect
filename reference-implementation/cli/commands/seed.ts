@@ -19,6 +19,7 @@ import { parseArgs } from "../lib/args.ts";
 import { resolveAsUrl, resolveRsUrl } from "../lib/common.ts";
 import { PdppCliError, PdppUsageError } from "../lib/errors.ts";
 import { ownerSessionHeaders } from "../lib/fetch.ts";
+import { declareOwnerOperation } from "../../server/postgres-test-database-guard.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REF_ROOT = join(__dirname, "..", "..");
@@ -327,6 +328,7 @@ export async function runSeed(argv: string[]): Promise<void> {
 async function connectSeedStorageBackend(): Promise<void> {
   const backend = resolveStorageBackend();
   if (backend.backend === "postgres") {
+    declareOwnerOperation("seed");
     await initPostgresStorage(backend);
     return;
   }

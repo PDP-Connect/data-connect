@@ -37,7 +37,7 @@ import type {
 /** What the person reads when the model ends a turn without writing anything. */
 export const EMPTY_ANSWER_MESSAGE = "The answer came back empty.";
 const PROVIDER_ERROR_CODE = "provider_error";
-const PROVIDER_ERROR_MESSAGE = "The model provider failed while generating an answer.";
+const PROVIDER_ERROR_MESSAGE = failureSentence(PROVIDER_ERROR_CODE);
 
 /** Said to the model on the one turn after the last step, when it may not call tools. */
 export const FINAL_TURN_NUDGE =
@@ -181,7 +181,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	}
 
 	yield snapshot();
-	let tools: ToolSpec[] = [];
+	let tools: ToolSpec[];
 	let toolsShown: ToolSpec[] = [];
 	try {
 		tools = selectReadOnlyTools(

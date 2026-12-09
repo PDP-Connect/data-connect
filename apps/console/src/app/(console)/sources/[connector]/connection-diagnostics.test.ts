@@ -140,7 +140,7 @@ const BACKGROUND_DRAIN_DEADLETTER_GUARD = /\(counts\?\.dead_letter \?\? 0\) > 0/
 const BACKGROUND_DRAIN_STALE_LEASE_GUARD = /\(counts\?\.stale_leases \?\? 0\) > 0/;
 const BACKGROUND_DRAIN_REMEDIATION_GUARD = /if \(hasDeviceLocalRemediation \|\| !localDeviceProgress\)/;
 const BACKGROUND_DRAIN_RENDERED_IN_SUMMARY =
-  /\{backgroundDrain \? <BackgroundLocalDeviceDrainPanel summary=\{backgroundDrain\} \/> : null\}/;
+  /\{backgroundDrain \? <BackgroundLocalDeviceDrainPanel language=\{language\} person=\{person\} summary=\{backgroundDrain\} \/> : null\}/;
 const BACKGROUND_DRAIN_USES_HOST_LABELS = /hostLabels: boundHostLabels\(sourceInstances\)/;
 const DIAGNOSTICS_DEVICE_LOCAL_RECOVERY_PREDICATE =
   /required_actions\.some\(\(action\) => action\.remediation\?\.target\.kind === "local_device"\)/;
@@ -149,7 +149,7 @@ const RENDERED_VERDICT_USES_SHARED_PRIMARY_ACTION = /const primaryAction = prima
 const RENDERED_VERDICT_USES_SHARED_STATUS = /deriveRenderedSourceStatus\(verdict, false\)/;
 const PROJECTED_STATE_USES_SHARED_STATUS = /deriveRenderedSourceStatus\(renderedVerdict, false\)/;
 const RENDERED_VERDICT_LOCAL_VOCABULARY = /RENDERED_VERDICT_VOCABULARY/;
-const RENDERED_STATUS_BADGE_ADAPTER = /function renderedSourceStatusVocabulary/;
+const RENDERED_STATUS_BADGE_ADAPTER = /function sourceBadgeVocabulary/;
 const PROJECTED_STATE_ACCEPTS_RENDERED_VERDICT = /renderedVerdict: RefRenderedVerdict \| null/;
 const PROJECTED_STATE_PREFERS_RENDERED_VERDICT =
   /renderedVerdict \? deriveRenderedSourceStatus\(renderedVerdict, false\) : null/;
@@ -507,7 +507,7 @@ test("connector detail page surfaces device labels for bound source instances", 
 
 test("connector detail header shows only the total record count", async () => {
   const page = await readFile(PAGE_FILE, "utf8");
-  assert.match(page, /formatTotalRecordsLabel\(totalRecords, summary\.total_records_state, "records"\)/);
+  assert.match(page, /formatTotalRecordsLabel\(totalRecords, totalRecordsState, "records"\)/);
   assert.doesNotMatch(page, /formatConnectorHeaderCount|pendingOnDevices/);
 });
 
@@ -520,7 +520,7 @@ test("connector detail header shows only the total record count", async () => {
 const REMEDIATION_THREADS_HOST_LABELS =
   /OutboxStallRemediationPanel[\s\S]{0,220}hostLabels=\{boundHostLabels\(recoverySourceInstances\)\}/;
 const REMEDIATION_HOST_TESTID = /data-testid="diagnostics-outbox-remediation-host"/;
-const REMEDIATION_NAMES_BOUND_DEVICE = /Computer\{hostLabels\.length/;
+const REMEDIATION_NAMES_BOUND_DEVICE = /joinList\(hostLabels, language\)/;
 const BOUND_HOST_LABELS_PREFERS_DISPLAY_NAME = /source\.device_display_name \?\? source\.local_binding_name/;
 const BOUND_HOST_LABELS_NO_DEVICE_ID = /device_id/;
 const SOURCE_ERROR_RAW_JSON_TITLE = /title=\{JSON\.stringify\(source\.last_error\)\}/;

@@ -8,6 +8,7 @@
  * not replace that manifest with a release the device does not run.
  */
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -61,7 +62,16 @@ function catalogRelease(): Record<string, unknown> {
           ...stream,
           consent_time_field: "last_event_at",
           primary_key: ["uuid"],
-          schema: { ...stream.schema, properties: { ...stream.schema.properties, uuid: { type: "string" } } },
+          schema: {
+            ...stream.schema,
+            properties: {
+              ...stream.schema.properties,
+              // The release declares its event date on `last_event_at` instead of `started_at`.
+              started_at: { ...(stream.schema.properties.started_at as Record<string, unknown>), x_pdpp_role: undefined },
+              last_event_at: { ...(stream.schema.properties.last_event_at as Record<string, unknown>), x_pdpp_role: "event-time" },
+              uuid: { type: "string" },
+            },
+          },
         }
       : stream
   );
@@ -164,7 +174,7 @@ test(
     assert.equal(semanticTime("s-catalog"), LAST_EVENT_AT);
 
     await installedConnectorManifestRegistration.registerManifest(catalogRelease());
-    const queued = await listPendingRecordDerivedRepairs({ connectorId: storageConnectorId() });
+    const queued = await listPendingRecordDerivedRepairs(systemScope("test record-derived repair"), { connectorId: storageConnectorId() });
     assert.ok(
       queued.some((repair) => repair.stream === "sessions" && repair.connectorInstanceId === INSTANCE_ID),
       "the install queues a repair for the seeded connection and stream"
@@ -173,8 +183,8 @@ test(
     await installedConnectorManifestRegistration.repairManifestDerivedState(catalogRelease());
 
     assert.equal(semanticTime("s-catalog"), STARTED_AT, "semantic time is re-derived from the pinned consent_time_field");
-    assert.deepEqual(await listPendingRecordDerivedRepairs({ connectorId: storageConnectorId() }), []);
-    assert.deepEqual(await runRecordDerivedRepairRound({ connectorId: storageConnectorId() }), {
+    assert.deepEqual(await listPendingRecordDerivedRepairs(systemScope("test record-derived repair"), { connectorId: storageConnectorId() }), []);
+    assert.deepEqual(await runRecordDerivedRepairRound(systemScope("test record-derived repair"), { connectorId: storageConnectorId() }), {
       attempted: 0,
       completed: 0,
       failed: 0,

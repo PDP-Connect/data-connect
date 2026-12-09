@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { humanizeFieldLabel } from "@pdpp/display";
+import { humanizeFieldLabel, streamSingularLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { homeRecordRows } from "../components/views/new-records.tsx";
@@ -11,11 +11,63 @@ import { exploreRecordRow, exploreRecordSecond, exploreRecordTitle } from "./exp
 
 const DAY = "2026-12-04T10:00:00Z";
 const gmail = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/gmail/manifest.json", import.meta.url), "utf8"));
+const shippedManifest = (connector: string) => JSON.parse(readFileSync(new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${connector}/manifest.json`, import.meta.url), "utf8"));
 const thread = (data: Record<string, unknown>) => ({
   connector_id: "gmail", connector_instance_id: "mail", stream: "threads", record_key: "t1", object: "timeline_record" as const,
   emitted_at: DAY, semantic_time: DAY, data: { id: "t1", message_count: 1, last_message_date: DAY, first_message_date: DAY, ...data },
 });
 const present = (data: Record<string, unknown>) => presentTimelineRecords([thread(data)], [], { listConnectorManifests: async () => [gmail] } as never).then(([entry]) => entry!);
+
+test("Explore titles use the shipped kind label or an authored singular while named rows keep their kind line", async () => {
+  const notion = shippedManifest("notion");
+  const id = "3afbab2e-cb77-4d3e-b147-b3ac576d3f94";
+  const database = (title: string | null) => ({
+    connector_id: notion.connector_key, connector_instance_id: "work", stream: "databases", record_key: id,
+    object: "timeline_record" as const, emitted_at: DAY, semantic_time: DAY,
+    data: { id, title, created_time: DAY, last_edited_time: DAY, archived: false },
+  });
+  const heldManifest = { ...notion, streams: notion.streams.map((stream: { name: string; display?: object }) =>
+    stream.name === "databases" ? { ...stream, display: { ...stream.display, singular_label: "Shared collection" } } : stream) };
+  for (const [manifest, fallback] of [[notion, "Your Notion database"], [heldManifest, "Shared collection"]] as const) {
+    const project = async (title: string | null) => {
+      const [entry] = await presentTimelineRecords([database(title)], [], { listConnectorManifests: async () => [manifest] } as never);
+      assert.ok(entry);
+      return entry;
+    };
+    const now = Date.UTC(2026, 11, 7);
+    assert.equal(exploreRecordRow(await project(null), now, 0, "en-US").title, `${fallback} from Dec 4`);
+    const named = await project("Quarterly planning");
+    assert.equal(exploreRecordRow(named, now, 0, "en-US").title, "Quarterly planning");
+    assert.equal(exploreRecordSecond(named), "Databases");
+  }
+});
+
+test("the shared record label preserves spelling and case outside the final suffix", () => {
+  for (const [connector, name, expected] of [
+    ["oura_browser", "readiness", "Your readiness"],
+    ["garmin_browser", "hrv", "Your Garmin HRV status"],
+    ["chatgpt", "memories", "ChatGPT memory"],
+    ["notion", "databases", "Your Notion database"],
+  ] as const) {
+    const stream = shippedManifest(connector).streams.find((stream: { name: string }) => stream.name === name);
+    assert.ok(stream);
+    assert.equal(streamSingularLabel(name, stream), expected);
+  }
+  // The shipped H-E-B schema uses this spelling. Exercise the suffix without inventing an addresses stream.
+  const profile = shippedManifest("heb").streams.find((stream: { name: string }) => stream.name === "profile");
+  const addresses = Object.keys(profile.schema.properties).find((name) => name === "delivery_addresses");
+  assert.ok(addresses);
+  assert.equal(streamSingularLabel(addresses), "Delivery address");
+});
+
+test("an authored stream singular wins over the shipped legacy singular", () => {
+  const strava = shippedManifest("strava_browser");
+  const summary = strava.mobile.pageshim.summary;
+  const stream = strava.streams.find((stream: { name: string }) => stream.name === summary.stream);
+  assert.ok(stream);
+  assert.equal(streamSingularLabel(stream.name, stream, summary), "Activity");
+  assert.equal(streamSingularLabel(stream.name, { display: { ...stream.display, singular_label: "Workout" } }, summary), "Workout");
+});
 
 test("a declared title wins over every other text the record carries", async () => {
   const entry = await present({ subject: "Lease renewal", name: "Someone", description: "Longer words" });
@@ -77,8 +129,8 @@ test("addresses, links, opaque ids and code are not promoted to names; short ord
 
 test("a record is never titled by its kind: a thread whose subject is empty is named from its date", async () => {
   const entry = await present({ subject: "" });
-  assert.equal(exploreRecordTitle({ ...entry, language: "en-US", now: Date.UTC(2026, 11, 7) }), "Thread from Dec 4");
-  assert.equal(exploreRecordRow(entry, Date.UTC(2026, 11, 7), 0, "en-US").title, "Thread from Dec 4");
+  assert.equal(exploreRecordTitle({ ...entry, language: "en-US", now: Date.UTC(2026, 11, 7) }), "Your conversation from Dec 4");
+  assert.equal(exploreRecordRow(entry, Date.UTC(2026, 11, 7), 0, "en-US").title, "Your conversation from Dec 4");
   const kinds = new Set(["threads", "messages", "owned_games", "user", "balances", "message_bodies"].flatMap(stream => [
     humanizeFieldLabel(stream), humanizeFieldLabel(stream).toLowerCase(),
   ]));
@@ -147,7 +199,7 @@ test("when the per-stream metadata read fails, Explore still never titles a reco
   const view = await assembleExplorerData({ since: "2026-12-01", until: "2026-12-06" }, source, "https://data.example");
   const titles = view.feed.map(entry => exploreRecordTitle({ ...entry, language: "en-US", now: Date.UTC(2026, 11, 7) })).sort();
   assert.equal(titles.length, 3);
-  assert.deepEqual(titles, ["Lease renewal", "Thread from Dec 4", "Thread from Dec 4"]);
+  assert.deepEqual(titles, ["Lease renewal", "Your conversation from Dec 4", "Your conversation from Dec 4"]);
   // The fallback really ran: the metadata read failed and said so.
   assert.ok(view.warnings.some(warning => warning.code === "search_meta_warning"));
 });

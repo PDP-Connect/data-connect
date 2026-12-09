@@ -60,6 +60,7 @@
  */
 
 import { Pool } from "pg";
+import { admitOwnerOperationDatabase } from "../server/postgres-test-database-guard.ts";
 
 interface CliArgs {
   actor: string;
@@ -153,6 +154,7 @@ async function run(): Promise<void> {
   if (!connectionString) {
     throw new Error("PDPP_DATABASE_URL or DATABASE_URL must be set to the target Postgres database.");
   }
+  await admitOwnerOperationDatabase("migrate-slack-env-config-to-spine", connectionString);
   const pool = new Pool({ connectionString });
   try {
     const instanceCheck = await pool.query(

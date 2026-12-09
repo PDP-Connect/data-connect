@@ -10,25 +10,25 @@ gate; see
 
 | Tier | Command | What runs | When | Measured (this host, inside `test-sandbox`) |
 |---|---|---|---|---|
-| fast | `npm run test:fast` | The lanes your change probably affects, compared with `git merge-base HEAD origin/main` or `TEST_FAST_BASE` (Vitest `--changed` for client files; console tests matched by file, directory or import name, else the whole console suite; whole package for `packages/*`) | Edit loop. Not a gate | first lane 3.6 s; one client and one console file edited: 10.2 s |
-| client unit | `npm run test:unit` | Root Vitest suite, no typecheck | Before you push | 23.6 to 28.0 s wall, 83 CPU-s, about 1.0 GB peak |
-| client | `npm test` | Typecheck, then the client unit tier | Before you push | typecheck plus the above |
-| console | `npm test --workspace=apps/console` | `node --test` over `apps/console` | Before you push | 59.8 s wall, 119 CPU-s, 1.1 GB peak |
-| packages | `npm test --workspace=packages/<name>` | That package's `node --test` suite | Before you push | local-collector 3.4 to 4.2 s, connector-protocol 3.2 s, collector-runtime 8.9 s |
-| e2e | `npm run test:e2e` | The three Playwright specs against a disposable reference server and console | Before changing owner-facing pages or live settings | 59 to 75 s wall, 66 to 80 CPU-s, 2.3 to 2.8 GB peak (the console build is most of it) |
-| CI | pull request | `client-tests` (typecheck 101 s; client and console tests 233 s, of which `npm ci` 81 s and the console build 45 s), `rust-unit-tests` (399 s), OCI e2e (76 s), pack-install-run (115 s), diff-aware mutation (80 to 96 s per cohort, advisory) | Every PR | GitHub-hosted runners |
+| fast | `pnpm run test:fast` | The lanes your change probably affects, compared with `git merge-base HEAD origin/main` or `TEST_FAST_BASE` (Vitest `--changed` for client files; console tests matched by file, directory or import name, else the whole console suite; whole package for `packages/*`) | Edit loop. Not a gate | first lane 3.6 s; one client and one console file edited: 10.2 s |
+| client unit | `pnpm run test:unit` | Root Vitest suite, no typecheck | Before you push | 23.6 to 28.0 s wall, 83 CPU-s, about 1.0 GB peak |
+| client | `pnpm test` | Typecheck, then the client unit tier | Before you push | typecheck plus the above |
+| console | `pnpm --dir apps/console` test | `node --test` over `apps/console` | Before you push | 59.8 s wall, 119 CPU-s, 1.1 GB peak |
+| packages | `pnpm --dir packages/<name>` test | That package's `node --test` suite | Before you push | local-collector 3.4 to 4.2 s, connector-protocol 3.2 s, collector-runtime 8.9 s |
+| e2e | `pnpm run test:e2e` | The three Playwright specs against a disposable reference server and console | Before changing owner-facing pages or live settings | 59 to 75 s wall, 66 to 80 CPU-s, 2.3 to 2.8 GB peak (the console build is most of it) |
+| CI | pull request | `client-tests` (typecheck 101 s; client and console tests 233 s, of which `pnpm install --frozen-lockfile` 81 s and the console build 45 s), `rust-unit-tests` (399 s), OCI e2e (76 s), pack-install-run (115 s), diff-aware mutation (80 to 96 s per cohort, advisory) | Every PR | GitHub-hosted runners |
 
 The client unit tier, the console suite, `test:fast` lanes and `test:e2e` run inside the
-vendored `scripts/test-sandbox/test-sandbox` (see its README); `npm test` runs the
+vendored `scripts/test-sandbox/test-sandbox` (see its README); `pnpm test` runs the
 typecheck first, outside it. Package suites run in it through `test:fast`, or as
-`scripts/test-sandbox/test-sandbox -- npm test --workspace packages/<name>`. It puts the run in a systemd scope under one host-wide slice, so all
+`scripts/test-sandbox/test-sandbox -- pnpm --dir packages/<name>`. test It puts the run in a systemd scope under one host-wide slice, so all
 test runs on a machine share one CPU and memory budget (default per run: 400% CPU,
 8 GiB), gives it a loopback-only network and a private `/tmp`, kills every descendant
 when it ends, and prints one JSON receipt with wall time, CPU-seconds and peak memory.
 Without a systemd user manager or bubblewrap (macOS, many CI runners) it runs without those limits and says so in the receipt, except for `test:e2e`, which then refuses to start; CI sets
 `TEST_SANDBOX_DISABLE=1` because the hosted VM is the isolation boundary.
 
-`npm run test:e2e` refuses `E2E_BASE_URL`, `E2E_DATA_DIR`, `E2E_OWNER_PASSWORD`,
+`pnpm run test:e2e` refuses `E2E_BASE_URL`, `E2E_DATA_DIR`, `E2E_OWNER_PASSWORD`,
 `E2E_REMOTE_BASE_URL` and `E2E_BUFFERING_BASE_URL` and starts its own stack with its own
 data directory, database, password and ports. Do not point these specs at a running
 console. See `e2e/README.md` for what the hermetic run cannot cover (the connector
@@ -36,10 +36,57 @@ catalog comes from `ghcr.io`). After changing the harness, run
 `node --test e2e/harness-cleanup.test.mjs` once outside any sandbox: its real
 `test-sandbox` containment case skips when nested and on CI runners.
 
-The reference implementation: `npm test --workspace=reference-implementation` (SQLite
-profile) and `npm run test:postgres --workspace=reference-implementation` (a private
+The reference implementation: `pnpm --dir reference-implementation` test (SQLite
+profile) and `pnpm --dir reference-implementation` run test:postgres (a private
 PostgreSQL 18 cluster per run). It is large; `test:fast` does not run it and prints a
 pointer instead.
+
+## Worktrees and repeated gates
+
+Two helpers keep many worktrees on one machine from repeating the same heavy work.
+Both live in `scripts/dev/`, have tests beside them, and need Linux with bash, git and flock
+(neither works on macOS: no `flock`, no GNU `cp -al`).
+
+**Dependencies: `scripts/dev/link-dependencies.sh`.** A new worktree has no
+`node_modules`. Run it there instead of installing by hand, using the Node version `.nvmrc`
+names. The root project is a pnpm project: pnpm keeps one content store per machine and
+links each package from it, so a second worktree costs links, not a second copy, and the
+script just runs `pnpm install --frozen-lockfile`. Folders that still have a
+`package-lock.json` (`release-tooling`) go through a pool, described below (Node and
+platform are part of the pool key, because native add-ons are built for one):
+
+```bash
+scripts/dev/link-dependencies.sh            # root install: node_modules and the workspaces' own
+scripts/dev/link-dependencies.sh --with e2e,release-tooling   # also folders with their own lockfile
+scripts/dev/link-dependencies.sh --build    # then build the workspace packages, as CI does
+scripts/dev/link-dependencies.sh --verify   # check the pool files are still as installed
+```
+
+For a folder with a `package-lock.json`, the first worktree with a given lockfile runs `npm ci` once and keeps the result in
+`.pool/` of the main clone (`DC_DEP_POOL` moves it; it must be on the same filesystem).
+Every later worktree with the same lockfile hard-links the pooled files: about 35 MB and
+a few seconds instead of 2.25 GB and a full install. Pooled files are read-only, so a
+program that writes one in place fails with "permission denied" instead of changing every
+worktree. Deleting `node_modules`, `npm ci` and `npm install` in a worktree are safe: they
+remove or replace files and leave the pool alone. A pool entry whose files all have a link
+count of 1 (`find .pool/<entry>/tree -type f -links +1 -print -quit` prints nothing) is used
+by no worktree and can be deleted.
+
+**One gate run per commit: `scripts/dev/gate-once.sh`.** Put it in front of any gate:
+
+```bash
+scripts/dev/gate-once.sh -- pnpm test
+scripts/dev/gate-once.sh -- pnpm run typecheck
+```
+
+The first caller on a tree runs the command; callers on the same tree that arrive while it
+runs wait and get its log and exit code. Later callers get a stored pass. A failure is
+shared only with the callers that waited for it, so a fixed or flaky failure does not stick.
+The key is the tree of `HEAD`, the committed lockfiles, the command and its folder, and the
+Node version; with uncommitted changes it just runs the command. Results live in
+`~/.cache/dc-gate/` (`DC_GATE_CACHE`, `--rerun` to force a run). A lane's own
+gate script (for example a `local-ci.sh`) should end with
+`exec scripts/dev/gate-once.sh -- <its gate>`.
 
 ## Isolation contract
 

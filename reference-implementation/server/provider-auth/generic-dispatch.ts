@@ -17,13 +17,14 @@
  * shaping) a connector-owned adapter module.
  */
 
-import type {
-  DeploymentConfigResolver,
-  ProviderAuthAdapter,
-  ProviderAuthManifestLike,
-} from "../polyfill-connectors-runtime.ts";
+import type { ProviderAuthAdapter, ProviderAuthManifestLike } from "../polyfill-connectors-runtime.ts";
 import { resolveProviderAuthAdapter } from "../provider-auth-adapter-loader.ts";
-import type { ProviderAccount, ProviderAuthExchanger, ProviderAuthTokens } from "../routes/ref-provider-auth.ts";
+import type {
+  ProviderAccount,
+  ProviderAuthExchanger,
+  ProviderAuthTokens,
+  ProviderSignInRelease,
+} from "../routes/ref-provider-auth.ts";
 
 export class GenericProviderAuthDispatchError extends Error {
   readonly code: string;
@@ -47,19 +48,11 @@ interface GenericProviderAuthDispatchOptions {
       secret: string;
     }) => Promise<unknown> | unknown;
   };
-  readonly deploymentConfigResolver: DeploymentConfigResolver;
-  readonly resolveManifest: (connectorId: string) => Promise<ProviderAuthManifestLike | null>;
 }
 
-async function requireManifest(
-  resolveManifest: (connectorId: string) => Promise<ProviderAuthManifestLike | null>,
-  connectorId: string
-): Promise<ProviderAuthManifestLike> {
-  const manifest = await resolveManifest(connectorId);
-  if (!manifest) {
-    throw new GenericProviderAuthDispatchError("not_found", `Connector '${connectorId}' is not registered.`, 404);
-  }
-  return manifest;
+/** The release's manifest, in the adapter's shape. Every stage reads the release the route passes in. */
+function releaseManifest(release: ProviderSignInRelease): ProviderAuthManifestLike {
+  return release.manifest as ProviderAuthManifestLike;
 }
 
 async function requireAdapter(manifest: ProviderAuthManifestLike, connectorId: string): Promise<ProviderAuthAdapter> {
@@ -103,7 +96,8 @@ function persistenceContextFromSourceBinding(
 
 /**
  * Builds one `ProviderAuthExchanger` that dispatches every connector to its
- * manifest-declared adapter. A single instance is shared by every connector
+ * manifest-declared adapter. It reads no manifest or app setting of its own: each call carries the sign-in's
+ * `ProviderSignInRelease`, so every stage of one sign-in uses the same release and settings. A single instance is shared by every connector
  * `ref-provider-auth.ts` routes to — the adapter lookup happens per-call,
  * keyed by the connector's own manifest, so no per-connector construction is
  * needed the way the retired per-provider exchangers required. Holds no
@@ -115,24 +109,24 @@ function persistenceContextFromSourceBinding(
  */
 export function createGenericProviderAuthDispatch({
   credentialStoreFactory,
-  deploymentConfigResolver,
-  resolveManifest,
 }: GenericProviderAuthDispatchOptions): ProviderAuthExchanger {
   return {
-    async exchangeCode({ code, connectorId, redirectUri, state }): Promise<ProviderAuthTokens | null> {
-      const manifest = await requireManifest(resolveManifest, connectorId);
+    async exchangeCode({ code, connectorId, redirectUri, release, state }): Promise<ProviderAuthTokens | null> {
+      const manifest = releaseManifest(release);
       const adapter = await requireAdapter(manifest, connectorId);
+      const { deploymentConfigResolver } = release;
       return adapter.exchangeCode({ code, deploymentConfigResolver, manifest, redirectUri, state });
     },
 
-    async initiateAuthorization({ connectorId, redirectUri, state }) {
-      const manifest = await requireManifest(resolveManifest, connectorId);
+    async initiateAuthorization({ connectorId, redirectUri, release, state }) {
+      const manifest = releaseManifest(release);
       const adapter = await requireAdapter(manifest, connectorId);
+      const { deploymentConfigResolver } = release;
       return adapter.initiateAuthorization({ deploymentConfigResolver, manifest, redirectUri, state });
     },
 
-    async runInventoryOrTest({ connectorId, tokens }): Promise<ProviderAccount[]> {
-      const manifest = await requireManifest(resolveManifest, connectorId);
+    async runInventoryOrTest({ connectorId, release, tokens }): Promise<ProviderAccount[]> {
+      const manifest = releaseManifest(release);
       const adapter = await requireAdapter(manifest, connectorId);
       const result = await adapter.runInventoryOrTest({ manifest, tokens });
       // persistenceContext is merged onto each account's own sourceBinding so
@@ -144,8 +138,8 @@ export function createGenericProviderAuthDispatch({
       })) as ProviderAccount[];
     },
 
-    async storeTokens({ connectorId, now, connectorInstanceId, ownerSubjectId, sourceBinding, tokens }) {
-      const manifest = await requireManifest(resolveManifest, connectorId);
+    async storeTokens({ connectorId, now, connectorInstanceId, ownerSubjectId, release, sourceBinding, tokens }) {
+      const manifest = releaseManifest(release);
       const adapter = await requireAdapter(manifest, connectorId);
       const persistenceContext = persistenceContextFromSourceBinding(sourceBinding);
       const fields = await adapter.storeTokens({

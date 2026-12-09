@@ -36,6 +36,7 @@ test("the management roster has only the targets an admin needs", async () => {
       "id",
       "name",
       "role",
+      "signInContact",
       "signInMethod",
       "signInName",
       "state",

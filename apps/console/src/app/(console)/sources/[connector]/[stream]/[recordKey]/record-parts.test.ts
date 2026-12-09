@@ -73,7 +73,7 @@ test("long declared text reads inline; attachment rows cap at five with the exis
 				has_more: false,
 			},
 		},
-		metadata,
+		{ ...metadata, attachments: { name: "attachments", field_capabilities: {} } },
 	);
 	assert.deepEqual(parts[0]?.texts, [{ text: body.data.text }]);
 	assert.equal(parts[0]?.rows.length, 0);
@@ -257,7 +257,9 @@ test("each same-stream relation retains its own expansion and cardinality", () =
 
 test("a confirmed empty attachments expansion has no link, while unavailable evidence keeps a fallback", () => {
   const links = [{stream:"attachments", relation:"files", href:"/a"}];
-  assert.equal(presentRecordParts(links, capabilities, {files:{data:[], has_more:false, total:0}})[0]?.fallback, false);
+  const confirmed = { files: { data: [], has_more: false, total: 0 } };
+  assert.equal(presentRecordParts(links, capabilities, confirmed, { attachments: { name: "attachments", field_capabilities: {} } })[0]?.fallback, false);
+  assert.equal(presentRecordParts(links, capabilities, confirmed)[0]?.fallback, true, "an empty expansion does not establish its missing policy");
   assert.equal(presentRecordParts(links, capabilities, {})[0]?.fallback, true);
   assert.equal(presentRecordParts(links, capabilities, {files:{data:[], has_more:true}})[0]?.fallback, true);
 });
@@ -281,4 +283,16 @@ test("record-detail parts render the same text literally or as declared Markdown
   assert.ok(render([]).includes(text));
   assert.ok(render(schema("text/plain")).includes(text));
   assert.match(render(schema("text/markdown")), /<em>important<\/em>/);
+});
+
+test("expanded rows keep their readable fields and fail closed when the target policy is missing", () => {
+	const link = [{ stream: "attachments", relation: "files", href: "/a" }];
+	const files = { data: [{ ...body, stream: "attachments", data: { label: "Readable file", protected_caption: "Hidden caption" } }], has_more: false };
+	const readable = presentRecordParts(link, capabilities, { files }, {
+		attachments: { name: "attachments", field_capabilities: { label: { granted: true }, protected_caption: { granted: false } } },
+	})[0];
+	assert.deepEqual(readable?.rows.map((row) => row.data), [{ label: "Readable file" }]);
+	const missing = presentRecordParts(link, capabilities, { files }, {})[0];
+	assert.deepEqual(missing?.rows, []);
+	assert.equal(missing?.fallback, true, "the ordinary child-list link is still available");
 });

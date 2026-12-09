@@ -102,6 +102,7 @@ test('POST /oauth/authorize/mcp-package rejects legacy delimited selection witho
     // Exactly the bug-triggering shape: `connection:<url>:<connection_id>`.
     params.append("selection", `connection:${legacyUrlShapedConnectorId}:conn_owner_local`);
 
+    params.set("confirm_reviewed_decision", "1");
     const resp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -231,11 +232,18 @@ test("grant-scoped MCP device authorization issues a client token usable at /mcp
     assert.equal(tooFast.status, 400);
     assert.equal(tooFast.body.error, "slow_down");
 
+    // Said right before Allow: a dynamically registered app proved nothing, so the code instruction does not name it.
+    const reviewPage = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(buildPendingConsentRequestUri(deviceCode))}`);
+    const reviewHtml = await reviewPage.text();
+    assert.equal(reviewPage.status, 200, reviewHtml.slice(0, 300));
+    assert.match(reviewHtml, /Check that <bdi>this app<\/bdi> shows this code: <bdi class="hosted-ui-code">/);
+    assert.doesNotMatch(reviewHtml, new RegExp(`Check that <bdi>(?!this app<)`));
+
     const reviewRevision = await reviewConsent(asUrl, buildPendingConsentRequestUri(deviceCode));
     const approveResp = await fetch(`${asUrl}/consent/approve`, {
       body: new URLSearchParams({
         approval_review_revision: reviewRevision,
-        request_uri: buildPendingConsentRequestUri(deviceCode),
+        confirm_reviewed_decision: "1", request_uri: buildPendingConsentRequestUri(deviceCode),
       }).toString(),
       headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",
@@ -741,7 +749,7 @@ test("CIMD native loopback redirect matching ignores only runtime port", async (
     const approveResp = await fetch(`${asUrl}/consent/approve`, {
       body: new URLSearchParams({
         approval_review_revision: reviewRevision,
-        request_uri: requestUri,
+        confirm_reviewed_decision: "1", request_uri: requestUri,
       }).toString(),
       headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
       method: "POST",

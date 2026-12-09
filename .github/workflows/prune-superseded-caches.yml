@@ -1,0 +1,62 @@
+name: prune superseded caches
+
+# Delete integration's Actions cache entries that a newer entry of the same family replaced,
+# and pull request copies of entries integration already holds
+# (scripts/ci/prune-superseded-caches.sh says which). The repository has a 10 GB cache limit;
+# without this, every integration merge adds a Console build cache copy that no build reads,
+# and once the limit is passed GitHub evicts the caches builds do read, such as the Rust
+# compile caches. Runs on every push to integration. A cache that another workflow saves after
+# this run lists the caches is handled by the next push's run. It is a separate job so the
+# test jobs never get write access to caches.
+
+on:
+  push:
+    branches: [integration]
+  workflow_dispatch: {}
+
+concurrency:
+  group: prune-superseded-caches
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  prune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+
+      - name: Test the selection
+        run: bash scripts/ci/prune-superseded-caches-test.sh
+
+      - name: Delete superseded entries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/actions/caches?per_page=100" --jq '.actions_caches[]' | jq -s . > caches.json
+          bash scripts/ci/prune-superseded-caches.sh caches.json > superseded.txt
+          echo "$(wc -l < superseded.txt) superseded entries"
+          # Delete by ID: a key can hold several versions, and only this one was selected.
+          # An entry already gone (GitHub evicted it) is fine; any other failure fails the run
+          # after the remaining deletes, so a lost permission or a rate limit shows as red.
+          failed=0
+          while IFS=$'\t' read -r id key; do
+            if ! out=$(gh api -X DELETE "repos/$REPO/actions/caches/$id" 2>&1); then
+              case "$out" in
+                *"HTTP 404"*) echo "already gone: $id $key" ;;
+                *) echo "::error::could not delete $id $key: $out"; failed=$((failed + 1)) ;;
+              esac
+            fi
+          done < superseded.txt
+          [ "$failed" -eq 0 ]

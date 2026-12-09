@@ -7,10 +7,20 @@
  * computes for it (checked on every shoot by the state oracle).
  */
 
-import { done } from "../scene-types.ts"
-import { failedDone, hold, skip, sourceRow, steam, steamGame, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
+import { done, record } from "../scene-types.ts"
+import { failedDone, hold, skip, sourceRow, STEAM_ID, steam, steamGame, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
+import { LAST_SYNCED_LABEL } from "../../../apps/console/src/app/(console)/sources/sources-copy.ts"
 
 const ok = steam("a", steamRun(2))
+const fixtureFriendKey = "76561190000000002"
+const fixtureFriend = record("friends", fixtureFriendKey, {
+  friend_since: 1761955200,
+  id: fixtureFriendKey,
+  owner_steamid: STEAM_ID,
+  relationship: "friend",
+  steamid: fixtureFriendKey,
+})
+const rateLimitedFriends = skip("friends", "rate_limited", "Steam asked to slow down (rate_limited)")
 
 export const sourceRowScenes = [
   sourceRow("row-3-disconnected", "Steam: disconnected", [ok, { on: "a", owner: "revoke" }], "Disconnected", "Steam"),
@@ -73,10 +83,16 @@ export const sourceRowScenes = [
   sourceRow(
     "row-16-some-did-not-come",
     "Steam: friends did not come at the last sync (rate limited)",
-    [ok, { run: "a", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down (rate_limited)")]), via: "owner" }],
+    [
+      steam("a", { messages: [steamProfile, steamGame(1), steamGame(2), fixtureFriend, done(4)] }),
+      // A genuine saved row and owner deletion prove this kind was measured and is now empty.
+      { deleteSceneRecord: { on: "a", stream: "friends", key: fixtureFriendKey } },
+      { run: "a", script: steamRun(2, [rateLimitedFriends]), via: "owner" },
+      { expectSceneGapAtZero: { on: "a", stream: "friends", reason: "rate_limited" } },
+    ],
     "Not copied",
     "Steam"
   ),
-  sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], "Hasn’t synced in 10 days", "Steam"),
+  sourceRow("row-17-idle-ten-days", "Steam: last synced ten days ago (the server schedules it, so the refresh is due)", [ok, { clock: "+10d" }], LAST_SYNCED_LABEL, "Steam"),
   sourceRow("row-21-not-compared", "Steam: synced, not compared yet", [ok], "Synced just now", "Steam"),
 ]

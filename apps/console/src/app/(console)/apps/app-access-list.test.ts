@@ -25,24 +25,25 @@ test("stopped rows do not promise present access", () => {
   assert.match(html, /Removed/); assert.doesNotMatch(html, /Can read|Last read/);
 });
 
-test("a verified app says where it connected through, with no badge and no 'verified' word", () => {
+test("a verified app says where it connected through and that it was verified", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
   const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps: [{ ...app, verified: true, verifiedHost: "chatgpt.com" }] }));
-  assert.match(html, /Connected through chatgpt\.com/);
-  assert.doesNotMatch(html, /verified|couldn.t confirm/i);
+  assert.match(html, /Connected through chatgpt\.com · verified/);
+  assert.doesNotMatch(html, /couldn.t confirm/i);
 });
 
-test("only a row with nothing verifiable carries the warning, never the whole list", () => {
+test("an app without a known address says so without a generic warning", () => {
   const [app] = buildAppPractice("one").apps; assert.ok(app);
   const apps = [
     { ...app, hrefId: "good", name: "ChatGPT", verified: true, verifiedHost: "chatgpt.com" },
-    { ...app, hrefId: "bad", name: "ChatGPT", verified: false, verifiedHost: null },
+    { ...app, hrefId: "bad", name: "ChatGPT", verified: false, verifiedHost: null, place: "no address given" },
   ];
   const rows = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps })).split(/(?=<a )/).filter(row => row.includes("/apps/"));
   assert.equal(rows.length, 2);
   const [good, bad] = rows as [string, string];
   assert.doesNotMatch(good, /not confirmed/);
-  assert.match(bad, /not confirmed/);
+  assert.match(bad, /No address given/);
+  assert.doesNotMatch(bad, /not confirmed/);
   assert.doesNotMatch(bad, /Not verified|Connected through/);
   const stopped = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: Date.now(), apps: [{ ...apps[1]!, state: "stopped" as const, stoppedReason: "removed" as const }], stopped: true }));
   assert.doesNotMatch(stopped, /not confirmed/);
@@ -86,7 +87,7 @@ test("the app's read time is the same on both sides of a hydration clock boundar
   assert.equal(hydrated, html);
 });
 
-test("Apps appends the nearest live deadline and keeps the existing row facts", () => {
+test("Apps appends the nearest live deadline, however far away, and keeps the existing row facts", () => {
   const [app] = buildAppPractice("one").apps;
   assert.ok(app);
   const [source] = app.sourceAccess;
@@ -98,7 +99,11 @@ test("Apps appends the nearest live deadline and keeps the existing row facts", 
   const permanent = { ...source, in_force: true, expires_at: null };
   const render = (sourceAccess: typeof app.sourceAccess, viewerClock: typeof clock | null = clock) =>
     renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now, clock: viewerClock, apps: [{ ...app, lastRead: null, sourceAccess }] }));
-  assert.match(render([late, permanent, soon]), /Never read · Gmail · Ends Dec 3 at 06:23/);
-  assert.doesNotMatch(render([late, permanent]), /Ends /);
+  // Times in the reader's language (ICU may put a narrow space before AM/PM).
+  const plain = (html: string) => html.replace(/\s/gu, " ");
+  assert.match(plain(render([late, permanent, soon])), /Never read · Gmail · Ends Dec 3 at 6:23 AM/);
+  // An end a week away is said too, not only one in the coming week.
+  assert.match(plain(render([late, permanent])), /Never read · Gmail · Ends Dec 10 at 12:00 PM/);
+  assert.doesNotMatch(render([permanent]), /Ends /);
   assert.doesNotMatch(render([soon], null), /Ends /);
 });

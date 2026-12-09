@@ -96,6 +96,17 @@ test("catalog lookup traverses the unfiltered feed and selects unique live catal
   assert.ok(requests.every((request) => request.connectorId === undefined && request.limit === 100));
 });
 
+test("an archived entry is no existing account: neither the add page nor its count lists it", async () => {
+  const { existingSourcesByConnectorCatalog, existingSourcesForConnector } = await moduleApi;
+  fetchPage = async () => ({
+    data: [row("live", "gmail"), row("archived", "gmail", { source_visibility: "archived", status: "paused" })],
+    has_more: false,
+  });
+  assert.deepEqual((await existingSourcesForConnector("gmail")).map((source) => source.connectionId), ["live"]);
+  const { byConnector } = await existingSourcesByConnectorCatalog(["gmail"]);
+  assert.deepEqual(byConnector.gmail?.map((source) => source.connectionId), ["live"]);
+});
+
 test("catalog lookup rejects page failures and missing continuation", async () => {
   const { existingSourcesByConnectorCatalog } = await moduleApi;
   fetchPage = async () => ({ data: [], has_more: true });

@@ -6,6 +6,7 @@
  * the design file and the screen can be compared line by line.
  */
 
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
 
@@ -50,7 +51,6 @@ export const signInCopy = {
 export const keyCopy = {
   picker: "Enter a key",
   lead: (name: string) => `${name} gives you a key that lets DataConnect read your data.`,
-  whereToFind: "Where to find it",
   storage: (name: string, home: DataHome) =>
     `Your key is stored encrypted ${dataHomePhrase(home)}. It is sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in keys yet.",
@@ -61,7 +61,6 @@ export const keyCopy = {
 } as const;
 
 export const savedSignInCopy = {
-  help: "Sign-in help",
   picker: signInCopy.detailsStep,
   storage: (name: string, home: DataHome) =>
     `Your sign-in details are stored encrypted ${dataHomePhrase(home)}. They are sent only to ${name}.`,
@@ -73,6 +72,7 @@ export const fileCopy = {
   exportStep: "Export your data",
   chooseStep: "Choose the file",
   button: "Import",
+  chooseFirst: "Choose a file first.",
   checkFirst: "Check the file first",
   alreadyImported: "This export was already imported.",
   nothingNew: "Nothing new was added.",
@@ -81,6 +81,20 @@ export const fileCopy = {
   addTo: (existingName: string) => `Add to ${existingName}`,
   separate: "Keep as a separate data source",
 } as const;
+
+/** The file is not the kind the data source declares (by its name or type, or by what is inside it). */
+export function isWrongFileKind(code: string | undefined): boolean {
+  return code === "import_file_unsupported" || code === "import_file_name_rejected";
+}
+
+/** "This isn’t a Strava account export." The label is the data source's own declared upload label. */
+export function notThisKindOfFile(label: string): string {
+  return `This isn’t ${/^[aeiou]/i.test(label.trim()) ? "an" : "a"} ${label.trim()}.`;
+}
+
+export function youChoseFile(fileName: string): string {
+  return `You chose: ${fileName}`;
+}
 
 /** Only authored sentences reach the form. Service messages can include paths or file contents. */
 export function fileRejectionCopy(code: string | undefined, name: string, fallback: string = fileCopy.unknownError): string {
@@ -104,21 +118,13 @@ export function fileRejectionCopy(code: string | undefined, name: string, fallba
   }
 }
 
-export function fileFormatCopy(format: string | null | undefined, name: string): string {
-  switch (format) {
-    case "strava_account_export_csv": return "Activity CSV";
-    case "strava_account_export_zip": return "Activity archive";
-    case "whatsapp_chat_export": return "Chat text file";
-    case "whatsapp_chat_export_zip": return "Chat archive";
-    case "legacy_records":
-    case "semantic_segments":
-    case "timeline_objects": return "Timeline export";
-    case "apple_health_export_xml": return "Health data file";
-    case "apple_health_export_zip": return "Health data archive";
-    case "viewing_activity_csv": return "Viewing history CSV";
-    case "viewing_activity_zip": return "Viewing history archive";
-    default: return `${name} export`;
-  }
+export function uploadFileLabel(manifest: {
+  setup?: { manual_or_upload?: { label?: string | null } | null } | null;
+  source?: { display?: { name?: string | null } | null } | null;
+  display_name?: string | null;
+} | null | undefined, fallbackName: string): string {
+  const name = dataSourceServiceName({ ...manifest, display_name: manifest?.display_name?.trim() || fallbackName }, null);
+  return manifest?.setup?.manual_or_upload?.label?.trim() || `${name} export`;
 }
 
 export const programCopy = {
@@ -177,15 +183,16 @@ export function keyStorageSettings(settings: readonly string[]): string {
 
 export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md";
 
-const chooseAnother = { href: "/data-sources/add", label: "Choose another service" } as const;
+const chooseAnother = { href: "/data-sources/add", label: "Choose another data source" } as const;
 
-/** The catalog's parenthetical qualifier distinguishes rows and has no place in prose. */
-export function sentenceName(name: string): string {
-  return name.replace(/\s*\(browser session\)\s*$/i, "");
-}
+/** Whoever does not run the server cannot change it: they are told whom to ask, and shown no setup steps. */
+export const askWhoRunsThisServer = "Ask the person who runs this server.";
 
-export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, settings?: readonly string[]): AddSourceBlock {
-  const name = sentenceName(fullName);
+/**
+ * `youRunThisServer` is the server's own answer about the person asking; anything but a confirmed `true`
+ * (a member, an unread answer) is treated as "does not run it". It changes only the words and the link shown.
+ */
+export function addSourceBlockCopy(name: string, kind: AddSourceBlockKind, settings?: readonly string[], youRunThisServer = false): AddSourceBlock {
   switch (kind) {
     case "provider-settings":
       return {
@@ -194,13 +201,12 @@ export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, s
         message: `Sign-in for ${name} needs to be set up on this server.`,
       };
     case "key-storage":
-    case "sign-in-storage":
-      return {
-        checkAgain: true,
-        links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }],
-        message: kind === "key-storage" ? keyCopy.storageNotReady : savedSignInCopy.storageNotReady,
-        settings,
-      };
+    case "sign-in-storage": {
+      const notReady = kind === "key-storage" ? keyCopy.storageNotReady : savedSignInCopy.storageNotReady;
+      return youRunThisServer
+        ? { checkAgain: true, links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }], message: notReady, settings }
+        : { checkAgain: true, links: [], message: `${notReady} ${askWhoRunsThisServer}` };
+    }
     case "browser-host":
       return { checkAgain: false, links: [chooseAnother], message: `This server can't open the browser ${name} needs.` };
     case "host":
@@ -232,7 +238,7 @@ export function browserSetupBlock(name: string, reason: ConnectorReadinessReason
     case "not_implemented":
     case "not_published": return addSourceBlockCopy(name, "unsupported-browser");
     case "catalog_loading":
-      return { autoCheck: true, checkAgain: true, links: [], message: `Checking whether ${sentenceName(name)} can be added…` };
+      return { autoCheck: true, checkAgain: true, links: [], message: `Checking whether ${name} can be added…` };
     case "catalog_unavailable":
     case "inspection_unavailable":
     case "not_browser_bound":
@@ -250,14 +256,14 @@ export function browserSetupBlock(name: string, reason: ConnectorReadinessReason
 
 export const accountCopy = {
   nameLabel: "Name for this account",
-  /** e.g. "Amazon, work" */
-  namePlaceholder: (name: string) => `${name}, work`,
+  /** An example, worded as one so that it cannot be read as a typed name: "For example: Amazon, work". */
+  namePlaceholder: (name: string) => `For example: ${name}, work`,
   already: "You already have",
   addsAnother: "This adds another account.",
 } as const;
 
 export function newServiceNote(name: string): string {
-  return `${name} is new here. It works in our tests, but it has not been tried with many accounts yet.`;
+  return `${name} is new in DataConnect. It has not been tried with many accounts yet.`;
 }
 
 /** True for the tiers the design calls new: development and preview. */
@@ -269,7 +275,7 @@ export function isNewService(tier: string | null | undefined): boolean {
 export function acceptedFilesLine(extensions: readonly string[], names: readonly string[], maxBytes: number | null | undefined): string {
   const accepted = [...names, ...extensions].join(", ");
   const size = maxBytes ? `, up to ${formatBytes(maxBytes)} each` : "";
-  return `Accepted: ${accepted || "the file the service exports"}${size}.`;
+  return `Accepted: ${accepted || "the file the data source exports"}${size}.`;
 }
 
 export function formatBytes(bytes: number): string {

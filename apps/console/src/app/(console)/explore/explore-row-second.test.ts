@@ -23,3 +23,12 @@ test("a row never repeats its title on the second line", () => {
   // A record with no text of its own is titled "<Kind> from <date>"; the kind is not said twice.
   assert.equal(exploreRecordSecond(plain), undefined);
 });
+
+test("the row does not repeat its snippet when the snippet supplies its title", () => {
+  const entry = {
+    ...plain,
+    stream: "messages",
+    preview: { kind: "message", author: "ada@example.test", body: "Hello there", titleFallback: { bodyFirstLine: "Hello there", titleRoleDeclared: true } },
+  } as const;
+  assert.equal(exploreRecordSecond(entry, { hideKind: true }), undefined);
+});

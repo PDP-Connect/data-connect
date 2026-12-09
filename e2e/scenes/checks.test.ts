@@ -8,6 +8,7 @@
  */
 
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { after, before, test } from "node:test"
 import { type Browser, chromium } from "playwright"
 import { approvalBarPinned, approvalDurationWords } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
@@ -16,7 +17,7 @@ import { approvalOrderProblems } from "./approval-order.ts"
 import { outlineCheck, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { missingBackgroundReachability } from "./scene-types.ts"
 import type { Seeded } from "./seed.ts"
-import { capturePageFailure, fillPath, findChromium, ownerChecks, showApprovalStart } from "./shoot.ts"
+import { capturePageFailure, fillPath, findChromium, maskCapabilities, maskCapabilitiesInPage, ownerChecks, showApprovalStart } from "./shoot.ts"
 
 let browser: Browser
 before(async () => {
@@ -42,21 +43,89 @@ test("a clean page has no findings", async () => {
   assert.deepEqual([...(await rules(CLEAN))], [])
 })
 
+// The account menu's own stylesheet and the app's touch-size rule, read from the files the app ships, in a touch window.
+// Markup is the account menu's: a summary holding the person's name, with the arrow the stylesheet draws after it.
+const accountMenuCss = ["../../apps/console/src/app/globals.css", "../../apps/console/src/app/(console)/components/shell-account.module.css"]
+  .map(file => readFileSync(new URL(file, import.meta.url), "utf8")).join("\n")
+
+async function accountMenuBoxes(name: string, width: number) {
+  const context = await browser.newContext({ hasTouch: true, viewport: { height: 844, width } })
+  const page = await context.newPage()
+  await page.route("https://scene.example/**", route => route.fulfill({ contentType: "text/html", body: `<html><body style="font:600 15px sans-serif;margin:0">
+    <style>${accountMenuCss}</style>
+    <div style="display:flex;justify-content:space-between;align-items:center;height:56px;padding:0 16px"><span>DataConnect</span>
+    <div style="display:flex;flex-shrink:0;gap:8px;align-items:center;margin-left:auto"><div style="min-width:0;flex:0 1 auto">
+    <details class="account headerAccount"><summary class="summary headerSummary"><span class="name">${name}</span></summary></details></div></div></div></body></html>` }))
+  await page.goto("https://scene.example/")
+  await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+  try {
+    const facts = await page.evaluate(pageChecks, true)
+    const names = await page.evaluate(`(() => { const n = document.querySelector(".name"); return { clipped: n.scrollWidth > n.clientWidth, nameRight: n.getBoundingClientRect().right, summaryRight: document.querySelector("summary").getBoundingClientRect().right, ellipsis: getComputedStyle(n).textOverflow } })()`) as { clipped: boolean; ellipsis: string; nameRight: number; summaryRight: number }
+    return { findings: facts.findings.filter(f => f.rule === "mark-over-text"), ...names }
+  } finally {
+    await context.close()
+  }
+}
+
+test("the account menu's arrow sits after a short name and after a long one that is cut without dots", async () => {
+  const short = await accountMenuBoxes("Admin", 390)
+  assert.deepEqual(short.findings, [], "the arrow is not on the name")
+  assert.equal(short.clipped, false)
+  const long = await accountMenuBoxes("Alexandria Konstantinopoulos Featherston", 390)
+  assert.deepEqual(long.findings, [], "the arrow is not on a long name")
+  assert.equal(long.clipped, true, "a long name is cut")
+  assert.equal(long.ellipsis, "clip", "a name is never cut with dots")
+  assert.ok(long.summaryRight - long.nameRight >= 8, `the arrow and the gap are after the cut name (${long.summaryRight - long.nameRight}px)`)
+})
+
+test("a drawn mark on top of a control's words is found", async () => {
+  assert.ok((await rules(`<main><button style="position:relative;font:600 16px sans-serif;border:0;background:none"><span>Admin</span><style>button::after{content:"";position:absolute;top:50%;left:50%;width:6px;height:6px;border-right:2px solid #000;border-bottom:2px solid #000}</style></button></main>`)).has("mark-over-text"))
+  assert.ok(!(await rules(`<main><button style="position:relative;font:600 16px sans-serif;border:0;background:none;min-height:44px"><span>Admin</span><style>button::after{content:"";position:absolute;top:50%;left:50%;width:44px;height:44px;transform:translate(-50%,-50%)}</style></button></main>`)).has("mark-over-text"), "an invisible hit area is not a drawn mark")
+})
+
 test("approval order finds the keep sentence with the real app name in the middle", async () => {
   const page = await browser.newPage()
   try {
     await page.setContent(`
       <main>
-        <div data-account-head>Steam</div>
+        <h2>Who is asking</h2>
         <h2>For how long</h2>
+        <h2>After you allow</h2>
         <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
-        <div><button>Allow</button><button>Don't allow</button></div>
+        <h2>What it can read</h2>
+        <div data-account-head>Steam</div>
+        <div><button>Allow</button><button>Don’t allow</button></div>
       </main>`)
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     const expected = { mode: "review", sources: 1 } as const
     assert.deepEqual(await approvalOrderProblems(page, expected), [])
     await page.locator("p").evaluate(element => { element.textContent = "Notebook Assistant may keep what it has already read." })
     assert.notDeepEqual(await approvalOrderProblems(page, expected), [])
+  } finally {
+    await page.close()
+  }
+})
+
+test("approval order needs the same five lengths, in order, on a picker", async () => {
+  const page = await browser.newPage({ viewport: { height: 900, width: 390 } })
+  const radio = (label: string, checked = false) => `<label><input type="radio" name="grant_duration"${checked ? " checked" : ""}> ${label}</label>`
+  const html = (choices: string) => `
+    <h2>For how long</h2>
+    <fieldset>${choices}</fieldset>
+    <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+    <div data-account-head>Steam</div>
+    <div style="position:fixed;bottom:0"><p>1 data source</p><button>Allow</button><button>Don’t allow</button></div>`
+  const lengthProblems = async (choices: string) => {
+    await page.setContent(html(choices))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    return (await approvalOrderProblems(page, { mode: "picker", sources: 1 })).filter(problem => problem.startsWith("Offer the lengths"))
+  }
+  try {
+    const four = ["24 hours", "90 days", "1 year", "Until I remove it"]
+    assert.deepEqual(await lengthProblems([...four, "Pick a date"].map(label => radio(label)).join("")), [])
+    assert.deepEqual(await lengthProblems(`${four.map(label => radio(label)).join("")}<button aria-pressed="true">4 Mar 2027</button>`), [], "a chosen day may stand for its name")
+    assert.equal((await lengthProblems(four.map(label => radio(label)).join(""))).length, 1, "four lengths are one short")
+    assert.equal((await lengthProblems([four[1], four[0], four[2], four[3], "Pick a date"].map(label => radio(label!)).join(""))).length, 1, "the order is checked")
   } finally {
     await page.close()
   }
@@ -72,7 +141,7 @@ test("approval order measures the whole pinned region against 132px", async () =
         <h2>For how long</h2>
         <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
       </div>
-      <div class="rr-g-page__submit" data-sticky="" style="padding:12px 0"><p style="margin:0;height:20px">1 data source</p><button>Allow</button><button>Don't allow</button><a href="#" style="display:block;height:${below}px">Technical details</a></div>
+      <div class="rr-g-page__submit" data-sticky="" style="padding:12px 0"><p style="margin:0;height:20px">1 data source</p><button>Allow</button><button>Don’t allow</button><a href="#" style="display:block;height:${below}px">Technical details</a></div>
     </div>`
   try {
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
@@ -95,7 +164,7 @@ test("approval order measures a pin that does not use the grammar's class", asyn
     <div data-account-head>Steam</div>
     <h2>For how long</h2>
     <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
-    <div id="pin" style="position:fixed;left:0;right:0;bottom:0;height:${height}px;background:#fff"><p style="margin:0">1 data source</p><button>Allow</button><button>Don't allow</button></div>`
+    <div id="pin" style="position:fixed;left:0;right:0;bottom:0;height:${height}px;background:#fff"><p style="margin:0">1 data source</p><button>Allow</button><button>Don’t allow</button></div>`
   try {
     const expected = { mode: "pinned-review", sources: 1 } as const
     await page.setContent(html(100))
@@ -123,7 +192,7 @@ test("approval order does not subtract ordinary container padding from the pinne
         <h2>For how long</h2>
         <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
       </div>
-      <div id="pin"><p>1 data source</p><button>Allow</button><button>Don't allow</button></div>`)
+      <div id="pin"><p>1 data source</p><button>Allow</button><button>Don’t allow</button></div>`)
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     const expected = { mode: "pinned-review", sources: 1 } as const
     assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is 140px/.test(problem)))
@@ -177,7 +246,7 @@ const decisionPage = (options: BarOptions = {}) => {
       ${options.alert === "bar" ? `<p role="alert">${alertText}</p>` : ""}
       ${options.noSummary ? "" : `<p style="${options.summaryStyle ?? ""}">${options.summary ?? "34 data sources \u00b7 until you remove it"}</p>`}
       ${options.cover ? '<div style="position:absolute;top:12px;left:0;right:0;height:24px;background:#fff"></div>' : ""}
-      <div class="buttons"><button${options.allowDisabled ? " disabled" : ""}>Allow</button><button>Don't allow</button></div>
+      <div class="buttons"><button${options.allowDisabled ? " disabled" : ""}>Allow</button><button>Don’t allow</button></div>
     </div>
   </div></div>
   <script>
@@ -268,7 +337,7 @@ test("decision bar recognizes the hosted grid above a separately scrolling picke
       <form data-hosted-mcp-picker-form>
         <div class="hosted-ui-picker-scroll"><section><h2>For how long</h2><p>Until you remove it.</p></section><div style="height:1800px">Sources</div></div>
         <div class="hosted-ui-decision-actions" data-approval-bar="flow">
-          <p>34 data sources · until you remove it</p><button type="button">Allow</button><button type="button">Don't allow</button>
+          <p>34 data sources · until you remove it</p><button type="button">Allow</button><button type="button">Don’t allow</button>
         </div>
       </form>
       <script>
@@ -320,11 +389,11 @@ test("decision bar sweep restores its original scroll position and focus", async
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     const scroller = page.locator(".rr-g-page__scroll")
     await scroller.evaluate(element => { element.scrollTop = 120 })
-    await page.getByRole("button", { name: "Don't allow" }).focus()
+    await page.getByRole("button", { name: "Don’t allow" }).focus()
     const before = await scroller.evaluate(element => element.scrollTop)
     await decisionVisibleProblems(page)
     assert.equal(await scroller.evaluate(element => element.scrollTop), before)
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Don't allow")
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Don’t allow")
   } finally {
     await page.close()
   }
@@ -379,11 +448,29 @@ test("capture rejects a loading-only screen but allows explicit loading shots an
   }
 })
 
+test("capture rejects a route still showing Reload after the loading deadline", async () => {
+  const page = await browser.newPage()
+  try {
+    const recovery = '<div data-loading-expired><div class="rr-g-bounded-loading__expired"><p>This page didn’t finish loading.</p><a href="">Reload</a></div></div>'
+    await page.setContent(`<nav>Apps</nav><main>${recovery}</main>`)
+    assert.equal(await capturePageFailure(page, false), "loading_only")
+    assert.equal(await capturePageFailure(page, true), null)
+    await page.setContent(`<main><section id="home-pending"><h1>Today</h1>${recovery}</section></main>`)
+    assert.equal(await capturePageFailure(page, false), "loading_only")
+    assert.equal(await capturePageFailure(page, true), null)
+    await page.setContent(`<main><h1>Today</h1><p>9 records</p>${recovery}</main>`)
+    assert.equal(await capturePageFailure(page, false), null)
+  } finally {
+    await page.close()
+  }
+})
+
 test("history scenes use the viewer's date when UTC is already tomorrow", () => {
   const tz = process.env.TZ
   process.env.TZ = "America/Chicago"
   const seeded: Seeded = {
-    approvals: {}, connections: {}, grants: {}, pickerQueries: {}, requests: {}, runs: {}, runStatus: {}, traces: {},
+    approvals: {}, connections: {}, grants: {}, invites: {}, pickerQueries: {}, requests: {}, runs: {}, runStatus: {}, traces: {},
+    closePeople: async () => {}, personState: async () => ({ cookies: [], origins: [] }),
     sceneNow: () => Date.parse("2026-12-01T02:00:00Z"),
   }
   try {
@@ -444,7 +531,7 @@ test("a line that starts with ! and an emoji are found in owner text", () => {
 })
 
 const GRAMMAR_PASSING = [
-  ["one filled button and outlined ones of its height", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Allow</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Don't allow</button>`],
+  ["one filled button and outlined ones of its height", `<button style="border:0;background:#111;color:#fff;padding:0 12px;height:44px">Allow</button><p>x</p><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Don’t allow</button>`],
   ["a fold behind Technical details", `<details><summary>Technical details</summary><p>ids</p></details>`],
   ["rows made taller by a wrapped second line", `<ul style="list-style:none;padding:0"><li style="min-height:56px">A</li><li style="min-height:56px">B</li><li style="min-height:56px">C<br/>second line<br/>third</li></ul>`],
   ["a row whose button is at the end of its line", `<ul style="list-style:none;padding:0"><li style="display:flex;justify-content:space-between;align-items:center"><span>Steam</span><button style="border:1px solid #666;background:#fff;padding:0 12px;height:44px">Pause</button></li></ul>`],
@@ -569,6 +656,84 @@ test("raw evidence is allowed in the technical view and flagged in the decision 
       const findings = ownerChecks(facts, "owner_local", "/apps/approvals/request?technical=1")
       assert.equal(findings.some(finding => finding.rule === "raw-code"), kind === "task")
     }
+  } finally {
+    await page.close()
+  }
+})
+
+/** The summaries of the folds the checks report outside Technical details. */
+async function foldsFound(body: string): Promise<string[]> {
+  const page = await browser.newPage({ viewport: { height: 844, width: 390 } })
+  try {
+    await page.setContent(`<html><body style="font:16px sans-serif;color:#111;background:#fff;margin:8px">${body}</body></html>`)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const facts = await page.evaluate(pageChecks, true)
+    return facts.findings.filter(f => f.rule === "fold-outside-technical").map(f => /: "(.*)"$/.exec(f.detail)?.[1] ?? f.detail)
+  } finally {
+    await page.close()
+  }
+}
+
+test("the shell's account menu marks itself as the one allowed fold", () => {
+  const shell = readFileSync(new URL("../../apps/console/src/app/(console)/components/shell-account.tsx", import.meta.url), "utf8")
+  assert.match(shell, /<details [^>]*data-account-menu=""/)
+})
+
+test("only the account menu is an allowed fold; a fold around it, or one with a Sign out form, is not", async () => {
+  const signOut = `<form action="/owner/logout" method="post"><button>Sign out</button></form>`
+  const menu = `<details data-account-menu=""><summary>Maya Rivera</summary><div>${signOut}</div></details>`
+  assert.deepEqual(await foldsFound(menu), [])
+  // Not the menu: unrelated content, with or without a Sign out form in it.
+  assert.deepEqual(await foldsFound(`<details open><summary>More about storage</summary><p>Photos use 4 GB.</p>${signOut}</details>`), ["More about storage"])
+  assert.deepEqual(await foldsFound(`<details open><summary>More about storage</summary><p>Photos use 4 GB.</p></details>`), ["More about storage"])
+  // A fold around the menu does not inherit its exemption; the menu inside it keeps its own.
+  assert.deepEqual(await foldsFound(`<details open><summary>Your account</summary><p>Photos use 4 GB.</p>${menu}</details>`), ["Your account"])
+})
+
+test("an invitation's unlinked product mark is not a finding; the same mark elsewhere still is", async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent(`<header><svg width="20" height="20"></svg>DataConnect</header><main><h1>Sam invited you</h1></main>`)
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const facts = await page.evaluate(pageChecks, true)
+    assert.ok(facts.findings.some(finding => finding.rule === "logo-link"))
+    assert.equal(ownerChecks(facts, "", "/invite#token=x").some(finding => finding.rule === "logo-link"), false)
+    assert.equal(ownerChecks(facts, "", "/settings/people").some(finding => finding.rule === "logo-link"), true)
+  } finally {
+    await page.close()
+  }
+})
+
+// Made up here, in the shapes the server makes (owner-recovery-code.ts, people-store.ts).
+const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-AbCdE"
+const CODE = "K7QW-3MZP-9HRT-XV2C-6NBD"
+
+test("an invitation's token and a recovery code never reach an artifact's words", () => {
+  const masked = maskCapabilities(`/invite#token=${TOKEN} and /invite#token%3D${TOKEN}; code ${CODE}.`)
+  assert.equal(masked.includes(TOKEN), false)
+  assert.equal(masked.includes(CODE), false)
+  assert.match(masked, /^\/invite#token=•{43} and \/invite#token%3D•{43}; code ••••-••••-••••-••••-••••\.$/)
+  // Words that only look alike stay.
+  assert.equal(maskCapabilities("token=short ABCD-EFGH v0.7.63"), "token=short ABCD-EFGH v0.7.63")
+})
+
+test("an invitation's token and a recovery code are masked in the page before its picture and its readings", async () => {
+  const page = await browser.newPage()
+  try {
+    await page.setContent(`<main>
+      <code aria-label="Invite link">https://home.example.net/invite#token=${TOKEN}</code>
+      <code aria-label="Recovery code">${CODE}</code>
+      <a download="code.txt" href="data:text/plain;charset=utf-8,${CODE}%0A">Download</a>
+      <input aria-label="Copy" value="${CODE}" />
+    </main>`)
+    await maskCapabilitiesInPage(page)
+    const readings = [await page.innerText("body"), await page.locator("body").ariaSnapshot(), await page.content(), await page.locator("input").inputValue()]
+    for (const reading of readings) {
+      assert.equal(reading.includes(TOKEN), false, reading)
+      assert.equal(reading.includes(CODE), false, reading)
+    }
+    assert.ok(readings[0].includes("token=•••"))
+    assert.ok(readings[0].includes("••••-••••-••••-••••-••••"))
   } finally {
     await page.close()
   }

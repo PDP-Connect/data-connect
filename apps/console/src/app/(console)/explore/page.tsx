@@ -39,6 +39,7 @@
 import { redirect } from "next/navigation";
 import type { ComponentProps, ReactElement } from "react";
 import { readKindTotal } from "./explore-kind-total.ts";
+import { declaredKindLabels } from "./explore-presentation.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
 import { DayCut } from "../history/day-cut-client.tsx";
 import { readPersonOffset, readPersonZone } from "../history/server-day.ts";
@@ -49,11 +50,14 @@ import { ListPage } from "../components/page-kinds.tsx";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
-import { getAsInternalUrl, getRsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
+import { getAsInternalUrl, getRsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
 import { getStreamMetadata, listConnectorManifests } from "../lib/rs-client.ts";
 import { optionalServerData } from "../lib/server-read.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
+import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import { ExploreCanvas } from "./explore-canvas.tsx";
+import { EXPLORE_RESTARTED_PARAM, exploreRestartHref, hasFeedPosition, isStaleExploreCursorError } from "./explore-cursor-restart.ts";
+import { EXPLORE_RESTARTED_MESSAGE } from "./explore-presentation.ts";
 import { ExploreClock } from "./explore-clock.tsx";
 import { buildPeekRelationships, type PeekRelationships } from "./explore-peek-relationships.ts";
 import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "./explore-saved-views.ts";
@@ -61,7 +65,7 @@ import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "./explore-sav
 async function canOpenRememberedView(scope: string | string[]): Promise<boolean> {
   if (typeof scope !== "string") return false;
   try {
-    const response = await fetch(`${getAsInternalUrl()}/owner/sessions?view=account`, await withOwnerSessionCookie({
+    const response = await referenceFetch(`${getAsInternalUrl()}/owner/sessions?view=account`, await withOwnerSessionCookie({
       cache: "no-store",
       headers: { Accept: "application/json" },
       redirect: "manual",
@@ -162,6 +166,8 @@ export default async function RecordsExplorerPage({
     ucursors?: string | string[];
     // P3: snapshot anchor for point-in-time stability. Forwarded unchanged across pages.
     anchor?: string;
+    // Set by the restart redirect (explore-cursor-restart.ts): this page is at the top because its old position no longer applied.
+    restarted?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -203,8 +209,16 @@ export default async function RecordsExplorerPage({
     // the empty shell consistent with the search route. It asks the owner
     // sign-in service, so it sits inside the outage handling below.
     await verifyDashboardSession();
-    const data = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl());
+    const assembled = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl());
     const manifests = await listConnectorManifests();
+    // Each account carries the manifest's own words for its kinds, so every surface names a kind the same way.
+    const data = {
+      ...assembled,
+      connections: assembled.connections.map((connection) => ({
+        ...connection,
+        streamLabels: declaredKindLabels(findManifestForConnectorId(manifests, connection.connectorId)?.streams),
+      })),
+    };
     const connectorIcons = await buildConnectorIconMap(manifests, []);
     // One kind of one data source, nothing else narrowing: say how many records that kind holds.
     // The count is the stream's own (the read the kind's page uses); anything else has no true total here.
@@ -259,10 +273,19 @@ export default async function RecordsExplorerPage({
         </RecordroomShellWithPalette>
       );
     }
+    // The server refused the page position (expired, unknown, or cut before its date index was ready): start the
+    // same view again from the top. Only a URL that holds a position can have caused it, so a restart cannot loop.
+    if (isStaleExploreCursorError(err) && hasFeedPosition(params)) {
+      redirect(exploreRestartHref(dashboardRoutes.section.explore, params));
+    }
     throw err;
   }
+  const restarted = params[EXPLORE_RESTARTED_PARAM] === "1";
   return renderExplore({
     ...view,
+    ...(restarted
+      ? { data: { ...view.data, warnings: [...view.data.warnings, { code: "explore_restarted", message: EXPLORE_RESTARTED_MESSAGE }] } }
+      : {}),
     ...(typeof savedViewScope === "string" ? { rememberedViewScope: savedViewScope } : {}),
   });
 }

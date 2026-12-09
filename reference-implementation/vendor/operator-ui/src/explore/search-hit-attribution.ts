@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { stripConnectorPackageSuffix } from "@pdpp/display";
+
 
 /**
  * Pure attribution of a public `search_result` hit to a concrete
@@ -16,9 +16,15 @@ import { stripConnectorPackageSuffix } from "@pdpp/display";
  *
  *   1. If the hit carries a concrete `connection_id` (or the deprecated
  *      `connector_instance_id` alias), resolve to that summary directly.
- *   2. Otherwise, attribute to a summary ONLY when exactly one connection
- *      of the hit's `connector_id` is visible. With two or more matching
- *      connections we refuse to pick an arbitrary first match.
+ *   2. Otherwise, only when the hit carries NO connection id, attribute to a
+ *      summary when exactly one connection of the hit's `connector_id` is
+ *      visible. With two or more matching connections we refuse to pick an
+ *      arbitrary first match.
+ *
+ * A hit that names its connection keeps that id even when the connection is
+ * not among `visibleSummaries` (the rail shows one page of them). It is never
+ * attributed to another connection of the same service; the caller reads its
+ * facts by that id.
  *
  * No "first by connector_id" fallback. Two connections of the same
  * connector type that both match the visibility filter MUST yield
@@ -115,7 +121,7 @@ export function attributeSearchHit(
       ) ?? null;
   }
 
-  if (!resolved) {
+  if (!hitConnectionId) {
     const matches = visibleSummaries.filter((s) => s.connector_id === hit.connector_id);
     if (matches.length === 1) {
       resolved = matches[0] ?? null;
@@ -129,7 +135,8 @@ export function attributeSearchHit(
     null;
 
   return {
-    connectionDisplayName: displayName ? stripConnectorPackageSuffix(displayName) : null,
+    connectionDisplayName: displayName,
+    // The canonical id of the connection the hit names, or the id it carries when that connection is not visible.
     connectionId: resolved?.connection_id ?? hitConnectionId ?? null,
   };
 }

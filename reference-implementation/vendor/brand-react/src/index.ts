@@ -83,12 +83,16 @@ export { IcSelect } from "./select.tsx";
 export { Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle } from "./sheet.tsx";
 // ─── Shell frame (RecordroomShell + nav data) ─────────────────────
 export type { NavGroup, NavItem } from "./shell-frame.tsx";
-export { isNavItemActive, NAV_GROUPS, NAV_ITEMS, RecordroomShell } from "./shell-frame.tsx";
+export { BrandMark, isNavItemActive, NAV_GROUPS, NAV_ITEMS, RecordroomShell } from "./shell-frame.tsx";
+export { APPROVAL_SOURCE_STAND_IN } from "./approval-marks.ts";
 export { ShellThemeProvider } from "./shell-theme.tsx";
 export {
   DATACONNECT_PRODUCT_IDENTITY,
 } from "./product-identity.ts";
 export type { ProductIdentity } from "./product-identity.ts";
+// ─── Status badge ─────────────────────────────────────────────────
+export type { StatusBadgeTone } from "./status-badge.tsx";
+export { StatusBadge } from "./status-badge.tsx";
 // ─── Surface wrappers ─────────────────────────────────────────────
 export { HumanSurface, ProtocolSurface } from "./surface.tsx";
 // ─── Table ────────────────────────────────────────────────────────

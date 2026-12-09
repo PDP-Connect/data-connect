@@ -257,7 +257,7 @@ async function runCancelScenario(
   const controller = new AbortController();
   // Abort as soon as the RS has received the flushed record: the run is past
   // START and actively collecting, exactly the motivating mid-run case.
-  ingested.then(() => controller.abort());
+  ingested.then(() => controller.abort("owner_cancelled"));
 
   let outcome: RuntimeRunConnectorResult | null = null;
   let outcomeError: unknown = null;
@@ -394,15 +394,13 @@ test("runtime owner-cancel: a raced successful DONE still returns the cancelled 
 // INTERACTION_RESPONSE. Cancellation and the scheduler timeout must settle that
 // wait instead of holding the run for the interaction's own timeout.
 for (const { abortReason, expectedStatus, expectedTerminalEvent } of [
-  { abortReason: undefined, expectedStatus: "cancelled", expectedTerminalEvent: "run.cancelled" },
+  { abortReason: "owner_cancelled", expectedStatus: "cancelled", expectedTerminalEvent: "run.cancelled" },
   { abortReason: "run_timed_out", expectedStatus: "failed", expectedTerminalEvent: "run.failed" },
 ]) {
-  test(`runtime ${abortReason ?? "owner-cancel"}: a run blocked on an INTERACTION ends without an answer`, { timeout: 10_000 }, async (t) => {
+  test(`runtime ${abortReason === "owner_cancelled" ? "owner-cancel" : abortReason}: a run blocked on an INTERACTION ends without an answer`, { timeout: 10_000 }, async (t) => {
     const controller = new AbortController();
     let releaseHandler: () => void = () => undefined;
-    let outcome: Promise<unknown> | undefined;
-    let fresh: FreshDb | undefined;
-    let tmpDir: string | undefined;
+    const teardown: { outcome?: Promise<unknown>; fresh?: FreshDb; tmpDir?: string } = {};
     // One ordered teardown, registered before anything can fail, so it
     // tolerates what was never opened. Node runs after hooks in registration
     // order, so separate hooks for the DB, the directory and the release would
@@ -418,18 +416,19 @@ for (const { abortReason, expectedStatus, expectedTerminalEvent } of [
       async () => {
         releaseHandler();
         controller.abort(abortReason);
-        await outcome;
-        if (fresh) {
-          closeFreshDb(fresh);
+        await teardown.outcome;
+        if (teardown.fresh) {
+          closeFreshDb(teardown.fresh);
         }
-        if (tmpDir) {
-          rmSync(tmpDir, { force: true, recursive: true });
+        if (teardown.tmpDir) {
+          rmSync(teardown.tmpDir, { force: true, recursive: true });
         }
       },
       { timeout: 10_000 }
     );
-    fresh = openFreshDb();
-    tmpDir = mkdtempSync(join(tmpdir(), "pdpp-runtime-cancel-interaction-"));
+    teardown.fresh = openFreshDb();
+    const tmpDir = mkdtempSync(join(tmpdir(), "pdpp-runtime-cancel-interaction-"));
+    teardown.tmpDir = tmpDir;
     const stubPath = join(tmpDir, "stub.mjs");
     writeFileSync(
       stubPath,
@@ -444,14 +443,14 @@ setInterval(() => {}, 1000);
 `,
       "utf8"
     );
-    const runId = `run_cancel_blocked_interaction_${abortReason ?? "owner"}`;
+    const runId = `run_cancel_blocked_interaction_${abortReason === "owner_cancelled" ? "owner" : abortReason}`;
     // The cancellation budget is measured from the observed interaction, not
     // from server setup: freshDb, the stub write and the child spawn cannot
     // eat into it. No timer (the real-wait ratchet counts one): the elapsed
     // check after the run ends catches a late settle, and the test timeout
     // above stays as the ceiling for a run that never ends.
     let interactionObservedAt: number | undefined;
-    outcome = runConnector({
+    teardown.outcome = runConnector({
       admitRunConnection: async ({ connectorId }) => {
         await Promise.resolve();
         const exactId = makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);
@@ -482,7 +481,7 @@ setInterval(() => {}, 1000);
       (value) => value,
       (err: unknown) => err
     );
-    const settled = await outcome;
+    const settled = await teardown.outcome;
     releaseHandler();
     // The guard first, so the elapsed check cannot pass vacuously on a run
     // that ended without ever reaching its interaction.

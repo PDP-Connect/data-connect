@@ -82,6 +82,7 @@ import { createHash } from "node:crypto";
 import process from "node:process";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
+import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -289,6 +290,8 @@ async function runCli(): Promise<void> {
   // Stamp the backup table from argv + clock. The clock read lives in the
   // CLI (never in the testable core) so runRepair stays deterministic.
   const stamp = `${Date.now()}`;
+
+  await admitOwnerOperationDatabase("record-current-projection-repair", databaseUrl);
 
   const pool = new Pool({ connectionString: databaseUrl });
 

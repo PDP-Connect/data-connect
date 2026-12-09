@@ -1,17 +1,47 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatRelative, humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { humanRecordTitle, humanizeFieldLabel, type RecordPlacement, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
+import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
+import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
-import { DEFAULT_LANGUAGE, personDate, personDateTime } from "../history/day-cut.ts";
-import { recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
+import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
+import { NO_NAME_FALLBACK } from "../lib/connection-display-name.ts";
+import { midSentenceKind } from "../lib/source-record-label.ts";
+import { declaredRecordDateTime, recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
 export const EXPLORE_EMPTY_MESSAGE = "No records match this view.";
 export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
+/** Shown once at the top of Explore after the loader restarted it because the page position no longer applied. */
+export const EXPLORE_RESTARTED_MESSAGE = "Explore restarted from the top because it was updated.";
+
+export function presentRecordRowDate({
+  displayAt, placement, legacyEventAt, fallbackLabel, language, zone, showInstant,
+}: {
+  displayAt: string;
+  placement: RecordPlacement | null | undefined;
+  legacyEventAt: string | undefined;
+  fallbackLabel: string | null;
+  language: string;
+  zone: ViewerTimeZone;
+  showInstant: boolean;
+}) {
+  const sortValue = placement === undefined ? displayAt : placement?.at ?? "";
+  const eventAt = placement === undefined
+    ? legacyEventAt
+    : placement?.kind === "event" && !writtenRecordDay(sortValue) ? sortValue : undefined;
+  const instant = showInstant ? declaredRecordDateTime(eventAt, zone, language) : null;
+  if (instant) return { sortValue, dateTime: instant.dateTime, label: instant.label };
+  const label = fallbackLabel && (placement?.kind === "added" || placement?.kind === "saved")
+    ? `${placement.kind} ${fallbackLabel}`
+    : fallbackLabel;
+  return { sortValue, dateTime: placement?.at ?? null, label };
+}
 
 const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
 const TITLE_MAX_CHARS = 120;
@@ -42,6 +72,31 @@ function looksBase64(text: string): boolean {
   return text.length >= BASE64_WORD_MIN_CHARS && LETTERS_ONLY_RE.test(text) && (text.match(CASE_CHANGE_RE)?.length ?? 0) >= BASE64_CASE_CHANGES;
 }
 
+function looksOpaque(text: string): boolean {
+  return (text.length >= OPAQUE_TOKEN_MIN_CHARS && OPAQUE_ID_RE.test(text) && ID_MARK_RE.test(text)) ||
+    (text.length >= HEX_MIN_CHARS && HEX_RE.test(text) && (/\d/.test(text) || text.length >= OPAQUE_TOKEN_MIN_CHARS)) ||
+    looksBase64(text);
+}
+
+const HIDDEN_ACTOR_MARK = /[\p{Cc}\p{Cf}]/u;
+const SPACED_HEX_ID = /^(?=[\da-f ]*\d)(?=(?: *[\da-f]){12})[\da-f]+(?: +[\da-f]+)+$/iu;
+
+/** An undeclared actor may be readable as a field even when it cannot name a sender. */
+export function undeclaredActorPresentation(value: string): { name?: string; hide: boolean } {
+  const text = value.trim();
+  if (!text) return { hide: false };
+  const segments = text.split("/");
+  const readablePath = segments.length > 1 && segments.every(segment => PLAIN_WORD_RE.test(segment) && !looksOpaque(segment));
+  const hide = HIDDEN_ACTOR_MARK.test(value) || EMAIL_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) ||
+    URL_RE.test(text) || EMBEDDED_URL_RE.test(text) || SPACED_HEX_ID.test(text) ||
+    (!readablePath && !/\s/u.test(text) && looksOpaque(text));
+  if (hide || readablePath || /[@<>]/u.test(text) || !/\p{L}/u.test(text)) return { hide };
+  const name = humanTitleText(text, true);
+  if (!name) return { hide };
+  const first = String.fromCodePoint(name.codePointAt(0)!);
+  return { hide, name: first.toUpperCase() + name.slice(first.length) };
+}
+
 /**
  * Text a person reads as a name. A declared title is the author's word, so it is screened only for
  * shapes no one would call a name (placeholders, ids, a whole address or link, hashes); it is shown as
@@ -54,10 +109,7 @@ function humanTitleText(value: string | undefined, strict = false): string | und
   if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
   if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
   if (!/\s/.test(text)) {
-    if (text.length >= UNBROKEN_TOKEN_MIN_CHARS) return undefined;
-    if (text.length >= OPAQUE_TOKEN_MIN_CHARS && OPAQUE_ID_RE.test(text) && ID_MARK_RE.test(text)) return undefined;
-    if (text.length >= HEX_MIN_CHARS && HEX_RE.test(text) && (/\d/.test(text) || text.length >= OPAQUE_TOKEN_MIN_CHARS)) return undefined;
-    if (looksBase64(text) || (strict && !PLAIN_WORD_RE.test(text))) return undefined;
+    if (text.length >= UNBROKEN_TOKEN_MIN_CHARS || looksOpaque(text) || (strict && !PLAIN_WORD_RE.test(text))) return undefined;
   }
   return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
 }
@@ -72,40 +124,41 @@ function firstHumanField(preview: ExplorerFeedEntry["preview"]): string | undefi
   return undefined;
 }
 
-/** "Threads" to "Thread", "Message bodies" to "Message body": the one record, not the kind. */
-function singularKind(label: string): string {
-  if (/ies$/i.test(label)) return `${label.slice(0, -3)}y`;
-  return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
-}
-
-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" | "recordTitleLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
   snippet?: string | undefined;
   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
   zone?: ViewerTimeZone;
 };
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
-function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undefined {
+function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: string; fromActor?: true } | undefined {
   const named = humanTitleText(preview?.title);
   const fallback = preview?.titleFallback;
   const actor = fallback?.actor && !fallback.actor.includes("@") ? humanTitleText(fallback.actor, true) : undefined;
-  const fromActor = actor ? `From ${actor}` : undefined;
+  const fromActor = actor ? { title: `From ${actor}`, fromActor: true as const } : undefined;
   const fieldText = firstHumanField(preview);
   const bodyText = humanTitleText(fallback ? fallback.bodyFirstLine : preview?.body?.split(/\r?\n/u, 1)[0], true);
   // A kind that declares a title but this record has none (mail without a subject) is named by its sender;
   // a kind without a title (chat) is named by its first line of text.
-  return named ?? fieldText ?? (fallback?.titleRoleDeclared ? fromActor ?? bodyText : bodyText ?? fromActor);
+  // Explicit title/body keeps the existing ordering. Files replace only the
+  // synthetic actor name when the record contains no readable text of its own.
+  const files = preview?.hasDeclaredText === false ? preview.attachments : undefined;
+  const title = named ?? fieldText ?? files;
+  const fromBody = bodyText ? { title: bodyText } : undefined;
+  return title ? { title } : fallback?.titleRoleDeclared ? fromActor ?? fromBody : fromBody ?? fromActor;
 }
 
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
-export type TitleDates = { language: string; now?: number };
+export type TitleDates = { language: string; now?: number | undefined };
 
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
-  const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
-  if (named) return { fromKind: false, title: named };
+export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string; fromActor?: true } {
+  const named = namedRecordTitle(preview);
+  if (named) return { fromKind: false, ...named };
+  const parentTitle = humanTitleText(parentFacts?.title);
+  if (parentTitle) return { fromKind: false, title: parentTitle };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
-  return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };
+  return { fromKind: true, title: `${recordTitleLabel ?? recordLabel ?? streamSingularLabel(stream)} from ${from}` };
 }
 
 /**
@@ -118,8 +171,40 @@ export function exploreRecordTitle(entry: TitleInput & TitleDates): string {
   return resolveRecordTitle(entry, entry).title;
 }
 
-export function exploreKindLabel(stream: string): string {
-  return humanizeFieldLabel(stream);
+/** A kind in words: the manifest's own label when it declares one, else the stream name made readable. */
+export function exploreKindLabel(stream: string, declared?: string | undefined): string {
+  return (typeof declared === "string" ? declared.trim() : "") || humanizeFieldLabel(stream);
+}
+
+/** The labels a manifest declares for its kinds, read by the one reader every surface uses. A kind with none is left out. */
+export function declaredKindLabels(streams: readonly Pick<StreamManifestEntry, "display" | "name">[] | undefined): Record<string, string> {
+  const labels: Record<string, string> = {};
+  for (const stream of streams ?? []) {
+    const label = streamDisplayLabel(stream.name, stream as StreamManifestEntry).trim();
+    if (label && label !== stream.name) labels[stream.name] = label;
+  }
+  return labels;
+}
+
+/** Names a kind for one account; without an account it answers only when every account that has the kind says it the same way. */
+export type KindLabeler = (stream: string, connectionId?: string | null) => string;
+
+export function kindLabeler(connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "streamLabels" | "streams">[]): KindLabeler {
+  return (stream, connectionId) => {
+    if (connectionId) return exploreKindLabel(stream, connections.find((connection) => connection.connectionId === connectionId)?.streamLabels?.[stream]);
+    const said = new Set(connections.filter((connection) => connection.streams.includes(stream)).map((connection) => connection.streamLabels?.[stream]));
+    const [only] = said;
+    return exploreKindLabel(stream, said.size === 1 ? only : undefined);
+  };
+}
+
+/**
+ * The number beside the chosen kind in the sidebar: the same exact total the heading prints. Without one it
+ * says the count is only what has loaded so far, never a bare number that could pass for the total.
+ */
+export function exploreKindFacetCount(args: { loaded: number; total: number | null; language: string }): string | null {
+  if (args.total !== null) return formatCount(args.total, args.language);
+  return args.loaded > 0 ? `${formatCount(args.loaded, args.language)} so far` : null;
 }
 
 export interface ExploreDataSourceRow {
@@ -138,7 +223,7 @@ export function exploreDataSourceRows(
     kinds: (groupByConnection.get(connection.connectionId)?.streams ?? []).map((kind) => ({
       count: kind.loadedCount,
       excluded: kind.excluded,
-      label: exploreKindLabel(kind.stream),
+      label: exploreKindLabel(kind.stream, connection.streamLabels?.[kind.stream]),
       selected: kind.selected,
       stream: kind.stream,
     })),
@@ -156,7 +241,7 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts" | "declaredListTitle" | "declaredListEventAt" | "declaredListSender">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone, language: string) {
+export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt"> & Partial<Pick<ExplorerFeedEntry, "declaredListTitle" | "declaredListEventAt" | "declaredListSender">>, now: number, zone: ViewerTimeZone, language: string) {
   const date = entry.declaredListEventAt ? exploreRecordCalendarDate(entry.declaredListEventAt, zone, language, now) : "";
   const sender = entry.declaredListSender;
   const subtitle = date && sender ? `From ${sender} · ${date}` : date && humanTitleText(entry.declaredListTitle) ? date : undefined;
@@ -179,27 +264,31 @@ export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone, l
  * time of day and reads as a date; within a week of `now`, an instant reads relative, as in every list.
  */
 export function exploreRecordMoment(value: string, now: number | undefined, zone: ViewerTimeZone, language: string): string {
-  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, zone, language, now);
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return "";
-  if (now !== undefined && Math.abs(ms - now) < 7 * 24 * 60 * 60 * 1000) return formatRelative(new Date(ms), now);
-  return personDateTime(ms, zone, language, now);
+  const read = readStoredTime(value);
+  if (read.kind === "unreadable") return "";
+  const options = { now: now ?? Date.now(), zone, language };
+  if (read.kind === "instant" && now !== undefined && readTimeDayDistance(read, now, zone) < 7) {
+    return formatReadRelativeTime(read, options);
+  }
+  return formatReadDateTime(read, zone, language, options.now);
 }
 
 /** Relative times describe instants. A written calendar value stays on its original day. */
 export function exploreRecordTime(value: string, now: number, zone: ViewerTimeZone, language: string): string {
-  const date = new Date(value);
-  const withinAWeek = Math.abs(date.getTime() - now) < 7 * 24 * 60 * 60 * 1000;
-  return withinAWeek && !writtenRecordDay(value) ? formatRelative(date, now) : exploreRecordCalendarDate(value, zone, language, now);
+  const read = readStoredTime(value);
+  if (read.kind === "unreadable") return "";
+  return read.kind === "calendar-day" ? formatReadDate(read, zone, language, now) : formatReadRelativeTime(read, { now, zone, language });
 }
 
 export function exploreCountLine(args: {
   exactTotal: number | null;
   pageCount: number;
+  language?: string;
 }): string {
+  const language = args.language ?? DEFAULT_LANGUAGE;
   return args.exactTotal === null
-    ? `Showing the newest ${args.pageCount.toLocaleString()}`
-    : `${args.exactTotal.toLocaleString()} records`;
+    ? `Showing the newest ${formatCount(args.pageCount, language)}`
+    : `${formatCount(args.exactTotal, language)} records`;
 }
 
 /**
@@ -207,7 +296,7 @@ export function exploreCountLine(args: {
  * Kinds come first, then sources; a chosen exclusion reads "Not …". Names are the ones the rows show.
  */
 export function exploreScopeWords(args: {
-  connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "displayName">[];
+  connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "displayName" | "streamLabels" | "streams">[];
   excludeConnectionIds: readonly string[];
   excludeStreams: readonly string[];
   selectedConnectionIds: readonly string[];
@@ -215,10 +304,11 @@ export function exploreScopeWords(args: {
 }): string | null {
   const sourceNames = (ids: readonly string[]) =>
     ids.map((id) => args.connections.find((connection) => connection.connectionId === id)?.displayName ?? "Another data source").join(", ");
+  const kindOf = kindLabeler(args.connections.filter((connection) => (args.selectedConnectionIds.length ? args.selectedConnectionIds : args.connections.map((c) => c.connectionId)).includes(connection.connectionId)));
   const parts = [
-    args.selectedStreams.map(exploreKindLabel).join(", "),
+    args.selectedStreams.map((stream) => kindOf(stream)).join(", "),
     sourceNames(args.selectedConnectionIds),
-    args.excludeStreams.length > 0 ? `Not ${args.excludeStreams.map(exploreKindLabel).join(", ")}` : "",
+    args.excludeStreams.length > 0 ? `Not ${args.excludeStreams.map((stream) => kindOf(stream)).join(", ")}` : "",
     args.excludeConnectionIds.length > 0 ? `Not ${sourceNames(args.excludeConnectionIds)}` : "",
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : null;
@@ -228,18 +318,18 @@ export function exploreScopeWords(args: {
  * The one line under the search box: how many results. A set that may continue says so rather
  * than naming a total it does not have; a bounded sample says how many it kept of how many matched.
  */
-export function exploreResultsLine(descriptor: SetDescriptor, shown: number): string {
-  const noun = (count: number) => `${count.toLocaleString()} ${count === 1 ? "result" : "results"}`;
+export function exploreResultsLine(descriptor: SetDescriptor, shown: number, language = DEFAULT_LANGUAGE): string {
+  const noun = (count: number) => countWords(count, { one: "result", other: "results" }, language);
   if (descriptor.kind === "filtered_exact") {
     return noun(descriptor.total);
   }
   if (descriptor.kind === "relevance_bounded") {
     if (typeof descriptor.total === "number" && descriptor.total > shown) {
-      return `Top ${shown.toLocaleString()} of ${noun(descriptor.total)}`;
+      return `Top ${formatCount(shown, language)} of ${noun(descriptor.total)}`;
     }
     return noun(typeof descriptor.total === "number" ? descriptor.total : shown);
   }
-  return descriptorHasMore(descriptor) ? `${shown.toLocaleString()} or more results` : noun(shown);
+  return descriptorHasMore(descriptor) ? `${formatCount(shown, language)} or more results` : noun(shown);
 }
 
 /** Only structural feed roles are handled here. Content membership is decided before paging by the server. */
@@ -257,15 +347,25 @@ export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: stri
  * A single one stays as it is, and so does every record that has a name. A run never crosses
  * `bucket` (the local day, for a list that sorts by day), so each day keeps its own.
  */
-export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonly T[], bucket: (entry: T) => string = () => ""): FeedRowItem<T>[] {
+export function groupDateFallbackRuns<T extends FallbackSource>(
+  entries: readonly T[],
+  bucket: (entry: T) => string = () => "",
+  language = DEFAULT_LANGUAGE,
+  sourceName: (entry: T) => string | null = entry => entry.sourceName ?? entry.connectionDisplayName ?? "this data source",
+  kindOf: KindLabeler = (stream) => exploreKindLabel(stream),
+): FeedRowItem<T>[] {
   const items: FeedRowItem<T>[] = [];
   let open: T[] = [];
   const flush = () => {
     const first = open[0];
     if (first && open.length > 1) {
-      const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
+      const source = sourceName(first);
+      const kind = kindOf(first.stream, first.connectionId);
+      const sourceDisplayName = source ?? first.sourceName ?? first.connectionDisplayName;
+      const noun = midSentenceKind(kind, sourceDisplayName ? { displayName: sourceDisplayName } : undefined) ?? kind;
+      const label = `${formatCount(open.length, language)} ${noun}`;
       items.push({
-        label: `${open.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
+        label: source === null ? label : `${label} from ${source}`,
         run: open,
       });
     } else {
@@ -293,6 +393,11 @@ export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonl
 /**
  * The shared source display name, omitted when it would repeat the connector name.
  */
+export function exploreSourceName(entry: Partial<Pick<ExplorerFeedEntry, "connectionDisplayName" | "sourceName">>): string {
+  const connection = entry.connectionDisplayName?.trim();
+  return connection && connection !== NO_NAME_FALLBACK ? connection : entry.sourceName?.trim() || "Data source";
+}
+
 export function exploreAccountLabel(connectionDisplayName: string | null | undefined, connectorId: string): string | undefined {
   const name = connectionDisplayName?.replace(/\s+/g, " ").trim();
   if (!name) return undefined;
@@ -314,7 +419,7 @@ export function exploreRecordSecond(
   // Only whether the record has a name of its own matters here; the date a nameless one is "from" is not used.
   const named = namedRecordTitle(entry.preview);
   const fromKind = named === undefined;
-  const title = named ?? "";
+  const title = named?.title ?? "";
   const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
   // A title built from the kind already says it; a title from the record's own text leaves the kind for here.

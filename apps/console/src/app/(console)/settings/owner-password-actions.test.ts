@@ -50,6 +50,7 @@ function loadActions() {
     })
     mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, {
       namedExports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getAsInternalUrl: () => "http://127.0.0.1:1",
         getOwnerToken: async () => "unused",
         getRsInternalUrl: () => "http://127.0.0.1:1",

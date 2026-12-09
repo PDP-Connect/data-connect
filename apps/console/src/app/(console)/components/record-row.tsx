@@ -1,12 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { formatRelative } from "@pdpp/display";
+import { readStoredTime } from "@pdpp/display/date-words";
+import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ReactNode } from "react";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
-import { declaredRecordDateTime, recordTimeValue, writtenRecordDay } from "../explore/record-calendar-day.ts";
-import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, recordLead } from "../explore/explore-presentation.ts";
+import { recordTimeValue } from "../explore/record-calendar-day.ts";
+import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, presentRecordRowDate, recordLead } from "../explore/explore-presentation.ts";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
@@ -31,11 +32,17 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
 }) {
   const displayAt = recordTimeValue(entry);
   const row = exploreRecordRow({ ...entry, displayAt }, now, zone, language);
-  const relativeTime = Number.isFinite(Date.parse(displayAt))
-    ? formatRelative(new Date(displayAt), now)
-    : "Unknown time";
-  const time = underDayHeading ? null : writtenRecordDay(displayAt) ? row.time : relativeTime;
-  const eventTime = underDayHeading ? null : declaredRecordDateTime(entry.preview?.eventAt, zone, language);
+  const displayTime = readStoredTime(displayAt);
+  const time = underDayHeading
+    ? null
+    : displayTime.kind === "calendar-day" || displayTime.kind === "wall-time"
+      ? row.time
+      : formatReadRelativeTime(displayTime, { language, now, zone });
+  const date = presentRecordRowDate({
+    displayAt, placement: entry.placement, legacyEventAt: entry.preview?.eventAt,
+    fallbackLabel: timeLabel === undefined ? time : timeLabel,
+    language, zone, showInstant: !underDayHeading && timeLabel === undefined,
+  });
   const subtitle = sourceList ? row.subtitle : undefined;
   const second = detail ?? subtitle ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
   const lead = detail === undefined && subtitle === undefined ? recordLead(entry) : undefined;
@@ -49,7 +56,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
       time={
         <span>
           {entry.preview?.amount && entry.preview.amountHasCurrency !== false ? <span className="rr-g-record-figure">{entry.preview.amount}</span> : null}
-          {timeLabel !== undefined ? timeLabel : subtitle ? null : eventTime ? <time dateTime={eventTime.dateTime}>{eventTime.label}</time> : time}
+          {timeLabel === undefined && subtitle ? null : date.dateTime && date.label ? <time dateTime={date.dateTime}>{date.label}</time> : date.label}
         </span>
       }
     />

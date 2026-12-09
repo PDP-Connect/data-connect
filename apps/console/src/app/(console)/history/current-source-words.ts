@@ -4,8 +4,8 @@ import { isSetupFailedSource } from "@pdpp/display";
 import type {RefConnectorSummary,RefConnectorIdentitySummary} from "../lib/ref-client.ts";
 import {isOwnerRecordKind} from "../lib/source-record-label.ts";
 import {sourceKindLine} from "../lib/source-kind-line.ts";
-import {knownStreamRecordCount} from "../lib/stream-evidence-state.ts";
-import {scheduleArmed,sourceAnswer} from "../lib/source-status-words.ts";
+import {sourceRecordCount} from "../lib/source-record-count.ts";
+import {scheduleArmed,sourceAnswer,sourceGapClasses} from "../lib/source-status-words.ts";
 import type {HistorySource} from "./source-names.ts";
 const FINAL_STOP = /\.$/;
 /** History keeps the past event and the present answer as separate facts. */
@@ -14,16 +14,10 @@ export function currentSourceWords(row:RefConnectorSummary,source:HistorySource,
   const status = sourceAnswer(row, { now, offset, streams: source.kinds });
   const answer = setupFailed ? { ...status, action: null, needsYou: false } : status;
   const interruptedRunId = row.last_run?.terminal_reason === "orphaned_started_run" ? row.last_run.run_id : undefined;
-  const currentKinds = Object.fromEntries(row.streams.filter(kind=>isOwnerRecordKind(kind,row.connector_id)).map(kind => {
-    const tally = row.stream_records?.find(record => record.stream === kind);
-    // A copied receipt can describe repeated records. Only current stored evidence supports a source total.
-    const storedCount = tally && (tally.count_state === "known" || tally.count_state === "known_zero")
-      ? knownStreamRecordCount(tally) : null;
-    const line = sourceKindLine(row, kind);
-    return [kind, storedCount === null ? line : { ...line, storedCount }] as const;
-  }));
-  return {setupFailed,interruptedRunId,retryArmed:scheduleArmed(row,now),lastRunId:row.last_run?.run_id ?? null,currentKinds,currentAnswer:answer,currentProblem:answer.problem,
-    currentState:`Now: ${answer.words.replace(FINAL_STOP,"")}.${answer.action ? ` See ${source.name} for the next step.` : ""}`};
+  const currentKinds = Object.fromEntries(row.streams.filter(kind=>isOwnerRecordKind(kind,source.kinds)).map(kind => [kind, sourceKindLine(row, kind)] as const));
+  const storedTotal = sourceRecordCount(row).count;
+  return {setupFailed,interruptedRunId,retryArmed:scheduleArmed(row,now),lastRunId:row.last_run?.run_id ?? null,savingResumeTries:row.saving_resume_tries ?? null,savingLimitMs:row.saving_stalled_after_ms ?? null,latestGapClasses:sourceGapClasses(row.last_run?.known_gaps,source.serviceName ?? source.name),currentKinds,storedTotal,currentAnswer:answer,currentProblem:answer.problem,
+    currentState:`Now: ${answer.words.replace(FINAL_STOP,"")}.`};
 }
 export function applyCurrentSourceWords(rows:(RefConnectorSummary|RefConnectorIdentitySummary)[],sources:HistorySource[],offset?:number) {
   const now=new Date();

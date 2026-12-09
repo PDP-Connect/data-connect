@@ -75,7 +75,7 @@ const RECORD_TITLE_LINK_RE = /aria-label=\{`Open \$\{row\.title\}[^`]*`\}/;
 const IDENTITY_IN_RECORD_LINK_RE = /RecordIdentity/;
 const EXPLORE_ROW_TITLE_RE = /name=\{<span className="rr-g-record-name">\{row\.title\}<\/span>\}/;
 const EXPLORE_ROW_SOURCE_RE = /exploreRecordSecond\(\{ connectionDisplayName, preview, stream \}, \{ hideKind: true \}\)[\s\S]*?rr-g-record-second/;
-const EXPLORE_ROW_TIME_RE = /\{eventTime \? <time dateTime=\{eventTime\.dateTime\}>\{eventTime\.label\}<\/time> : row\.time\}/;
+const EXPLORE_ROW_TIME_RE = /\{date\.dateTime && date\.label \? <time dateTime=\{date\.dateTime\}>\{date\.label\}<\/time> : date\.label\}/;
 
 test("stream page imports the typed ResourceServerHttpError so it can branch on status", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
@@ -121,10 +121,10 @@ test("the kind page uses outlined view controls and sentence-case paging copy", 
   assert.doesNotMatch(src, /tone: "outlined"|RecordOrderSelect/);
   // DIRECTION.md, “Values”: section and control labels use sentence case.
   const count = await readFile(new URL("./stream-page-count.ts", import.meta.url), "utf8");
-  assert.match(count, /const pagePrefix = `Page \$\{input\.pageNumber\} · \$\{input\.shown\}`/);
+  assert.match(count, /const pagePrefix = `Page \$\{formatCount\(input\.pageNumber, language\)\} · \$\{formatCount\(input\.shown, language\)\}`/);
   assert.doesNotMatch(count, /pagePrefix = `page /);
   assert.doesNotMatch(count, /shown of \$\{/);
-  assert.match(count, /\$\{pagePrefix\} of \$\{input\.totalHeld\.toLocaleString\(\)\}`/);
+  assert.match(count, /\$\{pagePrefix\} of \$\{formatCount\(input\.totalHeld, language\)\}`/);
 });
 
 test("the kind page shows its title, display name and time once in the row", async () => {

@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom"
 import * as React from "react"
 import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
-import { ErrorNotice, ReachabilityFailure, toDisplayError } from "./diagnostics.tsx"
+import { ErrorNotice, ReachabilityFailure, RemoteAccessFiles, toDisplayError } from "./diagnostics.tsx"
 import { publicError } from "./reachability-errors.ts"
 
 async function withClipboard(clipboard: unknown, run: (screen: { press: () => Promise<void>; text: () => string }) => Promise<void>) {
@@ -68,4 +68,35 @@ test("a clipboard that accepts the text shows Copied and no failure", async () =
     assert.equal(written.length, 1)
     assert.match(written[0]!, /^Code: /)
   })
+})
+
+async function renderFiles(answer: unknown) {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" })
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement })
+  const container = dom.window.document.querySelector("#root")!
+  const root = createRoot(container)
+  const request = (async () => answer) as unknown as Parameters<typeof RemoteAccessFiles>[0]["request"]
+  await act(async () => root.render(createElement(RemoteAccessFiles, { request })))
+  const text = container.textContent ?? ""
+  await act(async () => root.unmount())
+  dom.window.close()
+  return text
+}
+
+test("Technical details names the folder remote access keeps its files in, and says reset removes it", async () => {
+  const text = await renderFiles({ ok: true, data: { paths: [], command: null, home: "/home/jo/.local/state/dataconnect/remote-0123abcd" } })
+  assert.match(text, /Remote access files: \/home\/jo\/\.local\/state\/dataconnect\/remote-0123abcd\./)
+  assert.match(text, /Removing or resetting DataConnect's data removes this folder too\./)
+})
+
+test("Technical details shows no folder line when the host does not name one", async () => {
+  assert.equal(await renderFiles({ ok: false, code: "host_runtime_unavailable" }), "")
+  assert.equal(await renderFiles({ ok: true, data: { paths: [], command: null } }), "")
+})
+
+test("Technical details names a second set of remote access files and says the first was kept", async () => {
+  const text = await renderFiles({ ok: true, data: { paths: [], command: null, home: "/home/jo/data/reachability", conflict: { kept: "/home/jo/data/reachability", other: "/home/jo/.dataconnect/remote-0123abcd" } } })
+  assert.match(text, /A second set of remote access files is at \/home\/jo\/\.dataconnect\/remote-0123abcd\./)
+  assert.match(text, /kept using the first/)
+  assert.match(text, /Remove or rename the second folder, then restart DataConnect\./)
 })

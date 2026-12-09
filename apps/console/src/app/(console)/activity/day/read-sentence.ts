@@ -1,20 +1,22 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { formatCount } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../../history/day-cut.ts";
 import { humanizeFieldLabel } from "@pdpp/display";
 import type { AppReadEntry } from "../../lib/ref-client.ts";
 const YOUR_PREFIX = /^your /;
 const IES_SUFFIX = /ies$/;
 const S_SUFFIX = /s$/;
-export function readSentence(read: AppReadEntry, source: string | null, kindLabel?: string): string {
+export function readSentence(read: AppReadEntry, source: string | null, kindLabel?: string, language = DEFAULT_LANGUAGE): string {
   const kind = kindLabel ?? (read.record_kind ? humanizeFieldLabel(read.record_kind).toLowerCase() : "records");
   const from = source ? ` from ${source}` : "";
-  const results = read.records === null ? "" : ` · ${read.records.toLocaleString("en-US")} results`;
+  const results = read.records === null ? "" : ` · ${formatCount(read.records, language)} results`;
   switch (read.shape) {
     case "schema": return "Asked what it may read";
-    case "stream_list": return "Listed the kinds of records it may read";
+    case "stream_list": return "Listed the types of data it may read";
     case "connector_list": return "Listed the data sources it may read";
     case "stream_metadata": return `Asked about ${kind}${from}`;
-    case "record_list": return `Listed ${read.records === null ? "" : `${read.records.toLocaleString("en-US")} `}${kind}${from}`;
+    case "record_list": return `Listed ${read.records === null ? "" : `${formatCount(read.records, language)} `}${kind}${from}`;
     case "record_detail": return `Opened one record${read.record_kind ? ` in ${kind}` : ""}${from}`;
     case "field_window": {
       const singular = kind.toLowerCase().replace(YOUR_PREFIX, "").replace(IES_SUFFIX, "y").replace(S_SUFFIX, "");

@@ -2,12 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { ConnectorIcon } from "@pdpp/brand-react";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { resolveManifestDisplayMark } from "./resolve-manifest-display-mark.ts";
 
+Object.assign(globalThis, { React });
+
+const MONOGRAM_CLASS = /class="pdpp-monogram\b/;
+const SVG_TAG = /<svg\b/;
 const WHITE_GLYPH = '<svg viewBox="0 0 24 24" fill="#FFFFFF"><path d="M1 2h20v20z"/></svg>';
 const INLINE_GLYPH = '<svg viewBox="0 0 24 24"><path d="M3 3h18v18z"/></svg>';
 
@@ -76,24 +83,15 @@ test("without an own mark, the bundled mark for the identity is used with its ow
   });
 });
 
-test("a bundled mark outranks the generic simple-icons mark for the same key", async () => {
-  await withDir(async (dir) => {
-    const mark = await resolveManifestDisplayMark({ connector_id: "github", connector_key: "github" }, dir);
-    assert.equal(mark.source, "bundled");
+for (const key of ["instagram", "zz-unknown", "figma", "f-igma", "GITHUB"]) {
+  test(`a connector without a declared or bundled icon renders a monogram: ${key}`, async () => {
+    const mark = await resolveManifestDisplayMark({ connector_id: key, connector_key: key }, null);
+    assert.deepEqual(mark, { icon: null, source: undefined });
+    const rendered = renderToStaticMarkup(React.createElement(ConnectorIcon, { icon: mark.icon, name: "Example source" }));
+    assert.match(rendered, MONOGRAM_CLASS);
+    assert.doesNotMatch(rendered, SVG_TAG);
   });
-});
-
-test("simple-icons is used only when nothing else matches, and nothing leaves the monogram", async () => {
-  await withDir(async (dir) => {
-    const generic = await resolveManifestDisplayMark({ connector_id: "figma", connector_key: "figma" }, dir);
-    assert.equal(generic.source, "simple-icons");
-    assert.ok(generic.icon?.svg);
-    assert.deepEqual(await resolveManifestDisplayMark({ connector_id: "zz-unknown" }, dir), {
-      icon: null,
-      source: undefined,
-    });
-  });
-});
+}
 
 test("an unreadable brand.icon falls through to the bundled mark", async () => {
   await withDir(async (dir) => {

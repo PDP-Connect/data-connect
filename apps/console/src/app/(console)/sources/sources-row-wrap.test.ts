@@ -24,7 +24,7 @@ test("the row menu is top-aligned on desktop and the phone layout adds no offset
   const desktop = css.match(/\n\.rr-s-menu-trigger \{([^}]*)\}/)?.[1];
   assert.ok(desktop, "desktop menu rule");
   assert.match(desktop, /align-self:\s*start/);
-  const phone = css.match(/\n  \.rr-s-menu-trigger \{([^}]*)\}/)?.[1];
+  const phone = css.match(/\n {2}\.rr-s-menu-trigger \{([^}]*)\}/)?.[1];
   assert.ok(phone, "phone menu rule");
   assert.match(phone, /margin-top:\s*0/);
 });
@@ -34,6 +34,14 @@ test("the filter field sets no height of its own, so the shared 44 px touch rule
   const rule = /\.rr-s-filter__input \{([^}]*)\}/.exec(css)?.[1];
   assert.ok(rule);
   assert.doesNotMatch(rule, /(?:min-)?height/);
+});
+
+test("a wrapped Needs you row starts its mark and centers the phone menu beside it", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const rule = css.split("/* The row's source-only status and menu. */")[1] ?? "";
+  const phone = mediaBlock(rule, "(max-width: 600px)");
+  assert.match(phone, /\.rr-g-need-row\[data-menu\] \.rr-g-row__mark\s*\{[^}]*align-self:\s*start/);
+  assert.match(phone, /\.rr-g-need-row > \.rr-s-menu-trigger\s*\{[^}]*top:\s*calc\(var\(--row-pad\) \+ var\(--row-mark\) \/ 2\)[^}]*translate:\s*0 -50%/);
 });
 
 test("phone source rows keep words whole and record titles use two lines", async () => {
@@ -46,4 +54,46 @@ test("phone source rows keep words whole and record titles use two lines", async
   const phoneTitle = grammar.match(/@media \(max-width: 600px\)\s*\{\s*\.rr-g-record-name\s*\{([^}]*)\}/)?.[1];
   assert.match(phoneTitle ?? "", /-webkit-line-clamp:\s*2/);
   assert.match(phoneTitle ?? "", /white-space:\s*normal/);
+});
+
+
+// Body of the media block whose query is `query`, found by matching braces.
+function mediaBlock(css: string, query: string): string {
+  const start = css.indexOf(`@media ${query} {`);
+  assert.notEqual(start, -1, query);
+  const open = css.indexOf("{", start);
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    if (css[i] === "}" && --depth === 0) return css.slice(open + 1, i);
+  }
+  throw new Error(`unclosed ${query}`);
+}
+
+test("source: the 600px layout puts the one count in the status flow without a second grid column", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const phone = mediaBlock(css, "(max-width: 600px)");
+  assert.match(phone, /\.rr-s-count-row\[data-time-flow\]\s*\{[^}]*grid-template-columns:\s*var\(--row-mark\) minmax\(0,\s*1fr\)\s*;/);
+  assert.match(phone, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap/);
+  assert.match(phone, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__trail\s*\{[^}]*justify-content:\s*flex-start/);
+});
+
+test("source: update and source notices put words across the full phone width before their actions", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const phone = mediaBlock(css, "(max-width: 600px)");
+  assert.match(phone, /\.rr-s-update-notice\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)\s*;/);
+  assert.match(phone, /\.rr-s-update-notice > \.rr-g-row__trail\s*\{[^}]*justify-content:\s*flex-start/);
+  for (const selector of [".rr-s-banner > .rr-s-notice__link", ".rr-s-row__toast > a", ".rr-s-update-read-failed > a", ".rr-s-sync-started > a"]) {
+    assert.ok(phone.includes(selector), selector);
+  }
+  assert.match(phone, /\.rr-s-sync-started > a\s*\{[^}]*display:\s*block/);
+});
+
+test("source: desktop keeps the one count in the regular trailing column", async () => {
+  const css = await readFile(new URL("./sources-view.css", import.meta.url), "utf8");
+  const desktop = mediaBlock(css, "(width > 600px)");
+  assert.match(desktop, /\.rr-s-count-row\[data-time-flow\] > \.rr-g-row__text,\s*\.rr-s-count-row\[data-time-flow\] \.rr-g-row__details\s*\{[^}]*display:\s*contents/);
+  assert.match(desktop, /\.rr-s-count-row\[data-time-flow\] \.rr-g-row__trail\s*\{[^}]*grid-area:\s*1\s*\/\s*3\s*\/\s*span 2\s*\/\s*4/);
+  // Together with max-width: 600px this leaves no gap at fractional widths such as 600.5px.
+  assert.doesNotMatch(css, /min-width:\s*601px[^{]*\{\s*\.rr-s-count-row/);
 });

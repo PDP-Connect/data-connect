@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { parseFieldRole } from "./declared-field-roles.ts";
+import { ATTACHMENTS_ROLE, parseFieldRole } from "./declared-field-roles.ts";
 import { isMonetaryDeclaredType } from "./record-format.ts";
 
 // Same set as String.prototype.trim. The SQL backends use it explicitly too.
@@ -18,6 +18,7 @@ export function ownRecordContentFields(stream: unknown): readonly string[] {
     const field = object(raw);
     const role = parseFieldRole(field.x_pdpp_role);
     return role === "primary-title" || role === "secondary" || role === "amount" ||
+      (field.x_pdpp_role === ATTACHMENTS_ROLE && field.type === "array") ||
       isMonetaryDeclaredType(field.x_pdpp_type) ||
       (typeof field.contentMediaType === "string" && field.contentMediaType.trim() !== "") ? [key] : [];
   }));

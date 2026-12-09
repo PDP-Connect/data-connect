@@ -20,7 +20,7 @@
  */
 
 import { computeHostedMcpDecisionDigest } from "pdpp-reference-implementation/hosted-mcp-decision-digest";
-import { getAsInternalUrl, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
 import type { ConsentActionResult, ConsentDecision } from "@/components/consent-screen/consent-screen-model.ts";
 
@@ -87,7 +87,7 @@ async function postChallenge(
   body: unknown
 ): Promise<ConsentActionResult> {
   await verifyDashboardSession();
-  const response = await fetch(
+  const response = await referenceFetch(
     `${getAsInternalUrl()}/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}/${action}`,
     {
       ...(await withOwnerSessionCookie({
@@ -124,6 +124,7 @@ export async function acceptConsentChallenge(
     accessMode: decision.accessMode,
     clientId,
     grantExpiry: decision.grantExpiry,
+    grantExpiryZone: decision.grantExpiryZone ?? null,
     sources: decision.sources.map((source) => ({
       sourceKey: source.sourceId,
       streams: source.streamNames.map((streamName, index) => {
@@ -139,8 +140,11 @@ export async function acceptConsentChallenge(
 
   return postChallenge(challenge, "accept", {
     access_mode: decision.accessMode,
+    // Only the person's own tick makes this true; the AS refuses an approval without it.
+    confirm_reviewed_decision: decision.confirmed === true,
     decision_digest: decisionDigest,
     grant_expiry: decision.grantExpiry,
+    ...(decision.grantExpiryZone ? { grant_expiry_zone: decision.grantExpiryZone } : {}),
     review_digest: decision.reviewDigest,
     source_id: decision.sources.map((source) => source.sourceId),
     stream: decision.sources.flatMap((source) => source.streamIds),
