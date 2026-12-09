@@ -8,7 +8,7 @@
  */
 
 import { existsSync, readdirSync } from "node:fs"
-import { mkdir, rm, writeFile } from "node:fs/promises"
+import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright"
@@ -198,10 +198,10 @@ export class UnmaskedPageError extends Error {
 }
 
 /**
- * Runs in the page: masks every key in its text, attributes and form values, then reads them all again.
- * Answers how many keys it masked and how many are still there (a value the page refused to change).
+ * Runs in the page: masks every key in its text, attributes and form values (or, with `change` false, only counts
+ * them), then reads them all again. Answers how many keys it masked and how many are still there.
  */
-function maskKeysInDocument([token, code, maskedToken, maskedCode]: readonly [string, string, string, string]): { masked: number; left: number } {
+function maskKeysInDocument([token, code, maskedToken, maskedCode, change]: readonly [string, string, string, string, boolean]): { masked: number; left: number } {
   const tokenPattern = new RegExp(token, "gi")
   const codePattern = new RegExp(code, "g")
   const mask = (value: string) => value.replace(tokenPattern, (_, key: string) => `${key}${maskedToken}`).replace(codePattern, maskedCode)
@@ -227,7 +227,7 @@ function maskKeysInDocument([token, code, maskedToken, maskedCode]: readonly [st
     }
     return found
   }
-  return { masked: sweep(true), left: sweep(false) }
+  return { masked: change ? sweep(true) : 0, left: sweep(false) }
 }
 
 const navigated = (error: unknown) => /Execution context was destroyed|navigation/i.test((error as Error).message)
@@ -239,45 +239,55 @@ const navigated = (error: unknown) => /Execution context was destroyed|navigatio
  * Answers how many keys it masked.
  */
 export async function maskCapabilitiesInPage(page: Page): Promise<number> {
-  const args = [INVITE_TOKEN.source, RECOVERY_CODE.source, MASKED_TOKEN, MASKED_CODE] as const
+  return (await sweepPage(page, true)).masked
+}
+
+/** How many keys the page shows, without changing it (for a page a person is still using). Fails closed as above. */
+export async function keysInPage(page: Page): Promise<number> {
+  return (await sweepPage(page, false)).left
+}
+
+async function sweepPage(page: Page, change: boolean): Promise<{ masked: number; left: number }> {
+  const args = [INVITE_TOKEN.source, RECOVERY_CODE.source, MASKED_TOKEN, MASKED_CODE, change] as const
   for (let attempt = 1; ; attempt++) {
     try {
       // The function is compiled with name helpers the page must have (as every scene page does from its init script).
       await page.evaluate(NAME_SHIM)
-      const { masked, left } = await page.evaluate(maskKeysInDocument, args)
-      if (left) throw new UnmaskedPageError(`${left} key(s) stayed in the page after masking`)
-      return masked
+      const found = await page.evaluate(maskKeysInDocument, args)
+      if (change && found.left) throw new UnmaskedPageError(`${found.left} key(s) stayed in the page after masking`)
+      return found
     } catch (error) {
       if (error instanceof UnmaskedPageError) throw error
       if (attempt === 1 && navigated(error)) {
         await page.waitForLoadState("load", { timeout: 15_000 }).catch(() => null)
         continue
       }
-      throw new UnmaskedPageError(`the page's keys could not be masked: ${(error as Error).message}`)
+      throw new UnmaskedPageError(`the page's keys could not be read: ${(error as Error).message}`)
     }
   }
 }
 
 /**
- * One picture of a masked page. The settled page is masked right before the picture; a key that came back by the
- * time the picture was taken (a rerender, a navigation) withholds the picture: its file is deleted and the shot fails.
+ * Take one picture and write it to `path` only if the page carried no key just before it and just after it.
+ * The picture is held in memory until then, so a run that stops or throws between the two leaves no file.
+ * `mask` masks the page first (a scene's last look at it); without it a page that shows a key has no picture
+ * (a page a person is still using must keep its real words). This reads the page, not the pixels: a key drawn
+ * only as an image or on a canvas is not seen.
  */
-async function maskedScreenshot(page: Page, options: { fullPage: boolean; path: string }): Promise<void> {
-  await maskCapabilitiesInPage(page)
-  await page.screenshot(options)
-  try {
-    const returned = await maskCapabilitiesInPage(page)
-    if (returned) throw new UnmaskedPageError(`${returned} key(s) came back while the picture was taken`)
-  } catch (error) {
-    await rm(options.path, { force: true })
-    throw error
-  }
+export async function writeCheckedPicture(page: Page, path: string, options: { fullPage?: boolean; mask: boolean }): Promise<void> {
+  const keys = () => (options.mask ? maskCapabilitiesInPage(page) : keysInPage(page))
+  const before = await keys()
+  if (!options.mask && before) throw new UnmaskedPageError(`the page shows ${before} key(s); its picture is not kept`)
+  const picture = await page.screenshot({ fullPage: options.fullPage ?? false })
+  const after = await keys()
+  if (after) throw new UnmaskedPageError(`${after} key(s) were on the page while the picture was taken; it is not kept`)
+  await writeFile(path, picture)
 }
 
 /**
  * Photograph a page twice: the first screen, then the whole page. The app shell scrolls
  * inside its main area, so a tall page needs the viewport grown by the inner scroller's
- * hidden height; the viewport is put back after. Both pictures are masked (maskedScreenshot).
+ * hidden height; the viewport is put back after. Both pictures are masked (writeCheckedPicture).
  */
 export async function captureShots(
   page: Page,
@@ -286,7 +296,7 @@ export async function captureShots(
 ): Promise<{ fold: number; pageHeight: number; fullPicture: boolean }> {
   // A heading drawn before its bold font arrived is a different picture of the same page: wait for the fonts.
   await page.evaluate("document.fonts.ready.then(() => true)").catch(() => null)
-  await maskedScreenshot(page, { fullPage: false, path: files.first })
+  await writeCheckedPicture(page, files.first, { mask: true })
   const hidden = await page.evaluate(() => {
     let extra = Math.max(0, document.documentElement.scrollHeight - innerHeight)
     for (const el of document.querySelectorAll("*")) {
@@ -298,12 +308,12 @@ export async function captureShots(
   })
   const grown = Math.min(hidden, 16_000)
   if (grown <= 0) {
-    await maskedScreenshot(page, { fullPage: false, path: files.full })
+    await writeCheckedPicture(page, files.full, { mask: true })
     return { fold: viewport.height, fullPicture: false, pageHeight: viewport.height }
   }
   await page.setViewportSize({ height: viewport.height + grown, width: viewport.width })
   await delay(200)
-  await maskedScreenshot(page, { fullPage: true, path: files.full })
+  await writeCheckedPicture(page, files.full, { fullPage: true, mask: true })
   await page.setViewportSize(viewport)
   return { fold: viewport.height, fullPicture: true, pageHeight: viewport.height + grown }
 }
@@ -930,7 +940,7 @@ async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRec
                   scene: current.id,
                 })
               const missing = shot.filter(record => !record.expect.found)
-              if ((missing.length || captured.failures.length) && process.env.SCENE_DEBUG) process.stderr.write(`${stack.diagnostic()}\n`)
+              if ((missing.length || captured.failures.length) && process.env.SCENE_DEBUG) process.stderr.write(`${maskCapabilities(stack.diagnostic())}\n`)
               if (missing.length)
                 failures.push({
                   code: "expect_missing",
