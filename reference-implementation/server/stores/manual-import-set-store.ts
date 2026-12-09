@@ -250,16 +250,20 @@ export async function undoManualImportRun(scope: PersonScope, connectionId: stri
   );
 }
 
-export async function getMostRecentlyImportedSet(connectionId: string): Promise<string | null> {
+export async function getMostRecentlyImportedSet(
+  scope: PersonScope,
+  connectionId: string
+): Promise<string | null> {
+  const { personId } = requirePersonScope(scope);
   const [set] = await rows<{ set_id: string }>(
     `SELECT mis.set_id
        FROM manual_import_sets mis
        JOIN run_history rh ON rh.run_id = mis.run_id AND rh.connector_instance_id = mis.connection_id
        JOIN acquisition_batches ab ON ab.batch_id = mis.set_id
-      WHERE mis.connection_id = ? AND mis.released = 0
+      WHERE mis.connection_id = ? AND mis.owner_subject_id = ? AND mis.released = 0
         AND ${SUCCESSFUL_IMPORT}
       ORDER BY rh.completed_at DESC, mis.set_id DESC LIMIT 1`,
-    [connectionId]
+    [connectionId, personId]
   );
   return set?.set_id ?? null;
 }
@@ -280,13 +284,15 @@ export async function getManualImportSetForRunFor(
 }
 
 export async function getManualImportSetForRun(
+  scope: PersonScope,
   connectionId: string,
   runId: string,
   { includeReleased = false } = {}
 ): Promise<string | null> {
+  const { personId } = requirePersonScope(scope);
   const [row] = await rows<{ set_id: string }>(
-    `SELECT set_id FROM manual_import_sets WHERE connection_id = ? AND run_id = ? ${includeReleased ? "" : "AND released = 0"}`,
-    [connectionId, runId]
+    `SELECT set_id FROM manual_import_sets WHERE owner_subject_id = ? AND connection_id = ? AND run_id = ? ${includeReleased ? "" : "AND released = 0"}`,
+    [personId, connectionId, runId]
   );
   return row?.set_id ?? null;
 }
