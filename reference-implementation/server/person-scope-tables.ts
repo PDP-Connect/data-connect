@@ -151,6 +151,7 @@ export const RETIRED: Readonly<Record<string, string>> = {
 };
 
 export const INSTALL_WIDE: Readonly<Record<string, string>> = {
+  retained_size_epoch: "one counter for the install: how many full recounts have replaced the retained-size rows",
   accepted_source_declaration_revisions: "accepted source declarations per source, not per person",
   as_issuance_cohort: "token issuance cutover state",
   as_issuance_cutover: "token issuance cutover state",

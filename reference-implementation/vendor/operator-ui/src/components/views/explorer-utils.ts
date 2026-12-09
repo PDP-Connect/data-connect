@@ -232,7 +232,9 @@ export interface ExplorerWarning {
     | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
-    | "search_cursor_unavailable";
+    | "search_cursor_unavailable"
+    // Explore restarted from the top because the server refused the page position (the console's restart redirect).
+    | "explore_restarted";
   message: string;
 }
 
