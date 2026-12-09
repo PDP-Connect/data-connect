@@ -388,6 +388,35 @@ test("a step the library words for a person shows those words, and keeps its own
   }
 });
 
+test("the library's where-to-get-it line is the link to the step's https address, and a non-https address is only text", () => {
+  const person = { title: "Paste your ngrok authtoken", obtainHelp: "Sign in at ngrok and copy the token under \"Your Authtoken\".", fieldLabel: "Your ngrok authtoken" };
+  const step = {
+    id: "auth", kind: "provide-secret" as const, digest: "auth-digest", label: "Provide your ngrok agent authtoken",
+    secretLabel: "ngrok agent authtoken", required: true,
+    disclosure: { revision: "auth-v1", text: "The relay can see the traffic.", links: [] },
+  };
+  const render = (obtainUrl: string) => {
+    const requirement = { id: "token", actionId: step.id, kind: "text", label: "Token", required: true, secret: true, obtainUrl, validation: "syntax-only", person };
+    const draft = inputDraft([{ ...actionWithConsent(step, []), person }], [requirement] as unknown as RawDraft["configuration"]["inputRequirements"]);
+    return renderAllowCard(draft);
+  };
+  const https = render("https://dashboard.ngrok.com/get-started/your-authtoken");
+  try {
+    const link = https.window.document.querySelector("section a");
+    assert.equal(link?.textContent, person.obtainHelp);
+    assert.equal(link?.getAttribute("href"), "https://dashboard.ngrok.com/get-started/your-authtoken");
+  } finally {
+    https.window.close();
+  }
+  const plainAddress = render("http://dashboard.ngrok.com/token");
+  try {
+    assert.equal(plainAddress.window.document.querySelector("section a"), null, "no link for a non-https address");
+    assert.match(plainAddress.window.document.querySelector("section")?.textContent ?? "", /copy the token under "Your Authtoken"\. — http:\/\/dashboard\.ngrok\.com\/token/);
+  } finally {
+    plainAddress.window.close();
+  }
+});
+
 test("a way with several inputs shows only the current field and keeps its approval available", () => {
   const token = actionWithConsent({
     id: "account-token", kind: "provide-secret", digest: "token-digest", label: "Provide your account token",
