@@ -219,12 +219,13 @@ function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["cl
     verifiedHost: client.trust === "domain" ? client.domain : null,
     setUpOnServer: client.trust === "verified",
     returnHost: client.returnTo,
+    // A note here means who is asking could not be read; the words then claim no name and no address.
+    checked: !note,
   });
   return (
     <RowGroup label={approvalLabels.identity}>
       <div className={styles.identity}>
         <Row name={<bdi>{identity.title}</bdi>} second={identity.address ? <bdi>{identity.address}</bdi> : undefined} />
-        {note ? <p className="rr-g-second">{note}</p> : null}
         {identity.warning ? <p><StateMark tone="attention" className="rr-g-state--sentence">{identity.warning}</StateMark></p> : null}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
