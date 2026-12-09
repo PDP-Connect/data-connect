@@ -886,6 +886,15 @@ test("a stop's preferred button is a suggestion: only the server's answer shows 
   }
 });
 
+test("no answer from the server hides the button, not the fact that a failed source needs the person", () => {
+  const admitted = sourceStatusWords({ ...fixture(16), manual_start: { admitted: true } }, { now: NOW });
+  assert.equal(admitted.action?.kind, "sync_now");
+  assert.equal(admitted.needsYou, true);
+  const unknown = sourceStatusWords({ ...fixture(16), manual_start: null }, { now: NOW });
+  assert.notEqual(unknown.action?.kind, "sync_now", "no start is offered");
+  assert.equal(unknown.needsYou, true, "the next step is still the person's");
+});
+
 test("a degraded partial slow-down with no automatic retry shows the slow-down cause and no filled retry", () => {
   const slow = source({
     connector_display_name: "Steam",

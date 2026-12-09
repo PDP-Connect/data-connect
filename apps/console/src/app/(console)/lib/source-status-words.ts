@@ -21,7 +21,7 @@ import type { StreamManifestEntry } from "@pdpp/display";
 import { midSentenceKind, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
 import { manualStartRefusalSentence, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
-import { isConnectorNotInstalled } from "./connector-implementation.ts";
+import { connectorReinstallWords, isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
 
 export type SourceStatusRow =
@@ -175,8 +175,8 @@ export function manualStartWithheld(source: Pick<RefConnectorSummary, "manual_st
 }
 
 /** The words for a start that is not on offer: the server's own refusal (its reason and its time), or that it cannot say yet. Null when a start is on offer. */
-export function manualStartWithheldWords(source: RefConnectorSummary, now: Date): string | null {
-  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, now);
+export function manualStartWithheldWords(source: RefConnectorSummary, now: Date, name?: string): string | null {
+  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, now, name ?? dataSourceServiceName({ display_name: source.connector_display_name }, source.connector_id));
   return manualStartUnknown(source) && canActOnSource(source) ? firstSyncWords.startUnknown : null;
 }
 
@@ -292,10 +292,7 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
 
 export const REINSTALL_SOURCE = "Reinstall";
 
-export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
-  const installAgain = `${name} needs to be installed again before it can sync.`;
-  return installedFilesInvalid ? `DataConnect couldn't verify the installed files for ${name}. ${installAgain}` : installAgain;
-}
+export { connectorReinstallWords };
 
 /** A running sync that met a busy save path waits and carries on by itself: it says so and offers nothing to press. */
 export const WAITING_FOR_SAVE = "Waiting for DataConnect to finish saving. This sync carries on by itself.";
@@ -1045,16 +1042,21 @@ export function cutOffWords(offersStep: boolean, manual: boolean): string {
   return offersStep ? "Sync again to copy the rest." : CUT_OFF_BY_CLOSE;
 }
 export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusOptions): SourceAnswer {
-  const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
-  // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
-  // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
-  const matched = newestSyncFinished(source) && matchedStatus.stop ? finishedAnswer(source, options, matchedStatus) : matchedStatus;
+  const settled = (value: RefConnectorSummary): MatchedStatus => {
+    const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...value, schedule: null } : value, options);
+    // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
+    // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
+    return newestSyncFinished(value) && matchedStatus.stop ? finishedAnswer(value, options, matchedStatus) : matchedStatus;
+  };
+  const matched = settled(source);
   const { needsOwner, stop, keepsOwnerStep, ...rest } = matched;
   void keepsOwnerStep; // presentation-only: it never reaches the answer
   // Whether a manual start works is the server's answer alone (`manual_start`): whatever the newest run was, while it
   // refuses no control that starts a sync is shown (a "Sync now" or a first-sync retry the server would turn down is worse than none); a repair is not a sync and stays.
   const action = manualStartWithheld(source) && rest.action && STARTS_ORDINARY_SYNC.has(rest.action.kind) ? null : rest.action;
-  const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner, action }) };
+  // No answer from the server withholds the button, not the fact that the step is the person's: whether the person is needed is read as if a start were admitted.
+  const needs = manualStartUnknown(source) ? settled({ ...source, manual_start: { admitted: true } }) : { needsOwner, action };
+  const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner: needs.needsOwner, action: needs.action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
