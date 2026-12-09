@@ -53,6 +53,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { emitSpineEvent } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { runRunHistoryBackfillRound } from "../server/stores/run-history-backfill-stage.ts";
 import { createPostgresSchedulerStore, createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
@@ -61,6 +62,7 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const COMPOSITE_INDEX_KEY_PATTERN = /run_id,\s*connector_instance_id/;
 
@@ -206,7 +208,7 @@ test("SQLite: two different connections sharing a run_id each get their own run_
     // Scheduler-store write authority: appendRunHistory's upsert must
     // also target the composite key — enrich A's row only.
     const schedulerStore = createSqliteSchedulerStore();
-    await schedulerStore.appendRunHistory({
+    await schedulerStore.appendRunHistory(OWNER_SCOPE, {
       attempt: 2,
       checkpointSummary: { cursor: "abc" },
       completedAt: "2026-07-30T00:05:00.000Z",
@@ -405,7 +407,7 @@ test("PostgreSQL: two different connections sharing a run_id each get their own 
       assert.equal(finalRows.rows.find((r) => r.connector_instance_id === connectionB)?.status, "succeeded");
 
       const schedulerStore = createPostgresSchedulerStore();
-      await schedulerStore.appendRunHistory({
+      await schedulerStore.appendRunHistory(OWNER_SCOPE, {
         attempt: 2,
         checkpointSummary: null,
         completedAt: "2026-07-30T00:05:00.000Z",

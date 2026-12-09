@@ -35,6 +35,7 @@ import {
 } from "../runtime/scheduler/run-executor.ts";
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const HISTORY_PERSIST_FAILURE_MESSAGE_RE = /failed to persist run history/;
@@ -44,6 +45,7 @@ const DECLARED_REASON_TOKEN_RE = /login_form_never_appeared/;
 const CONNECTOR_ID = "https://registry.pdpp.org/connectors/run-logger-correlation";
 const CONNECTOR_INSTANCE_ID = "cin_run_logger_correlation";
 const MANIFEST = { streams: [{ name: "items" }] };
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const SCHEDULED_POLICY = projectRunAutomationPolicy({ refreshPolicy: null, triggerKind: "scheduled" });
 
 interface CapturedLogCall {
@@ -102,8 +104,8 @@ function schedule(connectorPath: string): ConnectorSchedule {
     intervalMs: 60_000,
     manifest: MANIFEST,
     maxRetries: 0,
-    ownerSubjectId: "owner_local",
     ownerToken: "owner-token",
+    scope: OWNER_SCOPE,
   };
 }
 

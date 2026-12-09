@@ -9,6 +9,9 @@ import test, { type TestContext } from "node:test";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const CONNECTOR_ID = "chatgpt";
 const CONNECTOR_INSTANCE_ID = "cin_chatgpt_personal";
@@ -75,6 +78,7 @@ test("manual owner run clears the needs-human gate before attempting repair", as
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_manual_repair",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(controller.isNeedsHuman(CONNECTOR_ID, { connectorInstanceId: CONNECTOR_INSTANCE_ID }), false);
@@ -110,6 +114,7 @@ test("a SCHEDULED run that succeeds clears the needs-human gate", async (t) => {
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_scheduled_success",
+    scope: OWNER_SCOPE,
     triggerKind: "schedule",
   } as never);
   // `runNow` resolves on ADMISSION; the clear happens when the run completes.
@@ -143,6 +148,7 @@ test("a SCHEDULED run that FAILS leaves the needs-human gate set", async (t) => 
       manifest: MANIFEST,
       ownerToken: "owner-token",
       runId: "run_scheduled_failure",
+      scope: OWNER_SCOPE,
       triggerKind: "schedule",
     } as never)
     .catch(() => undefined);

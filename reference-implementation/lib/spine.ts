@@ -3,7 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { getDb } from "../server/db.ts";
-import { type PersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
+import { type PersonScope, requirePersonScope, sqlitePersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import {
   isRunHistoryRelevantEventType,
@@ -70,15 +70,16 @@ const SPINE_VERSION = "reference.spine.v1";
 export type SpineDatabase = BetterSqliteDatabase;
 
 export async function listAppAccessSqlite(
-  subjectId: string,
+  scope: PersonScope,
   now = new Date().toISOString(),
   db: SpineDatabase = getDb()
 ): Promise<AppAccess[]> {
+  requirePersonScope(scope);
   const grants = db
     .prepare(`SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
     g.grant_json, g.storage_binding_json, g.trust_signal_json, c.metadata_json
     FROM grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id WHERE g.subject_id = ?`)
-    .all(subjectId) as AppAccessGrantRow[];
+    .all(scope.personId) as AppAccessGrantRow[];
   const events = db
     .prepare(`SELECT e.grant_id, e.connector_instance_id,
     NULL AS last_read_at,
@@ -86,22 +87,22 @@ export async function listAppAccessSqlite(
     SUM(CASE WHEN e.event_type = 'disclosure.served' AND e.occurred_at >= ? AND e.occurred_at <= ? THEN 1 ELSE 0 END) AS reads_last_7_days
     FROM spine_events e WHERE e.grant_id IN (SELECT grant_id FROM grants WHERE subject_id = ?)
     AND e.event_type IN ('disclosure.served', 'grant.revoked') GROUP BY e.grant_id, e.connector_instance_id`)
-    .all(new Date(Date.parse(now) - 7 * 86_400_000).toISOString(), now, subjectId) as AppAccessEventRow[];
+    .all(new Date(Date.parse(now) - 7 * 86_400_000).toISOString(), now, scope.personId) as AppAccessEventRow[];
   const members = db
     .prepare(`SELECT m.grant_id, m.package_id, p.package_json, p.created_at FROM grant_package_members m
     JOIN grants g ON g.grant_id = m.grant_id
     JOIN grant_packages p ON p.package_id = m.package_id AND p.subject_id = g.subject_id AND p.client_id = g.client_id
     WHERE g.subject_id = ?`)
-    .all(subjectId) as AppAccessMemberRow[];
+    .all(scope.personId) as AppAccessMemberRow[];
   const instances = db
     .prepare(`SELECT client_id, handle, internal_id FROM pairwise_identity_handles
     WHERE subject_id = ? AND kind = 'instance'`)
-    .all(subjectId) as AppAccessInstanceRow[];
+    .all(scope.personId) as AppAccessInstanceRow[];
   const connections = db
     .prepare("SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = ?")
-    .all(subjectId) as { connector_id: string; connector_instance_id: string }[];
+    .all(scope.personId) as { connector_id: string; connector_instance_id: string }[];
   const reading = await readAppReadingProjection(
-    subjectId,
+    scope,
     { first: "0001-01-01", last: "9999-12-30", offset: 0 },
     "sqlite",
     async (sql, values) => ({ rows: db.prepare(sql).all(...values) })
@@ -110,8 +111,8 @@ export async function listAppAccessSqlite(
   return projectAppAccess(grants, attachGrantLastReads(events, reading.grants), members, instances, now, connections, recorded);
 }
 
-export function listAppAccess(subjectId: string, now = new Date().toISOString()): AppAccess[] | Promise<AppAccess[]> {
-  return isPostgresStorageBackend() ? postgresListAppAccess(subjectId, now) : listAppAccessSqlite(subjectId, now);
+export function listAppAccess(scope: PersonScope, now = new Date().toISOString()): AppAccess[] | Promise<AppAccess[]> {
+  return isPostgresStorageBackend() ? postgresListAppAccess(scope, now) : listAppAccessSqlite(scope, now);
 }
 
 export type SpineCorrelationKey = "trace" | "grant" | "run";
@@ -925,27 +926,27 @@ function personScopedRunSql(sql: string, runIdColumn: "e.run_id" | "run_id", eve
 function scopedRunEvent(
   query: typeof referenceQueries.spineGetRunTerminalEvent,
   runId: string,
-  subjectId: string,
+  scope: PersonScope,
   connectionId: string | null,
   connectionBindCount: number,
   eventTable: "e" | "spine_events"
 ): RunLifecycleEventRow | null {
   const sql = personScopedRunSql(query.sql, eventTable === "e" ? "e.run_id" : "run_id", eventTable);
-  const binds = [runId, subjectId, ...Array.from({ length: connectionBindCount }, () => connectionId)];
+  const binds = [runId, scope.personId, ...Array.from({ length: connectionBindCount }, () => connectionId)];
   return [...iterateDynamicSqlAcknowledged<RunLifecycleEventRow>(sql, binds)][0] ?? null;
 }
 
 async function fetchRunTerminalEventRow(
   runId: string,
-  subjectId: string,
+  scope: PersonScope,
   connectionId: string | null = null
 ): Promise<RunLifecycleEventRow | null> {
   if (!runId) {
     return null;
   }
   return isPostgresStorageBackend()
-    ? await postgresGetRunTerminalEvent(runId, subjectId, connectionId)
-    : scopedRunEvent(referenceQueries.spineGetRunTerminalEvent, runId, subjectId, connectionId, 3, "e");
+    ? await postgresGetRunTerminalEvent(runId, scope, connectionId)
+    : scopedRunEvent(referenceQueries.spineGetRunTerminalEvent, runId, scope, connectionId, 3, "e");
 }
 
 /**
@@ -957,8 +958,9 @@ async function fetchRunTerminalEventRow(
  * full event list and never depends on `limit`/`cursor`. Returns `null`
  * when the run has no terminal event (still active / in progress).
  */
-export async function getRunTerminalStatus(runId: string, subjectId: string): Promise<RunTerminalStatus | null> {
-  const row = await fetchRunTerminalEventRow(runId, subjectId);
+export async function getRunTerminalStatus(runId: string, scope: PersonScope): Promise<RunTerminalStatus | null> {
+  requirePersonScope(scope);
+  const row = await fetchRunTerminalEventRow(runId, scope);
   if (!row) {
     return null;
   }
@@ -981,10 +983,11 @@ export async function getInstanceRunTerminalStatusForMaintenance(runId: string):
  */
 export async function getRunTerminalEvent(
   runId: string,
-  subjectId: string,
+  scope: PersonScope,
   connectionId: string | null = null
 ): Promise<(RunLifecycleEventSummary & { readonly status: RunTerminalStatus }) | null> {
-  const summary = summarizeRunLifecycleRow(await fetchRunTerminalEventRow(runId, subjectId, connectionId));
+  requirePersonScope(scope);
+  const summary = summarizeRunLifecycleRow(await fetchRunTerminalEventRow(runId, scope, connectionId));
   if (!summary) {
     return null;
   }
@@ -1004,17 +1007,18 @@ export async function getRunTerminalEvent(
  */
 export async function getRunStartedEvent(
   runId: string,
-  subjectId: string,
+  scope: PersonScope,
   connectionId: string | null = null
 ): Promise<RunLifecycleEventSummary | null> {
+  requirePersonScope(scope);
   if (!runId) {
     return null;
   }
   let row: RunLifecycleEventRow | null | undefined;
   if (isPostgresStorageBackend()) {
-    row = (await postgresGetRunStartedEvent(runId, subjectId, connectionId)) as RunLifecycleEventRow | null;
+    row = (await postgresGetRunStartedEvent(runId, scope, connectionId)) as RunLifecycleEventRow | null;
   } else {
-    row = scopedRunEvent(referenceQueries.spineGetRunStartedEvent, runId, subjectId, connectionId, 2, "spine_events");
+    row = scopedRunEvent(referenceQueries.spineGetRunStartedEvent, runId, scope, connectionId, 2, "spine_events");
   }
   return summarizeRunLifecycleRow(row);
 }
@@ -1127,14 +1131,15 @@ export interface RunKey {
   readonly runId: string;
 }
 
-export async function getRunRecordOutcomes({ connectionId, runId }: RunKey, subjectId: string): Promise<RunRecordOutcomes> {
+export async function getRunRecordOutcomes({ connectionId, runId }: RunKey, scope: PersonScope): Promise<RunRecordOutcomes> {
+  requirePersonScope(scope);
   const query = referenceQueries.spineGetRunRecordOutcomes;
   let row: RunRecordOutcomesRow | null | undefined;
   if (isPostgresStorageBackend()) {
-    row = await postgresGetRunRecordOutcomes(runId, subjectId, connectionId);
+    row = await postgresGetRunRecordOutcomes(runId, scope, connectionId);
   } else {
     const sql = personScopedRunSql(query.sql, "run_id", "spine_events");
-    [row] = iterateDynamicSqlAcknowledged<RunRecordOutcomesRow>(sql, [runId, subjectId, connectionId, connectionId, connectionId]);
+    [row] = iterateDynamicSqlAcknowledged<RunRecordOutcomesRow>(sql, [runId, scope.personId, connectionId, connectionId, connectionId]);
   }
   const unaccounted = row?.unaccounted_json ? (JSON.parse(row.unaccounted_json) as Record<string, number>) : {};
   return {

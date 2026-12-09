@@ -29,11 +29,13 @@ import {
 } from "../server/auto-enroll-eligible-schedules.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 const OWNER_SUBJECT_ID = "owner_local";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 const NOW = "2026-08-16T00:00:00.000Z";
 
 // `connector_instances.connector_id` has a `FOREIGN KEY ... REFERENCES
@@ -118,7 +120,7 @@ interface SeedScheduleOptions {
 async function seedSchedule({ connectorId, connectorInstanceId }: SeedScheduleOptions): Promise<void> {
   const store = getDefaultSchedulerStore();
   await Promise.resolve(
-    store.createSchedule({
+    store.createSchedule(OWNER_SCOPE, {
       connector_id: connectorId,
       connector_instance_id: connectorInstanceId,
       created_at: NOW,
@@ -185,6 +187,12 @@ function withTmpDb(fn: () => Promise<void>): () => Promise<void> {
   };
 }
 
+// The connector-keyed connection these tests enroll: its instance id is the canonical connector key and it has
+// no `connector_instances` row, which the scheduler store allows.
+function listConnectorKeyedConnection(connectorId: string) {
+  return async () => [{ connectorInstanceId: canonicalConnectorKey(connectorId) ?? connectorId, scope: OWNER_SCOPE }];
+}
+
 function buildListConnectors(manifest: Record<string, unknown>): AutoEnrollListConnectors {
   return async () => [{ connector_id: manifest.connector_id as string, manifest }];
 }
@@ -199,11 +207,12 @@ test(
     const summary = await autoEnrollEligibleSchedules({
       controller,
       env: { [TEST_ENV_KEY]: "integration-token" },
+      listActiveConnections: listConnectorKeyedConnection(connectorId),
       listConnectors: buildListConnectors(manifest),
     });
     assert.equal(summary.enrolled, 1, JSON.stringify(summary));
     assert.equal(summary.errors, 0);
-    const schedule = await controller.getSchedule(connectorId);
+    const schedule = await controller.getSchedule(OWNER_SCOPE, connectorId);
     assert.ok(schedule, "a schedule row exists for the eligible connector");
     assert.equal(schedule.enabled, true);
     assert.equal(schedule.interval_seconds, 3600);
@@ -211,7 +220,7 @@ test(
     // Pin the persisted store too: the row went through createSchedule().
     // The store key is the canonical short key, not the registry URI.
     const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
-    const persisted = await Promise.resolve(getDefaultSchedulerStore().getSchedule(canonicalId));
+    const persisted = await Promise.resolve(getDefaultSchedulerStore().getSchedule(OWNER_SCOPE, canonicalId));
     assert.ok(persisted, "persisted schedule row should exist under the canonical key");
     assert.equal(persisted.enabled, true);
   })
@@ -229,11 +238,12 @@ test(
       env: {
         /* TEST_AUTO_ENROLL_TOKEN intentionally absent */
       },
+      listActiveConnections: listConnectorKeyedConnection(connectorId),
       listConnectors: buildListConnectors(manifest),
     });
     assert.equal(summary.skipped_env, 1);
     assert.equal(summary.enrolled, 0);
-    const schedule = await controller.getSchedule(connectorId);
+    const schedule = await controller.getSchedule(OWNER_SCOPE, connectorId);
     assert.equal(schedule, null, "no row created when env is missing");
   })
 );
@@ -246,21 +256,22 @@ test(
     await registerConnector(manifest);
     const controller = createController({});
     // Operator already created a paused row with a custom interval.
-    await controller.upsertSchedule(connectorId, {
+    await controller.upsertSchedule(OWNER_SCOPE, connectorId, {
       enabled: false,
       interval_seconds: 1800,
       jitter_seconds: 30,
     });
-    const beforeRow = await controller.getSchedule(connectorId);
+    const beforeRow = await controller.getSchedule(OWNER_SCOPE, connectorId);
     assert.ok(beforeRow, "operator-created row should exist before enrollment runs");
     const summary = await autoEnrollEligibleSchedules({
       controller,
       env: { [TEST_ENV_KEY]: "integration-token" },
+      listActiveConnections: listConnectorKeyedConnection(connectorId),
       listConnectors: buildListConnectors(manifest),
     });
     assert.equal(summary.skipped_existing, 1);
     assert.equal(summary.enrolled, 0);
-    const afterRow = await controller.getSchedule(connectorId);
+    const afterRow = await controller.getSchedule(OWNER_SCOPE, connectorId);
     assert.ok(afterRow, "row should still exist after enrollment runs");
     assert.equal(afterRow.enabled, false, "paused row stays paused");
     assert.equal(afterRow.interval_seconds, beforeRow.interval_seconds);
@@ -278,11 +289,12 @@ test(
     const summary = await autoEnrollEligibleSchedules({
       controller,
       env: { [TEST_ENV_KEY]: "integration-token" },
+      listActiveConnections: listConnectorKeyedConnection(connectorId),
       listConnectors: buildListConnectors(manifest),
     });
     assert.equal(summary.skipped_policy, 1);
     assert.equal(summary.enrolled, 0);
-    const schedule = await controller.getSchedule(connectorId);
+    const schedule = await controller.getSchedule(OWNER_SCOPE, connectorId);
     assert.equal(schedule, null);
   })
 );
@@ -297,21 +309,22 @@ test(
     const summary = await autoEnrollEligibleSchedules({
       controller,
       env: { [TEST_ENV_KEY]: "integration-token" },
+      listActiveConnections: listConnectorKeyedConnection(connectorId),
       listConnectors: buildListConnectors(manifest),
     });
     assert.equal(summary.enrolled, 0, "manual-default connectors never auto-enroll on boot");
-    assert.equal(await controller.getSchedule(connectorId), null);
+    assert.equal(await controller.getSchedule(OWNER_SCOPE, connectorId), null);
 
-    await assert.rejects(controller.upsertSchedule(connectorId, { enabled: true, interval_seconds: 21_600 }), {
+    await assert.rejects(controller.upsertSchedule(OWNER_SCOPE, connectorId, { enabled: true, interval_seconds: 21_600 }), {
       code: "invalid_request",
       message: "Connector refresh policy is not background-safe; automatic scheduling is disabled.",
     });
-    assert.equal(await controller.getSchedule(connectorId), null, "rejected scheduling must not persist a row");
+    assert.equal(await controller.getSchedule(OWNER_SCOPE, connectorId), null, "rejected scheduling must not persist a row");
     // The stored manifest's policy is honored for a connector whose key is in no
     // generated list. A disabled schedule is still accepted.
-    const paused = await controller.upsertSchedule(connectorId, { enabled: false, interval_seconds: 21_600 });
+    const paused = await controller.upsertSchedule(OWNER_SCOPE, connectorId, { enabled: false, interval_seconds: 21_600 });
     assert.equal(paused.schedule.enabled, false);
-    assert.equal((await controller.getSchedule(connectorId))?.interval_seconds, 21_600);
+    assert.equal((await controller.getSchedule(OWNER_SCOPE, connectorId))?.interval_seconds, 21_600);
   })
 );
 
@@ -325,18 +338,19 @@ test(
       controller,
       enabled: false,
       env: { [TEST_ENV_KEY]: "integration-token" },
+      listActiveConnections: listConnectorKeyedConnection(connectorId),
       listConnectors: buildListConnectors(manifest),
     });
     assert.equal(summary.enrolled, 0, "disabled default enrollment must not create a schedule");
-    assert.equal(await controller.getSchedule(connectorId), null);
+    assert.equal(await controller.getSchedule(OWNER_SCOPE, connectorId), null);
 
-    const result = await controller.upsertSchedule(connectorId, {
+    const result = await controller.upsertSchedule(OWNER_SCOPE, connectorId, {
       enabled: true,
       interval_seconds: 21_600,
     });
     assert.equal(result.schedule.enabled, true);
     assert.equal(result.schedule.ineligibility_reason ?? null, null);
-    const schedule = await controller.getSchedule(connectorId);
+    const schedule = await controller.getSchedule(OWNER_SCOPE, connectorId);
     assert.ok(schedule, "explicit owner schedule should be persisted");
     assert.equal(schedule.enabled, true);
     assert.equal(schedule.interval_seconds, 21_600);
@@ -371,7 +385,7 @@ test(
     await seedSchedule({ connectorId, connectorInstanceId: orphanedInstanceId });
 
     const controller = createController({});
-    const schedule = await controller.getSchedule(connectorId);
+    const schedule = await controller.getSchedule(OWNER_SCOPE, connectorId);
     assert.ok(schedule, "the single active connection's schedule should resolve without throwing");
     assert.equal(schedule.connector_instance_id, activeInstanceId);
   })
@@ -396,7 +410,7 @@ test(
 
     const controller = createController({});
     await assert.rejects(
-      () => controller.getSchedule(connectorId),
+      () => controller.getSchedule(OWNER_SCOPE, connectorId),
       (err: unknown) => err instanceof Error && (err as { code?: string }).code === "ambiguous_connector_instance"
     );
   })

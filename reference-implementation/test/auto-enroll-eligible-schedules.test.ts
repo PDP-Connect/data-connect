@@ -37,6 +37,9 @@ import {
   type AutoEnrollControllerLike,
   autoEnrollEligibleSchedules,
 } from "../server/auto-enroll-eligible-schedules.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 interface TestRefreshPolicy {
   assisted_after_owner_auth?: boolean;
@@ -132,10 +135,10 @@ interface FakeController extends AutoEnrollControllerLike {
 function createFakeController(): FakeController {
   const schedules = new Map<string, ScheduleApi>();
   return {
-    getSchedule: async (connectorId: string) => schedules.get(connectorId) ?? null,
+    getSchedule: async (_scope: PersonScope, connectorId: string) => schedules.get(connectorId) ?? null,
     schedules,
     // biome-ignore lint/suspicious/useAwait: mock preserves the production Promise contract and rejection timing
-    upsertSchedule: async (connectorId: string, input: ConnectorSchedulePatch) => {
+    upsertSchedule: async (_scope: PersonScope, connectorId: string, input: ConnectorSchedulePatch) => {
       const now = new Date().toISOString();
       const createdAt = schedules.get(connectorId)?.created_at ?? now;
       const row = makeFakeSchedule(connectorId, input, createdAt);
@@ -144,6 +147,12 @@ function createFakeController(): FakeController {
     },
   };
 }
+
+// Each connector is enrolled as one connection keyed by its own connector id, which is how the fake controller keys
+// its rows.
+const listConnectorKeyedConnections = async (connectorId: string) => [
+  { connectorInstanceId: connectorId, scope: OWNER_SCOPE },
+];
 
 function singleManifestList(m: TestManifest): () => Promise<readonly AutoEnrollConnectorRow[]> {
   return async () => [{ connector_id: m.connector_id, manifest: m }];
@@ -155,6 +164,7 @@ test("eligible-with-env enrolls a new schedule at the manifest-recommended inter
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.scanned, 1);
@@ -177,6 +187,7 @@ test("eligible manifest without recommended_interval_seconds falls back to 3600"
   await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList({ ...m, capabilities: { ...m.capabilities, refresh_policy: refreshPolicy } }),
   });
   const fallbackRow = controller.schedules.get(m.connector_id);
@@ -192,6 +203,7 @@ test("missing env keeps the connector honestly unscheduled and counts skipped_en
     env: {
       /* WIDGET_TOKEN intentionally absent */
     },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.scanned, 1);
@@ -206,6 +218,7 @@ test("blank or whitespace-only env value is treated as missing", async () => {
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "   " },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.skipped_env, 1);
@@ -226,6 +239,7 @@ test("alias-array entry is satisfied when the fallback alias is set", async () =
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_PAT: "alt-set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 1);
@@ -243,6 +257,7 @@ test("alias-array entry is satisfied when the first-listed alias is set", async 
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "primary-set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 1);
@@ -261,6 +276,7 @@ test("alias-array entry is unsatisfied only when EVERY alias is absent or empty"
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_PAT: "   ", WIDGET_TOKEN: "" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 0);
@@ -283,6 +299,7 @@ test("mixed string + alias-array entries each apply their own rule", async () =>
   const satisfied = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_DEFAULT_REGION: "us-east-1", WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(satisfied.enrolled, 1);
@@ -293,6 +310,7 @@ test("mixed string + alias-array entries each apply their own rule", async () =>
   const stringMissing = await autoEnrollEligibleSchedules({
     controller: controller2,
     env: { WIDGET_DEFAULT_REGION: "us-east-1" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(stringMissing.skipped_env, 1);
@@ -304,6 +322,7 @@ test("mixed string + alias-array entries each apply their own rule", async () =>
   const aliasMissing = await autoEnrollEligibleSchedules({
     controller: controller3,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(aliasMissing.skipped_env, 1);
@@ -324,6 +343,7 @@ test("a connector needing a per-run owner gesture is never auto-enrolled even wh
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.skipped_policy, 1);
@@ -340,6 +360,7 @@ test("a file-import connector is never auto-enrolled even when env is present", 
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.skipped_policy, 1);
@@ -359,6 +380,7 @@ test("a hand-written manual mode cannot veto the facts the connector declares", 
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 1);
@@ -372,6 +394,7 @@ test("recommended_mode=paused is honored as deliberate operator intent", async (
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.skipped_policy, 1);
@@ -390,6 +413,7 @@ test("background_safe=false on a gesture-free connector no longer blocks enrollm
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 1);
@@ -409,6 +433,7 @@ test("assisted_after_owner_auth=true does not by itself block enrollment", async
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 1);
@@ -422,6 +447,7 @@ test("a preview-tier connector with a configured connection is auto-enrolled", a
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.skipped_policy, 0);
@@ -436,6 +462,7 @@ test("a development-tier automatic connector is auto-enrolled", async () => {
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.skipped_policy, 0);
@@ -450,6 +477,7 @@ test("a policy-eligible connector with no auth requirement is auto-enrolled", as
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList({ ...m, capabilities }),
     recordSkipReason: async (connectorId, reason) => {
       decisions.push({ connectorId, reason });
@@ -479,6 +507,7 @@ test("all six derived-manual connectors remain skipped", async () => {
       const summary = await autoEnrollEligibleSchedules({
         controller,
         env: { WIDGET_TOKEN: "set" },
+        listActiveConnections: listConnectorKeyedConnections,
         listConnectors: singleManifestList(m),
       });
       assert.equal(summary.skipped_policy, 1, `${connectorId} remains policy-skipped`);
@@ -503,6 +532,7 @@ test("existing schedule row is never overwritten (idempotent re-run)", async () 
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.skipped_existing, 1);
@@ -520,12 +550,14 @@ test("second pass after enrollment is a no-op", async () => {
   await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   const firstRow = { ...controller.schedules.get(m.connector_id) };
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 0);
@@ -542,6 +574,7 @@ test("enabled=false short-circuits the entire pass", async () => {
     controller,
     enabled: false,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.scanned, 0);
@@ -578,6 +611,7 @@ test("multiple connectors are evaluated independently in one pass", async () => 
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: list2,
   });
   assert.equal(summary.scanned, 3);
@@ -605,6 +639,7 @@ test("controller upsertSchedule throwing increments errors and continues", async
   const summary = await autoEnrollEligibleSchedules({
     controller,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.errors, 1);
@@ -631,6 +666,7 @@ test("a stored credential satisfies eligibility when env vars are absent", async
       probed.push(connectorId);
       return true;
     },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 1);
@@ -648,6 +684,7 @@ test("a stored credential satisfies eligibility when env vars are empty strings"
     // gate already trims, and the store probe must then satisfy eligibility.
     env: { WIDGET_TOKEN: "" },
     hasStoredCredential: async () => true,
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 1);
@@ -661,6 +698,7 @@ test("no env and no stored credential still counts skipped_env", async () => {
     controller,
     env: {},
     hasStoredCredential: async () => false,
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 0);
@@ -679,6 +717,7 @@ test("the store probe is not consulted when env already satisfies the requiremen
       probes += 1;
       return false;
     },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 1);
@@ -695,6 +734,7 @@ test("a throwing store probe counts as an error and does not enroll", async () =
     hasStoredCredential: async () => {
       throw new Error("store unavailable");
     },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.enrolled, 0);
@@ -720,9 +760,9 @@ test("an ineligible connector is never probed for an existing schedule", async (
   );
   controller.schedules.set("ineligible", scheduled);
   const probingController: AutoEnrollControllerLike = {
-    getSchedule: (connectorId: string) => {
+    getSchedule: (scope: PersonScope, connectorId: string) => {
       probed.push(connectorId);
-      return controller.getSchedule(connectorId);
+      return controller.getSchedule(scope, connectorId);
     },
     upsertSchedule: controller.upsertSchedule,
   };
@@ -732,6 +772,7 @@ test("an ineligible connector is never probed for an existing schedule", async (
   const summary = await autoEnrollEligibleSchedules({
     controller: probingController,
     env: { WIDGET_TOKEN: "set" },
+    listActiveConnections: listConnectorKeyedConnections,
     listConnectors: singleManifestList(m),
   });
   assert.equal(summary.skipped_policy, 1);

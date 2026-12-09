@@ -26,12 +26,12 @@ import {
   // biome-ignore lint/correctness/noUnresolvedImports: workspace package subpath is available to the test runtime.
 } from "@opendatalabs/remote-surface/leases";
 import { readSyncHistory } from "../lib/sync-history.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { seedPreRegisteredClients } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
 import { createSqliteBrowserSurfaceLeaseStore } from "../server/stores/browser-surface-lease-store.ts";
 import {
@@ -47,6 +47,7 @@ const OCCUPANT = "managed";
 const QUEUED = "other-managed";
 const QUEUED_INSTANCE = "cin_queued_managed";
 const OWNER = "owner_local";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER, "owner_session");
 
 const manifest = (profileKey: string, background: boolean) => ({
   capabilities: {
@@ -188,16 +189,16 @@ async function queueScheduledRun(w: Awaited<ReturnType<typeof world>>, controlle
   const seeded = JSON.parse(row.manifest) as { capabilities: Record<string, unknown> };
   seeded.capabilities.browser_surface = { profile_key: "queued-profile" };
   getDb().prepare("UPDATE connectors SET manifest = ? WHERE connector_id = ?").run(JSON.stringify(seeded), QUEUED);
-  await seedEnabledSchedule(w.schedulerStore, QUEUED, QUEUED_INSTANCE);
-  const generation = (await w.schedulerStore.getSchedule(QUEUED_INSTANCE))?.generation;
-  await controller.runNow(OCCUPANT, { manifest: manifest("managed-profile", false), ownerToken: "t", runId: "run_occupant" });
+  await seedEnabledSchedule(OWNER_SCOPE, w.schedulerStore, QUEUED, QUEUED_INSTANCE);
+  const generation = (await w.schedulerStore.getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.generation;
+  await controller.runNow(OCCUPANT, { manifest: manifest("managed-profile", false), ownerToken: "t", runId: "run_occupant", scope: OWNER_SCOPE });
   const queued = await controller.runNow(QUEUED, {
     connectorInstanceId: QUEUED_INSTANCE,
     manifest: manifest("queued-profile", true),
-    ownerSubjectId: OWNER,
     ownerToken: "t",
     priorityClass: "background",
     runId: "run_queued",
+    scope: OWNER_SCOPE,
     triggerKind: "scheduled",
     ...(generation === undefined ? {} : { scheduleGeneration: generation }),
   });
@@ -209,13 +210,13 @@ async function queueScheduledRun(w: Awaited<ReturnType<typeof world>>, controlle
 async function applyChange(w: Awaited<ReturnType<typeof world>>, change: Change) {
   const at = () => new Date().toISOString();
   if (change === "disable" || change === "re-enable") {
-    await w.schedulerStore.setScheduleEnabled(QUEUED_INSTANCE, false, at());
+    await w.schedulerStore.setScheduleEnabled(OWNER_SCOPE, QUEUED_INSTANCE, false, at());
   }
   if (change === "re-enable") {
-    await w.schedulerStore.setScheduleEnabled(QUEUED_INSTANCE, true, at());
+    await w.schedulerStore.setScheduleEnabled(OWNER_SCOPE, QUEUED_INSTANCE, true, at());
   }
   if (change === "edit") {
-    await w.schedulerStore.updateSchedule(QUEUED_INSTANCE, { enabled: true, interval_seconds: 7200, jitter_seconds: 0, updated_at: at() });
+    await w.schedulerStore.updateSchedule(OWNER_SCOPE, QUEUED_INSTANCE, { enabled: true, interval_seconds: 7200, jitter_seconds: 0, updated_at: at() });
   }
   if (change === "stop" || change === "retire") {
     // A scheduler over this schedule is started, then either stopped (a fresh
@@ -228,7 +229,7 @@ async function applyChange(w: Awaited<ReturnType<typeof world>>, change: Change)
         connectorInstanceId: input.connectorInstanceId ?? input.connectorId,
         ownerSubjectId: input.ownerSubjectId ?? OWNER,
       }),
-      connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE })],
+      connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE, scope: OWNER_SCOPE })],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
       readinessChecker: async () => ({ ready: false, reason: "not used" }),
       rsUrl: "http://localhost.invalid",
@@ -268,7 +269,7 @@ async function promoteQueuedRun(w: Awaited<ReturnType<typeof world>>, controller
 // anything is promoted from the queue.
 async function restartProcess(w: Awaited<ReturnType<typeof world>>) {
   const store = createSqliteSchedulerStore();
-  await invalidateAdmittedWorkAtBoot(store);
+  await invalidateAdmittedWorkAtBoot(store, systemScope("test: boot step"));
   return w.boot(store);
 }
 
@@ -323,7 +324,7 @@ test("a queued scheduled run never starts after a stop whose durable write faile
       connectorInstanceId: input.connectorInstanceId ?? input.connectorId,
       ownerSubjectId: input.ownerSubjectId ?? OWNER,
     }),
-    connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE })],
+    connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE, scope: OWNER_SCOPE })],
     onInteraction: async () => ({ accepted: true, status: "cancelled" }),
     readinessChecker: async () => ({ ready: false, reason: "not used" }),
     rsUrl: "http://localhost.invalid",
@@ -356,7 +357,7 @@ test("a queued scheduled run never starts in a new process after a stop whose du
       connectorInstanceId: input.connectorInstanceId ?? input.connectorId,
       ownerSubjectId: input.ownerSubjectId ?? OWNER,
     }),
-    connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE })],
+    connectors: [buildConnectorSchedule("/nonexistent/connector.mjs", { connectorId: QUEUED, connectorInstanceId: QUEUED_INSTANCE, scope: OWNER_SCOPE })],
     onInteraction: async () => ({ accepted: true, status: "cancelled" }),
     readinessChecker: async () => ({ ready: false, reason: "not used" }),
     rsUrl: "http://localhost.invalid",
@@ -370,7 +371,7 @@ test("a queued scheduled run never starts in a new process after a stop whose du
   assert.equal((stopped as { invalidated?: boolean } | undefined)?.invalidated, false, "the stop did not reach storage");
   assert.equal(
     await w.leaseStore.getRunScheduleGeneration?.("run_queued"),
-    (await createSqliteSchedulerStore().getSchedule(QUEUED_INSTANCE))?.generation,
+    (await createSqliteSchedulerStore().getSchedule(OWNER_SCOPE, QUEUED_INSTANCE))?.generation,
     "nothing durable fences the queued run: its lease still carries the schedule's generation"
   );
 

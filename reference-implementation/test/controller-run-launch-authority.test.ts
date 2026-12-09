@@ -25,8 +25,11 @@ import { type RuntimeRunConnectorOptions, runConnector } from "../runtime/index.
 import { getRunTerminalEvent } from "../lib/spine.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { type ConnectorRunSummary, projectConnectorSummaryConnectionHealth } from "../server/ref-control.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const CHANGED_BEFORE_LAUNCH = /changed before launch/;
 const LAUNCH_AUTHORITY_REQUIRED = /withLaunchAuthority is required/;
@@ -124,6 +127,7 @@ function startRun(controller: ReturnType<typeof createController>, runId: string
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId,
+    scope: OWNER_SCOPE,
   });
 }
 
@@ -139,7 +143,7 @@ test("an update that lands between selection and spawn does not start the old co
   await controller.drainActiveRuns(1000);
 
   assert.deepEqual(launched, [], "no child started from the replaced version");
-  const terminal = await getRunTerminalEvent("run_update_before_spawn", "owner_local");
+  const terminal = await getRunTerminalEvent("run_update_before_spawn", personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(terminal?.status, "failed");
   assert.equal(terminal?.data?.reason, "launch_failed");
 });
@@ -182,7 +186,7 @@ test("with no update the run starts the installed version once", async (t) => {
 function cancelRun(controller: ReturnType<typeof createController>, runId: string) {
   const owner = controller.getActiveRunOwnerSubjectId(runId);
   assert.ok(owner, "the run is active");
-  return controller.cancelRun(runId, owner);
+  return controller.cancelRun(runId, personScopeFromCheckedSubject(owner, "owner_session"));
 }
 
 
@@ -192,7 +196,7 @@ function cancelRun(controller: ReturnType<typeof createController>, runId: strin
  * look unhealthy (the same treatment as a stop after the connector started).
  */
 async function assertShownAsStopped(runId: string) {
-  const terminal = await getRunTerminalEvent(runId, "owner_local");
+  const terminal = await getRunTerminalEvent(runId, personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(terminal?.status, "cancelled");
   assert.equal(terminal?.data?.reason, "owner_cancelled");
   const row = getDb()

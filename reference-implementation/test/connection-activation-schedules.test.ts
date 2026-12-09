@@ -5,6 +5,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConnectorSchedulePatch, ScheduleApi, ScheduleUpsertResult } from "../runtime/controller.ts";
 import type { ActivationScheduleController } from "../server/connection-activation-schedules.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 import {
   attachActivationScheduleIfAutomatic,
   resolveActivationRefreshContract,
@@ -40,13 +43,13 @@ function createFakeController(initialSchedules: FakeScheduleRow[] = []): Activat
   const schedules = new Map(initialSchedules.map((schedule) => [schedule.connector_instance_id, schedule]));
   const upserts: FakeUpsertCall[] = [];
   return {
-    getSchedule(connectorId, options = {}) {
+    getSchedule(_scope, connectorId, options = {}) {
       const key = options.connectorInstanceId || connectorId;
       const row = schedules.get(key) ?? null;
       return Promise.resolve(row as ScheduleApi | null);
     },
     schedules,
-    upsertSchedule(connectorId, input, options = {}) {
+    upsertSchedule(_scope, connectorId, input, options = {}) {
       const key = options.connectorInstanceId || connectorId;
       const row: FakeScheduleRow = {
         connector_id: connectorId,
@@ -75,6 +78,7 @@ test("6.1: automatic background-safe manifests attach a per-connection schedule 
       recommended_interval_seconds: 1800,
       recommended_mode: "automatic",
     }),
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(result.reason, "attached");
@@ -111,6 +115,7 @@ test("6.1: assisted automatic manifests still attach schedules; credential prese
       recommended_interval_seconds: 3600,
       recommended_mode: "automatic",
     }),
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(result.reason, "attached");
@@ -139,6 +144,7 @@ test("6.1: activation preserves an existing schedule row instead of overwriting 
       recommended_interval_seconds: 1800,
       recommended_mode: "automatic",
     }),
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(result.reason, "already_attached");
@@ -167,6 +173,7 @@ test("6.1: manual, paused, and background-unsafe manifests do not attach schedul
       connectorInstanceId: `cin_${expectedReason}`,
       controller,
       manifest: manifest(policy),
+      scope: OWNER_SCOPE,
     });
 
     assert.equal(result.reason, "manual_contract");

@@ -44,8 +44,10 @@ import type {
   RunRecord,
 } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/backoff-cleared-marker";
 const CONNECTOR_INSTANCE_ID = "cin_backoff_cleared_marker";
 
@@ -172,8 +174,8 @@ function schedule(connectorPath: string): ConnectorSchedule {
     intervalMs: 60_000,
     manifest: MANIFEST,
     maxRetries: 0,
-    ownerSubjectId: "owner_local",
     ownerToken: "owner-token",
+    scope: OWNER_SCOPE,
   };
 }
 
@@ -245,7 +247,7 @@ test(
     const durableOrder: string[] = [];
     let successCommitted = false;
     const delayedStore: NonNullable<RunExecutorDeps["schedulerStore"]> = {
-      appendRunHistory: async (record) => {
+      appendRunHistory: async (_scope, record) => {
         const marker = record.error?.startsWith("schedule.back_off.cleared:") === true;
         const label = marker ? "cleared" : "success";
         durableOrder.push(`${label}:started`);

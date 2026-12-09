@@ -26,7 +26,10 @@ import type { Scheduler } from "../runtime/scheduler.ts";
 import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-liveness", "owner_session");
 
 // COUNTERWEIGHT needs a manifest with a stream: runConnector's START
 // payload requires at least one, or the run fails immediately.
@@ -171,8 +174,8 @@ function minimalSchedulerOpts(dispatchLivenessCeilingMs: number | undefined) {
         connectorPath: "/tmp/unreachable-connector-must-never-spawn.mjs",
         intervalMs: 60_000,
         manifest: {},
-        ownerSubjectId: "owner-liveness",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     ...(dispatchLivenessCeilingMs === undefined ? {} : { dispatchLivenessCeilingMs }),
@@ -269,8 +272,8 @@ test("PDPP_DISPATCH_LIVENESS_CEILING_MS: a small valid env value actually takes 
         intervalMs: 25,
         manifest: { capabilities: { refresh_policy: { background_safe: true } } },
         maxRetries: 0,
-        ownerSubjectId: "owner-liveness",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getState: async () => null,
@@ -341,8 +344,8 @@ test("CONTROL: a wedged pre-run gate (hung readinessChecker) permanently suppres
         intervalMs: 25,
         manifest: { capabilities: { refresh_policy: { background_safe: true } } },
         maxRetries: 0,
-        ownerSubjectId: "owner-liveness",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     dispatchLivenessCeilingMs: Number.POSITIVE_INFINITY, // negative control
@@ -394,8 +397,8 @@ test("dispatch-liveness deadline unwedges a hung pre-run gate, emits exactly one
         intervalMs: 25,
         manifest: { capabilities: { refresh_policy: { background_safe: true } } },
         maxRetries: 0,
-        ownerSubjectId: "owner-liveness",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     dispatchLivenessCeilingMs: 60,
@@ -496,8 +499,8 @@ test("a late resolution of an abandoned wedged gate call must not produce a seco
         intervalMs: 25,
         manifest: { capabilities: { refresh_policy: { background_safe: true } } },
         maxRetries: 0,
-        ownerSubjectId: "owner-liveness",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     dispatchLivenessCeilingMs: 60,
@@ -574,8 +577,8 @@ test("COUNTERWEIGHT: a real connector run legitimately exceeding the short prela
         intervalMs: 25,
         manifest: REAL_DISPATCH_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-liveness",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     dispatchLivenessCeilingMs: 40, // short: the run below legitimately outlives it several times over

@@ -32,6 +32,9 @@ import test from "node:test";
 
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunRecord, UnresolvedAttentionEvidence } from "../runtime/scheduler-domain-types.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-attention", "owner_session");
 
 // Manifest tagged not-background-safe so the scheduler's automation
 // policy gate emits a deterministic skip BEFORE runConnector is invoked.
@@ -109,8 +112,8 @@ test("scheduler skips due runs while durable attention is unresolved and emits o
         intervalMs: 25,
         manifest: { capabilities: { refresh_policy: { background_safe: true } } },
         maxRetries: 0,
-        ownerSubjectId: "owner-attention",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     hasUnresolvedAttention: () => ({ key: attentionKey, reason: "credentials_required" }),
@@ -159,8 +162,8 @@ test("scheduler emits a fresh suppression skip when the attention identity chang
         intervalMs: 25,
         manifest: { capabilities: { refresh_policy: { background_safe: true } } },
         maxRetries: 0,
-        ownerSubjectId: "owner-attention",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     hasUnresolvedAttention: () => ({ key: attentionKey, reason: "reason_a" }),
@@ -212,8 +215,8 @@ test("attention suppression does not bleed across connections", async () => {
         intervalMs: 25,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-attention",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
       {
         connectorId: "peer-connector",
@@ -222,8 +225,8 @@ test("attention suppression does not bleed across connections", async () => {
         intervalMs: 25,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-attention",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     hasUnresolvedAttention: (connectorId) =>
@@ -300,8 +303,8 @@ test("attention suppression is scoped by connector instance for duplicate connec
         intervalMs: 25,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-attention",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
       {
         connectorId: "chatgpt",
@@ -310,8 +313,8 @@ test("attention suppression is scoped by connector instance for duplicate connec
         intervalMs: 25,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-attention",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     hasUnresolvedAttention: (_connectorId, connectorInstanceId) =>
@@ -389,8 +392,8 @@ test("resolved attention does not replay missed ticks — latest-only catch-up",
         intervalMs: 25,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-attention",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     hasUnresolvedAttention: () => attentionEvidence,
@@ -464,8 +467,8 @@ test("attention probe failure must not silently suppress runs", async () => {
         intervalMs: 25,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-attention",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     hasUnresolvedAttention: () => {

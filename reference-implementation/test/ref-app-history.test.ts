@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -20,7 +21,7 @@ test("app history uses the owner gate and rejects invalid UTC distances before r
   let handlers: unknown[] = [];
   const errors: number[] = [];
   mountRefAppHistory({ get: (path, ...args) => { if (path === "/_ref/app-history") { handlers = args; } } }, {
-    requireOwnerSession: gate, ownerSubjectId: () => "owner",
+    requireOwnerSession: gate, ownerScope: () => personScopeFromCheckedSubject("owner", "owner_session"),
     pdppError: (_res, status) => { errors.push(status); },
     handleError: (_res, error) => { throw error; },
   });
@@ -34,7 +35,7 @@ test("last-read history uses the owner gate and rejects an invalid date", async 
   let handlers: unknown[] = [];
   const errors: number[] = [];
   mountRefAppHistory({ get: (path, ...args) => { if (path === "/_ref/app-history/last-read") handlers = args; } }, {
-    requireOwnerSession: gate, ownerSubjectId: () => "owner",
+    requireOwnerSession: gate, ownerScope: () => personScopeFromCheckedSubject("owner", "owner_session"),
     pdppError: (_res, status) => { errors.push(status); },
     handleError: (_res, error) => { throw error; },
   });
@@ -134,7 +135,7 @@ test("Postgres recent app reads match the owner-scoped SQLite response", { skip:
       if (path.endsWith("/records")) route = handler as HistoryHandler;
     } }, {
       requireOwnerSession: () => undefined,
-      ownerSubjectId: () => signedInSubject,
+      ownerScope: () => personScopeFromCheckedSubject(signedInSubject, "owner_session"),
       pdppError: (_res, status) => assert.fail(`Unexpected status ${status}`),
       handleError: (_res, error) => { throw error; },
     });

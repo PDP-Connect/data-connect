@@ -39,7 +39,10 @@ import type {
 } from "../runtime/browser-surface-readiness.ts";
 import { __resetControllerInteractionStateForTests, ControllerError, createController } from "../runtime/controller.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type { ActiveRunRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const REGEXP_1 = /503/;
 
@@ -127,20 +130,27 @@ function createSchedulerStore(): SchedulerStore {
   return {
     appendRunHistory: () => undefined,
     createSchedule: () => undefined,
-    deleteActiveRun: (_connectorId, runId) => {
+    deleteActiveRun: (_scope, _connectorId, runId) => {
       activeRuns.delete(runId);
     },
     deleteSchedule: () => undefined,
-    getActiveRun: (connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [],
+    releaseActiveRunClaim: (_system, _connectorId, runId) => {
+      activeRuns.delete(runId);
+    },
     setScheduleEnabled: () => undefined,
     updateSchedule: () => undefined,
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       activeRuns.set(record.run_id, record);
       return true;
     },
@@ -366,6 +376,7 @@ test("surface dies during manual_action wait: run.browser_surface_lost emitted, 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_midwait_loss",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(runResult.status, "started");
@@ -449,6 +460,7 @@ test("surface-backed otp wait is monitored and cancelled when the surface dies",
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_surface_otp_loss",
+    scope: OWNER_SCOPE,
   });
 
   const connectorResponse = await connectorDone;
@@ -516,6 +528,7 @@ test("surface lost: respondToInteraction with same interaction_id throws no_pend
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_stale_resp",
+    scope: OWNER_SCOPE,
   });
 
   // Wait for the detector to fire and clear the pending entry.
@@ -590,6 +603,7 @@ test("surface stays live: owner response settles normally, no browser_surface_lo
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_live_surface",
+    scope: OWNER_SCOPE,
   });
 
   // Let the interaction become pending, then owner responds with success.
@@ -679,6 +693,7 @@ test("otp interaction without browser surface is not monitored, no spurious brow
     manifest: NON_BROWSER_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_otp_plain",
+    scope: OWNER_SCOPE,
   });
 
   // Let detector poll window pass to confirm no probe is called.

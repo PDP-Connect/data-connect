@@ -190,10 +190,7 @@ import {
   stageOAuthAuthorizationCodeRequest,
   updateRegisteredClientName,
 } from "./auth.ts";
-import {
-  autoEnrollEligibleSchedules,
-  listServerRunnableConnectorInstanceIds,
-} from "./auto-enroll-eligible-schedules.ts";
+import { autoEnrollEligibleSchedules, listServerRunnableConnections } from "./auto-enroll-eligible-schedules.ts";
 import type { CimdFetchDependencies } from "./cimd.ts";
 import { acquireDefaultDeliveryWorker, getDefaultDeliveryWorker } from "./client-event-delivery-worker.ts";
 import {
@@ -301,14 +298,14 @@ import {
 import { unresolvedOwnerActionEvidenceFromSummary } from "./owner-action-gate.ts";
 import { createOwnerAuthPlaceholder, OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import {
+  detachFromRequest,
   type PersonScope,
+  personScopeForConnectionOwner,
   personScopeFromBearer,
   requirePersonScope,
   personScopeFromCheckedSubject,
   personScopeFromOwnerToken,
   personScopeFromReadAuthority,
-  personScopeForConnectionOwner,
-  detachFromRequest,
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
@@ -2712,13 +2709,14 @@ export async function sweepExpiredPeople({
 
 async function resetOwnerConnectionAndStartFullSync({
   connectorInstanceId,
-  ownerSubjectId,
+  scope,
   controller,
 }: {
   connectorInstanceId: string;
-  ownerSubjectId: string;
+  scope: PersonScope;
   controller: Controller | null;
 }): Promise<unknown> {
+  const ownerSubjectId = requirePersonScope(scope).personId;
   const store = createRequestConnectorInstanceStore();
   const instance = await store.get(connectorInstanceId);
   if (!instance || instance.ownerSubjectId !== ownerSubjectId) {
@@ -2730,8 +2728,8 @@ async function resetOwnerConnectionAndStartFullSync({
   const started = await controller.runNow(instance.connectorId, {
     connectorInstanceId,
     fullRefresh: true,
-    ownerSubjectId,
     resetState: true,
+    scope,
   });
   await emitSpineEvent({
     actor_id: ownerSubjectId,
@@ -3983,11 +3981,13 @@ interface ActivateDraftConnectionStore {
 // so it's unit-testable against a fake store without a full server — see
 // test/activate-draft-connection.test.ts.
 type ActivationScheduleAttacher = (
+  scope: PersonScope,
   instance: { connectorId?: string; connectorInstanceId?: string; status?: string } | null | undefined
 ) => Promise<unknown>;
 
 export async function activateDraftConnection(
   connectorInstanceId: string,
+  scope: PersonScope,
   store: ActivateDraftConnectionStore,
   attachSchedule: ActivationScheduleAttacher
 ): Promise<unknown> {
@@ -4013,14 +4013,13 @@ export async function activateDraftConnection(
     return null;
   }
   return await attachSchedule(
+    scope,
     instance as { connectorId?: string; connectorInstanceId?: string; status?: string } | null | undefined
   );
 }
 
-function createActivationScheduleAttacher(controller: unknown) {
-  return async (
-    instance: { connectorId?: string; connectorInstanceId?: string; status?: string } | null | undefined
-  ) => {
+function createActivationScheduleAttacher(controller: unknown): ActivationScheduleAttacher {
+  return async (scope, instance) => {
     if (instance?.status !== "active") {
       return null;
     }
@@ -4033,6 +4032,7 @@ function createActivationScheduleAttacher(controller: unknown) {
       connectorInstanceId: instance.connectorInstanceId,
       controller,
       manifest,
+      scope,
     });
   };
 }
@@ -5615,13 +5615,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
   mountRefGrants(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefGrants>[1]);
   mountRefRuns(app, refSpineCorrelationsContext as unknown as Parameters<typeof mountRefRuns>[1]);
 
-  mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerSubjectId: getOwnerSubjectId, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
+  mountRefAppHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, ownerScope: ownerPersonScope, pdppError, handleError } as unknown as Parameters<typeof mountRefAppHistory>[1]);
 
   mountRefSyncHistory(app, { requireOwnerSession: ownerAuth.requireOwnerSession, requireReadAuthority, pdppError, handleError } as unknown as Parameters<typeof mountRefSyncHistory>[1]);
 
   mountRefAppAccess(app, {
     requireOwnerSession: ownerAuth.requireOwnerSession,
-    ownerSubjectId: getOwnerSubjectId,
     ownerScope: ownerPersonScope,
     list: listAppAccess,
     listRegisteredConnectorManifests,
@@ -5868,7 +5867,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // `ref.spine.events.page` operation continues to own envelope shape
   // and live-bearer redaction.
   const refSpineTimelinesContext = {
-    getRunTerminalStatus: (runId: string, subjectId: string) => getRunTerminalStatus(runId, subjectId),
+    getRunTerminalStatus,
     handleError,
     // biome-ignore lint/suspicious/noShadow: The local name follows the external payload vocabulary at this boundary.
     listSpineEventsPage: (kind: string, id: string, opts: unknown) =>
@@ -5898,11 +5897,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     getActiveRunOwner: (runId: string) => controller?.getActiveRunOwnerSubjectId?.(runId),
     getLatestRunEvent: (runId: string, connectionId: string | null, scope: PersonScope) =>
       getLatestRunEvent(runId, connectionId, scope),
-    getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope.personId),
+    getRunRecordOutcomes: (key: RunKey, scope: PersonScope) => getRunRecordOutcomes(key, scope),
     getRunStartedEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
-      getRunStartedEvent(runId, scope.personId, connectionId),
+      getRunStartedEvent(runId, scope, connectionId),
     getRunTerminalEvent: (runId: string, scope: PersonScope, connectionId: string | null) =>
-      getRunTerminalEvent(runId, scope.personId, connectionId),
+      getRunTerminalEvent(runId, scope, connectionId),
     handleError,
     listRunConnectionIds: (runId: string, scope: PersonScope) => listRunLifecycleConnectionIds(runId, scope),
     ownerPersonScope,
@@ -6065,10 +6064,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // claim. A `null` owner means the run is no longer active; cancelRun
       // has nothing left to cancel, so skip the call rather than fabricate
       // an owner identity.
-      const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(run_id);
-      if (restoreFailureOwnerSubjectId) {
-        await originalCancelRun?.(run_id, restoreFailureOwnerSubjectId);
-      }
+      await controller?.cancelActiveRunForRestoreFailure(run_id);
     },
     onViewportDispatchQueued: opts.onStreamingViewportQueued,
     ownerAuth,
@@ -6101,10 +6097,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         // cancellation before resolving the blocked interaction so the
         // runtime cannot record success, but resolve before awaiting the
         // cancellation because the connector may need it in order to exit.
-        const restoreFailureOwnerSubjectId = controller?.getActiveRunOwnerSubjectId(runId);
-        const cancellation = restoreFailureOwnerSubjectId
-          ? originalCancelRun?.(runId, restoreFailureOwnerSubjectId)
-          : undefined;
+        const cancellation = controller?.cancelActiveRunForRestoreFailure(runId);
         await originalRespondToInteraction(runId, {
           interaction_id: interactionId,
           status: "cancelled",
@@ -6127,9 +6120,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return originalRespondToInteraction(runId, input as Parameters<typeof originalRespondToInteraction>[1]);
     };
     if (originalCancelRun) {
-      controller.cancelRun = async (runId, requestingOwnerSubjectId) => {
-        if (controller.getActiveRunOwnerSubjectId(runId) !== requestingOwnerSubjectId) {
-          return originalCancelRun(runId, requestingOwnerSubjectId);
+      controller.cancelRun = async (runId, scope) => {
+        if (controller.getActiveRunOwnerSubjectId(runId) !== scope.personId) {
+          return originalCancelRun(runId, scope);
         }
         // Cancellation is a run-final barrier even when the connector is
         // blocked in structured browser assistance rather than a legacy
@@ -6139,7 +6132,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "run_cancelled",
           run_id: runId,
         });
-        return await originalCancelRun(runId, requestingOwnerSubjectId);
+        return await originalCancelRun(runId, scope);
       };
     }
     if (opts.presentationTerminalBarrier && typeof opts.presentationTerminalBarrier === "object") {
@@ -6265,17 +6258,17 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // See openspec/changes/add-owner-run-cancellation-control.
   mountRefRunCancel(app, {
     canAccessRun,
-    cancelRun: async (runId: string, requestingOwnerSubjectId: string) => {
+    cancelRun: async (runId: string, scope: PersonScope) => {
       const owner = controller?.getActiveRunOwnerSubjectId?.(runId);
-      if (owner === requestingOwnerSubjectId && controller) {
-        return controller.cancelRun(runId, requestingOwnerSubjectId);
+      if (owner === scope.personId && controller) {
+        return controller.cancelRun(runId, scope);
       }
-      const scheduled = await opts.cancelScheduledRun?.(runId, requestingOwnerSubjectId);
+      const scheduled = await opts.cancelScheduledRun?.(runId, scope.personId);
       if (scheduled && (scheduled as { status?: string }).status !== "no_active_run") {
         return scheduled;
       }
 
-      const terminal = await getRunTerminalStatus(runId, requestingOwnerSubjectId);
+      const terminal = await getRunTerminalStatus(runId, scope);
       return { run_id: runId, status: terminal ? "already_terminal" : "no_active_run" };
 
     },
@@ -6346,10 +6339,22 @@ export function buildAsApp(opts: ServerOpts = {}) {
           reason: "controller_unavailable",
         };
 
+  function summaryControllerFor(scope: PersonScope) {
+    if (!controller) {
+      return null;
+    }
+    const activeController = controller;
+    return {
+      ...activeController,
+      getScheduleForConnection: (connectorId: string, connectorInstanceId: string) =>
+        activeController.getSchedule(scope, connectorId, { connectorInstanceId }),
+    };
+  }
+
   const refConnectorsContext = {
     requireReadAuthority,
     canonicalConnectorKey,
-    resetConnectionState: (input: { connectorInstanceId: string; ownerSubjectId: string }) =>
+    resetConnectionState: (input: { connectorInstanceId: string; scope: PersonScope }) =>
       resetOwnerConnectionAndStartFullSync({ ...input, controller }),
     purgeBrowserProfile: createOwnerBrowserProfilePurger(opts),
     clearDefaultAccountTombstone: (input: { connectorId: string; ownerSubjectId: string }) =>
@@ -6361,25 +6366,29 @@ export function buildAsApp(opts: ServerOpts = {}) {
         ...(options as DeleteOwnedConnectionOptions),
         importBaseDir: manualUploadBaseDirectory(opts.dbPath || DB_PATH),
       }),
-    deleteSchedule: (connectorId: string, options: unknown) =>
+    deleteSchedule: (scope: PersonScope, connectorId: string, options: unknown) =>
       controller?.deleteSchedule(
+        scope,
         connectorId,
-        options as Parameters<NonNullable<typeof controller>["deleteSchedule"]>[1]
+        options as Parameters<NonNullable<typeof controller>["deleteSchedule"]>[2]
       ),
     emitSpineEvent,
     ensureRequestId,
-    getConnectorDetail: (id: string, options: { readonly scope: PersonScope }) =>
-      getConnectorDetail(id, controller, options),
+    getConnectorDetail: (id: string, { scope }: { readonly scope: PersonScope }) =>
+      getConnectorDetail(id, summaryControllerFor(scope), { scope }),
     getConnectorSummaryForRoute: (
       routeId: string,
-      options?: { readonly scope?: PersonScope; readonly profile?: ConnectorSummaryPageProfile }
-    ) => getConnectorSummaryForRoute(routeId, controller, options),
+      { profile, scope }: { readonly profile?: ConnectorSummaryPageProfile; readonly scope: PersonScope }
+    ) => getConnectorSummaryForRoute(routeId, summaryControllerFor(scope), {
+      ...(profile === undefined ? {} : { profile }),
+      scope,
+    }),
     getFleetHealthVerdict: async (scope: PersonScope) => {
       // Inventory and summaries consume one owner-visible snapshot of the
       // requesting person's own connections. This boundary removes internal
       // rows before reconciliation.
       const inventory = await listOwnerVisibleConnectorInstances(scope.personId);
-      const summaries = await listConnectorSummaries(controller, {
+      const summaries = await listConnectorSummaries(summaryControllerFor(scope), {
         includeRunSummaries: "singleton-active",
         scope,
         visibleConnections: inventory,
@@ -6396,9 +6405,9 @@ export function buildAsApp(opts: ServerOpts = {}) {
       });
     },
     getRuntimeStatus,
-    getSchedule: async (connectorId: string, options: unknown) =>
+    getSchedule: async (scope: PersonScope, connectorId: string, options: unknown) =>
       controller
-        ? await controller.getSchedule(connectorId, options as Parameters<typeof controller.getSchedule>[1])
+        ? await controller.getSchedule(scope, connectorId, options as Parameters<typeof controller.getSchedule>[2])
         : null,
     handleError,
     invalidateConnectorSummariesCache,
@@ -6413,6 +6422,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         sourcesVisibility?: boolean;
       }
     ) => {
+      const summaryController = summaryControllerFor(scope);
       const after = (page.cursor as ConnectorIdentityPageBoundary | null) ?? null;
       // The owner Sources page's exclusive opt-in (`sources_visibility=1`):
       // excludes a pure recovered historical fragment BEFORE `LIMIT` via a
@@ -6421,13 +6431,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // (Explore, Add Source, manual upload) omits this and reaches the
       // unfiltered branches below unchanged.
       if (page.sourcesVisibility) {
-        const { inventory, ...envelope } = await listConnectorSourcesSummaryPage(controller, {
+        const { data, has_more, next_cursor } = await listConnectorSourcesSummaryPage(summaryController, {
           after,
           includeRunSummaries: "singleton-active",
           limit: page.limit,
           scope,
         });
-        return envelope;
+        return { data, has_more, next_cursor };
       }
       // The three profile branches return different `data` element types
       // (`ConnectorSummary` / `ConnectorIdentityInventorySummary` /
@@ -6444,7 +6454,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         readonly next_cursor: string | null;
       };
       if (page.profile === "identity_inventory") {
-        summaryPage = await listConnectorSummaryPage(controller, {
+        summaryPage = await listConnectorSummaryPage(summaryController, {
           after,
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
@@ -6453,7 +6463,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           profile: page.profile,
         });
       } else if (page.profile === "retained_count_summary") {
-        summaryPage = await listConnectorSummaryPage(controller, {
+        summaryPage = await listConnectorSummaryPage(summaryController, {
           after,
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
@@ -6462,7 +6472,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           profile: page.profile,
         });
       } else {
-        summaryPage = await listConnectorSummaryPage(controller, {
+        summaryPage = await listConnectorSummaryPage(summaryController, {
           after,
           connectorId: page.connectorId ?? null,
           includeRunSummaries: "singleton-active",
@@ -6502,7 +6512,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         }),
       };
     },
-    listSchedules: async () => (controller ? await controller.listSchedules() : []),
+    listSchedules: async (scope: PersonScope) => (controller ? await controller.listSchedules(scope) : []),
     markConnectorSummaryEvidenceDirty,
     onScheduleMutation: opts.onScheduleMutation,
     parkSearchIndexDirtyScope,
@@ -6574,11 +6584,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return handle;
     },
     setReferenceTraceId,
-    setScheduleEnabled: (connectorId: string, enabled: boolean, options: unknown) =>
+    setScheduleEnabled: (scope: PersonScope, connectorId: string, enabled: boolean, options: unknown) =>
       controller?.setScheduleEnabled(
+        scope,
         connectorId,
         enabled,
-        options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[2]
+        options as Parameters<NonNullable<typeof controller>["setScheduleEnabled"]>[3]
       ),
     // Connection revoke/delete share the SAME store primitives the owner-agent
     // bearer routes use (`mountOwnerConnectionRevoke` / `mountOwnerConnectionDelete`
@@ -6592,11 +6603,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
         connectorInstanceId,
         options as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["updateStatus"]>[1]
       ),
-    upsertSchedule: (connectorId: string, input: unknown, options: unknown) =>
+    upsertSchedule: (scope: PersonScope, connectorId: string, input: unknown, options: unknown) =>
       controller?.upsertSchedule(
+        scope,
         connectorId,
-        input as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[1],
-        options as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[2]
+        input as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[2],
+        options as Parameters<NonNullable<typeof controller>["upsertSchedule"]>[3]
       ),
   };
 
@@ -6682,7 +6694,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resumeHistoricalArchiveConnectionAndRunFirstSync: async (input: {
       connectorId: string;
       connectorInstanceId: string;
-      ownerSubjectId: string;
+      scope: PersonScope;
     }) => {
       const store = createRequestConnectorInstanceStore();
       await applyResume(
@@ -6711,7 +6723,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       }
       const started = (await controller.runNow(input.connectorId, {
         connectorInstanceId: input.connectorInstanceId,
-        ownerSubjectId: input.ownerSubjectId,
+        scope: input.scope,
       })) as { run_id?: string } | undefined;
       if (typeof started?.run_id !== "string" || started.run_id.length === 0) {
         return {
@@ -6904,8 +6916,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
       return setId ? createRequestAcquisitionBatchStore().get(setId) : null;
     },
     getOwnerSubjectId,
-    getProductRunHistoryForConnectionRunId: (connectorInstanceId: string, runId: string) =>
-      getDefaultSchedulerStore().getProductRunHistoryForConnectionRunId?.(connectorInstanceId, runId) ?? null,
+    getProductRunHistoryForConnectionRunId: (scope: PersonScope, connectorInstanceId: string, runId: string) =>
+      getDefaultSchedulerStore().getProductRunHistoryForConnectionRunId?.(scope, connectorInstanceId, runId) ?? null,
     handleError,
     pdppError,
     requireOwnerSession: ownerAuth.requireOwnerSession,
@@ -6929,16 +6941,12 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // store — this allowlist is the fallback for a manifest declaring NONE,
     // which no registered connector currently does.
     configuredProviderAuthConnectorKeys: opts.configuredProviderAuthConnectorKeys ?? [],
+    attachActivationSchedule: attachActivationScheduleForConnection,
     createRequestConnectorInstanceStore: () => {
       const store = createRequestConnectorInstanceStore();
       return {
-        upsert: async (record: unknown) => {
-          const instance = await store.upsert(
-            record as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["upsert"]>[0]
-          );
-          await attachActivationScheduleForConnection(instance);
-          return instance;
-        },
+        upsert: (record: unknown) =>
+          store.upsert(record as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["upsert"]>[0]),
       };
     },
     createTraceContext,
@@ -7690,9 +7698,10 @@ function buildRsApp(opts: ServerOpts = {}) {
   // (registered after) share the same context object.
   const rsMutationContext = {
     // See add-static-secret-owner-session-connect-path design Decision 5.
-    activateDraftConnection: (connectorInstanceId: string) =>
+    activateDraftConnection: (connectorInstanceId: string, scope: PersonScope) =>
       activateDraftConnection(
         connectorInstanceId,
+        scope,
         createRequestConnectorInstanceStore(),
         attachActivationScheduleForConnection
       ),
@@ -8084,7 +8093,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     getOwnerTokenSubjectId,
     handleError,
     invalidateConnectorSummariesCache,
-    listSchedules: async () => (opts.controller ? await opts.controller.listSchedules() : []),
+    listSchedules: async (scope: PersonScope) => (opts.controller ? await opts.controller.listSchedules(scope) : []),
     markConnectorSummaryEvidenceDirty,
     pdppError,
     projectStorageDisplayName,
@@ -8130,9 +8139,10 @@ function buildRsApp(opts: ServerOpts = {}) {
     AmbiguousConnectionError,
     canonicalConnectorKey,
     createTraceContext,
-    deleteSchedule: (connectorId: string, options: unknown) =>
+    deleteSchedule: (scope: PersonScope, connectorId: string, options: unknown) =>
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       (opts.controller as unknown as Record<string, (...args: unknown[]) => unknown>).deleteSchedule?.(
+        scope,
         connectorId,
         options
       ),
@@ -8150,9 +8160,10 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireToken,
     resolveOwnerConnectorNamespace,
     setReferenceTraceId,
-    setScheduleEnabled: (connectorId: string, enabled: boolean, options: unknown) =>
+    setScheduleEnabled: (scope: PersonScope, connectorId: string, enabled: boolean, options: unknown) =>
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       (opts.controller as unknown as Record<string, (...args: unknown[]) => unknown>).setScheduleEnabled?.(
+        scope,
         connectorId,
         enabled,
         options
@@ -8478,7 +8489,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireOwner,
     requireToken,
     getOwnerSubjectId: getOwnerTokenSubjectId,
-    resetConnectionState: (input: { connectorInstanceId: string; ownerSubjectId: string }) =>
+    resetConnectionState: (input: { connectorInstanceId: string; scope: PersonScope }) =>
       resetOwnerConnectionAndStartFullSync({ ...input, controller: opts.controller ?? null }),
     handleError,
     pdppError,
@@ -9554,7 +9565,10 @@ async function startServerOwned(
   });
   // Runs queued by a previous process must not start in this one: no generation a
   // dead process admitted work under may match once this process promotes or dispatches.
-  await invalidateAdmittedWorkAtBoot(getDefaultSchedulerStore());
+  await invalidateAdmittedWorkAtBoot(
+    getDefaultSchedulerStore(),
+    systemScope("invalidate the work a previous process admitted, at boot")
+  );
   await controller.reconcileBrowserSurfaceLeasesAfterBoot();
   await reconcileUnrestoredPresentationScreens({
     browserSurfaceAllocator: (browserSurfaceControllerOptions as Record<string, unknown>)
@@ -10230,6 +10244,7 @@ async function startServerOwned(
     const autoEnrollOptOut = process.env.PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT === "1";
     const autoEnrollEnabled =
       opts.autoEnrollEligibleSchedules === undefined ? !autoEnrollOptOut : !!opts.autoEnrollEligibleSchedules;
+    const enrollAtBoot = systemScope("enroll connections in scheduled sync at boot");
     const recordAutoEnrollDecision = async (connectorId: string, reason: string | null): Promise<void> => {
       const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
       const instanceStore = createRequestConnectorInstanceStore();
@@ -10276,18 +10291,20 @@ async function startServerOwned(
         }
         return false;
       },
-      // Key each schedule row to the connection it refreshes. Without this the
-      // controller falls back to the bare connector id, producing a row that
-      // matches no `connector_instances` row: the scheduler dispatches it,
-      // admission raises `connector_instance_not_found`, and the connection
-      // never refreshes while later boots count the orphan `skipped_existing`.
-      listActiveConnectorInstanceIds: async (connectorId: string) => {
+      // Key each schedule row to the connection it refreshes, and read and
+      // write it as the person who owns that connection. A row keyed by the
+      // bare connector id matches no `connector_instances` row: it has no
+      // owner and the scheduler skips it.
+      listActiveConnections: async (connectorId: string) => {
         const canonicalId = canonicalConnectorKey(connectorId) ?? connectorId;
         const instances = await createRequestConnectorInstanceStore().listActiveByConnector(
           ownerAuthSubjectId,
           canonicalId
         );
-        return listServerRunnableConnectorInstanceIds(instances);
+        return listServerRunnableConnections(instances).map((instance) => ({
+          connectorInstanceId: instance.connectorInstanceId,
+          scope: personScopeForConnectionOwner(enrollAtBoot, instance.ownerSubjectId),
+        }));
       },
       listConnectors: async () => {
         const manifests = await collectValidRegisteredConnectorManifests({
@@ -11021,6 +11038,7 @@ export function createReferenceSchedulerManager({
   let scheduler: import("../runtime/scheduler.ts").Scheduler | null = null;
   let stopped = false;
   let refreshChain = Promise.resolve();
+  const scheduledSyncs = systemScope("scheduled syncs");
 
 
   function registerRunCancellation(registration: ScheduledRun) {
@@ -11077,7 +11095,7 @@ export function createReferenceSchedulerManager({
     });
 
   async function buildConnectors() {
-    const schedules = await Promise.resolve(schedulerStore.listSchedules());
+    const schedules = await Promise.resolve(schedulerStore.listAllSchedules(scheduledSyncs));
     const enabledSchedules = schedules.filter((schedule) => schedule?.enabled === true);
     // biome-ignore lint/suspicious/noEvolvingTypes: This runtime-untyped boundary requires staged type narrowing.
     const connectors = [];
@@ -11119,9 +11137,18 @@ export function createReferenceSchedulerManager({
           logger?.warn?.({ connector_id: connectorId }, "skipping scheduled connector without runnable implementation");
           continue;
         }
+        // A scheduled run acts as the person who owns the connection. A row
+        // whose connection has no owner has no one to run as.
+        if (!schedule.connection_owner) {
+          logger?.warn?.(
+            { connector_id: connectorId, connector_instance_id: schedule.connector_instance_id },
+            "skipping scheduled connector whose connection has no owner"
+          );
+          continue;
+        }
+        const scope = personScopeForConnectionOwner(scheduledSyncs, schedule.connection_owner);
         // Scheduler rows are not capabilities. Authorize their exact stored
-        // connection (or materialize this owner's default only when the legacy
-        // row lacks a selector) before the scheduler can create run.started.
+        // connection before the scheduler can create run.started.
         const connectorInstanceStore = createRequestConnectorInstanceStore();
         const instanceId = schedule.connector_instance_id;
         const instance = instanceId ? await connectorInstanceStore.get(instanceId) : null;
@@ -11130,7 +11157,7 @@ export function createReferenceSchedulerManager({
           connectorId,
           connectorInstanceId: instanceId ?? null,
           connectorInstanceStore,
-          ownerSubjectId: instance?.ownerSubjectId ?? ownerSubjectId,
+          ownerSubjectId: scope.personId,
         });
         connectors.push({
           connectorId: namespace.connectorId,
@@ -11138,8 +11165,8 @@ export function createReferenceSchedulerManager({
           connectorPath,
           intervalMs: Math.max(1, schedule.interval_seconds) * 1000,
           manifest,
-          ownerSubjectId: namespace.ownerSubjectId,
-          ownerToken: await controller.issueRuntimeOwnerToken(namespace.ownerSubjectId),
+          ownerToken: await controller.issueRuntimeOwnerToken(scope.personId),
+          scope,
         });
       } catch (err) {
         logScheduleRefreshSkip(logger, schedule, err);
@@ -11177,11 +11204,11 @@ export function createReferenceSchedulerManager({
           const handle = await controller.runNow(connectorId, {
             ...(opts.scheduleGeneration === undefined ? {} : { scheduleGeneration: opts.scheduleGeneration }),
             connectorInstanceId: opts.connectorInstanceId,
-            ownerSubjectId: opts.ownerSubjectId,
             ownerToken: opts.ownerToken,
             priorityClass: opts.priorityClass,
             recoveryOnly: opts.recoveryOnly === true,
             rsUrl: opts.rsUrl,
+            scope: opts.scope,
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
           const surfaceUnavailableStatuses = new Set([
@@ -11197,7 +11224,7 @@ export function createReferenceSchedulerManager({
           // From here the run exists: whatever ends it is the outcome of an attempt.
           opts.onStarted?.();
           const terminalStatus = await controller.awaitRun(handle.run_id);
-          const terminalEvent = await getRunTerminalEvent(handle.run_id, opts.ownerSubjectId);
+          const terminalEvent = await getRunTerminalEvent(handle.run_id, opts.scope);
           const terminalData =
             terminalEvent?.data && typeof terminalEvent.data === "object"
               ? (terminalEvent.data as Record<string, unknown>)
@@ -11248,8 +11275,8 @@ export function createReferenceSchedulerManager({
       ...(controller?.blobUploadCredentialHooks ? { blobUploadCredentialHooks: controller.blobUploadCredentialHooks } : {}),
       // Every direct (non-managed) scheduled launch starts the implementation
       // installed at that moment, under the connector lifecycle lock.
-      admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>
-        controller.admitLaunch(connectorId, { connectorInstanceId }),
+      admitLaunch: ({ connectorId, connectorInstanceId = connectorId, scope }) =>
+        controller.admitLaunch(connectorId, { connectorInstanceId, scope }),
       // A refused run token is replaced before the retry; see `SchedulerOptions.refreshOwnerToken`.
       refreshOwnerToken: (subjectId) => controller.issueRuntimeOwnerToken(subjectId),
       connectors,
@@ -11607,7 +11634,9 @@ export function createReferenceSchedulerManager({
   }
 
   function refresh() {
-    refreshChain = refreshChain.then(restart, restart);
+    // A schedule change made by a request refreshes the scheduler; the rebuild
+    // is server work for every connection's owner, not part of that request.
+    refreshChain = detachFromRequest(() => refreshChain.then(restart, restart));
     return refreshChain;
   }
 

@@ -45,6 +45,7 @@ import { exec, referenceQueries } from "../lib/db.ts";
 import { listSpineEventsPage, type SpineEventRecord } from "../lib/spine.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
@@ -87,6 +88,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
 const OWNER_SUBJECT_ID = "owner_local";
 const OTHER_SUBJECT_ID = "owner_other";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
+const OTHER_SCOPE = personScopeFromCheckedSubject(OTHER_SUBJECT_ID, "owner_session");
 const OWNER_CLIENT_ID = "cli_longview";
 const NOW = "2026-05-31T00:00:00.000Z";
 
@@ -310,13 +313,19 @@ interface SeedScheduleOptions {
   connectorId: string;
   connectorInstanceId: string;
   enabled?: boolean;
+  scope?: PersonScope;
 }
 
 // Seed an enabled schedule for one connection directly, so pause/resume have a
 // row to act on without driving a real run or PUT lifecycle.
-async function seedSchedule({ connectorInstanceId, connectorId, enabled = true }: SeedScheduleOptions): Promise<void> {
+async function seedSchedule({
+  connectorInstanceId,
+  connectorId,
+  enabled = true,
+  scope = OWNER_SCOPE,
+}: SeedScheduleOptions): Promise<void> {
   const store = createSqliteSchedulerStore();
-  await store.createSchedule({
+  await store.createSchedule(scope, {
     connector_id: connectorId,
     connector_instance_id: connectorInstanceId,
     created_at: NOW,
@@ -327,8 +336,8 @@ async function seedSchedule({ connectorInstanceId, connectorId, enabled = true }
   });
 }
 
-async function scheduleEnabled(connectorInstanceId: string): Promise<boolean | null> {
-  const record = await createSqliteSchedulerStore().getSchedule(connectorInstanceId);
+async function scheduleEnabled(connectorInstanceId: string, scope: PersonScope = OWNER_SCOPE): Promise<boolean | null> {
+  const record = await createSqliteSchedulerStore().getSchedule(scope, connectorInstanceId);
   return record ? record.enabled : null;
 }
 
@@ -348,8 +357,8 @@ async function deleteSchedule(rsUrl: string, ownerToken: string, path: string): 
   });
 }
 
-async function scheduleExists(connectorInstanceId: string): Promise<boolean> {
-  return (await createSqliteSchedulerStore().getSchedule(connectorInstanceId)) !== null;
+async function scheduleExists(connectorInstanceId: string, scope: PersonScope = OWNER_SCOPE): Promise<boolean> {
+  return (await createSqliteSchedulerStore().getSchedule(scope, connectorInstanceId)) !== null;
 }
 
 // data is `unknown` on the real SpineEventRecord; this suite reads a fixed
@@ -606,12 +615,17 @@ test("owner-agent schedule action cannot cross owners (other-owner instance is n
       ownerSubjectId: OTHER_SUBJECT_ID,
       sourceBindingKey: "other@example.com",
     });
-    await seedSchedule({ connectorId: connectorKey, connectorInstanceId: "cin_spotify_other", enabled: true });
+    await seedSchedule({
+      connectorId: connectorKey,
+      connectorInstanceId: "cin_spotify_other",
+      enabled: true,
+      scope: OTHER_SCOPE,
+    });
     const ownerToken = await issueOwnerToken(asUrl);
     const { status } = await postSchedule(rsUrl, ownerToken, "/v1/owner/connections/cin_spotify_other/schedule/pause");
     // Resolver rejects the foreign instance; the row is untouched.
     assert.ok(status === 404 || status === 403, `expected 404/403, got ${status}`);
-    assert.equal(await scheduleEnabled("cin_spotify_other"), true, "foreign schedule must be untouched");
+    assert.equal(await scheduleEnabled("cin_spotify_other", OTHER_SCOPE), true, "foreign schedule must be untouched");
   });
 });
 
@@ -828,11 +842,16 @@ test("owner-agent delete cannot cross owners (other-owner schedule is untouched)
       ownerSubjectId: OTHER_SUBJECT_ID,
       sourceBindingKey: "other@example.com",
     });
-    await seedSchedule({ connectorId: connectorKey, connectorInstanceId: "cin_spotify_other", enabled: true });
+    await seedSchedule({
+      connectorId: connectorKey,
+      connectorInstanceId: "cin_spotify_other",
+      enabled: true,
+      scope: OTHER_SCOPE,
+    });
     const ownerToken = await issueOwnerToken(asUrl);
     const { status } = await deleteSchedule(rsUrl, ownerToken, "/v1/owner/connections/cin_spotify_other/schedule");
     assert.ok(status === 404 || status === 403, `expected 404/403, got ${status}`);
-    assert.equal(await scheduleExists("cin_spotify_other"), true, "foreign schedule must be untouched");
+    assert.equal(await scheduleExists("cin_spotify_other", OTHER_SCOPE), true, "foreign schedule must be untouched");
   });
 });
 

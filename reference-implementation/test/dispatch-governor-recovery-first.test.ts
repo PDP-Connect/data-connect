@@ -26,6 +26,9 @@ import {
   type DispatchGovernorRuntimeState,
 } from "../runtime/scheduler/dispatch-governor.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 function freshRuntime(): DispatchGovernorRuntimeState {
   return {
@@ -57,7 +60,7 @@ function schedule(overrides = {}) {
     connectorPath: "/unused",
     intervalMs: 60_000,
     manifest: {},
-    ownerSubjectId: "owner_local",
+    scope: OWNER_SCOPE,
     ownerToken: "owner-token",
     ...overrides,
   };

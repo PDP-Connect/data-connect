@@ -9,8 +9,6 @@
 			"fn resolveOwnerReadScope | ownerSubjectId = getOwnerTokenSubjectId ( req )": 1,
 			"fn resolveOwnerManifestFromScope | ownerSubjectId : ( ownerScope . owner_subject_id as string | undefined ) || OWNER_AUTH_DEFAULT_SUBJECT_ID @ namespace = await resolveOwnerConnectorInstanceNamespace ( { allowDefaultAccount :": 1,
 			"fn buildAsApp > fn getOwnerSubjectId | function getOwnerSubjectId ( req : ReqLike ) : string {…}": 1,
-			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppHistory ( app , { requireOwnerSession : ownerAuth": 1,
-			"fn buildAsApp | ownerSubjectId : getOwnerSubjectId @ mountRefAppAccess ( app , { requireOwnerSession : ownerAuth": 1,
 			"fn buildAsApp > fn collectDeploymentReport > fn getRuntimeCapabilityPosture | subjectId = getOwnerSubjectId ( req as ReqLike )": 1,
 			"fn buildAsApp | getOwnerSubjectId @ refAdminContext = { collectDeploymentReport : ( req :": 1,
 			"fn buildAsApp | getOwnerSubjectId @ mountRefRecordRejections ( app , { createRequestConnectorInstanceStore , createRequestRecordRejectionStore": 1,
@@ -109,7 +107,7 @@
 			"fn buildReactivateHandler > fn <anonymous> | ownerSubjectId = ctx . getOwnerTokenSubjectId ( req )": 1
 		},
 		"server/routes/owner-connection-reset-state.ts": {
-			"fn mountOwnerConnectionResetState | ctx : { readonly requireToken : MiddlewareHandler ; readonly requireOwner : MiddlewareHandler ; readonly getOwnerSubjectId : ( req : unknown ) => string ; readonly resetConnectionState : ( input : { connectorInstanceId : string ; ownerSubjectId : string } ) => Promise < unknown > ; readonly handleError : ( res : unknown , error : unknown ) => void ; readonly pdppError : PdppErrorFn ; } @ export function mountOwnerConnectionResetState ( app : App ,": 1,
+			"fn mountOwnerConnectionResetState | ctx : { readonly requireToken : MiddlewareHandler ; readonly requireOwner : MiddlewareHandler ; readonly getOwnerSubjectId : ( req : unknown ) => string ; readonly resetConnectionState : ( input : { connectorInstanceId : string ; scope : PersonScope } ) => Promise < unknown > ; readonly handleError : ( res : unknown , error : unknown ) => void ; readonly pdppError : PdppErrorFn ; } @ export function mountOwnerConnectionResetState ( app : App ,": 1,
 			"fn mountOwnerConnectionResetState > app.post(\"/v1/owner/connections/:connectorInstanceId/reset-state\") > fn <arg 3 of app.post> | ownerSubjectId = ctx . getOwnerSubjectId ( req )": 1
 		},
 		"server/routes/owner-connection-resume.ts": {

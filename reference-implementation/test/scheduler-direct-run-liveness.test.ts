@@ -13,6 +13,7 @@ import type { Scheduler } from "../runtime/scheduler.ts";
 import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunCancellationRegistration, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
@@ -21,6 +22,7 @@ import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 const CONNECTOR_ID = "scheduler-direct-liveness";
 const CONNECTOR_INSTANCE_ID = "cin_scheduler_direct_liveness";
 const TEST_OWNER = "owner_scheduler_liveness";
+const TEST_SCOPE = personScopeFromCheckedSubject(TEST_OWNER, "owner_session");
 
 const MANIFEST = {
   connector_id: CONNECTOR_ID,
@@ -117,7 +119,7 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
   const connector = writePausedConnector();
   await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(TEST_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   let scheduler: Scheduler | null = null;
 
   t.after(() => {
@@ -140,8 +142,8 @@ test("direct scheduled run persists active liveness until terminal", async (t) =
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: TEST_OWNER,
         ownerToken: "owner-token",
+        scope: TEST_SCOPE,
       },
     ],
     getState: async () => null,
@@ -197,7 +199,7 @@ test("direct scheduled run cancellation registers by run id and terminals as can
   const connector = writePausedConnector();
   await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(TEST_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   const completedRuns: RunRecord[] = [];
   const unregistered: string[] = [];
   let scheduler: Scheduler | null = null;
@@ -226,8 +228,8 @@ test("direct scheduled run cancellation registers by run id and terminals as can
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: TEST_OWNER,
         ownerToken: "owner-token",
+        scope: TEST_SCOPE,
       },
     ],
     getState: async () => null,
@@ -299,10 +301,10 @@ test("direct scheduled run skips without spawning a child when durable active-ru
   const connector = writePausedConnector();
   await initFixtureDb(dbPath);
   const schedulerStore = createSqliteSchedulerStore();
-  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
+  await seedEnabledSchedule(TEST_SCOPE, schedulerStore, CONNECTOR_ID, CONNECTOR_INSTANCE_ID);
   let scheduler: Scheduler | null = null;
 
-  await schedulerStore.upsertActiveRun({
+  await schedulerStore.upsertActiveRun(TEST_SCOPE, {
     connector_id: CONNECTOR_ID,
     connector_instance_id: CONNECTOR_INSTANCE_ID,
     run_generation: 1,
@@ -332,8 +334,8 @@ test("direct scheduled run skips without spawning a child when durable active-ru
         connectorPath: connector.connectorPath,
         intervalMs: 60_000,
         manifest: MANIFEST,
-        ownerSubjectId: TEST_OWNER,
         ownerToken: "owner-token",
+        scope: TEST_SCOPE,
       },
     ],
     getState: async () => null,

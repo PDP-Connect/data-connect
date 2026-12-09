@@ -12,6 +12,7 @@ import {
 } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   ConnectorInstanceCredentialError,
   createSqliteConnectorInstanceCredentialStore,
@@ -19,6 +20,9 @@ import {
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { resolveStaticSecretRunEnv as resolveStaticSecretRunEnvUntyped } from "../server/stores/static-secret-run-credentials.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+// The controller in this file is made with ownerSubjectId "owner_1".
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_1", "owner_session");
 
 type ResolveStaticSecretRunEnv = (args: {
   connectorId: string;
@@ -279,6 +283,7 @@ test("a captured credential is injected into the connector run scoped to one con
     manifest: GMAIL_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_personal",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -314,6 +319,7 @@ test("a captured ChatGPT username/password credential is injected into the conne
     manifest: CHATGPT_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_chatgpt",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -365,6 +371,7 @@ test("a connector credential_rejected terminal marks the injected stored credent
     manifest: CHATGPT_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_chatgpt_rejected",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -403,6 +410,7 @@ test("a captured Amazon username/password credential is injected into the connec
     manifest: AMAZON_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_amazon",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -434,6 +442,7 @@ test("the first browser enrollment run receives both sealed Reddit fields", asyn
     manifest: REDDIT_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_reddit",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
   assert.equal(calls.length, 1);
@@ -471,6 +480,7 @@ test("non-secret static setup fields are injected with the captured credential",
     manifest: GMAIL_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_personal",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -513,12 +523,14 @@ test("two mailboxes run with two distinct injected secrets (no process-global co
     manifest: GMAIL_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_personal",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow(GMAIL_CONNECTOR, {
     connectorInstanceId: "cin_work",
     manifest: GMAIL_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_work",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -550,6 +562,7 @@ test("a static-secret connection with no captured credential fails closed before
         manifest: GMAIL_MANIFEST,
         ownerToken: "owner-token",
         runId: "run_personal",
+        scope: OWNER_SCOPE,
       }),
     (err) => hasCode(err) && err.code === "credential_not_found"
   );
@@ -579,6 +592,7 @@ test("a browser-collector connection with no captured static login credential st
     manifest: CHATGPT_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_chatgpt",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -601,6 +615,7 @@ test("a non-static-secret connector receives no injected secret", async (t) => {
     manifest: NON_SECRET_MANIFEST,
     ownerToken: "owner-token",
     runId: "run_amazon",
+    scope: OWNER_SCOPE,
   });
   await controller.drainActiveRuns(1000);
 
@@ -634,6 +649,7 @@ test("a revoked credential fails the run closed (no stale or process-global secr
         manifest: GMAIL_MANIFEST,
         ownerToken: "owner-token",
         runId: "run_personal",
+        scope: OWNER_SCOPE,
       }),
     (err) => hasCode(err) && err.code === "credential_revoked"
   );
@@ -685,6 +701,7 @@ test("a resolver failure occurs before managed browser-surface acquisition", asy
         manifest: GMAIL_MANIFEST,
         ownerToken: "owner-token",
         runId: "run_personal",
+        scope: OWNER_SCOPE,
       }),
     (err) => hasCode(err) && err.code === "credential_revoked"
   );

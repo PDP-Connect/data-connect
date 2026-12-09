@@ -19,12 +19,14 @@ import test from "node:test";
 import { emitSpineEvent } from "../lib/spine.ts";
 import { boundConnectorErrorCode, boundConnectorErrorMessage } from "../runtime/connector-gap-bounding.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 interface RunHistoryTestRow {
@@ -703,7 +705,7 @@ test("scheduler.appendRunHistory upserts scheduler-only enrichment onto the spin
     assert.equal(beforeMerge?.scheduler_managed, 0, "not yet scheduler_managed before the scheduler's own append");
 
     const store = createSqliteSchedulerStore();
-    await store.appendRunHistory({
+    await store.appendRunHistory(OWNER_SCOPE, {
       attempt: 2,
       checkpointSummary: { streams: 3 },
       completedAt: "2026-04-29T04:00:00.000Z",
@@ -756,7 +758,7 @@ for (const order of ["scheduler first", "runtime first"] as const) {
           startedAt: "2026-04-29T03:59:00.000Z",
           status: "failed" as const,
         };
-        return store.appendRunHistory(entry);
+        return store.appendRunHistory(OWNER_SCOPE, entry);
       };
       const runtimeFailed = () => {
         const event = terminalEvent(runId, connectorInstanceId, "run.failed", "failed");
@@ -802,7 +804,7 @@ test("listRunHistory (scheduler cadence hydration) stays scoped to scheduler_man
     // A scheduled run that also goes through the scheduler's own append.
     await emitSpineEvent(startedEvent("run_via_scheduler", "cin_via_scheduler", "scheduled"));
     await emitSpineEvent(terminalEvent("run_via_scheduler", "cin_via_scheduler", "run.completed", "succeeded"));
-    await store.appendRunHistory({
+    await store.appendRunHistory(OWNER_SCOPE, {
       attempt: 1,
       checkpointSummary: null,
       completedAt: "2026-04-29T04:00:00.000Z",

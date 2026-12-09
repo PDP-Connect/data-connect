@@ -29,6 +29,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   closePostgresStorage,
   getPostgresPool,
@@ -52,6 +53,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const SOURCE_ID = "https://test.pdpp.dev/connectors/semantic-surface";
 const SEMANTIC_CONNECTOR = "semantic-surface";
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const SEMANTIC_MANIFEST = withFixtureSourceDeclaration(
   {
@@ -156,7 +158,7 @@ test("SchedulerStore exposes only semantic schedule lifecycle methods", () => {
 test("createSchedule + getSchedule round-trip surfaces enabled as a boolean (true)", async () => {
   await withFreshStore(async (store) => {
     const now = "2026-04-29T00:00:00.000Z";
-    await store.createSchedule({
+    await store.createSchedule(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       created_at: now,
       enabled: true,
@@ -165,7 +167,7 @@ test("createSchedule + getSchedule round-trip surfaces enabled as a boolean (tru
       updated_at: now,
     });
 
-    const got = await store.getSchedule(SEMANTIC_CONNECTOR);
+    const got = await store.getSchedule(OWNER_SCOPE, SEMANTIC_CONNECTOR);
     assert.ok(got, "expected a schedule record");
     assert.equal(typeof got.enabled, "boolean", "enabled must round-trip as a boolean, not a 0|1 integer");
     assert.equal(got.enabled, true);
@@ -176,7 +178,7 @@ test("createSchedule + getSchedule round-trip surfaces enabled as a boolean (tru
 test("createSchedule + getSchedule round-trip surfaces enabled as a boolean (false)", async () => {
   await withFreshStore(async (store) => {
     const now = "2026-04-29T00:00:00.000Z";
-    await store.createSchedule({
+    await store.createSchedule(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       created_at: now,
       enabled: false,
@@ -185,7 +187,7 @@ test("createSchedule + getSchedule round-trip surfaces enabled as a boolean (fal
       updated_at: now,
     });
 
-    const got = await store.getSchedule(SEMANTIC_CONNECTOR);
+    const got = await store.getSchedule(OWNER_SCOPE, SEMANTIC_CONNECTOR);
     assert.ok(got, "expected a schedule record");
     assert.equal(typeof got.enabled, "boolean", "enabled must round-trip as a boolean, not a 0|1 integer");
     assert.equal(got.enabled, false);
@@ -196,7 +198,7 @@ test("createSchedule + getSchedule round-trip surfaces enabled as a boolean (fal
 test("setScheduleEnabled toggles the boolean without leaking 0|1", async () => {
   await withFreshStore(async (store) => {
     const now = "2026-04-29T00:00:00.000Z";
-    await store.createSchedule({
+    await store.createSchedule(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       created_at: now,
       enabled: true,
@@ -205,14 +207,14 @@ test("setScheduleEnabled toggles the boolean without leaking 0|1", async () => {
       updated_at: now,
     });
 
-    await store.setScheduleEnabled(SEMANTIC_CONNECTOR, false, "2026-04-29T00:00:01.000Z");
-    const paused = await store.getSchedule(SEMANTIC_CONNECTOR);
+    await store.setScheduleEnabled(OWNER_SCOPE, SEMANTIC_CONNECTOR, false, "2026-04-29T00:00:01.000Z");
+    const paused = await store.getSchedule(OWNER_SCOPE, SEMANTIC_CONNECTOR);
     assert.ok(paused, "expected a schedule record");
     assert.equal(typeof paused.enabled, "boolean");
     assert.equal(paused.enabled, false);
 
-    await store.setScheduleEnabled(SEMANTIC_CONNECTOR, true, "2026-04-29T00:00:02.000Z");
-    const resumed = await store.getSchedule(SEMANTIC_CONNECTOR);
+    await store.setScheduleEnabled(OWNER_SCOPE, SEMANTIC_CONNECTOR, true, "2026-04-29T00:00:02.000Z");
+    const resumed = await store.getSchedule(OWNER_SCOPE, SEMANTIC_CONNECTOR);
     assert.ok(resumed, "expected a schedule record");
     assert.equal(typeof resumed.enabled, "boolean");
     assert.equal(resumed.enabled, true);
@@ -223,7 +225,7 @@ test("scheduler run history and last-run time round-trip through semantic method
   await withFreshStore(async (store) => {
     const startedAt = "2026-04-29T01:00:00.000Z";
     const completedAt = "2026-04-29T01:00:01.000Z";
-    await store.appendRunHistory({
+    await store.appendRunHistory(OWNER_SCOPE, {
       attempt: 1,
       checkpointSummary: { streams: 1 },
       completedAt,
@@ -242,7 +244,13 @@ test("scheduler run history and last-run time round-trip through semantic method
       terminalReason: null,
       traceId: "trc_semantic_history",
     });
-    await store.upsertLastRunTime("cin_semantic_history", 1_776_000_001_000, completedAt, SEMANTIC_CONNECTOR);
+    await store.upsertLastRunTime(
+      OWNER_SCOPE,
+      "cin_semantic_history",
+      1_776_000_001_000,
+      completedAt,
+      SEMANTIC_CONNECTOR
+    );
 
     const history = await store.listRunHistory(10);
     assert.equal(history.length, 1);
@@ -269,12 +277,15 @@ test("scheduler run history and last-run time round-trip through semantic method
       terminalReason: null,
       traceId: "trc_semantic_history",
     });
-    assert.equal((await store.getLatestRunHistoryForConnection("cin_semantic_history"))?.runId, "run_semantic_history");
     assert.equal(
-      (await store.getLatestRunHistoryForConnection("cin_semantic_history", "succeeded"))?.runId,
+      (await store.getLatestRunHistoryForConnection(OWNER_SCOPE, "cin_semantic_history"))?.runId,
       "run_semantic_history"
     );
-    assert.equal(await store.getLatestRunHistoryForConnection("cin_semantic_history", "failed"), null);
+    assert.equal(
+      (await store.getLatestRunHistoryForConnection(OWNER_SCOPE, "cin_semantic_history", "succeeded"))?.runId,
+      "run_semantic_history"
+    );
+    assert.equal(await store.getLatestRunHistoryForConnection(OWNER_SCOPE, "cin_semantic_history", "failed"), null);
 
     assert.deepEqual(await store.listLastRunTimes(), [
       {
@@ -293,7 +304,7 @@ test("same connector instances keep separate schedules, active runs, and last-ru
     const work = "cin_semantic_work";
     const personal = "cin_semantic_personal";
 
-    await store.createSchedule({
+    await store.createSchedule(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       connector_instance_id: work,
       created_at: now,
@@ -302,7 +313,7 @@ test("same connector instances keep separate schedules, active runs, and last-ru
       jitter_seconds: 10,
       updated_at: now,
     });
-    await store.createSchedule({
+    await store.createSchedule(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       connector_instance_id: personal,
       created_at: now,
@@ -312,7 +323,7 @@ test("same connector instances keep separate schedules, active runs, and last-ru
       updated_at: now,
     });
 
-    await store.upsertActiveRun({
+    await store.upsertActiveRun(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       connector_instance_id: work,
       run_generation: 1,
@@ -321,7 +332,7 @@ test("same connector instances keep separate schedules, active runs, and last-ru
       started_at: now,
       trace_id: "trc_work",
     });
-    await store.upsertActiveRun({
+    await store.upsertActiveRun(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       connector_instance_id: personal,
       run_generation: 1,
@@ -330,12 +341,12 @@ test("same connector instances keep separate schedules, active runs, and last-ru
       started_at: now,
       trace_id: "trc_personal",
     });
-    await store.upsertLastRunTime(work, 1_776_000_002_000, now, SEMANTIC_CONNECTOR);
-    await store.upsertLastRunTime(personal, 1_776_000_003_000, now, SEMANTIC_CONNECTOR);
+    await store.upsertLastRunTime(OWNER_SCOPE, work, 1_776_000_002_000, now, SEMANTIC_CONNECTOR);
+    await store.upsertLastRunTime(OWNER_SCOPE, personal, 1_776_000_003_000, now, SEMANTIC_CONNECTOR);
 
-    assert.equal((await store.listSchedules()).length, 2);
+    assert.equal((await store.listSchedules(OWNER_SCOPE)).length, 2);
     assert.deepEqual(
-      (await store.listSchedules()).map((row) => [
+      (await store.listSchedules(OWNER_SCOPE)).map((row) => [
         row.connector_instance_id,
         row.connector_id,
         row.interval_seconds,
@@ -369,7 +380,7 @@ test("same connector instances keep separate schedules, active runs, and last-ru
 
 test("active-run upsert preserves the incumbent row on duplicate admission", async () => {
   await withFreshStore(async (store) => {
-    const first = await store.upsertActiveRun({
+    const first = await store.upsertActiveRun(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       connector_instance_id: SEMANTIC_CONNECTOR,
       run_generation: 1,
@@ -378,7 +389,7 @@ test("active-run upsert preserves the incumbent row on duplicate admission", asy
       started_at: "2026-04-29T03:00:00.000Z",
       trace_id: "trc_semantic_first",
     });
-    const second = await store.upsertActiveRun({
+    const second = await store.upsertActiveRun(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       connector_instance_id: SEMANTIC_CONNECTOR,
       run_generation: 2,
@@ -390,7 +401,7 @@ test("active-run upsert preserves the incumbent row on duplicate admission", asy
 
     assert.notEqual(first, false, "first active-run insert should succeed");
     assert.equal(second, false, "duplicate active-run admission should fail closed");
-    assert.equal((await store.getActiveRun(SEMANTIC_CONNECTOR))?.run_id, "run_semantic_first");
+    assert.equal((await store.getActiveRun(OWNER_SCOPE, SEMANTIC_CONNECTOR))?.run_id, "run_semantic_first");
     assert.deepEqual(
       (await store.listActiveRuns()).map((row) => [row.connector_instance_id, row.run_id]),
       [[SEMANTIC_CONNECTOR, "run_semantic_first"]]
@@ -469,12 +480,15 @@ test("scheduler storage migration backfills legacy rows to deterministic default
 
     initDb(dbPath);
     const store = createSqliteSchedulerStore();
-    assert.equal((await store.getSchedule(defaultAccountInstanceId))?.connector_instance_id, defaultAccountInstanceId);
+    assert.equal(
+      (await store.getSchedule(OWNER_SCOPE, defaultAccountInstanceId))?.connector_instance_id,
+      defaultAccountInstanceId
+    );
     assert.equal((await store.listActiveRuns())[0]?.connector_instance_id, defaultAccountInstanceId);
     assert.equal((await store.listLastRunTimes())[0]?.connector_instance_id, defaultAccountInstanceId);
     assert.equal((await store.listRunHistory(10))[0]?.connectorInstanceId, defaultAccountInstanceId);
     assert.equal(
-      (await store.getLatestRunHistoryForConnection(defaultAccountInstanceId))?.connectorInstanceId,
+      (await store.getLatestRunHistoryForConnection(OWNER_SCOPE, defaultAccountInstanceId))?.connectorInstanceId,
       defaultAccountInstanceId
     );
   } finally {
@@ -486,7 +500,7 @@ test("scheduler storage migration backfills legacy rows to deterministic default
 test("listSchedules entries each surface enabled as a boolean", async () => {
   await withFreshStore(async (store) => {
     const now = "2026-04-29T00:00:00.000Z";
-    await store.createSchedule({
+    await store.createSchedule(OWNER_SCOPE, {
       connector_id: SEMANTIC_CONNECTOR,
       created_at: now,
       enabled: false,
@@ -495,7 +509,7 @@ test("listSchedules entries each surface enabled as a boolean", async () => {
       updated_at: now,
     });
 
-    const list = await store.listSchedules();
+    const list = await store.listSchedules(OWNER_SCOPE);
     assert.equal(list.length, 1);
     for (const record of list) {
       assert.equal(typeof record.enabled, "boolean", "every listSchedules() entry must carry enabled as a boolean");
@@ -507,7 +521,7 @@ test("SchedulerStore rejects an empty run id instead of persisting an empty run_
   await withFreshStore(async (store) => {
     assert.throws(
       () =>
-        store.appendRunHistory({
+        store.appendRunHistory(OWNER_SCOPE, {
           attempt: 1,
           checkpointSummary: null,
           completedAt: "2026-04-29T04:00:01.000Z",
@@ -541,7 +555,7 @@ test("page-scoped scheduler batches preserve exact instance history and schedule
       [personal, false],
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: ordered fixture writes preserve each instance's history tie-breaker.
-      await store.createSchedule({
+      await store.createSchedule(OWNER_SCOPE, {
         connector_id: SEMANTIC_CONNECTOR,
         connector_instance_id: connectorInstanceId,
         created_at: now,
@@ -550,8 +564,8 @@ test("page-scoped scheduler batches preserve exact instance history and schedule
         jitter_seconds: 0,
         updated_at: now,
       });
-      await store.upsertLastRunTime(connectorInstanceId, enabled ? 20 : 10, now, SEMANTIC_CONNECTOR);
-      await store.appendRunHistory({
+      await store.upsertLastRunTime(OWNER_SCOPE, connectorInstanceId, enabled ? 20 : 10, now, SEMANTIC_CONNECTOR);
+      await store.appendRunHistory(OWNER_SCOPE, {
         attempt: 1,
         checkpointSummary: null,
         completedAt: "2026-04-29T04:00:01.000Z",
@@ -563,7 +577,7 @@ test("page-scoped scheduler batches preserve exact instance history and schedule
         startedAt: now,
         status: "failed",
       });
-      await store.appendRunHistory({
+      await store.appendRunHistory(OWNER_SCOPE, {
         attempt: 2,
         checkpointSummary: null,
         completedAt: "2026-04-29T04:00:02.000Z",
@@ -585,18 +599,21 @@ test("page-scoped scheduler batches preserve exact instance history and schedule
       "schedule batches retain listSchedules ordering, omit absent ids, and do not duplicate duplicate inputs"
     );
     assert.deepEqual(
-      (await batches.listLastRunTimesByConnectionIds(ids)).map((row) => row.connector_instance_id),
+      (await batches.listLastRunTimesByConnectionIds(OWNER_SCOPE, ids)).map((row) => row.connector_instance_id),
       [personal, work]
     );
     assert.deepEqual(
-      (await batches.listLatestRunHistoryByConnectionIds(ids)).map((row) => [row.connectorInstanceId, row.status]),
+      (await batches.listLatestRunHistoryByConnectionIds(OWNER_SCOPE, ids)).map((row) => [
+        row.connectorInstanceId,
+        row.status,
+      ]),
       [
         [personal, "succeeded"],
         [work, "succeeded"],
       ]
     );
     assert.deepEqual(
-      (await batches.listLatestRunHistoryByConnectionIds(ids, "succeeded")).map((row) => row.runId),
+      (await batches.listLatestRunHistoryByConnectionIds(OWNER_SCOPE, ids, "succeeded")).map((row) => row.runId),
       [`run_${personal}`, `run_${work}`],
       "successful-only batches preserve singleton latest-successful semantics"
     );
@@ -611,7 +628,7 @@ test("SQLite page-scoped scheduler batches short-circuit empty input and stay pa
     const unrelatedIds = Array.from({ length: 900 }, (_, index) => `cin_batch_unrelated_${index}`);
     for (const connectorInstanceId of [...pageIds, ...unrelatedIds]) {
       // biome-ignore lint/performance/noAwaitInLoops: deterministic bulk fixture setup keeps SQLite statement counting reproducible.
-      await store.createSchedule({
+      await store.createSchedule(OWNER_SCOPE, {
         connector_id: SEMANTIC_CONNECTOR,
         connector_instance_id: connectorInstanceId,
         created_at: now,
@@ -620,8 +637,8 @@ test("SQLite page-scoped scheduler batches short-circuit empty input and stay pa
         jitter_seconds: 0,
         updated_at: now,
       });
-      await store.upsertLastRunTime(connectorInstanceId, 1, now, SEMANTIC_CONNECTOR);
-      await store.appendRunHistory({
+      await store.upsertLastRunTime(OWNER_SCOPE, connectorInstanceId, 1, now, SEMANTIC_CONNECTOR);
+      await store.appendRunHistory(OWNER_SCOPE, {
         attempt: 1,
         checkpointSummary: null,
         completedAt: now,
@@ -636,8 +653,8 @@ test("SQLite page-scoped scheduler batches short-circuit empty input and stay pa
     }
 
     const empty = await countRawPrepareCalls(async () => ({
-      history: await batches.listLatestRunHistoryByConnectionIds([]),
-      rates: await batches.listLastRunTimesByConnectionIds([]),
+      history: await batches.listLatestRunHistoryByConnectionIds(OWNER_SCOPE, []),
+      rates: await batches.listLastRunTimesByConnectionIds(OWNER_SCOPE, []),
       schedules: await batches.listSchedulesByConnectionIds([]),
     }));
     assert.equal(empty.calls, 0, "an empty page must not issue a SQLite membership query");
@@ -648,10 +665,10 @@ test("SQLite page-scoped scheduler batches short-circuit empty input and stay pa
       Promise.resolve(batches.listSchedulesByConnectionIds(scopedPageIds))
     );
     const historyRead = await countRawPrepareCalls(() =>
-      Promise.resolve(batches.listLatestRunHistoryByConnectionIds(scopedPageIds))
+      Promise.resolve(batches.listLatestRunHistoryByConnectionIds(OWNER_SCOPE, scopedPageIds))
     );
     const rateRead = await countRawPrepareCalls(() =>
-      Promise.resolve(batches.listLastRunTimesByConnectionIds(scopedPageIds))
+      Promise.resolve(batches.listLastRunTimesByConnectionIds(OWNER_SCOPE, scopedPageIds))
     );
     assert.equal(scheduleRead.result.length, scopedPageIds.length);
     assert.equal(historyRead.result.length, scopedPageIds.length);
@@ -673,7 +690,7 @@ test("SQLite scheduler page batches issue one statement per page axis and two sa
     const seeded = createSqliteSchedulerStore();
     for (const connectorInstanceId of ids) {
       // biome-ignore lint/performance/noAwaitInLoops: deterministic bulk fixture setup keeps the reopened database exact.
-      await seeded.createSchedule({
+      await seeded.createSchedule(OWNER_SCOPE, {
         connector_id: SEMANTIC_CONNECTOR,
         connector_instance_id: connectorInstanceId,
         created_at: "2026-04-29T07:00:00.000Z",
@@ -731,7 +748,7 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
     const now = "2026-04-29T06:00:00.000Z";
     for (const { connectorId, connectorInstanceId, enabled, rate } of fixtures) {
       // biome-ignore lint/performance/noAwaitInLoops: ordered fixture writes prove connector/id ordering with explicit causal setup.
-      await store.createSchedule({
+      await store.createSchedule(OWNER_SCOPE, {
         connector_id: connectorId,
         connector_instance_id: connectorInstanceId,
         created_at: now,
@@ -740,8 +757,8 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
         jitter_seconds: 0,
         updated_at: now,
       });
-      await store.upsertLastRunTime(connectorInstanceId, rate, now, connectorId);
-      await store.appendRunHistory({
+      await store.upsertLastRunTime(OWNER_SCOPE, connectorInstanceId, rate, now, connectorId);
+      await store.appendRunHistory(OWNER_SCOPE, {
         attempt: 1,
         checkpointSummary: null,
         completedAt: now,
@@ -757,7 +774,7 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
     }
 
     assert.equal(
-      (await store.getLatestRunHistoryForConnection(firstConnectionId, "succeeded"))?.schedulerManaged,
+      (await store.getLatestRunHistoryForConnection(OWNER_SCOPE, firstConnectionId, "succeeded"))?.schedulerManaged,
       true,
       "PostgreSQL single-connection scheduler history preserves scheduler-managed provenance"
     );
@@ -781,8 +798,8 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
     }) as typeof pool.query;
     try {
       assert.deepEqual(await batches.listSchedulesByConnectionIds([]), []);
-      assert.deepEqual(await batches.listLatestRunHistoryByConnectionIds([], "succeeded"), []);
-      assert.deepEqual(await batches.listLastRunTimesByConnectionIds([]), []);
+      assert.deepEqual(await batches.listLatestRunHistoryByConnectionIds(OWNER_SCOPE, [], "succeeded"), []);
+      assert.deepEqual(await batches.listLastRunTimesByConnectionIds(OWNER_SCOPE, []), []);
       assert.equal(calls, 0, "empty PostgreSQL scopes must not issue typed-array queries");
 
       assert.deepEqual(
@@ -791,7 +808,7 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
         "PostgreSQL preserves the same connector/id list ordering as SQLite"
       );
       assert.deepEqual(
-        (await batches.listLatestRunHistoryByConnectionIds(ids, "succeeded")).map((row) => [
+        (await batches.listLatestRunHistoryByConnectionIds(OWNER_SCOPE, ids, "succeeded")).map((row) => [
           row.connectorId,
           row.runId,
         ]),
@@ -802,7 +819,7 @@ test("PostgreSQL scheduler page batches match SQLite semantics and use one typed
         "PostgreSQL latest-successful history uses established connector_id/connector_instance_id ordering"
       );
       assert.deepEqual(
-        (await batches.listLastRunTimesByConnectionIds(ids)).map((row) => row.last_run_time_ms),
+        (await batches.listLastRunTimesByConnectionIds(OWNER_SCOPE, ids)).map((row) => row.last_run_time_ms),
         [2, 1]
       );
       assert.equal(calls, 3, "each non-empty PostgreSQL axis uses one bounded typed-array join");

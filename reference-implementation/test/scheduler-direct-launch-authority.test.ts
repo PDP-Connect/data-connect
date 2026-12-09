@@ -29,10 +29,12 @@ import {
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { withConnectorLifecycleLock } from "../server/connector-lifecycle-lock.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const CONNECTOR_ID = "scheduler-direct-launch-authority";
 const CONNECTOR_INSTANCE_ID = "cin_scheduler_direct_launch_authority";
 const MANIFEST = { streams: [{ name: "items" }] };
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CHANGED_BEFORE_LAUNCH = /changed before launch/;
 const LAUNCH_AUTHORITY_REQUIRED = /withLaunchAuthority is required/;
 const SCHEDULED_POLICY = projectRunAutomationPolicy({ refreshPolicy: null, triggerKind: "scheduled" });
@@ -108,8 +110,8 @@ function makeHarness(
   const deps: RunExecutorDeps = {
     ...(withAdmission
       ? {
-          admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>
-            controller.admitLaunch(connectorId, { connectorInstanceId, manifest: MANIFEST }),
+          admitLaunch: ({ connectorId, connectorInstanceId = connectorId, scope }) =>
+            controller.admitLaunch(connectorId, { connectorInstanceId, manifest: MANIFEST, scope }),
         }
       : {}),
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => {
@@ -158,8 +160,8 @@ function schedule(connectorPath: string): ConnectorSchedule {
     intervalMs: 60_000,
     manifest: MANIFEST,
     maxRetries: 0,
-    ownerSubjectId: "owner_local",
     ownerToken: "owner-token",
+    scope: OWNER_SCOPE,
   };
 }
 

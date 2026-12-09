@@ -226,7 +226,12 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
     assert.equal(paused.status, 200, "resume control must start with this person's connection paused");
   }
   if (template === "/v1/owner/connectors/:connectorId/schedule/resume" && personId === "B") {
-    await createSchedulerStore().setScheduleEnabled(p.connectionId, false, new Date().toISOString());
+    await createSchedulerStore().setScheduleEnabled(
+      scopeFor(p.subject),
+      p.connectionId,
+      false,
+      new Date().toISOString()
+    );
   }
   if (template.startsWith("/_ref/app-history")) {
     const historyFixtureKey = template.replace(/[^A-Za-z0-9]/g, "_");
@@ -810,8 +815,8 @@ async function proveOwnerScheduleActionIsScoped(template: string, world: PeopleW
   if (template !== "/v1/owner/connectors/:connectorId/schedule/pause" &&
       template !== "/v1/owner/connectors/:connectorId/schedule/resume") return;
   const store = createSchedulerStore();
-  const owner = await store.getSchedule(world.people.A.connectionId);
-  const caller = await store.getSchedule(world.people.B.connectionId);
+  const owner = await store.getSchedule(scopeFor(world.people.A.subject), world.people.A.connectionId);
+  const caller = await store.getSchedule(scopeFor(world.people.B.subject), world.people.B.connectionId);
   assert.equal(owner?.enabled, true, `${template}: B's action must leave A's schedule enabled`);
   assert.equal(caller?.enabled, template.endsWith("/resume"), `${template}: action must change only B's schedule`);
 }

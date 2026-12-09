@@ -34,9 +34,11 @@ import {
 } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
+const OWNER_SCOPE = personScopeFromCheckedSubject("scheduler_lock_contention_user", "owner_session");
 
 interface ClosableHttpServer {
   close: (cb: () => void) => void;
@@ -228,8 +230,8 @@ rl.on('line', (line) => {
             intervalMs: TICK_INTERVAL_MS,
             manifest: spotifyManifest,
             maxRetries: 0,
-            ownerSubjectId: "scheduler_lock_contention_user",
             ownerToken,
+            scope: OWNER_SCOPE,
           },
         ],
         // Mirrors repairCandidate's real call

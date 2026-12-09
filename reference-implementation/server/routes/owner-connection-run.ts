@@ -45,6 +45,7 @@
 //         → "Mutation fails")
 
 import { isNullish } from "../../lib/nullish.ts";
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 
 import {
   auditActorKind,
@@ -156,8 +157,8 @@ export interface MountOwnerConnectionRunContext {
       connectorInstanceId?: string | null;
       force?: boolean;
       fullRefresh?: boolean;
-      ownerSubjectId?: string;
       resources?: Readonly<Record<string, readonly string[]>>;
+      scope: PersonScope;
     }
   ) => Promise<unknown>;
   setReferenceTraceId: (res: RouteResponse, traceId: string) => void;
@@ -385,8 +386,8 @@ function buildRunHandler(
         connectorInstanceId: namespace.connectorInstanceId,
         force,
         fullRefresh,
-        ownerSubjectId,
         ...(resources ? { resources } : {}),
+        scope: personScopeFromOwnerToken(req),
       });
       ctx.invalidateConnectorSummariesCache?.();
       // Scoped, awaited dirty marking for the maintained read model: starting a

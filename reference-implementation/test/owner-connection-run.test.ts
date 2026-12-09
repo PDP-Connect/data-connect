@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 /**
  * Integration suite for the bearer-authed owner-agent run-now control routes
@@ -503,7 +504,7 @@ test("connector run ingests its record when remote access is enabled", async () 
         let terminal = null;
         while (Date.now() < deadline && !terminal) {
           // biome-ignore lint/performance/noAwaitInLoops: Polling observes the terminal event after the runtime writes it.
-          terminal = await getRunTerminalEvent(runId as string, OWNER_SUBJECT_ID);
+          terminal = await getRunTerminalEvent(runId as string, personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session"));
           if (!terminal) {
             await new Promise((resolve) => setTimeout(resolve, 25));
           }

@@ -33,6 +33,7 @@ import {
   HANG_GUARD,
   INSTANCE_ID,
   OWNER,
+  OWNER_SCOPE,
 } from "./helpers/scheduler-stop-harness.ts";
 import { seedBackgroundSafeConnection, seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 
@@ -48,7 +49,7 @@ async function runScenario(t: import("node:test").TestContext, { ending, how }: 
   initDb(":memory:");
   seedBackgroundSafeConnection(CONNECTOR_ID, INSTANCE_ID, OWNER);
   const store = getDefaultSchedulerStore();
-  await seedEnabledSchedule(store, CONNECTOR_ID, INSTANCE_ID);
+  await seedEnabledSchedule(OWNER_SCOPE, store, CONNECTOR_ID, INSTANCE_ID);
 
   const runNowEntered = deferred<void>();
   const runNowGate = deferred<void>();
@@ -112,7 +113,7 @@ async function runScenario(t: import("node:test").TestContext, { ending, how }: 
   if (how === "stop") {
     manager.stop();
   } else if (how === "disable") {
-    store.setScheduleEnabled(INSTANCE_ID, false, new Date().toISOString());
+    store.setScheduleEnabled(OWNER_SCOPE, INSTANCE_ID, false, new Date().toISOString());
   }
   runNowGate.resolve();
   await eventOrQuiet(completed.promise);
@@ -156,7 +157,7 @@ async function runRealControllerScenario(
   __resetControllerInteractionStateForTests();
   seedBackgroundSafeConnection(CONNECTOR_ID, INSTANCE_ID, OWNER);
   const store = getDefaultSchedulerStore();
-  await seedEnabledSchedule(store, CONNECTOR_ID, INSTANCE_ID);
+  await seedEnabledSchedule(OWNER_SCOPE, store, CONNECTOR_ID, INSTANCE_ID);
 
   const preparationEntered = deferred<void>();
   const preparationGate = deferred<void>();
@@ -195,13 +196,13 @@ async function runRealControllerScenario(
     },
     schedulerStore: {
       ...store,
-      upsertActiveRun: async (record) => {
+      upsertActiveRun: async (scope, record) => {
         activeRunWrites += 1;
         if (held === "active-run row") {
           preparationEntered.resolve();
           await preparationGate.promise;
         }
-        return store.upsertActiveRun(record);
+        return store.upsertActiveRun(scope, record);
       },
     },
   });
@@ -259,7 +260,7 @@ async function runRealControllerScenario(
   if (how === "stop") {
     manager.stop();
   } else if (how === "disable") {
-    store.setScheduleEnabled(INSTANCE_ID, false, new Date().toISOString());
+    store.setScheduleEnabled(OWNER_SCOPE, INSTANCE_ID, false, new Date().toISOString());
   }
   preparationGate.resolve();
   await (how === "none" ? completed.promise : eventOrQuiet(completed.promise));

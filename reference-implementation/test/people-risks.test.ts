@@ -696,7 +696,7 @@ test("an owner can inspect, answer and cancel a just-started run before its firs
 		connector_id: A().connectorId, interaction_id: "interaction_just_started", kind: "otp", run_id: run,
 	} : null;
 	controller.respondToInteraction = () => ({ status: "success" });
-	controller.cancelRun = (id, subject) => { assert.equal(id, run); assert.equal(subject, A().subject); cancelled++; return { run_id: run, status: "cancel_requested" }; };
+	controller.cancelRun = (id, scope) => { assert.equal(id, run); assert.equal((scope as { personId: string }).personId, A().subject); cancelled++; return { run_id: run, status: "cancel_requested" }; };
 	const a = actAs(world, personActor(world, "A"));
 	const b = asB();
 	try {

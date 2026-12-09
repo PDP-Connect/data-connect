@@ -21,6 +21,7 @@
  * new wire-level contract, or is it purely a runtime concern?
  */
 
+import { type PersonScope, requirePersonScope, systemScope } from "../server/person-scope.ts";
 import type { SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
 import {
   type AutomationRefreshPolicy,
@@ -466,6 +467,23 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
 
   const runtime = buildRuntime();
   let hydrationStarted = false;
+  // Reading the last runs of every connection at start, and retrying a failed
+  // stop, are install-wide. Everything else a run stores is written as the
+  // owner of its connection.
+  const scheduledSyncs = systemScope("scheduled syncs");
+  const scopeByConnection = new Map<string, PersonScope>(
+    connectors.map((schedule) => [runtimeKey(schedule), requirePersonScope(schedule.scope)])
+  );
+  function connectionScope(connectorInstanceId: string): PersonScope {
+    const scope = scopeByConnection.get(connectorInstanceId);
+    if (!scope) {
+      throw new Error(`connection ${connectorInstanceId} is not one of this scheduler's schedules`);
+    }
+    return scope;
+  }
+  function recordScope(record: RunRecord): PersonScope {
+    return connectionScope(record.connectorInstanceId || record.connectorId);
+  }
   // `stop()` gives each of this scheduler's schedules a fresh durable
   // generation; `start()` waits for that write before it ticks. An automatic
   // dispatch holds the generation it was admitted under (its ticket), so one that
@@ -506,7 +524,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   function recordAndNotify(record: RunRecord): RunRecord {
     runtime.history.push(record);
     if (schedulerStore) {
-      Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
+      const scope = recordScope(record);
+      Promise.resolve(schedulerStore.appendRunHistory(scope, toStoredRunRecord(record))).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`[scheduler] failed to persist run history for ${record.connectorId}: ${message}`);
         logRunHistoryPersistFailure(record, message);
@@ -519,7 +538,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   async function recordAndNotifyAwaited(record: RunRecord): Promise<RunRecord> {
     runtime.history.push(record);
     if (schedulerStore) {
-      await Promise.resolve(schedulerStore.appendRunHistory(toStoredRunRecord(record))).catch((err: unknown) => {
+      const scope = recordScope(record);
+      await Promise.resolve(schedulerStore.appendRunHistory(scope, toStoredRunRecord(record))).catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
         console.error(`[scheduler] failed to persist run history for ${record.connectorId}: ${message}`);
         logRunHistoryPersistFailure(record, message);
@@ -535,8 +555,8 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     }
     hydrationStarted = true;
     const [history, lastRunTimes] = await Promise.all([
-      Promise.resolve(schedulerStore.listRunHistory(500)),
-      Promise.resolve(schedulerStore.listLastRunTimes()),
+      Promise.resolve(schedulerStore.listAllRunHistory(scheduledSyncs, 500)),
+      Promise.resolve(schedulerStore.listAllLastRunTimes(scheduledSyncs)),
     ]);
     if (runtime.history.length === 0) {
       runtime.history.push(...history.map(fromStoredRunRecord));
@@ -551,16 +571,23 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     if (!schedulerStore) {
       return;
     }
-    Promise.resolve(schedulerStore.upsertLastRunTime(connectorInstanceId, lastRunTimeMs, nowIso(), connectorId)).catch(
-      (err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        console.error(`[scheduler] failed to persist last_run_time for ${connectorId}: ${message}`);
-      }
-    );
+    Promise.resolve(
+      schedulerStore.upsertLastRunTime(
+        connectionScope(connectorInstanceId),
+        connectorInstanceId,
+        lastRunTimeMs,
+        nowIso(),
+        connectorId
+      )
+    ).catch((err: unknown) => {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error(`[scheduler] failed to persist last_run_time for ${connectorId}: ${message}`);
+    });
   }
 
   const readSchedule = schedulerStore?.getSchedule
-    ? (connectorInstanceId: string) => schedulerStore.getSchedule?.(connectorInstanceId) ?? null
+    ? (connectorInstanceId: string) =>
+        schedulerStore.getSchedule?.(connectionScope(connectorInstanceId), connectorInstanceId) ?? null
     : undefined;
 
   // A dispatch is valid while the scheduler runs and the schedule still has the
@@ -756,7 +783,7 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
   async function armAfterStop(): Promise<boolean> {
     await stopInvalidation;
     try {
-      await schedulerStore?.reconcileScheduleInvalidations?.();
+      await schedulerStore?.reconcileScheduleInvalidations?.(scheduledSyncs);
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -844,8 +871,17 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     getLastSuccessfulRunAt,
     getNonPressureRecoverableCount,
     getSourcePressureGaps,
-    hasLegacySchedulerEventMarker: async (...args: Parameters<HasLegacySchedulerEventMarkerHandler>) =>
-      (await schedulerStore?.hasLegacySchedulerEventMarker?.(...args)) ?? false,
+    hasLegacySchedulerEventMarker: async (
+      connectorId: string,
+      connectorInstanceId: string,
+      ...rest: Parameters<HasLegacySchedulerEventMarkerHandler> extends [string, string, ...infer Rest] ? Rest : never
+    ) =>
+      (await schedulerStore?.hasLegacySchedulerEventMarker?.(
+        connectionScope(connectorInstanceId),
+        connectorId,
+        connectorInstanceId,
+        ...rest
+      )) ?? false,
     escalationLedger,
     onHumanRequiredStateEscalation: raiseDispatchEscalation,
     runtime,
@@ -967,14 +1003,32 @@ export function createScheduler(opts: SchedulerOptions): Scheduler {
     if (!bump) {
       return { invalidated: true };
     }
-    try {
-      await bump(connectors.map(runtimeKey));
-      return { invalidated: true };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.error(`[scheduler] failed to invalidate admitted work on stop: ${message}`);
-      return { error: message, invalidated: false };
+    // Each connection's generation is changed as its owner, one write per person.
+    const byPerson = new Map<string, { ids: string[]; scope: PersonScope }>();
+    for (const schedule of connectors) {
+      const key = runtimeKey(schedule);
+      const scope = connectionScope(key);
+      const group = byPerson.get(scope.personId) ?? { ids: [], scope };
+      group.ids.push(key);
+      byPerson.set(scope.personId, group);
     }
+    // Every person's write is tried even after one fails. A failed write leaves
+    // its schedules pending in the store, so no stopped work starts on them; a
+    // write never tried would leave their old generations admitting that work.
+    let firstError: string | null = null;
+    for (const { ids, scope } of byPerson.values()) {
+      try {
+        // biome-ignore lint/performance/noAwaitInLoops: one write per person, in order, so each failure is its own.
+        await bump(scope, ids);
+      } catch (err) {
+        firstError ??= err instanceof Error ? err.message : String(err);
+      }
+    }
+    if (firstError !== null) {
+      console.error(`[scheduler] failed to invalidate admitted work on stop: ${firstError}`);
+      return { error: firstError, invalidated: false };
+    }
+    return { invalidated: true };
   }
 
   function retire(): void {

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 /**
  * Route regression tests for the `_ref/connectors`, `_ref/connections`,
@@ -430,7 +431,7 @@ test("POST /_ref/connections/:connectorInstanceId/run returns 202 (started run)"
     });
     assert.equal(resp.status, 202);
     assert.ok(resp.body.run_id);
-    await server.controller.cancelRun(resp.body.run_id, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+    await server.controller.cancelRun(resp.body.run_id, personScopeFromCheckedSubject(OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_session"));
     await server.controller.awaitRun(resp.body.run_id);
   });
 });

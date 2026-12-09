@@ -182,12 +182,16 @@ function runRouteHandler(controller: ReturnType<typeof createController>): FakeR
         connectorId: connectorId ?? AMAZON,
         connectorInstanceId: options.connectorInstanceId ?? CONNECTION,
       }),
-    runNow: (connectorId: string, options: Record<string, unknown>) =>
+    runNow: (
+      connectorId: string,
+      { connectorInstanceId, ...options }: Parameters<MountRefConnectorsContext["runNow"]>[1]
+    ) =>
       controller.runNow(connectorId, {
         ...options,
+        ...(connectorInstanceId == null ? {} : { connectorInstanceId }),
         manifest: AMAZON_MANIFEST,
         ownerToken: "owner-token",
-      } as Parameters<typeof controller.runNow>[1]),
+      }),
     setReferenceTraceId: () => undefined,
   } as unknown as MountRefConnectorsContext;
   let handler: FakeRouteHandler | null = null;

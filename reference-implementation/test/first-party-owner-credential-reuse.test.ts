@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 /**
  * On every app start the desktop starts the reference server, signs in as the
@@ -843,7 +844,7 @@ test(
 
       // The one reader that lists approvals by app leaves the console out and shows the other app once.
       const today = new Date().toISOString().slice(0, 10);
-      const history = (await readAppHistory(SUBJECT, { first: today, last: today, offset: 0 })) as { changes: { client_id: string; change: string }[] };
+      const history = (await readAppHistory(personScopeFromCheckedSubject(SUBJECT, "owner_session"), { first: today, last: today, offset: 0 })) as { changes: { client_id: string; change: string }[] };
       assert.deepEqual(
         history.changes.map((change) => [change.client_id, change.change]),
         [["pdpp_cli", "allowed"]]

@@ -146,7 +146,7 @@ function buildHarness({
     getConnectorDetail: () => unusedByThisRoute("getConnectorDetail"),
     getConnectorSummaryForRoute(routeId: string, options) {
       calls.getConnectorSummaryForRoute.push(routeId);
-      calls.summaryOwners.push(options?.scope?.personId);
+      calls.summaryOwners.push(options.scope.personId);
       return summaryForRoute(routeId);
     },
     getFleetHealthVerdict: () => unusedByThisRoute("getFleetHealthVerdict"),

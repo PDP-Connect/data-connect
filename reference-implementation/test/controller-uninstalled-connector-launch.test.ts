@@ -26,8 +26,11 @@ import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { getRunTerminalEvent } from "../lib/spine.ts";
 import { createConnectorInstallService, createConnectorInstallStore } from "../server/connector-install/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { dataDir } from "./helpers/use-temp-data-dir.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const NOT_INSTALLED = /Connector is not installed/;
 const NO_RUNNABLE_IMPLEMENTATION = /No runnable connector implementation/;
@@ -151,6 +154,7 @@ function runGithub(controller: ReturnType<typeof createController>, runId: strin
     manifest: GITHUB_FIXTURE_MANIFEST,
     ownerToken: "owner-token",
     runId,
+    scope: OWNER_SCOPE,
   });
 }
 
@@ -184,7 +188,7 @@ test("a run admitted before the connector is uninstalled does not start after it
   await controller.drainActiveRuns(1000);
 
   assert.deepEqual(launched, [], "the uninstalled connector did not start");
-  const terminal = await getRunTerminalEvent("run_uninstalled_before_spawn", "owner_local");
+  const terminal = await getRunTerminalEvent("run_uninstalled_before_spawn", personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(terminal?.data?.reason, "launch_failed");
 });
 
@@ -205,8 +209,8 @@ test("a scheduled attempt after the connector is uninstalled starts no copy of i
   });
   const history: { error?: string; status: string }[] = [];
   const deps: RunExecutorDeps = {
-    admitLaunch: ({ connectorId, connectorInstanceId = connectorId }) =>
-      controller.admitLaunch(connectorId, { connectorInstanceId, manifest: GITHUB_FIXTURE_MANIFEST }),
+    admitLaunch: ({ connectorId, connectorInstanceId = connectorId, scope }) =>
+      controller.admitLaunch(connectorId, { connectorInstanceId, manifest: GITHUB_FIXTURE_MANIFEST, scope }),
     admitRunConnection: ({ connectorId, connectorInstanceId, ownerSubjectId }) =>
       Promise.resolve({
         connectorId,
@@ -246,8 +250,8 @@ test("a scheduled attempt after the connector is uninstalled starts no copy of i
     intervalMs: 60_000,
     manifest: MANIFEST,
     maxRetries: 0,
-    ownerSubjectId: "owner_local",
     ownerToken: "owner-token",
+    scope: OWNER_SCOPE,
   };
   const policy = projectRunAutomationPolicy({ refreshPolicy: null, triggerKind: "scheduled" });
 
@@ -271,6 +275,7 @@ test("a connector that was never installed and is a bundled fixture still resolv
   const admission = await controller.admitLaunch("reddit", {
     connectorInstanceId: "cin_reddit_seed",
     manifest: REDDIT_FIXTURE_MANIFEST,
+    scope: OWNER_SCOPE,
   });
 
   assert.match(admission.connectorPath, SEED_CONNECTOR);
@@ -297,7 +302,11 @@ test("a never-installed manifest that only resembles a bundled fixture is refuse
   };
 
   await assert.rejects(
-    controller.admitLaunch("reddit", { connectorInstanceId: "cin_reddit_lookalike", manifest: lookalike }),
+    controller.admitLaunch("reddit", {
+      connectorInstanceId: "cin_reddit_lookalike",
+      manifest: lookalike,
+      scope: OWNER_SCOPE,
+    }),
     NO_RUNNABLE_IMPLEMENTATION
   );
   await assert.rejects(
@@ -306,6 +315,7 @@ test("a never-installed manifest that only resembles a bundled fixture is refuse
       manifest: lookalike,
       ownerToken: "owner-token",
       runId: "run_reddit_lookalike",
+      scope: OWNER_SCOPE,
     }),
     NO_RUNNABLE_IMPLEMENTATION
   );

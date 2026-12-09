@@ -38,7 +38,7 @@ const badCursors = [
 ];
 for (const [name, read, id] of [
   ["sync", (input: typeof valid & { cursor: string }) => readSyncHistory({ ...input, day: "2026-11-25", connection_id: "account", scope: personScopeFromCheckedSubject("owner", "owner_session") }, "postgres", noStorage), "1"],
-  ["app", (input: typeof valid & { cursor: string }) => readAppHistory("owner", { ...input, day: "2026-11-25", client_ids: ["app"] }, "postgres", noStorage), "evt_test"],
+  ["app", (input: typeof valid & { cursor: string }) => readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"), { ...input, day: "2026-11-25", client_ids: ["app"] }, "postgres", noStorage), "evt_test"],
 ] as const) {
   test(`${name} rejects malformed cursor fields before any storage call`, async () => {
     for (const fields of [...badCursors, [timestamp, name === "sync" ? "not-a-number" : "   "]]) {
@@ -57,10 +57,10 @@ for (const [route, mount] of [
 ] as const) {
   test(`${mount.name} answers 400 for impossible dates and malformed cursors`, async () => {
     let handler!: HistoryHandler;
-    const ctx: HistoryRouteContext & { ownerSubjectId: () => string; requireReadAuthority: () => undefined } = {
+    const ctx: HistoryRouteContext & { ownerScope: () => ReturnType<typeof personScopeFromCheckedSubject>; requireReadAuthority: () => undefined } = {
       requireOwnerSession: () => undefined,
       requireReadAuthority: () => undefined,
-      ownerSubjectId: () => "owner",
+      ownerScope: () => personScopeFromCheckedSubject("owner", "owner_session"),
       pdppError: (_res, status, code) => ({ status, code }),
       handleError: () => { throw new Error("invalid history input reached the server-error handler"); },
     };
@@ -100,7 +100,7 @@ for (const [name, query] of invalidRecordScopes) {
       },
     }, {
       requireOwnerSession: () => undefined,
-      ownerSubjectId: () => "owner",
+      ownerScope: () => personScopeFromCheckedSubject("owner", "owner_session"),
       pdppError: (_res, status, code) => ({ status, code }),
       handleError: () => assert.fail("invalid record scope reached the server-error handler"),
     });

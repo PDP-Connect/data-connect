@@ -20,9 +20,11 @@ import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
+const OWNER_SCOPE = personScopeFromCheckedSubject("scheduler_active_run_probe_user", "owner_session");
 
 interface ClosableHttpServer {
   close: (cb: () => void) => void;
@@ -197,8 +199,8 @@ rl.on('line', (line) => {
           intervalMs: TICK_INTERVAL_MS,
           manifest: spotifyManifest,
           maxRetries: 0,
-          ownerSubjectId: "scheduler_active_run_probe_user",
           ownerToken,
+          scope: OWNER_SCOPE,
         },
       ],
       // The exact probe the live incident's reconcile sweep runs through

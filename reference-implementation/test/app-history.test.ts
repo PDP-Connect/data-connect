@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject, type PersonScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -47,7 +48,7 @@ async function check(backend: "sqlite" | "postgres") {
   await write(`INSERT INTO spine_events(event_id,event_seq,event_type,occurred_at,recorded_at,scenario_id,trace_id,actor_type,actor_id,subject_id,object_type,object_id,status,client_id,data_json,version)
     VALUES ('console',99,'grant.issued','2026-11-24T23:30:00.000Z','2026-11-24T23:30:00.000Z','test','console','client','console','owner','grant','g','succeeded','dataconnect-console','{}','1')`,[]);
   const input = { first: "2026-11-25", last: "2026-11-25", offset: 120 };
-  const result = await readAppHistory("owner", input, backend);
+  const result = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"), input, backend);
   assert.equal(result.mode, "days");
   if (result.mode !== "days") throw new Error("wrong mode");
   assert.equal(result.data.length, 1);
@@ -60,31 +61,31 @@ async function check(backend: "sqlite" | "postgres") {
   assert.equal(result.data[0]?.sources[0]?.records, 25);
   assert.equal(result.data[0]?.sources[0]?.last_at, "2026-11-24T23:30:00.000Z");
   assert.equal(result.changes.length, 3);
-  const dates = await readAppHistory("owner",{...input,first:"1970-01-01",days:7},backend);
+  const dates = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"),{...input,first:"1970-01-01",days:7},backend);
   assert.equal(dates.first_day,"2026-11-25");
   assert.equal(dates.before_day,null);
-  assert.equal((await readAppHistory("owner",{...input,first:"1970-01-01",days:7,before:"2026-11-25"},backend)).data.length,0);
-  const west = await readAppHistory("owner", { ...input, first: "2026-11-24", last: "2026-11-24", offset: -360 }, backend);
+  assert.equal((await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"),{...input,first:"1970-01-01",days:7,before:"2026-11-25"},backend)).data.length,0);
+  const west = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"), { ...input, first: "2026-11-24", last: "2026-11-24", offset: -360 }, backend);
   assert.equal(west.data.length, 1);
-  const page = await readAppHistory("owner", { ...input, day: input.first, client_ids: ["app"], limit: 3 }, backend);
+  const page = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"), { ...input, day: input.first, client_ids: ["app"], limit: 3 }, backend);
   assert.equal(page.mode, "reads");
   assert.equal(page.has_more, true);
   if (page.mode !== "reads") throw new Error("wrong mode");
   assert.equal(page.data.length, 3);
   assert.equal(page.data.filter(row => row.refused).length, 2);
-  const next = await readAppHistory("owner", { ...input, day: input.first, client_ids: ["app"], limit: 5, ...(page.next_cursor ? { cursor: page.next_cursor } : {}) }, backend);
+  const next = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"), { ...input, day: input.first, client_ids: ["app"], limit: 5, ...(page.next_cursor ? { cursor: page.next_cursor } : {}) }, backend);
   assert.equal(next.data.length, 3);
   if(next.mode!=="reads")throw Error("mode");
   assert.equal(next.discovery?.reduce((n,row)=>n+(row.occurrences ?? 0),0),3);
   assert.equal(next.discovery?.filter(row=>row.shape==="schema").length,1);
   assert.equal(next.has_more, false);
-  assert.equal((await readAppHistory("owner", { ...input, client_ids: ["foreign"] }, backend)).data.length, 0);
-  const scoped = await readAppHistory("owner", { ...input, connection_id: "mail_account" }, backend);
+  assert.equal((await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"), { ...input, client_ids: ["foreign"] }, backend)).data.length, 0);
+  const scoped = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"), { ...input, connection_id: "mail_account" }, backend);
   if (scoped.mode !== "days") throw new Error("wrong mode");
   assert.equal(scoped.data[0]?.reads, 3);
   await write("UPDATE spine_events SET connector_instance_id=NULL, occurred_at='2026-11-24T23:35:00.000Z' WHERE event_id='event_2'",[]);
   await write("UPDATE spine_events SET occurred_at='2026-11-24T23:40:00.000Z' WHERE event_id='event_3'",[]);
-  const clocks=await readAppHistory("owner",input,backend);
+  const clocks=await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"),input,backend);
   if(clocks.mode!=="days")throw Error("mode");
   assert.equal(clocks.data[0]?.last_at,"2026-11-24T23:40:00.000Z");
   assert.equal(clocks.data[0]?.sources.find(source=>source.connection_id==="mail_account")?.last_at,"2026-11-24T23:30:00.000Z");
@@ -104,11 +105,11 @@ async function check(backend: "sqlite" | "postgres") {
       VALUES (?, ?, 'grant.issued', ?, ?, 'test', 'cross_day', 'client', 'app', 'owner', 'grant', 'g', 'succeeded', 'app', 'connector', ?, '{}', '1')`, [id,seq,at,at,source]);
   }
   const range = {first:"1970-01-01",last:"2026-11-30",offset:0};
-  const full = await readAppHistory("owner",range,backend);
+  const full = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"),range,backend);
   if (full.mode !== "days") throw Error("mode");
   const queryCalls: {sql:string; values:unknown[]}[] = [];
   const query = async (sql:string, values:unknown[]) => { queryCalls.push({sql,values:[...values]}); return postgresQuery(sql,values); };
-  const first = await readAppHistory("owner",{...range,days:7},backend,backend === "postgres" ? query : undefined);
+  const first = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"),{...range,days:7},backend,backend === "postgres" ? query : undefined);
   if (first.mode !== "days") throw Error("mode");
   const occupied = [...new Set([...full.data.map(row=>row.day), ...full.changes.map(row=>row.day)])].sort().reverse();
   assert.deepEqual(first.data,full.data.filter(row=>occupied.slice(0,7).includes(row.day)));
@@ -119,7 +120,7 @@ async function check(backend: "sqlite" | "postgres") {
   assert.equal(first.first_day,occupied.at(-1));
   assert.deepEqual(first.changes.find(row=>row.trace_id==="cross_day")?.sources?.map(row=>row.source_id),["new_source","old_source"]);
   assert.ok(first.before_day);
-  const earlier = await readAppHistory("owner",{...range,days:7,before:first.before_day},backend);
+  const earlier = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"),{...range,days:7,before:first.before_day},backend);
   if (earlier.mode !== "days") throw Error("mode");
   assert.deepEqual(earlier.data,full.data.filter(row=>occupied.slice(7,14).includes(row.day)));
   assert.deepEqual(earlier.changes,full.changes.filter(row=>occupied.slice(7,14).includes(row.day)));
@@ -147,7 +148,7 @@ async function check(backend: "sqlite" | "postgres") {
       [id,seq,id,actor,client,grant,JSON.stringify({query_shape:"record_list"})]);
   }
   await write("UPDATE spine_events SET occurred_at='2026-11-28T12:00:00.000Z' WHERE event_id='grant_read'",[]);
-  const allReads = await readAppHistory("owner",range,backend);
+  const allReads = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"),range,backend);
   if (allReads.mode !== "days") throw Error("mode");
   // Activity is about apps: the person's own reads (the console, and the owner key) are never a row.
   assert.deepEqual(allReads.data.filter(row=>["pdpp-polyfill-owner-bootstrap","dataconnect-console"].includes(row.client_id)),[]);
@@ -168,8 +169,8 @@ async function check(backend: "sqlite" | "postgres") {
   for (const client of ["former_app","grant_app","revoked_app","expired_app"]) assert.ok(expected.some(row=>row.client_id===client));
   assert.equal(expected.find(row=>row.client_id==="grant_app")?.last_at,"2026-11-29T12:00:00.000Z");
   assert.ok(!expected.some(row=>["pdpp-polyfill-owner-bootstrap","dataconnect-console"].includes(row.client_id)));
-  const lastReadModule = await import("../lib/app-history.ts") as unknown as {readAppLastReads: (subject:string,input:typeof range,backend:"sqlite"|"postgres")=>Promise<typeof expected>};
-  assert.deepEqual(normalize(await lastReadModule.readAppLastReads("owner",range,backend)),expected);
+  const lastReadModule = await import("../lib/app-history.ts") as unknown as {readAppLastReads: (subject:PersonScope,input:typeof range,backend:"sqlite"|"postgres")=>Promise<typeof expected>};
+  assert.deepEqual(normalize(await lastReadModule.readAppLastReads(personScopeFromCheckedSubject("owner", "owner_session"),range,backend)),expected);
   // The recent-records read leaves out both of the person's own clients, and keeps a real app whose id only looks like one.
   const sample = JSON.stringify({query_shape:"record_list",record_count:2,records_sample:[{connection_id:"mail",stream:"messages",record_id:"r1"}]});
   for (const [id, seq, client] of [["own_console_records",4001,CONSOLE_OWNER_CLIENT_ID],["own_key_records",4002,LEGACY_POLYFILL_OWNER_CLIENT_ID],["lookalike_records",4003,`${CONSOLE_OWNER_CLIENT_ID}-notes`]] as const) {
@@ -179,15 +180,15 @@ async function check(backend: "sqlite" | "postgres") {
       [id,seq,id,client,client,sample]);
   }
   for (const own of [CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID]) {
-    assert.deepEqual((await readRecentAppRecords("owner",{client_ids:[own]},backend)).latest,null,`${own} is not an app`);
+    assert.deepEqual((await readRecentAppRecords(personScopeFromCheckedSubject("owner", "owner_session"),{client_ids:[own]},backend)).latest,null,`${own} is not an app`);
   }
-  assert.equal((await readRecentAppRecords("owner",{client_ids:[`${CONSOLE_OWNER_CLIENT_ID}-notes`]},backend)).latest?.count,2);
+  assert.equal((await readRecentAppRecords(personScopeFromCheckedSubject("owner", "owner_session"),{client_ids:[`${CONSOLE_OWNER_CLIENT_ID}-notes`]},backend)).latest?.count,2);
   // The lookalike is an app in the history, and neither of the person's own clients is.
-  const withOwn = await readAppHistory("owner",range,backend);
+  const withOwn = await readAppHistory(personScopeFromCheckedSubject("owner", "owner_session"),range,backend);
   if (withOwn.mode !== "days") throw Error("mode");
   assert.ok(withOwn.data.some(row=>row.client_id===`${CONSOLE_OWNER_CLIENT_ID}-notes`));
   assert.ok(!withOwn.data.some(row=>isInternalOwnerClient(row.client_id)));
-  assert.ok(!(await lastReadModule.readAppLastReads("owner",range,backend)).some(row=>isInternalOwnerClient(row.client_id)));
+  assert.ok(!(await lastReadModule.readAppLastReads(personScopeFromCheckedSubject("owner", "owner_session"),range,backend)).some(row=>isInternalOwnerClient(row.client_id)));
 }
 test("the person's own clients are the console and the owner key, matched exactly", () => {
   assert.deepEqual([...INTERNAL_OWNER_CLIENT_IDS].sort(), [CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID].sort());
@@ -267,20 +268,20 @@ test("Postgres app days and single reads match the SQLite fixture", { skip: conf
       const range = { first: "1970-01-01", last: "2026-11-30", offset: 0 };
       const asGiven = async (sql: string, values: unknown[]) => postgresQuery(sql, values);
       try {
-        const lastRead = await readAppLastReads("owner", range, "postgres");
+        const lastRead = await readAppLastReads(personScopeFromCheckedSubject("owner", "owner_session"), range, "postgres");
         assertJitOffShape(jitOffBorrows(), 2, "both last-read statements run with JIT off");
         borrowed.length = 0;
-        const access = await postgresListAppAccess("owner", "2026-11-30T00:00:00.000Z");
+        const access = await postgresListAppAccess(personScopeFromCheckedSubject("owner", "owner_session"), "2026-11-30T00:00:00.000Z");
         assertJitOffShape(jitOffBorrows(), 3, "the event counts and both projection statements run with JIT off");
         borrowed.length = 0;
-        const given = await readAppLastReads("owner", range, "postgres", asGiven);
+        const given = await readAppLastReads(personScopeFromCheckedSubject("owner", "owner_session"), range, "postgres", asGiven);
         assert.equal(jitOffBorrows().length, 0, "a caller-supplied query is not wrapped");
         assert.deepEqual(given, lastRead);
-        assert.deepEqual(await postgresListAppAccess("owner", "2026-11-30T00:00:00.000Z", asGiven as typeof postgresQuery), access);
+        assert.deepEqual(await postgresListAppAccess(personScopeFromCheckedSubject("owner", "owner_session"), "2026-11-30T00:00:00.000Z", asGiven as typeof postgresQuery), access);
         assert.equal(jitOffBorrows().length, 0, "a caller-supplied query function is not wrapped");
         // The shared default function is also a caller-supplied query when it is passed in: it is used as given.
         borrowed.length = 0;
-        assert.deepEqual(await postgresListAppAccess("owner", "2026-11-30T00:00:00.000Z", postgresQuery), access);
+        assert.deepEqual(await postgresListAppAccess(personScopeFromCheckedSubject("owner", "owner_session"), "2026-11-30T00:00:00.000Z", postgresQuery), access);
         assert.equal(jitOffBorrows().length, 0, "passing the default query function by reference is still a supplied query");
         // A statement that fails rolls back, never commits, and the error reaches the caller.
         borrowed.length = 0;

@@ -29,6 +29,7 @@
 
 import type { OwnerAgentControlAction } from "../metadata.ts";
 import { ownerConnectionReadHandles } from "../owner-connection-read-handles.ts";
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 import { auditActorKind, buildAuditTrace } from "./_owner-connection-helpers.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg, TraceContext } from "./_route-contract.ts";
 
@@ -109,7 +110,7 @@ export interface MountOwnerConnectionsContext {
   getOwnerTokenSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   invalidateConnectorSummariesCache?: () => void;
-  listSchedules: () => Promise<ScheduleRow[]> | ScheduleRow[];
+  listSchedules: (scope: PersonScope) => Promise<ScheduleRow[]> | ScheduleRow[];
   // Marks the maintained connector-summary read-model evidence for exactly this
   // connection dirty after the rename commits (display_name is durable summary
   // evidence). Injected (not imported) to match the optional
@@ -366,7 +367,7 @@ async function performOwnerConnectionRename(
   // summary evidence dirty in the SAME transaction as the display_name write
   // (server/stores/connector-instance-store.ts) — a separate post-hoc call
   // here would be redundant, not additive.
-  const schedules = await ctx.listSchedules();
+  const schedules = await ctx.listSchedules(personScopeFromOwnerToken(req));
   const schedulesByInstanceId = new Map<string, unknown>(
     schedules
       .filter((schedule) => schedule?.connector_instance_id)
@@ -403,7 +404,7 @@ export function mountOwnerConnectionsList(app: AppLike, ctx: MountOwnerConnectio
         const status = ctx.resolveSingleConnectorIdQueryValue(req.query.status);
         const store = ctx.createRequestConnectorInstanceStore();
         const instances = await store.listByOwner(ownerSubjectId);
-        const schedules = await ctx.listSchedules();
+        const schedules = await ctx.listSchedules(personScopeFromOwnerToken(req));
         const schedulesByInstanceId = new Map<string, unknown>(
           schedules
             .filter((schedule) => schedule?.connector_instance_id)

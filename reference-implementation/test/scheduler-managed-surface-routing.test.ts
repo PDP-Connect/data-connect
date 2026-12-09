@@ -48,6 +48,7 @@ import test from "node:test";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunManagedConnectorViaController, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import type { PendingPressureGap } from "../runtime/scheduler-source-pressure-cooldown.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createRunManagedConnectorViaController } from "../server/scheduler-manager-factory.ts";
 
 type ManagedRunOpts = Parameters<RunManagedConnectorViaController>[1];
@@ -61,6 +62,8 @@ const BACKGROUND_SAFE_MANIFEST = {
   streams: [{ name: "items" }],
 };
 const NEEDS_HUMAN_ATTENTION = /needs_human_attention/u;
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-managed", "owner_session");
+const OWNER_B_SCOPE = personScopeFromCheckedSubject("owner_b", "owner_session");
 
 function writeDummyConnector(tmpDir: string, name = "dummy-connector.mjs"): string {
   const connectorPath = join(tmpDir, name);
@@ -109,7 +112,7 @@ function anchorStore(connectorId: string, lastRunTimeMs: number) {
     deleteActiveRun: () => {
       // no-op
     },
-    listLastRunTimes: () => [
+    listAllLastRunTimes: () => [
       {
         connector_id: connectorId,
         connector_instance_id: connectorId,
@@ -117,7 +120,7 @@ function anchorStore(connectorId: string, lastRunTimeMs: number) {
         updated_at: new Date(lastRunTimeMs).toISOString(),
       },
     ],
-    listRunHistory: () => [],
+    listAllRunHistory: () => [],
     upsertActiveRun: () => true,
     upsertLastRunTime: () => {
       // no-op
@@ -144,7 +147,7 @@ test("managed controller adapter forwards the per-run owner subject", async () =
     issueRuntimeOwnerToken: async () => "owner-token",
     markNeedsHuman: () => undefined,
     runNow: (connectorId, options) => {
-      calls.push({ connectorId, ownerSubjectId: options.ownerSubjectId });
+      calls.push({ connectorId, ownerSubjectId: options.scope.personId });
       return Promise.resolve({
         run_id: "run_managed_owner_spy",
         status: "surface_failed",
@@ -158,9 +161,9 @@ test("managed controller adapter forwards the per-run owner subject", async () =
 
   const result = await runner("chatgpt", {
     connectorInstanceId: "cin_owner_b",
-    ownerSubjectId: "owner_b",
     ownerToken: "owner-token-b",
     priorityClass: "background",
+    scope: OWNER_B_SCOPE,
     triggerKind: "scheduled",
   });
 
@@ -189,8 +192,8 @@ test("T1+T2: scheduled managed-connector run calls runManagedConnectorViaControl
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -218,7 +221,7 @@ test("T1+T2: scheduled managed-connector run calls runManagedConnectorViaControl
       assert.equal(call.opts.triggerKind, "scheduled", "triggerKind must be scheduled");
       assert.equal(call.opts.recoveryOnly, false, "normal scheduled managed run must not become recovery-only");
       assert.equal(call.opts.connectorInstanceId, connectorId, "connectorInstanceId defaults to connectorId");
-      assert.equal(call.opts.ownerSubjectId, "owner-managed", "ownerSubjectId forwarded");
+      assert.equal(call.opts.scope.personId, "owner-managed", "ownerSubjectId forwarded");
       assert.equal(call.opts.ownerToken, "owner-token", "ownerToken forwarded");
 
       const [record] = completedRuns;
@@ -252,8 +255,8 @@ test("T2c: scheduled managed connector retries a runtime-owned retryable verdict
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 2,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -323,8 +326,8 @@ async function runManagedWithRefusedToken(options: {
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: options.maxRetries,
-          ownerSubjectId: "owner-managed",
           ownerToken: "stale-owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       ...(options.dispatchLivenessCeilingMs === undefined
@@ -477,8 +480,8 @@ test("a schedule stopped while its token is being minted starts no run", async (
           intervalMs: 60_000,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "stale-owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -526,8 +529,8 @@ test("a managed connector with no routing seam mints no token for the tick it de
           intervalMs: 60_000,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "stale-owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       isManagedConnector: () => true,
@@ -580,8 +583,8 @@ test("T2c-neg: a connector's own retry claim never starts a managed retry (no ru
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 2,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -642,8 +645,8 @@ test("T2e: a runtime-owned non-retryable verdict stops the managed scheduler ret
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 2,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -702,8 +705,8 @@ test("T2f: a connector-reported failed DONE with no error object is not retried 
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 2,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -775,8 +778,8 @@ test("T2d: a connector-claimed session_required failure is NOT retried and does 
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 2,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId),
@@ -853,8 +856,8 @@ test("T2f: a runtime-recorded cancelled credential interaction stops after one a
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 2,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId),
@@ -911,8 +914,8 @@ test("T2b: scheduled managed-connector recovery dispatch preserves recoveryOnly"
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       getNonPressureRecoverableCount: async () => 1,
@@ -962,8 +965,8 @@ test("T3: waiting_for_browser_surface status maps to skipped RunRecord (not fail
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1018,8 +1021,8 @@ test("T3c: run_already_active controller contention maps to skipped RunRecord", 
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1069,8 +1072,8 @@ for (const details of [false, true]) {
       const persistedLastRuns: string[] = [];
       const schedulerStore = {
         ...anchorStore("chatgpt", 0),
-        listLastRunTimes: () => [],
-        upsertLastRunTime: (instanceId: string) => {
+        listAllLastRunTimes: () => [],
+        upsertLastRunTime: (_scope: PersonScope, instanceId: string) => {
           persistedLastRuns.push(instanceId);
         },
       };
@@ -1085,8 +1088,8 @@ for (const details of [false, true]) {
             intervalMs: 60_000,
             manifest: BACKGROUND_SAFE_MANIFEST,
             maxRetries: 2,
-            ownerSubjectId: "owner-managed",
             ownerToken: "owner-token",
+            scope: OWNER_SCOPE,
           },
         ],
         onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1174,8 +1177,8 @@ test("T3d: deferred status maps to skipped RunRecord (not failure-retry) -- the 
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1227,8 +1230,8 @@ test("T3e: expired and released statuses also map to skipped RunRecords", async 
             intervalMs: 25,
             manifest: BACKGROUND_SAFE_MANIFEST,
             maxRetries: 0,
-            ownerSubjectId: "owner-managed",
             ownerToken: "owner-token",
+            scope: OWNER_SCOPE,
           },
         ],
         onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1281,8 +1284,8 @@ test("T3f: cancelled status is NOT swept into the surface-unavailable skip", asy
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1339,8 +1342,8 @@ test("T3g: leased status is NOT swept into the surface-unavailable skip", async 
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1396,8 +1399,8 @@ test("T4: non-managed connector (callback returns null) falls through to runConn
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1463,8 +1466,8 @@ test("T5: connectorInstanceId matches connectorId when not explicitly set (profi
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1513,8 +1516,8 @@ test("T6: controller.runNow throw produces a failed RunRecord (scheduler stays a
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1566,8 +1569,8 @@ test("T7: a managed run that DISPATCHES but FAILS records a failed RunRecord (no
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -1626,8 +1629,8 @@ test("T7b: auth-required managed scheduled failure marks needs-human and suppres
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId),
@@ -1702,8 +1705,8 @@ test("T8: managed connector with an unwired routing seam DEFERS (skip), not a co
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       // ... but the scheduler still knows chatgpt is a managed connector.
@@ -1775,8 +1778,8 @@ test("T9: non-managed connector with no routing seam still uses runConnector (de
           intervalMs: 25,
           manifest: BACKGROUND_SAFE_MANIFEST,
           maxRetries: 0,
-          ownerSubjectId: "owner-managed",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),

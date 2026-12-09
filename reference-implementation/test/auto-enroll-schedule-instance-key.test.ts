@@ -42,16 +42,18 @@ import { registerConnector } from "../server/auth.ts";
 import {
   type AutoEnrollListConnectors,
   autoEnrollEligibleSchedules,
-  listServerRunnableConnectorInstanceIds,
+  listServerRunnableConnections,
 } from "../server/auto-enroll-eligible-schedules.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 
 const TEST_ENV_KEY = "TEST_AUTO_ENROLL_INSTANCE_KEY_TOKEN";
 const OWNER_SUBJECT_ID = "owner-under-test";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 
 function testManifest(): Record<string, unknown> {
   return withFixtureSourceDeclaration({
@@ -135,18 +137,18 @@ test(
     const summary = await autoEnrollEligibleSchedules({
       controller,
       env: { [TEST_ENV_KEY]: "integration-token" },
-      listActiveConnectorInstanceIds: async (id) => {
+      listActiveConnections: async (id) => {
         const instances = await Promise.resolve(
           instanceStore.listActiveByConnector(OWNER_SUBJECT_ID, canonicalConnectorKey(id) ?? id)
         );
-        return instances.map((instance) => instance.connectorInstanceId);
+        return instances.map((instance) => ({ connectorInstanceId: instance.connectorInstanceId, scope: OWNER_SCOPE }));
       },
       listConnectors: buildListConnectors(manifest),
     });
     assert.equal(summary.enrolled, 1, JSON.stringify(summary));
     assert.equal(summary.errors, 0, JSON.stringify(summary));
 
-    const persistedRows = await Promise.resolve(getDefaultSchedulerStore().listSchedules());
+    const persistedRows = await Promise.resolve(getDefaultSchedulerStore().listSchedules(OWNER_SCOPE));
     const rowsForConnector = persistedRows.filter((row) => row.connector_id === canonicalId);
     assert.equal(rowsForConnector.length, 1, "exactly one schedule row for this connector");
 
@@ -205,18 +207,21 @@ test(
     const summary = await autoEnrollEligibleSchedules({
       controller,
       env: { [TEST_ENV_KEY]: "integration-token" },
-      listActiveConnectorInstanceIds: async (id) => {
+      listActiveConnections: async (id) => {
         const instances = await Promise.resolve(
           instanceStore.listActiveByConnector(OWNER_SUBJECT_ID, canonicalConnectorKey(id) ?? id)
         );
-        return listServerRunnableConnectorInstanceIds(instances);
+        return listServerRunnableConnections(instances).map((instance) => ({
+          connectorInstanceId: instance.connectorInstanceId,
+          scope: OWNER_SCOPE,
+        }));
       },
       listConnectors: buildListConnectors(manifest),
     });
     assert.equal(summary.enrolled, 1, JSON.stringify(summary));
     assert.equal(summary.errors, 0, JSON.stringify(summary));
 
-    const rows = (await Promise.resolve(getDefaultSchedulerStore().listSchedules())).filter(
+    const rows = (await Promise.resolve(getDefaultSchedulerStore().listSchedules(OWNER_SCOPE))).filter(
       (row) => row.connector_id === canonicalId
     );
     assert.deepEqual(
