@@ -101,6 +101,8 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 		person: PersonRecord,
 		submitted: string,
 	) => Promise<{ matched: boolean }>;
+	/** The install owner's password lives outside the people table; their subject counts as having one. */
+	readonly passwordBackedInstallOwner: () => string | null;
 	readonly onPersonAccessChanged?: (subjectId: string, action: PersonAccessAction) => void;
 	readonly onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
 	readonly people: PeopleStore;
@@ -547,7 +549,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		res: S,
 		input: Parameters<typeof changePersonAccess>[0],
 	): Promise<void> {
-		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () => changePersonAccess(input));
+		const result = await orBusy(res, PERSON_BUSY_MESSAGE, () =>
+			changePersonAccess({ ...input, passwordBackedInstallOwner: deps.passwordBackedInstallOwner() }));
 		if (!result) return;
 		switch (result.kind) {
 			case "forbidden":
@@ -561,6 +564,14 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				return;
 			case "invalid_state":
 				error(res, 409, "invalid_person_state", "This action is unavailable for this person.");
+				return;
+			case "no_way_in":
+				error(
+					res,
+					409,
+					"person_has_no_way_in",
+					"This person could not sign in if restored: they have no password, and the sign-in service they used is no longer set up here. Invite them again instead.",
+				);
 				return;
 			// "already": a repeat of a change whose answer was lost. Its follow-up runs again; that is safe.
 			case "already":

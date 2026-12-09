@@ -2157,6 +2157,7 @@ export function createOwnerAuthPlaceholder({
 
     attachPeopleRoutes(app, {
       credentialSourceFor,
+      passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
       csrfAuthorized: (req, res) => isCsrfAuthorized(req, res, context),
       enabled,
       ensureCsrfToken,
