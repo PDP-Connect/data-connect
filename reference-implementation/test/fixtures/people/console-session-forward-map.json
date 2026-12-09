@@ -1013,7 +1013,6 @@
 			"AS POST /owner/logout",
 			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
-			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
 			"RS GET /v1/owner/connector-templates"
 		],
@@ -1776,7 +1775,8 @@
 		],
 		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/service-ready-actions.ts#serviceReadinessAction)"
 		],
 		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
@@ -2013,7 +2013,8 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/add-source-header.tsx#AddSourceTask)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/service-ready-actions.ts#serviceReadinessAction)"
 		],
 		"console page /data-sources/technical/history": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
