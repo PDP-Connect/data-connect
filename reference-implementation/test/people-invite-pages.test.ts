@@ -111,6 +111,17 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   assert.equal(html.match(/every device/gu)?.length, 1, "what a reset does is said once");
   assert.equal(html.match(/Enter (?:your|the) recovery code/gu)?.length, 1, "the recovery code is asked for once");
   assert.doesNotMatch(html, /You will need to sign in again|Enter the recovery code you saved/u);
+  // A screen reader hears the rule on the field and what a reset does on the button: each names the text it describes.
+  const describedBy = (tag: RegExp) => {
+    const id = tag.exec(html)?.[0].match(/aria-describedby="([^"]+)"/u)?.[1];
+    assert.ok(id, `${tag} names a description`);
+    return new RegExp(`id="${id}"[^>]*>([^<]*)<`, "u").exec(html)?.[1];
+  };
+  assert.equal(describedBy(/<input id="r-pw"[^>]*>/u), "At least 15 characters.");
+  assert.equal(
+    describedBy(/<button type="submit"[^>]*>Set new password<\/button>/u),
+    "This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.",
+  );
   assert.match(html, /<details class="hosted-ui-details"><summary>If you can’t get back in<\/summary>/u);
   assert.match(html, /Your records, connections and app approvals here can’t be reached again\. Sources you connect again will bring back what those services still keep\. Files you uploaded and history a service no longer keeps are gone\./u);
   // No sign-in service is set up here, so it is not offered. Admin help is #1418's way (people-sign-in-help.test.ts).

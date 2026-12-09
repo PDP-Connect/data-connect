@@ -348,8 +348,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
   <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
   <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="r-pw-help" required /><p id="r-pw-help" class="hosted-ui-muted">${words.newPasswordHelp(OWNER_PASSWORD_MIN_LENGTH)}</p></div>
-  <p class="pdpp-body">${words.resetEffect}</p>
-  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
+  <p id="r-effect" class="pdpp-body">${words.resetEffect}</p>
+  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary" aria-describedby="r-effect">Set new password</button></div>
 </form>`
 			: problem
 				? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>`
