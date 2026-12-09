@@ -5,7 +5,7 @@ export type QuestionSource = {
   connectionId: string;
   label: string;
   newest: number;
-  recentEvent: boolean;
+  eventLastWeek: boolean;
 };
 
 /** The server returns only kinds with at least two records visible to this registration. */
@@ -16,7 +16,7 @@ export function connectQuestions(sources: QuestionSource[]): string[] {
   for (const source of [...sources].sort((left, right) => right.newest - left.newest)) {
     if (used.has(source.connectionId)) continue;
     used.add(source.connectionId);
-    if (source.recentEvent && !summarized) {
+    if (source.eventLastWeek && !summarized) {
       questions.push(`Summarize my ${source.label} from last week.`);
       summarized = true;
     } else {

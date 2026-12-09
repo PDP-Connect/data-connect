@@ -99,7 +99,7 @@ test("an approval completed outside the page between polls updates the waiting p
   }
 });
 
-test("approval and the first positive read update the open page without a refresh", async (t) => {
+for (const order of ["questions first", "read first"]) test(`Try asking survives the first app read (${order})`, async (t) => {
   const { RefreshConnect } = await component;
   const dom = new JSDOM('<div id="root"></div>', {
     url: "https://public.example/connect-an-app?app=chatgpt",
@@ -118,7 +118,11 @@ test("approval and the first positive read update the open page without a refres
   const answers = [pending, connected];
   const { LiveProvider } = await provider;
   let channel: EventTarget | undefined;
-  let latest: LatestAppRead = null;
+  const firstRead = { count: 4, sourceNames: ["Field journal"], records: [], recordsFailed: false, now: Date.parse("2026-11-28T00:00:00Z") };
+  let latest: LatestAppRead = order === "read first" ? firstRead : null;
+  const questions = { questions: ["What’s new in my saved tracks?"] };
+  let answerQuestions: (response: Response) => void = () => {};
+  const delayedQuestions = new Promise<Response>((resolve) => { answerQuestions = resolve; });
   class TestEventSource extends EventTarget {
     constructor() {
       super();
@@ -133,7 +137,7 @@ test("approval and the first positive read update the open page without a refres
     const url = String(input);
     urls.push(url);
     if (url.startsWith("/api/connect-questions?")) {
-      return Promise.resolve(Response.json({ questions: ["What’s new in my saved tracks?"] }));
+      return order === "read first" ? delayedQuestions : Promise.resolve(Response.json(questions));
     }
     return Promise.resolve(Response.json(url.startsWith("/api/connect-read?") ? latest : answers.shift()));
   });
@@ -159,23 +163,31 @@ test("approval and the first positive read update the open page without a refres
       t.mock.timers.tick(5000);
       await Promise.resolve();
     });
-    assert.ok(dom.window.document.body.textContent?.includes("can read your data now"));
-    assert.ok(dom.window.document.body.textContent?.includes("Spotify at home"));
     assert.ok(urls.includes("/api/connect-read?grant=grant-1"));
     assert.ok(urls.includes("/api/connect-questions?client=client-1"));
-    assert.match(dom.window.document.body.textContent ?? "", /Try asking.*What’s new in my saved tracks/);
-    latest = { count: 4, sourceNames: ["Field journal"], records: [], recordsFailed: false, now: Date.now() };
-    assert.ok(channel);
-    await act(async () => {
-      channel?.dispatchEvent(new MessageEvent("invalidate", { data: JSON.stringify({ topic: "app-reads", revision: "r1" }) }));
-      await Promise.resolve();
-    });
-    await act(async () => {
-      t.mock.timers.tick(1);
-      await Promise.resolve();
-    });
+    if (order === "read first") {
+      await act(async () => t.mock.timers.tick(1));
+      assert.match(dom.window.document.body.textContent ?? "", /just read your data/);
+      assert.doesNotMatch(dom.window.document.body.textContent ?? "", /Try asking/);
+      await act(async () => answerQuestions(Response.json(questions)));
+    } else {
+      assert.ok(dom.window.document.body.textContent?.includes("can read your data now"));
+      assert.ok(dom.window.document.body.textContent?.includes("Spotify at home"));
+      assert.match(dom.window.document.body.textContent ?? "", /Try asking.*What’s new in my saved tracks/);
+      latest = firstRead;
+      assert.ok(channel);
+      await act(async () => {
+        channel?.dispatchEvent(new MessageEvent("invalidate", { data: JSON.stringify({ topic: "app-reads", revision: "r1" }) }));
+        await Promise.resolve();
+      });
+      await act(async () => {
+        t.mock.timers.tick(1);
+        await Promise.resolve();
+      });
+    }
     assert.ok(dom.window.document.body.textContent?.includes("just read your data"));
     assert.ok(dom.window.document.body.textContent?.includes("It read 4 records from Field journal."));
+    assert.match(dom.window.document.body.textContent ?? "", /Try asking.*What’s new in my saved tracks/);
     await act(async () => {
       t.mock.timers.tick(60_000);
       await Promise.resolve();

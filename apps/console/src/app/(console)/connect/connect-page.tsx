@@ -187,6 +187,13 @@ export function ConnectView({
     { title: `Add DataConnect in ${inlineName}`, state: "done" },
     { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link href="/apps">See it in Apps</Link></> },
   ]} /> : null;
+  const questionRows = questions.length ? (
+    <RowGroup label="Try asking">
+      {questions.map((question, index) => (
+        <QuestionRow key={JSON.stringify([question, index])} question={question} />
+      ))}
+    </RowGroup>
+  ) : null;
   if (readApp && latestRead && (!outcome || outcome.state === "approved" && outcomeApp)) {
     const names = latestRead.sourceNames.slice(0, 2);
     const otherSources = latestRead.sourceNames.length - names.length;
@@ -198,7 +205,7 @@ export function ConnectView({
     const title = `${readApp.name} just read your data`;
     const recordsFailed = latestRead.recordsFailed || latestReadFailed;
     if (!latestRead.records.length && !recordsFailed) {
-      return <TaskPage title={title} intro={countLine}>{connectedSteps}</TaskPage>;
+      return <TaskPage title={title} intro={countLine}>{connectedSteps}{questionRows}</TaskPage>;
     }
     const records = latestRead.records.toSorted((a, b) => b.displayAt.localeCompare(a.displayAt));
     const more = latestRead.count - Math.min(records.length, VISIBLE_READ_RECORDS);
@@ -209,6 +216,7 @@ export function ConnectView({
         submit={<Link className={primaryActionClass} href="/">Done</Link>}
       >
         {connectedSteps}
+        {questionRows}
         {records.length ? (
           <div>
             <RowGroup>
@@ -238,13 +246,7 @@ export function ConnectView({
           : "Your data remains under your control."}
       >
         {connectedSteps}
-        {questions.length ? (
-          <RowGroup label="Try asking">
-            {questions.map((question, index) => (
-              <QuestionRow key={JSON.stringify([question, index])} question={question} />
-            ))}
-          </RowGroup>
-        ) : null}
+        {questionRows}
         {latestReadFailed ? <p className="rr-g-second" role="status">Couldn’t load what it reads.</p> : null}
         <RowGroup>
           {assistant.url ? <Row name={`Open ${assistant.name}`} href={assistant.url} external /> : null}

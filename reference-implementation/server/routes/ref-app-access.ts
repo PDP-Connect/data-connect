@@ -79,7 +79,7 @@ export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
       if (typeof clientId !== "string" || !clientId) {
         return ctx.pdppError(res, 400, "invalid_request", "A client id is required.");
       }
-      return res.json({ data: await listConnectQuestionSources(ctx.ownerScope(req), clientId) });
+      return res.json({ data: await listConnectQuestionSources(ctx.ownerScope(req), clientId, req.query ?? {}) });
     } catch (error) {
       return ctx.handleError(res, error);
     }

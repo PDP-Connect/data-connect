@@ -16,7 +16,7 @@ test("the person's voice preserves authored plural, singular and mass-noun label
   for (const label of ["saved tracks", "Amazon account", "Netflix viewing history"]) {
     const personLabel = streamDisplayLabel("key", { name: "key", display: { label: `Your ${label}` } }, "person");
     assert.equal(personLabel, label);
-    assert.deepEqual(connectQuestions([{ connectionId: "source", label: personLabel, newest: 1, recentEvent: false }]), [
+    assert.deepEqual(connectQuestions([{ connectionId: "source", label: personLabel, newest: 1, eventLastWeek: false }]), [
       `What’s new in my ${label}?`,
     ]);
   }
@@ -26,11 +26,11 @@ test("the person's voice preserves authored plural, singular and mass-noun label
 
 test("questions use the freshest kind per source and only one dated summary", () => {
   const sources = [
-    { connectionId: "uber", label: "Uber trips", newest: 3, recentEvent: true },
-    { connectionId: "chase", label: "Chase transactions", newest: 4, recentEvent: true },
-    { connectionId: "venmo", label: "Venmo friends", newest: 8, recentEvent: false },
-    { connectionId: "venmo", label: "Venmo transactions", newest: 9, recentEvent: true },
-    { connectionId: "other", label: "older data", newest: 1, recentEvent: false },
+    { connectionId: "uber", label: "Uber trips", newest: 3, eventLastWeek: true },
+    { connectionId: "chase", label: "Chase transactions", newest: 4, eventLastWeek: true },
+    { connectionId: "venmo", label: "Venmo friends", newest: 8, eventLastWeek: false },
+    { connectionId: "venmo", label: "Venmo transactions", newest: 9, eventLastWeek: true },
+    { connectionId: "other", label: "older data", newest: 1, eventLastWeek: false },
   ];
   assert.deepEqual(connectQuestions(sources), [
     "Summarize my Venmo transactions from last week.",

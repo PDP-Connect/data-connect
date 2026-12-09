@@ -7,17 +7,18 @@ import { approveGrant, getPendingConsent, initiateGrant, parsePendingConsentRequ
 import { actAs, personActor } from "./helpers/people/actors.ts";
 import { gmailManifest, startPeopleWorld } from "./helpers/people/world.ts";
 
-test("Connect questions use two or more live records visible to this exact registration and person", async () => {
+test("Connect questions use two or more live records visible to this exact registration and person", async (t) => {
+  const now = Date.parse("2026-11-24T12:00:00Z");
+  t.mock.method(Date, "now", () => now);
   const world = await startPeopleWorld();
   try {
     const person = world.people.A;
     const a = actAs(world, personActor(world, "A"));
     const b = actAs(world, personActor(world, "B"));
-    const path = `/_ref/app-access/connect-questions?client_id=${person.app.clientId}`;
+    const path = `/_ref/app-access/connect-questions?client_id=${person.app.clientId}&time_zone=America%2FLos_Angeles&language=en-US`;
     assert.deepEqual(await a.as(path).then(({ body }) => body), { data: [] }, "one record is ineligible");
 
-    const now = Date.now();
-    const recent = new Date(now - 86_400_000).toISOString();
+    const recent = "2026-11-24T10:00:00Z";
     async function ingest(key: string, eventAt: string, copiedAt: string) {
       const response = await fetch(`${world.rsUrl}/v1/ingest/messages?${new URLSearchParams({
         connector_id: person.connectorId,
@@ -38,13 +39,27 @@ test("Connect questions use two or more live records visible to this exact regis
     const longAgo = await a.as(path);
     assert.equal(longAgo.status, 200);
     assert.deepEqual(longAgo.body, {
-      data: [{ connectionId: person.connectionId, label: "messages", newest: Math.max(Date.parse(old), Date.parse("2026-04-01T00:00:00Z")), recentEvent: false }],
+      data: [{ connectionId: person.connectionId, label: "messages", newest: Math.max(Date.parse(old), Date.parse("2026-04-01T00:00:00Z")), eventLastWeek: false }],
     }, "copying an old record recently cannot make it a recent event");
 
     await ingest("message_a_recent", recent, recent);
     assert.deepEqual(await a.as(path).then(({ body }) => body), {
-      data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), recentEvent: true }],
-    });
+      data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), eventLastWeek: false }],
+    }, "today’s event does not make last week eligible");
+
+    await ingest("message_a_week_start", "2026-11-22T08:00:00Z", recent);
+    assert.deepEqual(await a.as(path).then(({ body }) => body), {
+      data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), eventLastWeek: false }],
+    }, "Sunday midnight starts this week for the Pacific US reader");
+    const ukPath = `/_ref/app-access/connect-questions?client_id=${person.app.clientId}&time_zone=Europe%2FLondon&language=en-GB`;
+    assert.deepEqual(await a.as(ukPath).then(({ body }) => body), {
+      data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), eventLastWeek: true }],
+    }, "Sunday belongs to last week for the UK reader");
+
+    await ingest("message_a_last_week", "2026-11-22T07:59:59Z", recent);
+    assert.deepEqual(await a.as(path).then(({ body }) => body), {
+      data: [{ connectionId: person.connectionId, label: "messages", newest: Date.parse(recent), eventLastWeek: true }],
+    }, "Saturday night in the reader's zone is part of last week");
     assert.deepEqual(await b.as(path).then(({ body }) => body), { data: [] });
 
     const registration = await a.as("/oauth/register", {
