@@ -240,9 +240,9 @@ test("source-list rows show a declared thread title and event date; a failed chi
   ], [gmailSource], ds);
   const [named, unnamed, one] = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US"));
   assert.equal(named?.title, "Weekend plans");
-  assert.equal(named?.subtitle, "Dec 3");
-  assert.equal(unnamed?.title, "Your conversation from Dec 3", "an unassociated number is not a child count");
-  assert.equal(one?.title, "Your conversation from Dec 3");
+  assert.equal(named?.subtitle, "Dec\u00a03");
+  assert.equal(unnamed?.title, "Your conversation from Dec\u00a03", "an unassociated number is not a child count");
+  assert.equal(one?.title, "Your conversation from Dec\u00a03");
 });
 
 test("source-list byline prefers a declared person name, then a declared email, never an id", async () => {
@@ -262,8 +262,8 @@ test("source-list byline prefers a declared person name, then a declared email, 
     record("example", "notes", "id", { ...named, nickname: "opaque_actor_123", mailbox: "", opaque: "person_abc123" }),
   ], [], { listConnectorManifests: async () => [manifest] } as never);
   const subtitles = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").subtitle);
-  assert.deepEqual(subtitles, ["From Ada Lovelace · Dec 3", "From ada@example.com · Dec 3", "Dec 3"]);
-  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, "Asia/Tokyo", "en-GB").subtitle, "From Ada Lovelace · 4 Dec");
+  assert.deepEqual(subtitles, ["From Ada Lovelace · Dec\u00a03", "From ada@example.com · Dec\u00a03", "Dec\u00a03"]);
+  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, "Asia/Tokyo", "en-GB").subtitle, "From Ada Lovelace · 4\u00a0Dec");
 });
 
 test("Home, Explore and the source page's Newest records name from a child through the one lookup", () => {
