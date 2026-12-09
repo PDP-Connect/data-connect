@@ -619,8 +619,6 @@ interface CollectorConnectorSpecExtra {
   readonly args: readonly string[];
   /** Release identity of the executable used for this run. */
   readonly artifactDigest?: string;
-  /** Raw base profile version from the verified manifest, when one was loaded. */
-  readonly collectionProfileVersion?: unknown;
   /** Argv for the connector entrypoint (typically tsx + connector index.ts). */
   readonly command: string;
   /** Stable connector id used for ingest envelopes. */
