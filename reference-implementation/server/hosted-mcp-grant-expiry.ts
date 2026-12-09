@@ -95,7 +95,7 @@ export const HOSTED_MCP_GRANT_DURATION_CHOICES: readonly GrantDurationChoice[] =
  * `HOSTED_MCP_GRANT_DURATION_CHOICES` because it stands for no fixed expiry id; its date arrives in
  * `GRANT_END_DATE_FIELD` and becomes the `grant_expiry` the approval path validates and digests.
  */
-export const HOSTED_MCP_CUSTOM_GRANT_DURATION_ID = "custom" satisfies GrantDurationChoice["id"];
+export const HOSTED_MCP_CUSTOM_GRANT_DURATION_ID = "custom" as const satisfies GrantDurationChoice["id"];
 export const GRANT_END_DATE_FIELD = "grant_end_date";
 
 /** The choice selected when the page loads. */

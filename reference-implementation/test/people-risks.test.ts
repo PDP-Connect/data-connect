@@ -2067,9 +2067,9 @@ test("a day picked with Pick a date is saved for the person who picked it, and t
 			headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST",
 		});
 		const { grant_package_id: packageId } = (await token.json()) as { grant_package_id: string };
-		const access = await getGrantPackageAccess(packageId);
+		const access = (await getGrantPackageAccess(packageId)) as { members: Array<{ grant: Record<string, unknown> }> } | null;
 		assert.ok(access?.members.length, "the package holds the grants");
-		return access.members.map((member) => Date.parse(String((member.grant as { expires_at?: unknown }).expires_at)));
+		return access.members.map((member) => Date.parse(String(member.grant.expires_at)));
 	};
 
 	const dayA = day(33);

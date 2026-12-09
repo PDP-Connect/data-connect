@@ -347,7 +347,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       for (const bad of [undefined, "", " ", dayFromNow(-1), dayFromNow(6 * 365), "2031-02-30", "90d", "never", "1y"]) {
         const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
         const { response } = await issueDirect(`custom-bad-${bad}`, {
-          grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: bad?.trim() ?? "" }, endDate: bad, value: "custom" },
+          grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: bad?.trim() ?? "" }, ...(bad === undefined ? {} : { endDate: bad }), value: "custom" },
         });
         const text = await response.text();
         assert.equal(response.status, 400, `${JSON.stringify(bad)} must be refused`);
