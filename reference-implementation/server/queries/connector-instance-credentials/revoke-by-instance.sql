@@ -7,4 +7,5 @@ SET
   rejection_reason = NULL,
   state_change_json = ?
 WHERE connector_instance_id = ?
+  AND owner_subject_id = ?
   AND status <> 'revoked';

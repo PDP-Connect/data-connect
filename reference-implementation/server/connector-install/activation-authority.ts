@@ -14,6 +14,7 @@ import {
   retainedStorageContext,
 } from "../auth.ts";
 import { getDb } from "../db.ts";
+import { type SystemScope, requireSystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "../postgres-storage.ts";
 import type { ConnectorInstallRecord } from "./index.ts";
 
@@ -131,7 +132,11 @@ function parseRow(row: ActivationRow | undefined): ConnectorActivation | null {
 }
 
 /** Atomically publish the registry manifest, generation advance, and executable tuple. */
-export async function publishConnectorActivation(record: ConnectorInstallRecord): Promise<ConnectorActivation> {
+export async function publishConnectorActivation(
+  record: ConnectorInstallRecord,
+  scope: SystemScope
+): Promise<ConnectorActivation> {
+  requireSystemScope(scope);
   record = { ...record, manifest: await normalizeIncomingConnectorManifest(record.manifest) };
   const attemptId = randomUUID();
   const id = record.connectorId;
