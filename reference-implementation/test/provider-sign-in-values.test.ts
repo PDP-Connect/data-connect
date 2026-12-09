@@ -59,8 +59,6 @@ function storedDefinition(overrides: {
   };
 }
 
-const NO_PEERS = { registered: [], shipped: [] } as const;
-
 test("every shipped definition with a generic sign-in is accepted against the shipped set", () => {
   const withSignInValues = shipped.filter(withSignIn);
   assert.ok(withSignInValues.length > 0, "the shipped set must contain definitions with a sign-in to judge");
@@ -180,11 +178,11 @@ test("connect-time dispatch refuses a stored definition before it reads any valu
     signInRefusal: async () => "Refused for the test.",
   });
   await assert.rejects(
-    () => dispatch.initiateAuthorization({ connectorId: "x", redirectUri: "https://app.example.test/cb", state: "s" }),
+    async () => await dispatch.initiateAuthorization({ connectorId: "x", redirectUri: "https://app.example.test/cb", state: "s" }),
     { code: "provider_sign_in_values_refused", status: 400 }
   );
   await assert.rejects(
-    () => dispatch.exchangeCode({ code: "c", connectorId: "x", redirectUri: "https://app.example.test/cb", state: "s" }),
+    async () => await dispatch.exchangeCode({ code: "c", connectorId: "x", redirectUri: "https://app.example.test/cb", state: "s" }),
     { code: "provider_sign_in_values_refused", status: 400 }
   );
   assert.deepEqual(reads, []);
