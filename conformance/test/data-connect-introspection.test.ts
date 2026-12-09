@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { closeLoopback, listenLoopback, MissingFamilyInput } from "@pdpp/conformance-suite";
+import { closeLoopback, listenLoopback, CaseStop } from "@pdpp/conformance-suite";
 import { dataConnectIntrospection } from "../src/data-connect-introspection.ts";
 import type { AliasRelay } from "../src/data-connect-relay.ts";
 import { startAliasRelay } from "../src/data-connect-relay.ts";
@@ -166,8 +166,8 @@ test("an answer change applies to that bearer's later lookups until restored, an
   await read();
   assert.deepEqual(lastAnswer, ANSWER);
 
-  await assert.rejects(async () => facet.answer(TOKEN, "binding-missing"), MissingFamilyInput);
-  await assert.rejects(async () => facet.answer(TOKEN, "owner-subject", "someone"), MissingFamilyInput);
+  await assert.rejects(async () => facet.answer(TOKEN, "binding-missing"), CaseStop);
+  await assert.rejects(async () => facet.answer(TOKEN, "owner-subject", "someone"), CaseStop);
   await relay?.stop();
   relay = null;
 });

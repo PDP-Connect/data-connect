@@ -176,9 +176,9 @@ describe("AS-15 claim binding in the reference consent review response", () => {
         makeContext(adapter, streams)
       );
       assert.equal(fetch.mock.callCount(), 3);
-      assert.equal(result.outcome, replay.detail ? "not-verified" : "pass", result.detail ?? "(no detail)");
+      assert.equal(result.outcome, replay.detail ? "inconclusive" : "pass", JSON.stringify(result));
       if (replay.detail) {
-        assert.ok(result.detail?.includes(replay.detail), result.detail ?? "(no detail)");
+        assert.ok(JSON.stringify(result).includes(replay.detail), JSON.stringify(result));
       }
     });
   }

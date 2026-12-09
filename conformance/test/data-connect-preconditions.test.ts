@@ -133,7 +133,7 @@ function stubAdapter(url: string): DataConnectAdapter {
   });
 }
 
-describe("harness steps that cannot arrange a precondition report skip", () => {
+describe("harness steps that cannot arrange a precondition report Not run", () => {
   let stub: { server: Server; url: string };
   before(async () => {
     stub = await startStub();
@@ -160,9 +160,11 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
       const adapter = stubAdapter(stub.url);
       await adapter.setup();
       const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
-      assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${"detail" in result ? result.detail : ""}`);
-      // Report the status without reflecting the target-controlled body.
-      assert.equal(result.detail, "Precondition not arranged: revoke grant grant_1 was refused: HTTP 401");
+      assert.equal(result.outcome, "not-run", `got ${JSON.stringify(result)}`);
+      assert.ok("reason" in result);
+      // The product's answer reaches the suite unchanged; the report states the status, never the target-controlled body.
+      assert.equal(result.reason.code, "product-answered:owner.revoke-grant");
+      assert.match(result.reason.text, /HTTP 401/u);
     });
   }
 
@@ -178,11 +180,10 @@ describe("harness steps that cannot arrange a precondition report skip", () => {
     // The stub serves one record whatever the grant says, so a case that issued
     // an unconstrained grant and went on would report "overbroad access".
     const result = await runCase(conformanceCase, makeContext(adapter, [STREAM]));
-    assert.equal(result.outcome, "not-verified", `got ${result.outcome}: ${result.detail ?? ""}`);
-    assert.equal(
-      result.detail,
-      "Precondition not arranged: Consent approval resolved the grant without the requested time_constraint field, type and bounds."
-    );
+    assert.equal(result.outcome, "not-run", `got ${JSON.stringify(result)}`);
+    assert.ok("reason" in result);
+    assert.equal(result.reason.code, "control:issueGrant.time-constraint");
+    assert.match(result.reason.text, /without the requested time_constraint/u);
   });
 });
 

@@ -29,7 +29,7 @@ import type {
   ResourceIntrospectionFacet,
   ResourceProtectedRequest,
 } from "@pdpp/conformance-suite";
-import { captureBodyShape, MissingFamilyInput } from "@pdpp/conformance-suite";
+import { captureBodyShape, stop } from "@pdpp/conformance-suite";
 import type { AliasRelay, RelayExchange } from "./data-connect-relay.ts";
 
 export interface IntrospectionRecorderConfig {
@@ -211,7 +211,9 @@ export function dataConnectIntrospection(
     });
     if (response.status === 422) {
       const { reason } = (await response.json()) as { reason?: string };
-      throw new MissingFamilyInput(
+      // The recorder is this adapter's own control, not the product: its 422 says the change cannot be carried.
+      throw stop.control(
+        `introspection.answer-change.${change}`,
         UNSUPPORTED_CHANGE[reason ?? ""] ?? `A cooperating authorization server change (${change})`
       );
     }
@@ -235,8 +237,8 @@ export function dataConnectIntrospection(
     },
     calls: () => {
       if (syncError !== null) {
-        throw new MissingFamilyInput(
-          `The recorder's record of the resource server's introspection lookups (it could not be read: ${syncError})`
+        throw stop.adapterError(
+          `The recorder's record of the resource server's introspection lookups could not be read: ${syncError}`
         );
       }
       const all = exchanges();

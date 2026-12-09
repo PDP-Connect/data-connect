@@ -13,7 +13,7 @@ import {
   buildRequirementsReport,
   CLAUSE_MATRIX,
   makeContext,
-  PreconditionFailed,
+  ProductAnswer,
   readSpecText,
   runCase,
 } from "@pdpp/conformance-suite";
@@ -146,7 +146,7 @@ describe("Data Connect's token results reach the wildcard cases unchanged", () =
       const staged = await adapter.stageApproval({ streams: [{ name: stream.name, fields: ["*"] }] });
       assert.ok(staged);
       if (precondition) {
-        await assert.rejects(() => staged.approve(staged.reviewRevision), PreconditionFailed);
+        await assert.rejects(() => staged.approve(staged.reviewRevision), ProductAnswer);
         return;
       }
       const issued = await staged.approve(staged.reviewRevision);
@@ -177,8 +177,13 @@ describe("Data Connect's token results reach the wildcard cases unchanged", () =
         failure ? [failure] : []
       );
       const countOutcome = failure === "7.3-1" ? "fail" : "pass";
-      assert.equal(cases[0]?.outcome, body === undefined ? "not-verified" : countOutcome);
-      assert.equal(cases[1]?.outcome, failure === "7.3-2" ? "fail" : "not-verified");
+      assert.equal(cases[0]?.outcome, body === undefined ? "not-run" : countOutcome, JSON.stringify(cases[0]));
+      if (failure === "7.3-2") {
+        assert.equal(cases[1]?.outcome, "fail", JSON.stringify(cases[1]));
+      } else {
+        // A case that could not observe the result decides nothing: never a pass, never a fail.
+        assert.ok(["inconclusive", "not-run"].includes(cases[1]?.outcome ?? ""), JSON.stringify(cases[1]));
+      }
       const tokenCalls = fetchMock.mock.calls.filter(
         ({ arguments: [input] }) => new URL(String(input)).pathname === "/oauth/token"
       );

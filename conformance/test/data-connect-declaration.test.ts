@@ -14,7 +14,7 @@ import {
   closeLoopback,
   hasDecision,
   listenLoopback,
-  PreconditionFailed,
+  ProductAnswer,
 } from "@pdpp/conformance-suite";
 import { DataConnectAdapter } from "../src/data-connect-adapter.ts";
 
@@ -114,7 +114,7 @@ describe("DataConnectAdapter.submitDeclaration needs a decision before it report
     reply = { status: 500, body: `crash dump Authorization: Bearer ${SECRET}` };
     await assert.rejects(
       () => adapter().submitDeclaration(submission),
-      (error: unknown) => error instanceof PreconditionFailed && !error.message.includes(SECRET)
+      (error: unknown) => error instanceof ProductAnswer && !error.message.includes(SECRET)
     );
   });
 });

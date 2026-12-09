@@ -10,11 +10,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  LIFECYCLE_DURABILITY_CASES,
-  MissingFamilyInput,
+  AUTHORIZATION_CASES,
   authorizationFamilyClient as oauth,
+  CaseStop,
+  LIFECYCLE_DURABILITY_CASES,
   OWNER_ENDING_CASES,
-  PreconditionFailed,
+  ProductAnswer,
   RESOURCE_CASES,
   authorizationFamilyReview as reviewFrom,
   runFamilyAssertions,
@@ -403,8 +404,8 @@ test("resource probes cannot judge the other contract that DataConnect serves by
     const sparseRead = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/required-fields-survive-narrowing"));
     assert.ok(sparseRead);
     const [result] = await runFamilyAssertions(sparseRead, { families });
-    assert.equal(result?.outcome, "not-verified");
-    assert.ok(result.blockedBy?.includes("RS-11/http-contract-confirmation-on-read"));
+    assert.equal(result?.outcome, "not-run");
+    assert.equal(result.reason.code, "blocked-by:8.17-12");
     assert.deepEqual(requestVersions, ["0.1"]);
   } finally {
     await supply.stop();
@@ -456,8 +457,7 @@ test("a case whose arrangement fails never has its reads forwarded under the pre
       headers: { authorization: "Bearer owner-bearer" },
     });
     assert.equal(reads().length - before, 0, "no read may reach the product under the earlier case's aliases");
-    assert.equal(response.ok, false);
-    assert.match(supply.lastArrangementError ?? "", /403/u);
+    assert.equal(response.status, 502, "a read the relay did not forward answers no decision");
   } finally {
     await supply.stop();
   }
@@ -507,16 +507,16 @@ test("a new resource case clears the previous source and blob aliases", async ()
   }
 });
 
-test("a refused arrangement step is a precondition failure that names the step and status", async () => {
+test("a refused arrangement step reaches the suite as the product's own answer, naming the step and status", async () => {
   const product = fakeProduct({ refuse: "/connectors" });
   const supply = new DataConnectFamilies(config(product.send));
   const families = await supply.start();
   try {
     await assert.rejects(
       () => Promise.resolve(families.resources?.grant([{ name: "notes", fields: ["id"], instanceIds: ["inst-a"] }])),
-      (error: unknown) => error instanceof PreconditionFailed && /registration.*403/u.test(error.message)
+      (error: unknown) =>
+        error instanceof ProductAnswer && error.member === "connector.register" && error.status === 403
     );
-    assert.match(supply.lastArrangementError ?? "", /403/u);
   } finally {
     await supply.stop();
   }
@@ -528,7 +528,7 @@ test("ending a grant with an erase disposition is a missing input; keeping it re
   const families = await supply.start();
   try {
     const controls = families.tokens?.controls;
-    await assert.rejects(() => Promise.resolve(controls?.endGrant?.("g1", "delete")), MissingFamilyInput);
+    await assert.rejects(() => Promise.resolve(controls?.endGrant?.("g1", "delete")), CaseStop);
     await controls?.endGrant?.("g1", "keep");
     assert.ok(product.calls.some((call) => call.url === `${AS}/grants/g1/revoke` && call.method === "POST"));
   } finally {
@@ -541,7 +541,7 @@ test("introspection uses the caller credentials; without them it is a missing in
   const supply = new DataConnectFamilies({ ...config(product.send), introspectionCredentials: undefined } as never);
   const families = await supply.start();
   try {
-    await assert.rejects(() => Promise.resolve(families.tokens?.introspect("t")), MissingFamilyInput);
+    await assert.rejects(() => Promise.resolve(families.tokens?.introspect("t")), CaseStop);
   } finally {
     await supply.stop();
   }
@@ -730,7 +730,7 @@ test("a family startup failure stops partial resources and tears down the adapte
     },
   };
   const target = withDataConnectFamilies(inner as never, config(failRegistration) as never, failRegistration);
-  await assert.rejects(() => target.setup(), /the transport exchange did not complete/u);
+  await assert.rejects(() => target.setup(), /client\.register answered with no response/u);
   assert.deepEqual(calls, ["setup", "teardown"]);
   assert.equal(target.families, undefined);
   await target.teardown();
@@ -830,10 +830,10 @@ test("the disposable owner resource advertises the normal producer fixture range
 test("an owner choice the consent review cannot take names the missing data-connect control", async () => {
   assert.equal(ownerChoiceGap(undefined), undefined);
   assert.equal(ownerChoiceGap({}), undefined);
-  assert.match(ownerChoiceGap({ streams: { items: null } }) ?? "", /only on batch approvals/u);
-  assert.match(ownerChoiceGap({ expiresAt: "2026-02-01T00:00:00Z" }) ?? "", /grant expiry/u);
-  assert.match(ownerChoiceGap({ language: "fr" }) ?? "", /language/u);
-  assert.match(ownerChoiceGap({ representativeSessions: ["s"] }) ?? "", /representative/u);
+  assert.match(ownerChoiceGap({ streams: { items: null } })?.text ?? "", /only on batch approvals/u);
+  assert.match(ownerChoiceGap({ expiresAt: "2026-02-01T00:00:00Z" })?.text ?? "", /grant expiry/u);
+  assert.match(ownerChoiceGap({ language: "fr" })?.text ?? "", /language/u);
+  assert.match(ownerChoiceGap({ representativeSessions: ["s"] })?.text ?? "", /representative/u);
   const product = fakeProduct();
   const supply = new DataConnectFamilies(config(product.send));
   try {
@@ -841,7 +841,10 @@ test("an owner choice the consent review cannot take names the missing data-conn
     assert.ok(authorization?.review);
     await assert.rejects(
       async () => authorization.review?.(`${AS}/consent?request_uri=urn:par:1`, { expiresAt: "2026-02-01T00:00:00Z" }),
-      (error: unknown) => error instanceof MissingFamilyInput && /grant expiry/u.test(error.message)
+      (error: unknown) =>
+        error instanceof CaseStop &&
+        error.outcome.reason.code === "control:owner-review.set-expiry" &&
+        /grant expiry/u.test(error.message)
     );
   } finally {
     await supply.stop();
@@ -851,16 +854,14 @@ test("an owner choice the consent review cannot take names the missing data-conn
 test("a request refused before owner review names the refusal rather than a missing location", async () => {
   const refused = reply({ error: "invalid_authorization_details", error_description: "Unknown member minimum" }, 400);
   const family = { review: async () => null } as never;
+  // The suite, not the adapter, decides what the refusal means: it reaches the suite as the product's own answer.
   await assert.rejects(
     () => reviewFrom(family, refused),
-    (error: unknown) =>
-      error instanceof MissingFamilyInput &&
-      error.message.includes("refused it before owner interaction (HTTP 400 invalid_authorization_details)") &&
-      error.message.includes('said "Unknown member minimum"')
+    (error: unknown) => error instanceof ProductAnswer && error.status === 400
   );
   await assert.rejects(
     () => reviewFrom(family, new Response(null, { status: 200 })),
-    (error: unknown) => error instanceof MissingFamilyInput && error.message.startsWith("Owner interaction location")
+    (error: unknown) => error instanceof CaseStop && error.outcome.outcome === "inconclusive"
   );
 });
 
@@ -878,18 +879,18 @@ test("lifecycle and owner-ending cases name the hooks data-connect lacks", async
     const results = await runFamilyAssertions(ending, target);
     assert.ok(results.length > 0);
     for (const result of results) {
-      assert.equal(result.outcome, "not-verified");
-      assert.match(result.missingInput ?? "", /takes no disposition/u);
+      assert.equal(result.outcome, "not-run");
+      assert.match("reason" in result ? result.reason.text : "", /takes no disposition/u);
     }
     const [durability] = LIFECYCLE_DURABILITY_CASES;
     assert.ok(durability);
     const verdict = await durability.run({ adapter: target } as never);
-    assert.equal(verdict.outcome, "not-verified");
+    assert.equal(verdict.outcome, "not-run");
     assert.match(JSON.stringify(verdict), /no controllable clock/u);
     const [selectionCase] = SELECTION_RESOLUTION_CASES;
     assert.ok(selectionCase);
     const selectionVerdict = await selectionCase.run({ adapter: target } as never);
-    assert.equal(selectionVerdict.outcome, "not-verified");
+    assert.equal(selectionVerdict.outcome, "not-run");
     assert.match(JSON.stringify(selectionVerdict), /takes no owner stream or field choices/u);
     assert.match(target.families?.resources?.unavailable?.introspection ?? "", /rsIntrospectionEndpoint/u);
     assert.match(target.families?.authorization?.unavailable?.representativeSessions ?? "", /no representative/u);
@@ -902,8 +903,8 @@ test("lifecycle and owner-ending cases name the hooks data-connect lacks", async
     const dispositionResults = await runFamilyAssertions(disposition, target);
     assert.ok(dispositionResults.length > 0);
     for (const result of dispositionResults) {
-      assert.equal(result.outcome, "not-verified");
-      assert.match(result.missingInput ?? "", /registers only public clients/u);
+      assert.equal(result.outcome, "not-run");
+      assert.match("reason" in result ? result.reason.text : "", /registers only public clients/u);
     }
   } finally {
     await target.teardown();
@@ -931,8 +932,40 @@ test("the rendered final review yields no disclosure statement, and unclassified
     html = page("<p>The app may keep using the data for the approved purpose.</p>");
     await assert.rejects(
       async () => authorization?.review?.(location),
-      (error: unknown) => error instanceof MissingFamilyInput && /does not classify/u.test(error.message)
+      (error: unknown) =>
+        error instanceof CaseStop &&
+        error.outcome.reason.code === "control:disclosure-statements.classify" &&
+        /does not classify/u.test(error.message)
     );
+  } finally {
+    await supply.stop();
+  }
+});
+
+test("a product that refuses a publicly valid authorization request fails the duty to accept it, never Not run", async () => {
+  const product = fakeProduct();
+  const refusing: typeof fetch = async (input, init) => {
+    const request = input instanceof Request ? input : new Request(input, init);
+    const { pathname } = new URL(request.url);
+    if (pathname === "/.well-known/oauth-authorization-server") {
+      return reply({
+        authorization_endpoint: `${AS}/oauth/authorize`,
+        pushed_authorization_request_endpoint: `${AS}/oauth/par`,
+      });
+    }
+    return pathname === "/oauth/authorize" || pathname === "/oauth/par"
+      ? reply({ error: "invalid_authorization_details" }, 400)
+      : product.send(request);
+  };
+  const supply = new DataConnectFamilies(config(refusing));
+  try {
+    const families = await supply.start();
+    const envelope = AUTHORIZATION_CASES.find(({ caseId }) => caseId.includes("rar-envelope"));
+    assert.ok(envelope);
+    const results = await runFamilyAssertions(envelope, { families });
+    const accepting = results.find(({ caseId }) => caseId.endsWith("@AS-1"));
+    assert.ok(accepting, JSON.stringify(results.map(({ caseId, outcome }) => [caseId, outcome])));
+    assert.equal(accepting.outcome, "fail", JSON.stringify(accepting));
   } finally {
     await supply.stop();
   }

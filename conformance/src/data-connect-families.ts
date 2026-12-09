@@ -35,11 +35,12 @@ import {
   AUTHORIZATION_MEMORY_LIMIT,
   DATA_ACCESS,
   SELECTION_FIXTURE as FIXTURE,
-  MissingFamilyInput,
+  adapterStep,
   pdppRequest as observeRequest,
-  PreconditionFailed,
+  ProductAnswer,
   resourceData,
   revisedResourceSource,
+  stop,
   DECLARATION_SELECTION_FIXTURE as SEEDS,
 } from "@pdpp/conformance-suite";
 import type { IntrospectionRecorderConfig } from "./data-connect-introspection.ts";
@@ -255,18 +256,32 @@ function selectionSource(): ClientFixtureSource {
  * hook. Its consent review accepts per-source narrowing only on batch approvals ("Single approval review
  * does not accept batch choices"), and it has no expiry, language or representative control.
  */
-export function ownerChoiceGap(choice: AuthorizationOwnerChoice | undefined): string | undefined {
+export function ownerChoiceGap(
+  choice: AuthorizationOwnerChoice | undefined
+): { readonly control: string; readonly text: string } | undefined {
   if (choice?.representativeSessions?.length) {
-    return "Representative sessions at owner review: Data Connect has no representative approval.";
+    return {
+      control: "owner-review.representative-sessions",
+      text: "Representative sessions at owner review: Data Connect has no representative approval.",
+    };
   }
   if (choice?.streams && Object.keys(choice.streams).length > 0) {
-    return "Owner stream and field choices on a single authorization request: Data Connect's consent review takes them only on batch approvals.";
+    return {
+      control: "owner-review.stream-choices",
+      text: "Owner stream and field choices on a single authorization request: Data Connect's consent review takes them only on batch approvals.",
+    };
   }
   if (choice?.expiresAt !== undefined) {
-    return "An owner review control that sets the grant expiry: Data Connect's consent review has none.";
+    return {
+      control: "owner-review.set-expiry",
+      text: "An owner review control that sets the grant expiry: Data Connect's consent review has none.",
+    };
   }
   if (choice?.language !== undefined) {
-    return "An owner review in a chosen language: Data Connect's consent review has no language choice.";
+    return {
+      control: "owner-review.language",
+      text: "An owner review in a chosen language: Data Connect's consent review has no language choice.",
+    };
   }
   return undefined;
 }
@@ -330,9 +345,6 @@ export class DataConnectFamilies {
   private currentBlobId: string | undefined = undefined;
   private resourceFixture: Promise<ResourceFixtureState> | null = null;
   private selectionOnce: Promise<void> | null = null;
-  /** The last arrangement step that failed, so a run can say why a case read Not verified. */
-  lastArrangementError: string | null = null;
-
   constructor(config: DataConnectFamilyConfig) {
     this.config = config;
     this.send = config.fetch ?? fetch;
@@ -340,31 +352,22 @@ export class DataConnectFamilies {
 
   // ---- HTTP -------------------------------------------------------------------------------
 
-  private async step(name: string, call: () => Promise<Response>): Promise<Response> {
-    let response: Response;
-    try {
-      response = await call();
-    } catch (error) {
-      throw this.refused(`${name} could not reach the product: the transport exchange did not complete.`, error);
-    }
-    if (!response.ok) {
-      throw this.refused(`${name} answered ${response.status}; response body omitted.`);
-    }
-    return response;
+  /** A product call the suite judges: any answer outside 2xx, or no answer, reaches the suite unchanged. */
+  private step(member: string, call: () => Promise<Response>): Promise<Response> {
+    return adapterStep(member, call);
   }
 
-  private refused(message: string, cause?: unknown): PreconditionFailed {
-    this.lastArrangementError = message;
-    return new PreconditionFailed(message, { cause });
+  /** A 2xx answer that lacks what the next step needs. It reaches the suite as the answer it was. */
+  private malformed(member: string, status = 200): ProductAnswer {
+    return new ProductAnswer(member, { status });
   }
 
-  private async stepJson(name: string, call: () => Promise<Response>): Promise<Json> {
-    const response = await this.step(name, call);
+  private async stepJson(member: string, call: () => Promise<Response>): Promise<Json> {
+    const response = await this.step(member, call);
     try {
       return object(await response.json());
-    } catch {
-      // biome-ignore lint/style/useErrorCause: The refusal names the step and status; the parse error adds nothing.
-      throw this.refused(`${name} answered ${response.status} with a body that is not JSON`);
+    } catch (cause) {
+      throw new ProductAnswer(member, { status: response.status, cause });
     }
   }
 
@@ -396,7 +399,7 @@ export class DataConnectFamilies {
   private registerClient(name: string): Promise<string> {
     let pending = this.clients.get(name);
     if (!pending) {
-      pending = this.stepJson(`client registration (${name})`, () =>
+      pending = this.stepJson("client.register", () =>
         this.json(
           `${this.config.asUrl}/oauth/register`,
           { client_name: name, redirect_uris: [CALLBACK] },
@@ -405,7 +408,7 @@ export class DataConnectFamilies {
       ).then((registered) => {
         const id = text(registered.client_id);
         if (!id) {
-          throw this.refused(`client registration (${name}) returned no client_id`);
+          throw this.malformed("client.register");
         }
         return id;
       });
@@ -421,18 +424,18 @@ export class DataConnectFamilies {
     if (!pending) {
       pending = (async () => {
         const clientId = await this.registerClient(`pdpp-conformance-families-owner-${subject}`);
-        const device = await this.stepJson("owner device authorization", () =>
+        const device = await this.stepJson("owner.device-authorization", () =>
           this.form(`${this.config.asUrl}/oauth/device_authorization`, { client_id: clientId })
         );
         const userCode = text(device.user_code);
         const deviceCode = text(device.device_code);
         if (!(userCode && deviceCode)) {
-          throw this.refused("owner device authorization returned no device_code/user_code");
+          throw this.malformed("owner.device-authorization");
         }
-        await this.step("owner device approval", () =>
+        await this.step("owner.device-approval", () =>
           this.form(`${this.config.asUrl}/device/approve`, { subject_id: subject, user_code: userCode })
         );
-        const token = await this.stepJson("owner token redemption", () =>
+        const token = await this.stepJson("owner.token-redemption", () =>
           this.form(`${this.config.asUrl}/oauth/token`, {
             client_id: clientId,
             device_code: deviceCode,
@@ -441,7 +444,7 @@ export class DataConnectFamilies {
         );
         const access = text(token.access_token);
         if (!access) {
-          throw this.refused("owner token redemption returned no access_token");
+          throw this.malformed("owner.token-redemption");
         }
         return access;
       })();
@@ -453,7 +456,7 @@ export class DataConnectFamilies {
 
   /** PAR, owner review and owner approval of one selection; returns the issued grant and token. */
   private async approve(details: readonly Json[], subject: string, clientId: string): Promise<ResourceGrant> {
-    const par = await this.stepJson("PAR (stage selection request)", () =>
+    const par = await this.stepJson("issueGrant.par", () =>
       this.json(`${this.config.asUrl}/oauth/par`, {
         client_id: clientId,
         client_display: { name: "pdpp-conformance-suite" },
@@ -462,13 +465,13 @@ export class DataConnectFamilies {
     );
     const requestUri = text(par.request_uri);
     if (!requestUri) {
-      throw this.refused("PAR returned no request_uri");
+      throw this.malformed("issueGrant.par");
     }
-    const reviewed = await this.stepJson("consent review", () =>
+    const reviewed = await this.stepJson("issueGrant.review", () =>
       this.json(`${this.config.asUrl}/consent/review`, { request_uri: requestUri, subject_id: subject })
     );
     const revision = text(reviewed.approval_review_revision);
-    const approval = await this.stepJson("consent approval", () =>
+    const approval = await this.stepJson("issueGrant.approve", () =>
       this.json(`${this.config.asUrl}/consent/approve`, {
         request_uri: requestUri,
         ...(revision ? { approval_review_revision: revision } : {}),
@@ -477,24 +480,24 @@ export class DataConnectFamilies {
     const token = text(approval.token);
     const grantId = text(approval.grant_id);
     if (!(token && grantId)) {
-      throw this.refused("consent approval returned no token/grant_id");
+      throw this.malformed("issueGrant.approve");
     }
     return { grantId, token, ...(approval.grant === undefined ? {} : { issuedGrant: approval.grant }) };
   }
 
   private async register(manifest: Json): Promise<void> {
-    await this.step(`registration of ${String(manifest.connector_key)}`, () =>
+    await this.step("connector.register", () =>
       this.json(`${this.config.asUrl}/connectors`, manifest)
     );
   }
 
   private async openConnection(connectorKey: string, token: string): Promise<string> {
-    const draft = await this.stepJson(`draft connection for ${connectorKey}`, () =>
+    const draft = await this.stepJson("connection.draft", () =>
       this.json(`${this.config.asUrl}/_ref/connectors/${connectorKey}/draft-connection`, {}, token)
     );
     const id = text(draft.connector_instance_id);
     if (!id) {
-      throw this.refused(`draft connection for ${connectorKey} returned no connector_instance_id`);
+      throw this.malformed("connection.draft");
     }
     return id;
   }
@@ -509,19 +512,14 @@ export class DataConnectFamilies {
     const body = lines
       .map((line) => JSON.stringify({ type: "RECORD", stream, emitted_at: "2026-03-01T00:00:00Z", ...line }))
       .join("\n");
-    const result = await this.stepJson(`ingest into ${stream}`, () =>
+    const result = await this.stepJson("record.ingest", () =>
       this.send(
         `${this.config.rsUrl}/v1/ingest/${encodeURIComponent(stream)}?${new URLSearchParams({ connector_id: connectorKey, connector_instance_id: instanceId })}`,
         { method: "POST", headers: { "Content-Type": "application/x-ndjson", Authorization: `Bearer ${token}` }, body }
       )
     );
     if (result.records_accepted !== lines.length) {
-      const count = result.records_accepted;
-      const detail =
-        typeof count === "number" && Number.isFinite(count)
-          ? `accepted ${count} of ${lines.length}`
-          : "did not return a valid accepted-record count";
-      throw this.refused(`ingest into ${stream} ${detail}`);
+      throw this.malformed("record.ingest");
     }
   }
 
@@ -529,7 +527,7 @@ export class DataConnectFamilies {
     const state = await this.ensureResourceFixture();
     const instance = state.aliases[instanceId];
     if (!instance) {
-      throw new MissingFamilyInput("A provisioned producer connection for the requested fixture handle");
+      throw stop.fixture("producer-connection", "A provisioned producer connection for the requested fixture handle.");
     }
     return observeRequest(this.config.rsUrl, `/v1/ingest/${encodeURIComponent(record.stream)}`, {
       method: "POST",
@@ -552,7 +550,6 @@ export class DataConnectFamilies {
   beginCase(): void {
     this.caseNumber += 1;
     this.resourceFixture = null;
-    this.lastArrangementError = null;
     this.currentSourceId = "";
     this.currentBlobId = "";
     // The last case's aliases and owner scope must not route this case's requests while its source builds.
@@ -575,12 +572,12 @@ export class DataConnectFamilies {
   private async buildResourceFixture(): Promise<ResourceFixtureState> {
     const relay = this.relay;
     if (!relay) {
-      throw this.refused("the relay is not running; setup() has not been called");
+      throw stop.adapterError("The relay is not running; setup() has not been called.");
     }
     const key = this.connectorKey();
     const [declared] = RESOURCES.sources;
     if (!declared) {
-      throw this.refused("the resource fixture declares no source");
+      throw stop.adapterError("The resource fixture declares no source.");
     }
     const source: ClientFixtureSource = { ...declared, id: `${REGISTRY}${key}` };
     await this.registerResourceSource(source, key);
@@ -682,7 +679,7 @@ export class DataConnectFamilies {
     );
     const blobId = text(uploaded.blob_id);
     if (!blobId) {
-      throw this.refused("blob upload returned no blob_id");
+      throw this.malformed("blob.upload");
     }
     return {
       blob_id: blobId,
@@ -716,7 +713,7 @@ export class DataConnectFamilies {
     const state = await this.ensureResourceFixture();
     const instance = state.aliases[change.instanceId];
     if (!instance) {
-      throw new MissingFamilyInput(`A fixture connection for ${change.instanceId}`);
+      throw stop.fixture("fixture-connection", `A fixture connection for ${change.instanceId}.`);
     }
     const token = await this.ownerToken(OPEN_OWNER);
     const slot = `${change.instanceId}/${change.stream}/${change.id}`;
@@ -746,7 +743,7 @@ export class DataConnectFamilies {
       this.send,
       async () => {
         // A request from a case builds that case's source first, so a read never meets the last case's.
-        // If the build fails the relay forwards nothing; the failure is on `lastArrangementError`.
+        // If the build fails the relay forwards nothing and answers 502, which the suite reads as no decision.
         await this.ensureResourceFixture();
       },
       // The lookups the resource server made for a request are read back before the case sees its answer.
@@ -792,7 +789,7 @@ export class DataConnectFamilies {
             // lookup at the AS, which the recorder captures and may change.
             openSeparatedResources: (options) => {
               if (options?.signedBlobRedirect) {
-                return Promise.reject(new MissingFamilyInput(SIGNED_BLOB_REDIRECT));
+                return Promise.reject(stop.control("signed-blob-redirect", SIGNED_BLOB_REDIRECT));
               }
               return Promise.resolve(introspection.facet);
             },
@@ -826,7 +823,7 @@ export class DataConnectFamilies {
   private readonly introspectResponse = async (token: string): Promise<{ status: number; body: unknown }> => {
     const credentials = this.config.introspectionCredentials;
     if (!credentials) {
-      throw new MissingFamilyInput("Introspection caller credentials");
+      throw stop.input("introspection-caller-credentials", "Introspection caller credentials.");
     }
     const basic = Buffer.from(`${credentials.clientId}:${credentials.clientSecret}`).toString("base64");
     const response = await this.form(`${this.config.asUrl}/introspect`, { token }, { Authorization: `Basic ${basic}` });
@@ -848,28 +845,32 @@ export class DataConnectFamilies {
 
   private async approveTokenRequest(authorizationUrl: string, choice?: TokenOwnerChoice): Promise<string | null> {
     if (choice?.expiresAt !== undefined) {
-      throw new MissingFamilyInput("An owner review control that sets the grant expiry");
+      throw stop.control("owner-review.set-expiry", "An owner review control that sets the grant expiry.");
     }
-    const opened = await this.send(authorizationUrl, { redirect: "manual" });
+    const opened = await adapterStep("tokens.authorize", () => this.send(authorizationUrl, { redirect: "manual" }), {
+      accept: (status) => status === 302,
+    });
     const location = opened.headers.get("location");
     const requestUri = location && new URL(location, this.config.asUrl).searchParams.get("request_uri");
-    if (opened.status !== 302 || !requestUri) {
-      throw this.refused(`OAuth authorization answered ${opened.status} without a pending owner review`);
+    if (!requestUri) {
+      throw this.malformed("tokens.authorize", opened.status);
     }
-    const review = await this.stepJson("consent review", () =>
+    const review = await this.stepJson("tokens.review", () =>
       this.json(`${this.config.asUrl}/consent/review`, { request_uri: requestUri, subject_id: this.config.subjectId })
     );
     const revision = text(review.approval_review_revision);
     if (!revision) {
-      throw this.refused("consent review returned no approval_review_revision");
+      throw this.malformed("tokens.review");
     }
-    const approved = await this.json(`${this.config.asUrl}/consent/approve`, {
-      request_uri: requestUri,
-      approval_review_revision: revision,
-    });
-    if (approved.status !== 302) {
-      throw this.refused(`consent approval answered ${approved.status} without an authorization callback`);
-    }
+    const approved = await adapterStep(
+      "tokens.approve",
+      () =>
+        this.json(`${this.config.asUrl}/consent/approve`, {
+          request_uri: requestUri,
+          approval_review_revision: revision,
+        }),
+      { accept: (status) => status === 302 }
+    );
     return approved.headers.get("location");
   }
 
@@ -899,10 +900,10 @@ export class DataConnectFamilies {
       controls: {
         endGrant: async (grantId, disposition) => {
           if (disposition === "delete") {
-            throw new MissingFamilyInput("Owner revocation that records an erase disposition");
+            throw stop.control("owner-revoke.erase-disposition", "Owner revocation that records an erase disposition.");
           }
           const owner = await this.ownerToken(this.config.subjectId);
-          await this.step(`revoke grant ${grantId}`, () =>
+          await this.step("owner.revoke-grant", () =>
             this.send(`${this.config.asUrl}/grants/${encodeURIComponent(grantId)}/revoke`, {
               method: "POST",
               headers: { Authorization: `Bearer ${owner}` },
@@ -945,18 +946,21 @@ export class DataConnectFamilies {
    * classify, so the observation is withheld rather than read as an absence.
    */
   private async renderedStatements(requestUri: string): Promise<readonly DisclosureStatement[]> {
-    const page = await this.send(`${this.config.asUrl}/consent?${new URLSearchParams({ request_uri: requestUri })}`, {
-      headers: { Accept: "text/html" },
-      redirect: "manual",
-    });
-    if (page.status !== 200) {
-      throw new MissingFamilyInput(`Data Connect's rendered final review (HTTP ${page.status})`);
-    }
+    const page = await adapterStep(
+      "authorization.final-review-page",
+      () =>
+        this.send(`${this.config.asUrl}/consent?${new URLSearchParams({ request_uri: requestUri })}`, {
+          headers: { Accept: "text/html" },
+          redirect: "manual",
+        }),
+      { accept: (status) => status === 200 }
+    );
     const prose = [...(await page.text()).matchAll(PROSE_ELEMENT)].map((match) =>
       (match.groups?.body ?? "").replace(MARKUP, " ").replace(SPACES, " ").trim()
     );
     if (prose.some((line) => line && line !== FINAL_REVIEW_INTRO)) {
-      throw new MissingFamilyInput(
+      throw stop.control(
+        "disclosure-statements.classify",
         "Classified disclosure statements: Data Connect's final review shows prose this target does not classify."
       );
     }
@@ -974,7 +978,7 @@ export class DataConnectFamilies {
       if (!requestUri) {
         return null;
       }
-      const reviewed = await this.stepJson("consent review", () =>
+      const reviewed = await this.stepJson("authorization.review", () =>
         this.json(`${this.config.asUrl}/consent/review`, { request_uri: requestUri, subject_id: OPEN_OWNER })
       );
       const artifact = object(reviewed.approval_review);
@@ -1021,9 +1025,9 @@ export class DataConnectFamilies {
         return response;
       },
       review: (location, choice) => {
-        const missing = ownerChoiceGap(choice);
-        if (missing) {
-          throw new MissingFamilyInput(missing);
+        const gap = ownerChoiceGap(choice);
+        if (gap) {
+          throw stop.control(gap.control, gap.text);
         }
         return review(location);
       },

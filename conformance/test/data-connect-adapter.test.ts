@@ -9,7 +9,7 @@ import type {
 } from "@pdpp/conformance-suite";
 import {
   AUTHORIZATION_SERVER_CASES,
-  PreconditionFailed,
+  ProductAnswer,
   redactCredentials,
   runAssessedSuite,
   runSuite,
@@ -174,7 +174,7 @@ test("review non-decisions are precondition failures, while a decoded refusal is
       async () => {
         const adapter = new DataConnectAdapter(config);
         await adapter.setup();
-        await assert.rejects(() => adapter.stageApproval(request()), PreconditionFailed);
+        await assert.rejects(() => adapter.stageApproval(request()), ProductAnswer);
       }
     );
   }
@@ -238,7 +238,7 @@ test("empty approval review identities or stream sets are not valid control evid
       async () => {
         const adapter = new DataConnectAdapter(config);
         await adapter.setup();
-        await assert.rejects(() => adapter.stageApproval(request()), PreconditionFailed);
+        await assert.rejects(() => adapter.stageApproval(request()), ProductAnswer);
       }
     );
   }
@@ -344,7 +344,7 @@ test("approve 5xx, empty success and code-less redirect are precondition failure
         await adapter.setup();
         const staged = await adapter.stageApproval(request());
         assert.ok(staged);
-        await assert.rejects(() => staged.approve(), PreconditionFailed);
+        await assert.rejects(() => staged.approve(), ProductAnswer);
       }
     );
   }
@@ -385,7 +385,7 @@ test("authorization-code redemption non-decisions are precondition failures", as
         await adapter.setup();
         const staged = await adapter.stageApproval(request());
         assert.ok(staged);
-        await assert.rejects(() => staged.approve(), PreconditionFailed);
+        await assert.rejects(() => staged.approve(), ProductAnswer);
       }
     );
   }
@@ -419,7 +419,7 @@ test("missing resolved grant evidence is not echoed as the requested grant", asy
     async () => {
       const adapter = new DataConnectAdapter(config);
       await adapter.setup();
-      await assert.rejects(() => adapter.issueGrant(request()), PreconditionFailed);
+      await assert.rejects(() => adapter.issueGrant(request()), ProductAnswer);
     }
   );
 });
@@ -574,7 +574,7 @@ test("revoke does not follow a redirect to a successful page", async () => {
       return Response.json({});
     },
     async () => {
-      await assert.rejects(() => new DataConnectAdapter(config).revokeGrant("grant"), PreconditionFailed);
+      await assert.rejects(() => new DataConnectAdapter(config).revokeGrant("grant"), ProductAnswer);
     }
   );
   assert.equal(calls.find((call) => call.url.endsWith("/grants/grant/revoke"))?.init?.redirect, "manual");

@@ -42,11 +42,12 @@ import type {
   TargetReviewIdentity,
 } from "@pdpp/conformance-suite";
 import {
-  describeRefusedStep,
+  adapterStep,
   frozenWindowMatches,
-  PreconditionFailed,
+  ProductAnswer,
   requestCore,
   returnedGrantStreams,
+  stop,
 } from "@pdpp/conformance-suite";
 
 export interface DataConnectConfig {
@@ -85,37 +86,27 @@ export interface DataConnectConfig {
 }
 
 /**
- * One HTTP step of an arrangement. A refusal or an unreachable server throws
- * `PreconditionFailed` naming the step, status and body excerpt: the runner
- * reports the case as Not verified, so a step that did not happen can never be read
- * as a verdict on the target.
+ * One HTTP step of an arrangement. An answer outside 2xx, or no answer, reaches the suite unchanged as a
+ * `ProductAnswer` naming the member, so the suite decides whether Core required the product to accept it.
  */
-async function step(name: string, send: () => Promise<Response>): Promise<Response> {
-  let response: Response;
-  try {
-    response = await send();
-  } catch (error) {
-    throw new PreconditionFailed(`${name} could not reach the target.`, {
-      cause: error,
-    });
-  }
-  if (!response.ok) {
-    throw new PreconditionFailed(await describeRefusedStep(name, response));
-  }
-  return response;
+function step(member: string, send: () => Promise<Response>): Promise<Response> {
+  return adapterStep(member, send);
 }
 
-async function stepJson<T>(name: string, send: () => Promise<Response>): Promise<T> {
-  return decodeStepJson(name, await step(name, send));
+async function stepJson<T>(member: string, send: () => Promise<Response>): Promise<T> {
+  return decodeStepJson(member, await step(member, send));
 }
 
-async function decodeStepJson<T>(name: string, response: Response): Promise<T> {
+async function decodeStepJson<T>(member: string, response: Response): Promise<T> {
   try {
     return (await response.json()) as T;
-  } catch (error) {
-    throw new PreconditionFailed(`${name} answered ${response.status} with a body that is not JSON`, { cause: error });
+  } catch (cause) {
+    throw new ProductAnswer(member, { status: response.status, cause });
   }
 }
+
+/** A 2xx answer that lacks what the next step needs. It reaches the suite as the answer it was. */
+const malformed = (member: string, status = 200): ProductAnswer => new ProductAnswer(member, { status });
 
 function postForm(url: string, body: Record<string, string>): Promise<Response> {
   return fetch(url, {
@@ -273,7 +264,7 @@ export class DataConnectAdapter implements TargetAdapter {
 
   /** RFC 7591 registration with the initial access token; returns the new client_id. */
   private async registerClient(name: string): Promise<string> {
-    const registered = await stepJson<{ client_id?: string }>(`client registration (${name})`, () =>
+    const registered = await stepJson<{ client_id?: string }>("client.register", () =>
       postJson(
         `${this.config.asUrl}/oauth/register`,
         { client_name: name, redirect_uris: ["http://127.0.0.1/conformance-callback"] },
@@ -281,7 +272,7 @@ export class DataConnectAdapter implements TargetAdapter {
       )
     );
     if (!registered.client_id) {
-      throw new PreconditionFailed(`client registration (${name}) returned no client_id`);
+      throw malformed("client.register");
     }
     return registered.client_id;
   }
@@ -329,18 +320,18 @@ export class DataConnectAdapter implements TargetAdapter {
       this.ownerClients.delete(subjectId);
       throw error;
     }
-    const device = await stepJson<{ device_code?: string; user_code?: string }>("owner device authorization", () =>
+    const device = await stepJson<{ device_code?: string; user_code?: string }>("owner.device-authorization", () =>
       postForm(`${this.config.asUrl}/oauth/device_authorization`, { client_id: clientId })
     );
     if (!(device.device_code && device.user_code)) {
-      throw new PreconditionFailed("owner device authorization returned no device_code/user_code");
+      throw malformed("owner.device-authorization");
     }
     const userCode = device.user_code;
-    await step("owner device approval", () =>
+    await step("owner.device-approval", () =>
       postForm(`${this.config.asUrl}/device/approve`, { subject_id: subjectId, user_code: userCode })
     );
     const deviceCode = device.device_code;
-    const token = await stepJson<{ access_token?: string }>("owner token redemption", () =>
+    const token = await stepJson<{ access_token?: string }>("owner.token-redemption", () =>
       postForm(`${this.config.asUrl}/oauth/token`, {
         client_id: clientId,
         device_code: deviceCode,
@@ -348,7 +339,7 @@ export class DataConnectAdapter implements TargetAdapter {
       })
     );
     if (!token.access_token) {
-      throw new PreconditionFailed("owner token redemption returned no access_token");
+      throw malformed("owner.token-redemption");
     }
     return token.access_token;
   }
@@ -403,7 +394,7 @@ export class DataConnectAdapter implements TargetAdapter {
     retention?: Readonly<Record<string, unknown>>
   ): Promise<SelectionOutcome> {
     if (!this.clientId) {
-      throw new PreconditionFailed("submitSelection called before setup() registered a client");
+      throw stop.adapterError("submitSelection was called before setup() registered a client.");
     }
     const detail: Record<string, unknown> = {
       type: DATA_ACCESS_TYPE,
@@ -447,11 +438,8 @@ export class DataConnectAdapter implements TargetAdapter {
           authorization_details: [detail],
         }),
       });
-    } catch (error) {
-      throw new PreconditionFailed(
-        `selection request could not reach the target: ${error instanceof Error ? error.message : error}`,
-        { cause: error }
-      );
+    } catch (cause) {
+      throw new ProductAnswer("authorization.submit", { cause });
     }
     const text = await response.text();
     const body = parseJson(text);
@@ -508,11 +496,11 @@ export class DataConnectAdapter implements TargetAdapter {
   /**
    * Start an OAuth authorization-code request (RFC 6749 with PKCE) for a grant
    * request. Returns the pending consent, or the AS's refusal. A transport
-   * failure is a `PreconditionFailed`, never a refusal.
+   * failure is a `ProductAnswer` with no status, never a refusal.
    */
   private async startOAuthRequest(wanted: GrantRequest): Promise<OAuthStaged | ApprovalRefusal> {
     if (!this.clientId) {
-      throw new PreconditionFailed("an OAuth request was started before setup() registered a client");
+      throw stop.adapterError("An OAuth request was started before setup() registered a client.");
     }
     const { clientId } = this;
     const verifier = randomBytes(32).toString("base64url");
@@ -528,11 +516,8 @@ export class DataConnectAdapter implements TargetAdapter {
     let response: Response;
     try {
       response = await fetch(`${this.config.asUrl}/oauth/authorize?${query}`, { redirect: "manual" });
-    } catch (error) {
-      throw new PreconditionFailed(
-        `OAuth authorization request could not reach the target: ${error instanceof Error ? error.message : error}`,
-        { cause: error }
-      );
+    } catch (cause) {
+      throw new ProductAnswer("authorization.request", { cause });
     }
     const location = response.headers.get("location");
     const requestUri = location ? new URL(location, this.config.asUrl).searchParams.get("request_uri") : null;
@@ -543,7 +528,7 @@ export class DataConnectAdapter implements TargetAdapter {
     if (response.status >= 400 && response.status < 500) {
       return { status: response.status, ...(errorCode === undefined ? {} : { errorCode }) };
     }
-    throw new PreconditionFailed(`OAuth authorization request answered ${response.status} with no pending consent`);
+    throw malformed("authorization.request", response.status);
   }
 
   /** Finalize the owner's review of a pending consent; the body is the AS's own review artifact. */
@@ -593,7 +578,7 @@ export class DataConnectAdapter implements TargetAdapter {
           (stream as Record<string, unknown>).name !== ""
       );
     if (!(response.ok && body && typeof body.approval_review_revision === "string" && hasReviewArtifact)) {
-      throw new PreconditionFailed(`consent review answered ${response.status} without a decoded decision`);
+      throw malformed("authorization.review", response.status);
     }
     const revision = body.approval_review_revision;
     return {
@@ -658,7 +643,7 @@ export class DataConnectAdapter implements TargetAdapter {
       if (refusal) {
         return refusal;
       }
-      throw new PreconditionFailed(`consent approval answered ${response.status} without an authorization code`);
+      throw malformed("authorization.approve", response.status);
     }
     const redeemed = await this.redeemCode(staged, code);
     if (redeemed.status !== 200) {
@@ -666,12 +651,10 @@ export class DataConnectAdapter implements TargetAdapter {
       if (redeemed.status >= 400 && redeemed.status < 500 && errorCode !== undefined) {
         return { status: redeemed.status, errorCode };
       }
-      throw new PreconditionFailed(
-        `authorization-code redemption answered ${redeemed.status} without a decoded decision`
-      );
+      throw malformed("authorization.exchange", redeemed.status);
     }
     if (redeemed.body === null) {
-      throw new PreconditionFailed("authorization-code redemption answered 200 without a decoded response");
+      throw malformed("authorization.exchange");
     }
     const tokenResponseBody = redeemed.body;
     const accessToken = redeemed.body.access_token;
@@ -801,19 +784,19 @@ export class DataConnectAdapter implements TargetAdapter {
    * PAR stages the selection request, the owner approves it, and the AS returns
    * the resolved grant with a bound token. Every refusal, and every requested
    * term the journey cannot carry or the AS did not resolve, throws
-   * `PreconditionFailed`: the case then reports Not verified naming the step, and a
+   * `ProductAnswer` or a stop: the suite then decides what the answer means, and a
    * grant of a different shape never becomes a silent pass or fail.
    */
   async issueGrant(wanted: GrantRequest): Promise<IssuedGrant | null> {
     if (!this.clientId) {
-      throw new PreconditionFailed("issueGrant called before setup() registered a client");
+      throw stop.adapterError("issueGrant was called before setup() registered a client.");
     }
     const { clientId } = this;
     const [stream] = wanted.streams;
     if (!stream) {
       return null;
     }
-    const par = await stepJson<{ request_uri?: string }>("PAR (stage selection request)", () =>
+    const par = await stepJson<{ request_uri?: string }>("issueGrant.par", () =>
       postJson(`${this.config.asUrl}/oauth/par`, {
         client_id: clientId,
         client_display: { name: "pdpp-conformance-suite" },
@@ -821,13 +804,13 @@ export class DataConnectAdapter implements TargetAdapter {
       })
     );
     if (!par.request_uri) {
-      throw new PreconditionFailed("PAR (stage selection request) returned no request_uri");
+      throw malformed("issueGrant.par");
     }
     const requestUri = par.request_uri;
 
     // Review binds the exact reviewed facts to a revision; the AS rejects an
     // approval that does not carry it (Section 9 item 15).
-    const reviewed = await stepJson<{ approval_review_revision?: string; revision?: string }>("consent review", () =>
+    const reviewed = await stepJson<{ approval_review_revision?: string; revision?: string }>("issueGrant.review", () =>
       postJson(`${this.config.asUrl}/consent/review`, { request_uri: requestUri, subject_id: this.config.subjectId })
     );
     const revision = reviewed.approval_review_revision ?? reviewed.revision;
@@ -837,7 +820,7 @@ export class DataConnectAdapter implements TargetAdapter {
     // the AS rejects an approval that tries to restate it (including a repeated
     // subject_id, which the review step already fixed).
     const approvalUrl = `${this.config.asUrl}/consent/approve`;
-    const approvalResponse = await step("consent approval", () =>
+    const approvalResponse = await step("issueGrant.approve", () =>
       postJson(approvalUrl, {
         request_uri: requestUri,
         ...(revision ? { approval_review_revision: revision } : {}),
@@ -847,12 +830,12 @@ export class DataConnectAdapter implements TargetAdapter {
       token?: string;
       grant_id?: string;
       grant?: { streams?: { name?: string; fields?: string[]; time_constraint?: unknown }[] };
-    }>("consent approval", approvalResponse);
+    }>("issueGrant.approve", approvalResponse);
     if (!(approval.token && approval.grant_id)) {
-      throw new PreconditionFailed("consent approval returned no token/grant_id");
+      throw malformed("issueGrant.approve");
     }
     if (approval.grant === undefined) {
-      throw new PreconditionFailed("consent approval returned no resolved grant evidence");
+      throw malformed("issueGrant.approve");
     }
 
     // Report the fields the AS actually resolved, not the ones requested. A case
@@ -874,7 +857,8 @@ export class DataConnectAdapter implements TargetAdapter {
         );
       })
     ) {
-      throw new PreconditionFailed(
+      throw stop.control(
+        "issueGrant.time-constraint",
         "Consent approval resolved the grant without the requested time_constraint field, type and bounds."
       );
     }
@@ -915,7 +899,7 @@ export class DataConnectAdapter implements TargetAdapter {
   private async ingestRecord(stream: string, key: string, data: Record<string, unknown>): Promise<void> {
     const token = await this.arrangementToken();
     const line = JSON.stringify({ type: "RECORD", stream, key, data, emitted_at: new Date().toISOString() });
-    const result = await stepJson<{ records_accepted?: number }>(`ingest of ${stream}/${key}`, () =>
+    const result = await stepJson<{ records_accepted?: number }>("record.ingest", () =>
       fetch(`${this.config.rsUrl}/v1/ingest/${encodeURIComponent(stream)}?${this.connectorQuery()}`, {
         method: "POST",
         headers: { "Content-Type": "application/x-ndjson", Authorization: `Bearer ${token}` },
@@ -923,7 +907,7 @@ export class DataConnectAdapter implements TargetAdapter {
       })
     );
     if (result.records_accepted !== 1) {
-      throw new PreconditionFailed(`ingest of ${stream}/${key} accepted ${result.records_accepted ?? 0} records`);
+      throw malformed("record.ingest");
     }
   }
 
@@ -947,7 +931,7 @@ export class DataConnectAdapter implements TargetAdapter {
       await this.ingestRecord(stream, recordId, { ...data, [field]: value });
       return true;
     } catch (error) {
-      if (error instanceof PreconditionFailed) {
+      if (error instanceof ProductAnswer) {
         return false;
       }
       throw error;
@@ -970,7 +954,7 @@ export class DataConnectAdapter implements TargetAdapter {
   private async stageBlob(stream: string, recordKey: string, bytes: Uint8Array, mimeType: string): Promise<string> {
     const token = await this.arrangementToken();
     const uploaded = await stepJson<{ blob_id?: string; mime_type?: string; sha256?: string; size_bytes?: number }>(
-      `blob upload for ${stream}/${recordKey}`,
+      "blob.upload",
       () =>
         fetch(
           `${this.config.rsUrl}/v1/blobs?${this.connectorQuery({ stream, record_key: recordKey, json_path: "/blob_ref", mime_type: mimeType })}`,
@@ -982,7 +966,7 @@ export class DataConnectAdapter implements TargetAdapter {
         )
     );
     if (!uploaded.blob_id) {
-      throw new PreconditionFailed(`blob upload for ${stream}/${recordKey} returned no blob_id`);
+      throw malformed("blob.upload");
     }
     await this.ingestRecord(stream, recordKey, {
       id: recordKey,
@@ -1064,11 +1048,11 @@ export class DataConnectAdapter implements TargetAdapter {
   }
 
   private async openDraft(connectorId: string, token: string): Promise<string> {
-    const draft = await stepJson<{ connector_instance_id?: string }>("draft connection", () =>
+    const draft = await stepJson<{ connector_instance_id?: string }>("connection.draft", () =>
       postJson(`${this.config.asUrl}/_ref/connectors/${connectorId}/draft-connection`, {}, token)
     );
     if (!draft.connector_instance_id) {
-      throw new PreconditionFailed("draft connection returned no connector_instance_id");
+      throw malformed("connection.draft");
     }
     return draft.connector_instance_id;
   }
@@ -1101,7 +1085,7 @@ export class DataConnectAdapter implements TargetAdapter {
       }
       lines.push(JSON.stringify({ type: "RECORD", stream, key: id, data, emitted_at: new Date(base).toISOString() }));
     }
-    const ingested = await stepJson<{ records_accepted?: number }>(`ingest into ${instanceId}`, () =>
+    const ingested = await stepJson<{ records_accepted?: number }>("record.ingest", () =>
       fetch(
         `${this.config.rsUrl}/v1/ingest/${stream}?${new URLSearchParams({ connector_id: connectorId, connector_instance_id: instanceId })}`,
         {
@@ -1112,9 +1096,7 @@ export class DataConnectAdapter implements TargetAdapter {
       )
     );
     if (ingested.records_accepted !== lines.length) {
-      throw new PreconditionFailed(
-        `ingest into ${instanceId} accepted ${ingested.records_accepted ?? 0} of ${lines.length}`
-      );
+      throw malformed("record.ingest");
     }
     return records;
   }
@@ -1123,9 +1105,9 @@ export class DataConnectAdapter implements TargetAdapter {
   private async approveFanInGrant(connectorId: string, stream: string, instanceIds: string[]): Promise<IssuedGrant> {
     const { clientId } = this;
     if (!clientId) {
-      throw new PreconditionFailed("issueMultiInstanceGrant called before setup() registered a client");
+      throw stop.adapterError("issueMultiInstanceGrant was called before setup() registered a client.");
     }
-    const par = await stepJson<{ request_uri?: string }>("PAR (fan-in selection request)", () =>
+    const par = await stepJson<{ request_uri?: string }>("issueMultiInstanceGrant.par", () =>
       postJson(`${this.config.asUrl}/oauth/par`, {
         client_id: clientId,
         client_display: { name: "pdpp-conformance-suite" },
@@ -1141,14 +1123,15 @@ export class DataConnectAdapter implements TargetAdapter {
       })
     );
     if (!par.request_uri) {
-      throw new PreconditionFailed("PAR (fan-in selection request) returned no request_uri");
+      throw malformed("issueMultiInstanceGrant.par");
     }
     const requestUri = par.request_uri;
     const reviewed = await this.reviewPending(requestUri, FANIN_OWNER_SUBJECT);
     if ("status" in reviewed) {
-      throw new PreconditionFailed(
-        `fan-in consent review was refused: HTTP ${reviewed.status} ${reviewed.errorCode ?? ""}`
-      );
+      throw new ProductAnswer("issueMultiInstanceGrant.review", {
+        status: reviewed.status,
+        ...(reviewed.errorCode === undefined ? {} : { body: { error: reviewed.errorCode } }),
+      });
     }
     const approval = await stepJson<{
       token?: string;
@@ -1161,12 +1144,13 @@ export class DataConnectAdapter implements TargetAdapter {
       })
     );
     if (!(approval.token && approval.grant_id)) {
-      throw new PreconditionFailed("fan-in consent approval returned no token/grant_id");
+      throw malformed("issueMultiInstanceGrant.approve");
     }
     const granted = approval.grant?.streams?.find((s) => s.name === stream);
     if (!instanceIds.every((id) => granted?.instance_ids?.includes(id))) {
-      throw new PreconditionFailed(
-        `the grant does not list both instance handles (it lists ${JSON.stringify(granted?.instance_ids ?? [])}), so fan-in cannot be isolated`
+      throw stop.control(
+        "issueMultiInstanceGrant.instance-handles",
+        "The grant does not list both instance handles, so fan-in cannot be isolated."
       );
     }
     return {
@@ -1215,18 +1199,15 @@ export class DataConnectAdapter implements TargetAdapter {
     let response: Response;
     try {
       response = await postJson(`${this.config.asUrl}/connectors`, manifest);
-    } catch (error) {
-      throw new PreconditionFailed(
-        `declaration could not reach the target: ${error instanceof Error ? error.message : error}`,
-        { cause: error }
-      );
+    } catch (cause) {
+      throw new ProductAnswer("declaration.register", { cause });
     }
     const text = await response.text();
     const errorCode = errorCodeOf(parseJson(text));
     // A 5xx that names a declaration defect is still the AS's decision about the
     // document; one with no structured code is a broken run, not a refusal.
     if (response.status >= 500 && errorCode === undefined) {
-      throw new PreconditionFailed(`declaration registration answered HTTP ${response.status} without a decision`);
+      throw malformed("declaration.register", response.status);
     }
     // Read back what the AS holds after the call, refused or not: a refused
     // equivocation must leave the earlier content in place (clause 5.8-4).
@@ -1299,7 +1280,7 @@ export class DataConnectAdapter implements TargetAdapter {
    */
   async revokeGrant(grantId: string): Promise<void> {
     const ownerToken = await this.mintOwnerToken(this.config.subjectId);
-    await step(`revoke grant ${grantId}`, () =>
+    await step("owner.revoke-grant", () =>
       fetch(`${this.config.asUrl}/grants/${encodeURIComponent(grantId)}/revoke`, {
         method: "POST",
         redirect: "manual",
