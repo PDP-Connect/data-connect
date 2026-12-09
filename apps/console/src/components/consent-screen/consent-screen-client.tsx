@@ -43,11 +43,19 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalHeadline,
   approvalLabels,
+  approvalCheckDates,
   approvalPickerNeedsSource,
   approvalBarPinned,
   approvalDurationChoiceLength,
+  approvalChooseEndDate,
   approvalDurationChoiceLabels,
+  approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalBrowserZone,
+  approvalEndDayPrefill,
+  approvalEndOfDay,
   approvalPickerNote,
+  approvalZoneChanged,
   approvalIdentity,
   approvalReviewNote,
   approvalSummaryLine,
@@ -78,7 +86,6 @@ import type {
   ConsentSourceModel,
   ConsentStreamModel,
 } from "./consent-screen-model.ts";
-import { jumpToSourceList } from "./consent-jump.ts";
 import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
 import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
 import { PendingButton } from "../../app/(console)/components/pending-button.tsx";
@@ -125,12 +132,6 @@ function initialFieldSelection(sources: readonly ConsentSourceModel[]): FieldSel
     }
   }
   return state;
-}
-
-function todayPlusDays(days: number): string {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
 }
 
 // One human format ("Dec 1, 2026") everywhere a date renders as text, so it
@@ -375,7 +376,7 @@ function StreamRow({
                   /></div>
                 </div>
               ) : (
-                <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this kind of data.</p>
+                <p className={`pdpp-caption ${styles.streamRange}`}>No date range for this type of data.</p>
               )}
               {range.since && range.until && range.until < range.since ? <p role="alert">To must be on or after From.</p> : null}
               {stream.fields.length > 0 ? (
@@ -523,11 +524,11 @@ function SourceRow({
               type="checkbox"
             />
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
-            <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} kinds{limited ? " · some limited" : ""}</span>
+            <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} types{limited ? " · some limited" : ""}</span>
           </label>
         </span>
         {source.streams.some(stream => !stream.inventoryOnly) ? <Button tone="quiet" className={styles.expandButton}
-          aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${grouped ? shownAccount || source.name : source.name}`}
+          aria-label={`${expanded ? "Hide" : "Show"} types of data for ${grouped ? shownAccount || source.name : source.name}`}
           disabled={Boolean(searchQuery)}
           aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
@@ -582,8 +583,8 @@ function ReviewSourceRow({
   const expanded = isOpen || Boolean(searchQuery);
   const limited = source.streams.some(stream => limits[stream.id]);
   const label = grouped ? shownAccount || "Account" : source.name;
-  // One kind needs no count: the ticked kind below it is the whole list.
-  const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} kinds${limited ? " · some limited" : ""}`;
+  // One type of data needs no count: the ticked one below it is the whole list.
+  const count = source.streams.length === 1 ? "" : `${formatCount(source.streams.length, language)} types of data${limited ? " · some limited" : ""}`;
   return (
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
@@ -599,7 +600,7 @@ function ReviewSourceRow({
         </span>
         {collapsible && source.streams.some(stream => !stream.inventoryOnly) ? (
           <Button tone="quiet" className={styles.expandButton}
-            aria-label={`${expanded ? "Hide" : "Show"} kinds of data for ${label}`}
+            aria-label={`${expanded ? "Hide" : "Show"} types of data for ${label}`}
             disabled={Boolean(searchQuery)}
             aria-expanded={expanded} aria-controls={`kinds-${source.id}`} onClick={() => setIsOpen(open => !open)}>
             <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
@@ -706,13 +707,7 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
   if (!purpose.declared) {
     return undefined;
   }
-  return approvalPurpose(model.client.name, plainCopy(purpose.description), purpose.code) || undefined;
-}
-
-/** With nothing ticked, the hint beside Allow is the way to the list (`consent-jump.ts`). */
-const SOURCE_LIST_ID = "consent-sources";
-function jumpToSources(event: { preventDefault(): void }) {
-  jumpToSourceList(event, SOURCE_LIST_ID);
+  return approvalPurpose(model.client.name, purpose.description, purpose.code) || undefined;
 }
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
@@ -734,14 +729,10 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   // The bar measures the same pinned or not, so this never flips itself back.
   const [barPinned, setBarPinned] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const [expiry, setExpiry] = useState(() => {
-    const preset = model.grantExpiry.options.find((option) => option.id === model.grantExpiry.defaultId);
-    return preset?.days ? todayPlusDays(preset.days) : "";
-  });
+  const [expiry, setExpiry] = useState("");
   const [durationChoice, setDurationChoice] = useState(model.grantExpiry.defaultId);
   const noEndDate = durationChoice === "never";
   const accessMode = durationChoice === "once" ? "single_use" : "continuous";
-  const invalidExpiry = durationChoice === "custom" && (!expiry || expiry < grantExpiryDateBounds().min || expiry > grantExpiryDateBounds().max);
   const submitting = useRef(false);
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
@@ -751,8 +742,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   useEffect(() => {
     let cancelled = false;
     const refreshClock = () => {
-      const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      setClock({ now: Date.now(), timeZone: timeZone || "" });
+      setClock({ now: Date.now(), timeZone: approvalBrowserZone() });
     };
     queueMicrotask(() => {
       if (!cancelled) refreshClock();
@@ -767,6 +757,31 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       document.removeEventListener("visibilitychange", refreshClock);
     };
   }, []);
+  // "Pick a date" ends at the end of the picked day in the person's zone, which is sent with the day; before the
+  // browser's clock is read, or when its zone is not a named one, the day ends in UTC and the page says so.
+  const endZone = clock?.timeZone ?? "";
+  const endBounds = grantExpiryDateBounds(clock?.now, endZone || "UTC");
+  const invalidExpiry = durationChoice === "custom" && (!expiry || expiry < endBounds.min || expiry > endBounds.max);
+  // The zone the person chose the length and the day in. The words ("Until the end of Mar 3, 2027.") read the same in
+  // every zone, so a later zone change, heard by a refresh or not, is not something the person has seen: Allow sends
+  // a picked day only with this zone, and otherwise asks again (see submit).
+  const choiceZone = useRef<string | null>(null);
+  const chooseLength = (value: string) => {
+    choiceZone.current = endZone;
+    setDurationChoice(value);
+    // A preset is a length, not a date value. Only fill the date when first opening the date picker.
+    if (value === "custom" && !expiry) {
+      const now = Date.now();
+      const timeZone = approvalBrowserZone();
+      choiceZone.current = timeZone;
+      setClock({ now, timeZone });
+      setExpiry(approvalEndDayPrefill(now, timeZone));
+    }
+  };
+  const chooseDay = (value: string) => {
+    choiceZone.current = endZone;
+    setExpiry(value);
+  };
 
   // The bar's height is the same pinned or not, so the answer holds until the window or the bar's words change.
   useEffect(() => {
@@ -951,6 +966,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     return {
       accessMode,
       grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,
+      ...(durationChoice === "custom" && endZone ? { grantExpiryZone: endZone } : {}),
       reviewDigest: model.reviewDigest,
       sources,
       streamFields,
@@ -960,6 +976,20 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
   async function submit(action: "accept" | "reject") {
     if (action === "accept" && (invalidRange || invalidExpiry)) return;
+    // The zone can change with or without an event this page hears. Read it again at the press: if it is not the
+    // zone the day was chosen in, the page shows the end in the new zone and asks for the press again, instead of
+    // sending a day whose end moved since the person chose it.
+    if (action === "accept" && durationChoice === "custom") {
+      const zoneNow = approvalBrowserZone();
+      if (zoneNow !== endZone || zoneNow !== choiceZone.current) {
+        choiceZone.current = zoneNow;
+        // Keep the time the page already read (the minute refresh moves it); only the zone changes here.
+        setClock((previous) => previous && { ...previous, timeZone: zoneNow });
+        setSubmitState("failed");
+        setSubmitError(approvalZoneChanged);
+        return;
+      }
+    }
     if (demoOnly || !acceptAction || !rejectAction) {
       return;
     }
@@ -1000,7 +1030,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const choiceLength = durationChoice === "once" ? approvalDurationChoiceLength["24h"]
     : durationChoice === "custom" ? undefined
       : approvalDurationChoiceLength[durationChoice as keyof typeof approvalDurationChoiceLength];
-  const customExpiry = durationChoice === "custom" ? resolveGrantExpiry(expiry, "continuous", clock?.now) : null;
+  const customExpiry = durationChoice === "custom" ? resolveGrantExpiry(expiry, "continuous", clock?.now, endZone || undefined) : null;
   const customEnd = customExpiry && "expiresAt" in customExpiry ? customExpiry.expiresAt : undefined;
   const fixedExpiry = durationChoice === "once" || durationChoice === "custom"
     ? null
@@ -1010,21 +1040,23 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     : fixedExpiry && "expiresAt" in fixedExpiry ? fixedExpiry.expiresAt : null;
   const durationSentence = review
     ? review.facts.expiresAt
-      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, clock) : exactCutoffSentence(review.facts.expiresAt)
+      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, { ...clock, includeTime: true }) : exactCutoffSentence(review.facts.expiresAt)
       : approvalDuration(review.facts.accessMode, null)
-    : durationChoice === "custom" ? customEnd ? exactCutoffSentence(customEnd, clock?.timeZone || undefined) : ""
+    : durationChoice === "custom" ? customEnd ? approvalEndOfDay(expiry, !endZone) : ""
       : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = reviewing ? 12 : 8;
+  // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
+  const allowBlocked = nothingChosen || invalidRange || invalidExpiry;
   let summary = "";
   if (model.sources.length) {
     const count = chosenSources.length;
     if (nothingChosen) {
       summary = approvalPickerNeedsSource;
     } else if (invalidExpiry) {
-      summary = "Choose an end date first.";
+      summary = approvalChooseEndDate;
     } else if (invalidRange) {
-      summary = "Check the dates you limited.";
+      summary = approvalCheckDates;
     } else {
       summary = approvalSummaryLine(count, durationSentence);
     }
@@ -1038,7 +1070,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const allow = (
     <PendingButton
       aria-label={review ? `Allow ${model.client.name}` : undefined}
-      disabled={busy || nothingChosen || invalidRange || invalidExpiry}
+      disabled={busy || allowBlocked}
       onClick={review ? undefined : () => submit("accept")}
       pendingLabel="Working…"
       size="large"
@@ -1050,7 +1082,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const decision = (
     <aside aria-label="Your choice" className={styles.decision}>
-      {summary ? <p>{nothingChosen && model.sources.length && !review ? <a className="underline underline-offset-4" href={`#${SOURCE_LIST_ID}`} onClick={jumpToSources}>{summary}</a> : summary}</p> : null}
+      {/* While Allow is greyed this line is its reason, as plain words directly above the two buttons. */}
+      {summary ? <p data-approval-reason={allowBlocked ? "" : undefined}>{summary}</p> : null}
       <div className="rr-g-buttons">
         {review ? (
           <form action={review.approveAction}>
@@ -1079,8 +1112,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const duration = (
     <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
-      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={setDurationChoice} expiry={expiry} setExpiry={setExpiry} options={model.grantExpiry.options} />}
-      {invalidExpiry ? <p role="alert">Choose a date from {humanDate(grantExpiryDateBounds().min, language)} to {humanDate(grantExpiryDateBounds().max, language)}.</p> : null}
+      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} />}
+      {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
       <p>{durationSentence}</p>
     </section>
   );
@@ -1147,13 +1180,16 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       label={model.sources.length ? approvalLabels.read : undefined}
       note={model.sources.length ? (reviewing ? approvalReviewNote : approvalPickerNote) : undefined}
     >
-      <section aria-label="Data sources" className={styles.recordsSection} id={SOURCE_LIST_ID} tabIndex={-1}>
+      <section aria-label="Data sources" className={styles.recordsSection}>
         {model.sources.length === 0 ? (
           <div className={styles.searchEmpty}>
             <p>You have no data sources yet, so there is nothing to share.</p>
-            <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
-              Add a data source
-            </a>
+            <div className="rr-g-buttons">
+              <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
+                Add a data source
+              </a>
+              <a className={buttonClass({ tone: "outlined" })} href="/">{approvalLabels.home}</a>
+            </div>
           </div>
         ) : review ? (
           <>
@@ -1301,30 +1337,29 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 // only appears when it says something the picker itself can't — "Until I remove it"
 // disables and greys the date input, so that state needs a plain-text
 // confirmation the picker alone doesn't give.
-function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: {
+function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options, bounds, zone }: {
   choice: string;
   setChoice: (value: string) => void;
   expiry: string;
   setExpiry: (value: string) => void;
   options: ConsentScreenModel["grantExpiry"]["options"];
+  /** The days "Pick a date" accepts in `zone` ("" for UTC), as the server checks them. */
+  bounds: { min: string; max: string };
+  zone: string;
 }) {
   const { language } = usePersonDate();
   // Quick-fill chips come from the server's own bounded option set, so the
   // page cannot offer a duration the accept route would reject. The bare date
   // input still accepts any date the server's bounds allow.
   return <div className={styles.grantExpiryRow}>
-    {[{id:"once",label:approvalDurationChoiceLabels["24h"],days:null}, ...options, {id:"custom",label:"Pick a date",days:null}].map(option =>
+    {[{id:"once",label:approvalDurationChoiceLabels["24h"],days:null}, ...options, {id:"custom",label:approvalDurationChoiceLabels.custom,days:null}].map(option =>
       <Button tone="outlined" className={styles.chip} aria-pressed={choice === option.id} key={option.id}
-        onClick={() => {
-          setChoice(option.id);
-          if (option.days !== null) setExpiry(todayPlusDays(option.days));
-          if (option.id === "custom" && !expiry) setExpiry(todayPlusDays(90));
-        }}>
+        onClick={() => setChoice(option.id)}>
         {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry, language) : option.label}
       </Button>)}
     {choice === "custom" ? <label className={styles.dateControl}>
-      <span>End date (UTC)</span>
-      <CalendarDateInput aria-label="End date (UTC)" className={styles.dateInput} min={grantExpiryDateBounds().min} max={grantExpiryDateBounds().max} value={expiry} onChange={event => setExpiry(event.target.value)} />
+      <span>{zone ? approvalEndDateLabel : approvalEndDateLabelUtc}</span>
+      <CalendarDateInput aria-label={zone ? approvalEndDateLabel : approvalEndDateLabelUtc} className={styles.dateInput} min={bounds.min} max={bounds.max} value={expiry} onChange={event => setExpiry(event.target.value)} />
     </label> : null}
   </div>;
 }

@@ -7,11 +7,13 @@ import {
   removeAppAccess,
   type RemoveAppAccessInput,
 } from "../../lib/remove-app-access.ts";
+import { listConnectQuestionSources } from "../connect-question-sources.ts";
 import type { PersonScope } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 
 interface Request {
   body?: unknown;
+  query?: Readonly<Record<string, unknown>>;
   headers: Readonly<Record<string, string | string[] | undefined>>;
   tokenInfo?: { subject_id?: string | null };
 }
@@ -25,6 +27,7 @@ interface App {
 }
 export interface AppAccessRouteContext {
   requireOwnerSession: MiddlewareHandler;
+  requireReadAuthority: MiddlewareHandler;
   ownerSubjectId: (req: Request) => string;
   ownerScope: (req: Request) => PersonScope;
   list: (subjectId: string) => AppAccess[] | Promise<AppAccess[]>;
@@ -70,6 +73,17 @@ function parseInput(raw: unknown): RemoveAppAccessInput {
 }
 
 export function mountRefAppAccess(app: App, ctx: AppAccessRouteContext): void {
+  app.get("/_ref/app-access/connect-questions", ctx.requireOwnerSession, ctx.requireReadAuthority, async (req: Request, res: Response) => {
+    try {
+      const clientId = req.query?.client_id;
+      if (typeof clientId !== "string" || !clientId) {
+        return ctx.pdppError(res, 400, "invalid_request", "A client id is required.");
+      }
+      return res.json({ data: await listConnectQuestionSources(ctx.ownerScope(req), clientId, req.query ?? {}) });
+    } catch (error) {
+      return ctx.handleError(res, error);
+    }
+  });
   app.get("/_ref/app-access", ctx.requireOwnerSession, async (req: Request, res: Response) => {
     try {
       const apps = await ctx.list(ctx.ownerSubjectId(req));

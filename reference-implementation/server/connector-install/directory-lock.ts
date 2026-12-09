@@ -192,10 +192,20 @@ export function tryAcquireDirectoryLock(dataDir: string, lockName: string): Dire
   return typeof attempt === "string" ? null : attempt;
 }
 
+export class DirectoryLockBusyError extends Error {
+  readonly lockName: string;
+
+  constructor(lockName: string, message: string) {
+    super(message);
+    this.name = "DirectoryLockBusyError";
+    this.lockName = lockName;
+  }
+}
+
 export function acquireDirectoryLock(dataDir: string, lockName: string, busyMessage: string): DirectoryLock {
   const attempt = attemptDirectoryLock(dataDir, lockName);
   if (typeof attempt === "string") {
-    throw new Error(`${busyMessage}${attempt}`);
+    throw new DirectoryLockBusyError(lockName, `${busyMessage}${attempt}`);
   }
   return attempt;
 }

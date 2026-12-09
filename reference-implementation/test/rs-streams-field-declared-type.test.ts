@@ -229,7 +229,7 @@ async function approveGrant(asUrl: string, subjectId: string, params: ApproveGra
   const reviewRevision = (review.body as Record<string, unknown>).approval_review_revision;
   assert.equal(typeof reviewRevision, "string", "consent review must return approval_review_revision");
   const { body: approvedBody } = await fetchJson(`${asUrl}/consent/approve`, {
-    body: JSON.stringify({ approval_review_revision: reviewRevision, request_uri: initiate.request_uri }),
+    body: JSON.stringify({ approval_review_revision: reviewRevision, confirm_reviewed_decision: "1", request_uri: initiate.request_uri }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });

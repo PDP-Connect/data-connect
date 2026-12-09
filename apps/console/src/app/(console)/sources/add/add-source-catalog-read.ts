@@ -12,10 +12,15 @@ import { type ConnectorManifest, listConnectorManifests, listOwnerConnectorTempl
 import { isConfirmedAdmin } from "../../connect/server-address.ts";
 import { loadServerAddress } from "../../connect/load-server-address.ts";
 import { getConnectorInstallSnapshot } from "../connector-updates-read.ts";
+import { isDeterministicSourcesReadError } from "../read-error-classification.ts";
+import type { ConnectorAutoUpdateView } from "../../lib/connector-auto-update-contract.ts";
+import { getConnectorAutoUpdate, startConnectorInstallCatalogAndStatus } from "../../lib/connector-install-client.ts";
 import { canBeAdded, isKeySetup, type KeyStorageReadiness, selectCatalogAlias } from "./add-source-list-model.ts";
 import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
 
 export interface AddSourceCatalogRead {
+  /** The automatic-update switch and held, skipped and dated updates; absent when the server could not say. */
+  readonly autoUpdate?: ConnectorAutoUpdateView | null;
   readonly catalog: readonly ConnectorCatalogEntry[];
   readonly manifests?: readonly ConnectorManifest[];
   readonly catalogLoading?: boolean;
@@ -35,30 +40,105 @@ export interface AddSourceCatalogRead {
   readonly lifecycleFor: (entry: ConnectorCatalogEntry) => ConnectorInstallLifecycle | null;
 }
 
-/**
- * One read of the facts the add flow needs: the catalog, the package state of
- * each entry and the accounts the person already has. Shared by the list and
- * the connect page so both judge "can this be connected" from the same facts.
- */
-export async function readAddSourceCatalog({
-  boundedCatalog = false,
-  preferKept = false,
-  withAccounts = true,
-  checkKeyStorage = false,
-  connectorKey,
-  retryToken,
-}: { boundedCatalog?: boolean; preferKept?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
-  // `null` snapshot means a reference server that predates the install routes.
-  const [manifests, templates, installSnapshot] = await Promise.all([
+type AddSourceCatalogOptions = {
+  boundedCatalog?: boolean;
+  preferKept?: boolean;
+  checkKeyStorage?: boolean;
+  withAccounts?: boolean;
+  withAutoUpdate?: boolean;
+  connectorKey?: string;
+  retryToken?: string;
+};
+
+/** The single-source setup and other readers still request their complete snapshot. */
+export async function readAddSourceCatalog(options: AddSourceCatalogOptions = {}): Promise<AddSourceCatalogRead> {
+  const { boundedCatalog, retryToken, preferKept } = options;
+  const snapshot = getConnectorInstallSnapshot({ allowUnknownStatus: true, boundedCatalog, retryToken, preferKept });
+  const facts = await readAddSourceFacts(options, snapshot);
+  return presentAddSourceCatalog(facts, options, facts.installSnapshot);
+}
+
+type AddSourceStatusRead =
+  | { kind: "ready"; read: AddSourceCatalogRead }
+  | { kind: "unavailable" }
+  | { kind: "read-failed" };
+
+/** The Add data list reads the same catalog and accounts once; pending status is never evidence of absence. */
+export function startAddSourceCatalogReads(options: AddSourceCatalogOptions) {
+  const { catalog, status } = startConnectorInstallCatalogAndStatus(options);
+  const facts = readAddSourceFacts(options, catalog.then((value) =>
+    value === null ? null : { ...value, status: [], statusUnavailable: true }
+  ));
+  let statusOutcome: "pending" | "ready" | "unavailable" = "pending";
+  let statusError: unknown;
+  const observedStatus = status.then((entries) => {
+    statusOutcome = entries === null ? "unavailable" : "ready";
+    return entries;
+  }, (error: unknown) => {
+    statusOutcome = "unavailable";
+    statusError = error;
+    throw error;
+  });
+  const complete = Promise.all([facts, observedStatus]).then(async ([read, entries]): Promise<AddSourceStatusRead> => {
+    if (!read.installSnapshot || entries === null) return { kind: "unavailable" };
+    // This is the original parallel status read, not a later requery against an older catalog.
+    const snapshot = { ...read.installSnapshot, status: entries };
+    delete snapshot.statusUnavailable;
+    return { kind: "ready", read: await presentAddSourceCatalog(read, options, snapshot) };
+  }).catch((error: unknown): AddSourceStatusRead => {
+    unstable_rethrow(error);
+    return { kind: isDeterministicSourcesReadError(error) ? "read-failed" : "unavailable" };
+  });
+  // If the initial render exits, it may never attach to the optional update. Keep its original rejection for Next.
+  complete.catch(() => {});
+  const initial = facts.then(async (read) => {
+    const checkStatusFailure = () => {
+      if (statusError === undefined) return;
+      unstable_rethrow(statusError);
+      if (isDeterministicSourcesReadError(statusError)) throw statusError;
+    };
+    const ready = async (): Promise<AddSourceCatalogRead | null> => {
+      checkStatusFailure();
+      if (read.installSnapshot === null || statusOutcome !== "ready") return null;
+      const result = await complete;
+      return result.kind === "ready" ? result.read : null;
+    };
+    const early = await ready();
+    if (early !== null) return { read: early, statusPending: false };
+    const first = await presentAddSourceCatalog(read, options, read.installSnapshot);
+    const settled = await ready();
+    return { read: settled ?? first, statusPending: settled === null && read.installSnapshot !== null && statusOutcome === "pending" };
+  });
+  return { initial, complete };
+}
+
+async function readAddSourceFacts(
+  { withAccounts = true, withAutoUpdate = false }: AddSourceCatalogOptions,
+  snapshot: Promise<ConnectorInstallSnapshot | null>,
+) {
+  const [manifests, templates, installSnapshot, autoUpdate] = await Promise.all([
     listConnectorManifests(),
     listOwnerConnectorTemplates(),
-    getConnectorInstallSnapshot({ allowUnknownStatus: true, boundedCatalog, retryToken, preferKept }),
+    snapshot,
+    // A server that predates automatic updates, or one that cannot answer, reads as "not known": updates then wait for the person.
+    withAutoUpdate ? getConnectorAutoUpdate().catch((error) => { unstable_rethrow(error); return null; }) : null,
   ]);
   const connectorIcons = await buildConnectorIconMap(manifests, templates);
   const catalog = buildOwnerConnectorCatalog(manifests, templates, installSnapshot?.catalog ?? []).map((entry) => ({
     ...entry,
     icon: catalogEntryIcon(entry, connectorIcons),
   }));
+  const existing = withAccounts
+    ? readInstalledSourceCatalog(catalog.map((entry) => entry.connectorKey)).catch((error) => { unstable_rethrow(error); return null; })
+    : Promise.resolve(null);
+  return { autoUpdate, catalog, existing, installSnapshot, manifests };
+}
+
+async function presentAddSourceCatalog(
+  { autoUpdate, catalog, existing: existingRead, manifests }: Awaited<ReturnType<typeof readAddSourceFacts>>,
+  { withAccounts = true, checkKeyStorage = false, connectorKey }: AddSourceCatalogOptions,
+  installSnapshot: ConnectorInstallSnapshot | null,
+): Promise<AddSourceCatalogRead> {
   const lifecycleByConnector = installSnapshot
     ? buildConnectorInstallLifecycleByConnector(installSnapshot.catalog, installSnapshot.status)
     : null;
@@ -79,9 +159,7 @@ export async function readAddSourceCatalog({
     ? catalog.filter((entry) => connectorLookupKey(entry.connectorKey) === connectorLookupKey(connectorKey))
     : catalog;
   const [existing, keyStorage] = await Promise.all([
-    withAccounts
-      ? readInstalledSourceCatalog(catalog.map((entry) => entry.connectorKey)).catch((error) => { unstable_rethrow(error); return null; })
-      : null,
+    existingRead,
     checkKeyStorage
       ? readKeyStorage(candidates, lifecycleFor, catalogTransientlyUnavailable, setupAvailability?.credentialStorage)
       : undefined,
@@ -97,6 +175,7 @@ export async function readAddSourceCatalog({
     uncataloguedNames[source.connectorId] ??= source.displayName;
   }
   return {
+    autoUpdate,
     catalog,
     manifests,
     catalogLoading: installSnapshot?.catalogLoading,

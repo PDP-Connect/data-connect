@@ -269,7 +269,7 @@ test("each reference lane builds only in shards that read console output and cle
   );
   for (const input of [
     /key: next-build-cache-v1-/,
-    /hashFiles\('pnpm-lock\.yaml'\)/,
+    /hashFiles\('pnpm-lock\.yaml', 'pnpm-workspace\.yaml'\)/,
     /apps\/console\/\*\*/,
     /!apps\/console\/node_modules\/\*\*/,
     /!apps\/console\/\.next\/\*\*/,
@@ -288,7 +288,7 @@ test("each reference lane builds only in shards that read console output and cle
   }
   const restoreKeys = action.split("restore-keys:")[1] ?? "";
   assert.match(restoreKeys, /next-build-cache-v1-/);
-  assert.match(restoreKeys, /hashFiles\('pnpm-lock\.yaml'\)/);
+  assert.match(restoreKeys, /hashFiles\('pnpm-lock\.yaml', 'pnpm-workspace\.yaml'\)/);
   assert.match(action, /cache-primary-key:[\s\S]*?value: \$\{\{ steps\.restore\.outputs\.cache-primary-key \}\}/);
   assert.match(action, /cache-hit:[\s\S]*?value: \$\{\{ steps\.restore\.outputs\.cache-hit \}\}/);
   for (const workflow of workflows) {

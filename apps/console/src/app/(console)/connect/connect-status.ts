@@ -1,8 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { type AppAccess, groupGrantAccessByApp } from "../apps/app-access.ts";
-import type { PendingApproval, RefConnectorSummary, AppAccess as RegisteredApp } from "../lib/ref-client.ts";
-import { sourceStreamRecordCount } from "../lib/source-record-count.ts";
+import type { PendingApproval, AppAccess as RegisteredApp } from "../lib/ref-client.ts";
 import { selectedAssistant } from "./assistants.ts";
 
 export interface ConnectStatus {
@@ -13,8 +12,6 @@ export interface ConnectStatus {
   approvals: PendingApproval[];
   moreApprovals?: number;
 }
-
-export type ConnectSource = Pick<RefConnectorSummary, "connection_id" | "connector_id" | "stream_records">;
 
 /**
  * Every waiting request and every reading app. The assistant chosen on the page picks instructions only.
@@ -52,33 +49,4 @@ export function approvedFromWait(apps: AppAccess[], waited: readonly string[], p
       app.state === "reading" && (app.clientIds.some((id) => waited.includes(id) && !stillWaiting.has(id)) ||
         (priorGrantIds !== undefined && app.clientIds.some((id) => !stillWaiting.has(id)) && app.grantIds.some((id) => !priorGrantIds.includes(id))))
   );
-}
-
-/** Record kinds the first approved app can read, from the apps `approvedFromWait` returns. */
-export function connectedRecordKinds(apps: AppAccess[], sources: ConnectSource[]): string[] {
-  const app = apps[0];
-  const heldKinds = new Set<string>();
-  if (!app) {
-    return [];
-  }
-  for (const source of sources) {
-    for (const kind of source.stream_records ?? []) {
-      if ((sourceStreamRecordCount(kind) ?? 0) <= 0) {
-        continue;
-      }
-      if (
-        app.sourceAccess.some(
-          (access) =>
-            access.in_force &&
-            access.kinds.includes(kind.stream) &&
-            (access.source.connection_id === source.connection_id ||
-              access.connection_ids?.includes(source.connection_id) ||
-              (access.all_accounts && access.source.connector_id === source.connector_id))
-        )
-      ) {
-        heldKinds.add(kind.stream);
-      }
-    }
-  }
-  return [...heldKinds];
 }
