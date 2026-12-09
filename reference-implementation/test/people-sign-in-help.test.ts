@@ -331,7 +331,9 @@ test("a link is made on the address B's browser used, and not at all once the se
 	const gone = await call(a, `/owner/people/${encodeURIComponent(ids.B)}/sign-in-help`, { answersAt: ["https://a-new-address.example"] });
 	assert.equal(gone.status, 409);
 	assert.equal((gone.body?.error as { code?: string } | undefined)?.code, "sign_in_help_address_gone");
-	assert.match(String((gone.body?.error as { message?: string } | undefined)?.message), /recovery code/);
+	// The admin is not told whether the person has a recovery code: the advice holds either way.
+	assert.doesNotMatch(String((gone.body?.error as { message?: string } | undefined)?.message), /recovery code/);
+	assert.match(String((gone.body?.error as { message?: string } | undefined)?.message), /Forgot password page/);
 	assert.equal((await sqlAll("SELECT link_id FROM people_sign_in_help_links WHERE person_id = ?", [ids.B])).length, linksBefore, "no link is made");
 
 	const here = new URL(world.asUrl).origin;
@@ -433,16 +435,26 @@ test("an expired link is refused, and a backup restore cancels an unused one", a
 	assert.ok((await activity(a)).some((event) => event.kind === "cancelled" && event.reason === "restored"));
 });
 
-test("with several people, the Forgot password page lists every way back in", async () => {
-	const page = await fetch(`${world.asUrl}/owner/recover`, { headers: { Accept: "text/html" } });
-	const html = await page.text();
-	for (const words of [
-		"If you still have a device signed in, open Settings, then Password and sign-in, and choose Change password.",
-		"Enter your recovery code and choose a new password. You will need to sign in again on every device.",
+test("with several people, the Forgot password page offers only ways that work without the old password", async () => {
+	const forgot = async () => await (await fetch(`${world.asUrl}/owner/recover`, { headers: { Accept: "text/html" } })).text();
+	const codeWay = "Enter your recovery code and choose a new password. You will need to sign in again on every device.";
+	const everyTime = [
+		"A device that is still signed in keeps working. It can’t set a new password without the old one.",
 		"Ask the person who manages this DataConnect",
 		"If you turned on help, ask them for a link to choose a new password.",
 		"Files you uploaded and history a service no longer keeps are gone.",
-	]) {
-		assert.ok(html.includes(words), `the page says: ${words}`);
-	}
+	];
+	const [count] = await sqlAll<{ n: number | string }>("SELECT COUNT(*) AS n FROM people WHERE recovery_code_hash IS NOT NULL");
+	assert.equal(Number(count?.n), 0, "nobody here has a recovery code yet");
+	const without = await forgot();
+	for (const words of everyTime) assert.ok(without.includes(words), `the page says: ${words}`);
+	assert.ok(!/Change password|open Settings/.test(without), "it never sends someone who forgot their password to Change password, which asks for it");
+	assert.ok(!without.includes(codeWay) && !without.includes('name="recoveryCode"'), "with no recovery code anywhere, it offers none");
+
+	const b = await signInB();
+	const made = await call(b, "/owner/recovery-code", { currentPassword: bPassword });
+	assert.ok(made.status < 400, `B makes a recovery code (${made.status})`);
+	const withCode = await forgot();
+	assert.ok(withCode.includes(codeWay) && withCode.includes('name="recoveryCode"'), "once someone has a code, the code way is offered");
+	assert.ok(!/Change password|open Settings/.test(withCode));
 });

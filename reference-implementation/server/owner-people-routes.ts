@@ -47,6 +47,7 @@ import {
 import { type OwnerSessionPayload, parseCookieHeader } from "./owner-session.ts";
 import { fenceGaveUp } from "./people-fence-retry.ts";
 import {
+	anyoneCanRecoverWithCode,
 	dismissSignInHelpNotice,
 	issueSignInHelpLink,
 	newSignInHelpDeviceSecret,
@@ -206,6 +207,9 @@ const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 /** The design lead's ruled sentence for the recovery code; both versions of the page say it, word for word. */
 const RECOVER_WITH_CODE = "Enter your recovery code and choose a new password. You will need to sign in again on every device.";
 
+/** The lede of the "Forgot password?" page of a server with several people (the same sentence as #1404's page). */
+const SIGNED_IN_DEVICE_CANNOT_RESET = "A device that is still signed in keeps working. It can’t set a new password without the old one.";
+
 /** The last two ways on the "Forgot password?" page of a server with several people. Names nobody. */
 const RECOVER_OTHER_WAYS = `
 <section class="hosted-ui-surface">
@@ -259,16 +263,17 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	): Promise<void> {
 		const askName = await deps.signInNameRequired();
 		const csrf = deps.ensureCsrfToken(req, res);
+		// With several people the page lists the ways back in that work without the old password, in order. Change
+		// password asks for the old one, so a signed-in device is not one of them. The code way is offered only while
+		// someone has a code. One person alone keeps today's page.
+		const codeWay = !askName || (await anyoneCanRecoverWithCode());
 		page(
 			req,
 			res,
 			status,
 			"Forgot your password?",
-			// With several people the page lists every way back in, in order (DESIGN-DRAFT3 §B). One person alone keeps today's page.
-			askName
-				? "If you still have a device signed in, open Settings, then Password and sign-in, and choose Change password."
-				: RECOVER_WITH_CODE,
-			`<form class="hosted-ui-surface" method="POST" action="/owner/recover">
+			askName ? SIGNED_IN_DEVICE_CANNOT_RESET : RECOVER_WITH_CODE,
+			`${codeWay ? `<form class="hosted-ui-surface" method="POST" action="/owner/recover">
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
@@ -276,7 +281,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
   <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" required /></div>
   ${askName ? `<p>${RECOVER_WITH_CODE}</p>` : ""}
   <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
-</form>${askName ? RECOVER_OTHER_WAYS : ""}`,
+</form>` : ""}${askName ? RECOVER_OTHER_WAYS : ""}`,
 		);
 	}
 
@@ -899,7 +904,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const issued = await orBusy(res, HELP_LINK_BUSY_MESSAGE, () => issueSignInHelpLink(helper, target, answersAt));
 		if (issued === null) return;
 		if (issued.kind === "address_gone") {
-			error(res, 409, "sign_in_help_address_gone", "This person turned on admin help at an address this server no longer answers at. They can use their recovery code instead.");
+			error(res, 409, "sign_in_help_address_gone", "This person turned on admin help at an address this server no longer answers at, so a link would not work. They can find the ways back in on the Forgot password page.");
 			return;
 		}
 		if (issued.kind === "no_address") {
