@@ -50,7 +50,7 @@ test("a breaking file that is neither listed nor exempt is reported with what br
   assert.ok(!result.scanned.includes(`${C}sources/page.test.tsx`), "test files are not read");
 });
 
-test("a listed file passes while it breaks the rule and goes stale once fixed", (t) => {
+test("a listed file passes while it breaks the rule; once fixed or gone it is stale, not a failure", (t) => {
   const root = tree({
     [`${ALLOWLIST_DIR}/shouting/sources.txt`]: `# debt moved in step 1\n${C}sources/page.tsx\n${C}sources/fixed.ts\n`,
     [`${C}sources/fixed.ts`]: "const quiet = 1;\n",
@@ -70,8 +70,42 @@ test("a file listed in another area's list, a missing file and a missing exempti
   });
   t.after(() => rmSync(root, { force: true, recursive: true }));
   const result = checkScanRule(RULE, root);
-  assert.deepEqual(result.misplaced, [`${C}lib/gone.ts (no such file)`, `${C}sources/page.tsx (listed in lib.txt, belongs in sources.txt)`]);
+  assert.deepEqual(result.misplaced, [`${C}sources/page.tsx (listed in lib.txt, belongs in sources.txt)`]);
+  assert.deepEqual(result.gone, [`${C}lib/gone.ts`]);
   assert.deepEqual(result.missingExempt, [`${C}lib/home.ts`]);
+});
+
+const SHRINK: ScanRule = { ...RULE, ratchet: "shrink-only", rule: "shrinking" };
+
+test("a shrink-only list fails when a listed file breaks in more places, and not when it breaks in fewer", (t) => {
+  const root = tree({
+    [`${ALLOWLIST_DIR}/shrinking/sources.txt`]: `${C}sources/more.tsx 1\n${C}sources/fewer.tsx 3\n`,
+    [`${C}sources/more.tsx`]: 'const a = "LOUD";\nconst b = "LOUD";\n',
+    [`${C}sources/fewer.tsx`]: 'const a = "LOUD";\n',
+  });
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const result = checkScanRule(SHRINK, root);
+  assert.deepEqual([...result.grown.keys()], [`${C}sources/more.tsx`]);
+  assert.equal(result.grown.get(`${C}sources/more.tsx`)?.was, 1);
+  assert.equal(result.unlisted.size, 0);
+});
+
+test("a shrink-only list needs a count on each line that still breaks", (t) => {
+  const root = tree({
+    [`${ALLOWLIST_DIR}/shrinking/sources.txt`]: `${C}sources/page.tsx\n`,
+    [`${C}sources/page.tsx`]: 'const a = "LOUD";\n',
+  });
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  assert.throws(() => checkScanRule(SHRINK, root), /without a count/);
+});
+
+test("allowlistEntries skips the rules it is told to", (t) => {
+  const root = tree({
+    [`${ALLOWLIST_DIR}/shrinking/sources.txt`]: `${C}sources/page.tsx 2\n`,
+    [`${ALLOWLIST_DIR}/shouting/sources.txt`]: `${C}sources/other.tsx\n`,
+  });
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  assert.deepEqual(allowlistEntries(root, new Set(["shrinking"])), [`shouting/sources.txt: ${C}sources/other.tsx`]);
 });
 
 test("an allowlist named for no area, or a path listed twice, is refused", (t) => {

@@ -1,0 +1,14 @@
+# Files in settings-deployment that still break "page-spacing", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/deployment/server-checks.tsx 4
+apps/console/src/app/(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx 39
+apps/console/src/app/(console)/settings/choose-way.tsx 7
+apps/console/src/app/(console)/settings/desktop-settings-setting.tsx 12
+apps/console/src/app/(console)/settings/diagnostics.tsx 4
+apps/console/src/app/(console)/settings/earlier-setup-card.tsx 5
+apps/console/src/app/(console)/settings/on-card.tsx 15
+apps/console/src/app/(console)/settings/origin-form.tsx 2
+apps/console/src/app/(console)/settings/provider-setup.tsx 14
+apps/console/src/app/(console)/settings/reachability-consent.tsx 10
+apps/console/src/app/(console)/settings/remote-access-setting.tsx 39
+apps/console/src/app/(console)/settings/signed-in-sessions.tsx 9
+apps/console/src/app/(console)/settings/turn-on.tsx 19
