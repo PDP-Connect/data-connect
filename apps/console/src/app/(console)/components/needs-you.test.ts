@@ -66,7 +66,7 @@ test("a group names its data sources as links and the box has one filled action"
     { id: "waiting", kind: "waiting", name: "2 data sources are waiting for you to finish a step.", names: "Photos and Readwise", links: [{ name: "Photos", href: "/data-sources/photos" }, { name: "Readwise", href: "/data-sources/readwise" }], items: [item("photos", "Enter a code"), item("readwise", "Finish setup")] },
     { id: "stopped", kind: "stopped", name: "2 data sources stopped syncing.", names: "Mail and Calendar", links: [{ name: "Mail", href: "/data-sources/mail" }, { name: "Calendar", href: "/data-sources/calendar" }], items: [item("mail", "Try again"), item("calendar", "Check sync")] },
   ];
-  const filled = () => [...container.querySelectorAll("[data-tone='filled']")].length;
+  const filled = () => [...container.querySelectorAll(".pdpp-btn")].filter((control) => !control.classList.contains("pdpp-btn--ghost")).length;
   try {
     await act(async () => root.render(createElement(NeedsYou, { entries, label: "Needs you" })));
     assert.equal(filled(), 1, "one filled action");

@@ -380,8 +380,9 @@ test("unfinished setup is not shown in data sources", () => {
 test("only disconnected data sources: they are the list, with no sentence saying nothing is connected", () => {
   const { instances } = seededViews("mixed");
   const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));
-  assert.ok(base);
-  const one = renderSourcesView([{ ...base, id: "gone", revoked: true }]);
+  const gone = instances.find((instance) => instance.statusWords.row === 3);
+  assert.ok(base && gone);
+  const one = renderSourcesView([{ ...gone, id: "gone" }]);
   // Row 23: the sentence is for an empty list; a list with a Disconnected group is not empty.
   assert.doesNotMatch(one, /No data sources are connected\./);
   assert.doesNotMatch(one, /No data sources on this page/);
@@ -394,10 +395,10 @@ test("only disconnected data sources: they are the list, with no sentence saying
   assert.ok(row, "the disconnected row is drawn");
   assert.doesNotMatch(row.textContent ?? "", /Disconnected/);
   assert.ok([...row.querySelectorAll("a")].some((link) => link.textContent === "Set up again"), "the row offers Set up again");
-  const two = renderSourcesView([{ ...base, id: "gone", revoked: true }, { ...base, id: "gone-2", revoked: true }]);
+  const two = renderSourcesView([{ ...gone, id: "gone" }, { ...gone, id: "gone-2" }]);
   assert.doesNotMatch(two, /No data sources are connected\./);
   // A connected source keeps the group closed.
-  assert.doesNotMatch(renderSourcesView([base, { ...base, id: "gone", revoked: true }]), /<details[^>]*\bopen\b/);
+  assert.doesNotMatch(renderSourcesView([base, { ...gone, id: "gone" }]), /<details[^>]*\bopen\b/);
 });
 
 test("a paused row says Paused with its last sync and offers Resume on the row", () => {
