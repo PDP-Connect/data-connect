@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { countWords } from "../text/plain-words.ts";
+import { countOfWords, countWords } from "../text/plain-words.ts";
 
 /**
  * How the two approval pages (the one the server draws and the one the console
@@ -58,16 +58,12 @@ export function groupApprovalSources<T>(sources: readonly T[], serviceKey: (sour
   return [...groups.values()];
 }
 
-/**
- * "2 of 5 types of data": ticked of offered, for one data source.
- *
- * Self-contained on purpose, like {@link approvalBarPinned}: the server-drawn page puts this function's source into
- * its script, so it names nothing outside itself.
- */
+/** The words of "2 of 5 types of data". The server-drawn page reads these too, so both pages say the same thing. */
+export const approvalTypeCountWords = { forms: { one: "type", other: "types" }, tail: " of data" } as const;
+
+/** "2 of 5 types of data": ticked of offered, for one data source. */
 export function approvalTypeCount(selected: number, offered: number, language = "en-US"): string {
-  // No inner named function: a build step that names functions would put a helper call in this source that the page does not have.
-  const number = new Intl.NumberFormat(language);
-  return `${number.format(selected)} of ${number.format(offered)} ${offered === 1 ? "type" : "types"} of data`;
+  return countOfWords(selected, offered, approvalTypeCountWords.forms, language, approvalTypeCountWords.tail);
 }
 
 /** "3 data sources": how many one service or one request offers. */
@@ -75,10 +71,12 @@ export function approvalSourceCount(count: number, language = "en-US"): string {
   return countWords(count, { one: "data source", other: "data sources" }, language);
 }
 
-/** "2 of 34 data sources match": what a search leaves showing. Self-contained for the same reason as {@link approvalTypeCount}. */
+/** The words of "2 of 34 data sources match". */
+export const approvalSourceMatchWords = { forms: { one: "data source matches", other: "data sources match" }, tail: "" } as const;
+
+/** "2 of 34 data sources match": what a search leaves showing. */
 export function approvalSourceMatches(shown: number, offered: number, language = "en-US"): string {
-  const number = new Intl.NumberFormat(language);
-  return `${number.format(shown)} of ${number.format(offered)} data sources match`;
+  return countOfWords(shown, offered, approvalSourceMatchWords.forms, language, approvalSourceMatchWords.tail);
 }
 
 export function approvalSourceSearchFrom(reviewing: boolean): number {

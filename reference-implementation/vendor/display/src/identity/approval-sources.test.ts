@@ -4,12 +4,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   approvalSourceCount,
+  approvalSourceMatchWords,
   approvalSourceMatches,
   approvalSourceSearchFrom,
   approvalTypeCount,
+  approvalTypeCountWords,
   compareApprovalSources,
   groupApprovalSources,
 } from "./approval-sources.ts";
+import { countOfWords } from "../text/plain-words.ts";
 
 test("account names with numbers sort by number, not by digit", () => {
   const names = ["Library 10", "Library 2", "Library 1", "Library 21", "Library 3"];
@@ -46,10 +49,10 @@ test("a decided approval shows a longer list before it needs a search box", () =
   assert.equal(approvalSourceSearchFrom(true), 12);
 });
 
-test("the two count words run on their own, because the server-drawn page puts their source into its script", () => {
-  const typeCount = new Function(`return ${approvalTypeCount.toString()}`)() as typeof approvalTypeCount;
-  const matches = new Function(`return ${approvalSourceMatches.toString()}`)() as typeof approvalSourceMatches;
-  assert.equal(typeCount(2, 5), approvalTypeCount(2, 5));
-  assert.equal(typeCount(1, 1), "1 of 1 type of data");
-  assert.equal(matches(3, 34), approvalSourceMatches(3, 34));
+test("the part-of-whole count runs on its own, because the server-drawn page puts its source into its script", () => {
+  const ofWords = new Function(`return ${countOfWords.toString()}`)() as typeof countOfWords;
+  assert.equal(ofWords(2, 5, approvalTypeCountWords.forms, "en-US", approvalTypeCountWords.tail), approvalTypeCount(2, 5));
+  assert.equal(ofWords(1, 1, approvalTypeCountWords.forms, "en-US", approvalTypeCountWords.tail), "1 of 1 type of data");
+  assert.equal(ofWords(3, 34, approvalSourceMatchWords.forms, "en-US", approvalSourceMatchWords.tail), approvalSourceMatches(3, 34));
+  assert.equal(approvalSourceMatches(1, 1), "1 of 1 data source matches");
 });

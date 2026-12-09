@@ -343,10 +343,10 @@ test("a single-source review whose client could not be read states the name only
 
 test("the reason who is asking was not checked, and the name the app gave, go in technical details", () => {
   const unchecked = visibleMarkup(render(consent(), false, null, true, true));
-  assert.match(unchecked, /could not be read just now, so who is asking was not checked/);
+  assert.match(unchecked, /could not be read, so who is asking was not checked/);
   assert.match(unchecked, /Concert Finder/, "the claimed name is under technical details");
   assert.doesNotMatch(visibleMarkup(render(consent(), false, null, false, true)), /who is asking was not checked/);
-  assert.doesNotMatch(visibleMarkup(render(consent(), false, null, true)), /could not be read just now/);
+  assert.doesNotMatch(visibleMarkup(render(consent(), false, null, true)), /could not be read/);
 });
 
 test("the review page does not label the app website as a return destination", () => {

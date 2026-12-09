@@ -54,9 +54,10 @@ mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, {
   },
 });
 
-async function render(confirm = "") {
+async function render(confirm = "", approvalError = "") {
   const { default: Page } = await import("./page.tsx");
-  return renderToStaticMarkup(await Page({ params: Promise.resolve({ approvalId: "apr_dev" }), searchParams: Promise.resolve(confirm ? { confirm } : {}) }));
+  const search = { ...(confirm ? { confirm } : {}), ...(approvalError ? { approval_error: approvalError } : {}) };
+  return renderToStaticMarkup(await Page({ params: Promise.resolve({ approvalId: "apr_dev" }), searchParams: Promise.resolve(search) }));
 }
 const offersAllow = (html: string) => />Allow</.test(html) || /confirm=1/.test(html);
 const owner = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", client_id: "client_dev", kind: "owner_device", object: "approval", created_at: "2026-08-11T12:00:00.000Z", ...extra });
@@ -154,6 +155,34 @@ test("a consent request listed with no client read says it could not check who a
     const html = await render();
     assert.match(html, /Says it is Concert Finder\./);
     assert.doesNotMatch(html, /can(?:&#x27;|')t tell where you go/);
+  } finally {
+    review = saved;
+  }
+});
+
+// Risk: pressing Allow for an app the server has no record of ended in a page that said only "This request could not be updated",
+// with the server's own words (an error code and a client id) as the reason. Oracle: the markup of the page the person lands on.
+test("a request from an app the server has no record of says so, offers only Remove this request, and keeps the raw text under Technical details", async () => {
+  const saved = review;
+  review = consentReview;
+  try {
+    listed = { data: [consentRow({ client: null })] };
+    for (const raw of ["invalid_client: Unknown client_id", "Unknown client_id: https://app.example/id.json"]) {
+      const html = (await render("", raw)).replace(/&#x27;/g, "'").replace(/&#x2019;/g, "\u2019");
+      assert.match(html, /This server has no record of the app that sent this request, so it can[\u2019']t be approved\. Start again from the app\./);
+      assert.match(html, />Remove this request</);
+      assert.doesNotMatch(html, />Allow<|>Don't allow<|confirm=1|could not be updated/);
+      assert.equal((html.match(/<button/g) ?? []).length, 1);
+      // The raw text is only inside the folded Technical details.
+      const [shown = "", folded = ""] = html.split(/<details[^>]*>/);
+      assert.doesNotMatch(shown, /client_id/);
+      assert.match(folded, /Technical details/);
+      assert.ok(folded.includes(raw), `the raw text is under Technical details: ${raw}`);
+    }
+    // Any other failure keeps its own page.
+    const other = await render("", "Consent approval failed (500).");
+    assert.match(other, /could not be updated/);
+    assert.doesNotMatch(other, /no record of the app/);
   } finally {
     review = saved;
   }

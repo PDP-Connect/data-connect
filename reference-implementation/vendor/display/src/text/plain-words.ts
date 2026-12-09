@@ -22,6 +22,23 @@ export function countWords(
   return `${formatCount(count, language)} ${singular ? forms.one : forms.other}`;
 }
 
+/**
+ * "2 of 5 types": part of a whole, the noun agreeing with the whole. The number uses the reader's language.
+ *
+ * Self-contained on purpose: the server-drawn approval page puts this function's source into its script, so it names nothing
+ * outside itself. No inner named function: a build step that names functions would put a helper call in this source that the page does not have.
+ */
+export function countOfWords(
+  part: number,
+  whole: number,
+  forms: { readonly one: string; readonly other: string },
+  language: string,
+  tail = "",
+): string {
+  const number = new Intl.NumberFormat(language);
+  return `${number.format(part)} of ${number.format(whole)} ${whole === 1 ? forms.one : forms.other}${tail}`;
+}
+
 export function joinList(items: readonly string[], language: string): string {
   return new Intl.ListFormat(language, { type: "conjunction" }).format(items.filter(item => item.trim() !== ""));
 }

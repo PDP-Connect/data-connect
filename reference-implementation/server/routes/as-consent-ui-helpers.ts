@@ -16,7 +16,7 @@
 //   test/security-consent-token-handoff.test.js
 
 import { knownRedirectHost } from "../../lib/app-access.ts";
-import { formatCount, joinList } from "@pdpp/display/plain-words";
+import { countOfWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
   connectionAccountLabels,
@@ -51,10 +51,12 @@ import { approvalSections } from "../../vendor/display/src/identity/approval-wor
 import {
   approvalNothingCopied,
   approvalSourceCount,
+  approvalSourceMatchWords,
   approvalSourceMatches,
   approvalSourceSearchFrom,
   approvalSourceWords,
   approvalTypeCount,
+  approvalTypeCountWords,
   compareApprovalSources,
   groupApprovalSources,
 } from "../../vendor/display/src/identity/approval-sources.ts";
@@ -4111,8 +4113,11 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const checkDates = ${JSON.stringify(approvalCheckDates)};
   const words = ${JSON.stringify(approvalSummaryWords)};
   const formatSourceCount = ${formatCount.toString()};
-  ${approvalTypeCount.toString()}
-  ${approvalSourceMatches.toString()}
+  const countOfWords = ${countOfWords.toString()};
+  const typeCountWords = ${JSON.stringify(approvalTypeCountWords)};
+  const sourceMatchWords = ${JSON.stringify(approvalSourceMatchWords)};
+  const approvalTypeCount = (selected, offered) => countOfWords(selected, offered, typeCountWords.forms, "en-US", typeCountWords.tail);
+  const approvalSourceMatches = (shown, offered) => countOfWords(shown, offered, sourceMatchWords.forms, "en-US", sourceMatchWords.tail);
   const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   const displayDate = value => formatDate.format(new Date(value));
   const addRow = (container, text, className) => {

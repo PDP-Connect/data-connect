@@ -225,10 +225,10 @@ export function approvalRefused(app: string, byOwner = true): string {
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
-/** Where the person goes after approving, when this request's app details could not be read just now. */
+/** Where the person goes after approving, when this request's app details could not be read. */
 export const returnAddressUnreadable = "DataConnect can't tell where you go after you approve.";
 /** Why who is asking was not checked, for technical details. A failed check and an impossible one read the same. */
-export const couldNotCheckWhy = "This request's app details could not be read just now, so who is asking was not checked.";
+export const couldNotCheckWhy = "This request's app details could not be read, so who is asking was not checked.";
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
 
@@ -251,7 +251,7 @@ function returnsHere(host: string | null | undefined): boolean {
 
 /**
  * Who is asking, from the facts one pending request carries. Every field says where it came from:
- * - `checked: false` means this request's own details could not be read just now, so nothing is claimed about it.
+ * - `checked: false` means this request's own details could not be read, so nothing is claimed about it.
  * - `name` is only a name the app gave; none shows "An app that gave no name".
  * - `verifiedHost` is only the address of the identity document DataConnect fetched and checked.
  * - `returnHost` is only the address this request's own callback names, so it is never taken from the verified address.

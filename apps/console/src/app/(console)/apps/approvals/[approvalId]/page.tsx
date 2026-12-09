@@ -12,6 +12,8 @@ import {
 } from "../../../lib/ref-client.ts";
 import { approveReviewedPendingApprovalAction, denyPendingApprovalAction } from "../../pending-actions.ts";
 import { DamagedRequestPage } from "../../damaged-request.tsx";
+import { NoRecordRequestPage } from "../../no-record-request.tsx";
+import { noRecordOfApp } from "../../no-record-request-words.ts";
 import { appSourceNamer, pendingApprovalAppName } from "../../app-access.ts";
 import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
 import { ConsentFinished, ConsentUnavailable } from "../../../../../components/consent-screen/consent-screen-client.tsx";
@@ -65,6 +67,14 @@ export default async function ApprovalReviewPage({
     const refusedByOwner = outcome.refusedByOwner === true;
     const appName = pendingApprovalAppName(outcome.name, allowed || refusedByOwner ? "this app" : "This app");
     return <ConsentFinished allowed={allowed} appName={appName} reopened={{ refusedByOwner }} />;
+  }
+  // Allow was pressed for an app the server has no record of: there is nothing to approve, only to remove.
+  if (detail.kind === "consent" && query.approval_error && noRecordOfApp(query.approval_error)) {
+    return (
+      <RecordroomShellWithPalette>
+        <NoRecordRequestPage approvalId={approvalId} denyAction={denyPendingApprovalAction} serverAnswer={query.approval_error} />
+      </RecordroomShellWithPalette>
+    );
   }
   const { manifests: connectorManifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const connectorIcons = Object.fromEntries(
