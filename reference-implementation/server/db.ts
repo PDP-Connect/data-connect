@@ -1222,7 +1222,13 @@ CREATE TABLE IF NOT EXISTS people (
   last_signed_in_at  INTEGER,
   removed_at         INTEGER,
   paused_at          INTEGER,
-  purged_at          INTEGER
+  purged_at          INTEGER,
+  -- Admin help (people-sign-in-help.ts): off unless the person turns it on. The revision goes up on every
+  -- change, and a help link is bound to the revision it was made under. The notice names the used link whose
+  -- "Sam reset your sign-in" notice the person has not dismissed yet.
+  sign_in_help_on            INTEGER NOT NULL DEFAULT 0,
+  sign_in_help_revision      INTEGER NOT NULL DEFAULT 0,
+  sign_in_help_notice_link_id TEXT
 );
 
 -- A pause has no deletion date. Removal starts the seven-day retention window.
@@ -1269,6 +1275,25 @@ CREATE TABLE IF NOT EXISTS people_invites (
   name       TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+
+-- One-use links an admin makes for a person who turned on admin help (people-sign-in-help.ts). Only the
+-- SHA-256 of the link's token is kept. A link works once, until expires_at, and only while the person is
+-- active with help on at help_revision and the helper is an active admin. ended_at is set when it is
+-- cancelled before use; the rows are the Activity history of both people.
+CREATE TABLE IF NOT EXISTS people_sign_in_help_links (
+  link_id       TEXT PRIMARY KEY,
+  token_hash    TEXT NOT NULL UNIQUE,
+  person_id     TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  helper_id     TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  help_revision INTEGER NOT NULL,
+  issued_at     INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  used_at       INTEGER,
+  ended_at      INTEGER,
+  ended_reason  TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('turned_off', 'replaced', 'access_ended', 'admin_role_removed', 'restored'))
+);
+CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_person ON people_sign_in_help_links(person_id);
+CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_helper ON people_sign_in_help_links(helper_id);
 
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
   ON owner_device_auth(status, expires_at);
@@ -7064,6 +7089,9 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  addColumnIfMissing(raw, "people", "sign_in_help_on", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "people", "sign_in_help_revision", "INTEGER NOT NULL DEFAULT 0");
+  addColumnIfMissing(raw, "people", "sign_in_help_notice_link_id", "TEXT");
   // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
   // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
   // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is

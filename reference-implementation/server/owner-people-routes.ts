@@ -12,6 +12,15 @@
  *   POST /owner/recovery-code              signed in + current password: make a new recovery code, shown once
  *   GET  /owner/people/first-invite        has the first-invite check passed?
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
+ *
+ * Admin help getting back in (people-sign-in-help.ts), only for a person who turned it on:
+ *   GET  /owner/sign-in-help                    the signed-in person's own choice and notice
+ *   POST /owner/sign-in-help                    turn it on (current password) or off
+ *   POST /owner/sign-in-help/notice/dismiss     dismiss the "reset your sign-in" notice
+ *   GET  /owner/sign-in-help/activity           links the signed-in person made, or that were for them
+ *   POST /owner/people/:personId/sign-in-help   admin: make a one-use link for that person
+ *   POST /owner/sign-in-help/preview            is this link still usable?
+ *   POST /owner/sign-in-help/use                link + new password; ends that person's sessions and tokens
  */
 
 import {
@@ -35,6 +44,16 @@ import {
 	hashRecoveryCode,
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
+import {
+	dismissSignInHelpNotice,
+	issueSignInHelpLink,
+	listPeopleWhoCanBeHelped,
+	listSignInHelpActivity,
+	previewSignInHelpLink,
+	readSignInHelp,
+	setSignInHelp,
+	useSignInHelpLink,
+} from "./people-sign-in-help.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
@@ -355,11 +374,12 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	}
 
 	get("/owner/people", requireAdmin, async (req, res) => {
-		const [people, totals, invites, activeProvider] = await Promise.all([
+		const [people, totals, invites, activeProvider, canBeHelped] = await Promise.all([
 			deps.people.list(),
 			listPeopleRetainedBytes(),
 			listPeopleInvites(),
 			readOidcConfig("active"),
+			listPeopleWhoCanBeHelped(),
 		]);
 		const providerContacts = activeProvider
 			? await listActiveOidcSubjects(activeProvider.revision)
@@ -369,6 +389,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const entries = people.filter((person) => person.purgedAt === null).map((person) => ({
 			id: person.personId,
 			current: person.personId === actor?.personId,
+			// The person turned on admin help, has their own password and is active; never the admin's own row.
+			canHelpSignIn: person.personId !== actor?.personId && canBeHelped.has(person.personId),
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
@@ -390,7 +412,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			const management = req.query?.view === "management";
 			res.status(200).json({
 				people: entries.map((person) => ({
-					...(management ? { id: person.id, current: person.current, canRestore: person.canRestore } : {}),
+					...(management ? { id: person.id, current: person.current, canRestore: person.canRestore, canHelpSignIn: person.canHelpSignIn } : {}),
 					name: person.name,
 					signInName: person.signInName,
 					signInContact: person.signInContact,
@@ -595,8 +617,170 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			});
 	});
 
+	// Admin help getting back in (people-sign-in-help.ts). Each person's own choice; the admin only makes a link.
+
+	/** The signed-in person, when their password is the app's own (a link could reset nothing else). */
+	async function signedInWithAppPassword(req: R, res: S): Promise<PersonRecord | null> {
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return null;
+		const person = await deps.people.findBySubject(current.sub);
+		if (!person || deps.credentialSourceFor(person) !== "app") {
+			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
+			return null;
+		}
+		return person;
+	}
+
+	get("/owner/sign-in-help", async (req, res) => {
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return;
+		const person = await deps.people.findBySubject(current.sub);
+		const state = person ? await readSignInHelp(current.sub) : null;
+		res.setHeader("Cache-Control", "no-store").status(200).json({
+			object: "sign_in_help",
+			available: Boolean(person && state?.available && deps.credentialSourceFor(person) === "app"),
+			on: state?.on ?? false,
+			notice: state?.notice ?? null,
+		});
+	});
+
+	post("/owner/sign-in-help", async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const on = req.body?.on;
+		if (typeof on !== "boolean") {
+			error(res, 400, "invalid_sign_in_help", "Say whether admin help is on.");
+			return;
+		}
+		const person = await signedInWithAppPassword(req, res);
+		if (!person) return;
+		// Turning help on gives an admin a way in, so it takes the person's password, as a new recovery code does.
+		// Turning it off only takes that way away, so a signed-in session is enough.
+		if (on) {
+			const retryAfter = deps.loginRateLimiter.check(req as never);
+			if (retryAfter !== null) {
+				res.setHeader("Retry-After", String(retryAfter));
+				error(res, 429, "owner_login_rate_limited", "Too many attempts. Retry after the indicated delay.");
+				return;
+			}
+			if (!(await deps.passwordMatches(person, field(req, "currentPassword"))).matched) {
+				error(res, 401, "owner_password_invalid", "Current password is incorrect.");
+				return;
+			}
+			deps.loginRateLimiter.recordSuccess(req as never);
+		}
+		if ((await setSignInHelp(person.subjectId, on)) === "unavailable") {
+			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
+			return;
+		}
+		res.status(204).end();
+	});
+
+	post("/owner/sign-in-help/notice/dismiss", async (req, res) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return;
+		await dismissSignInHelpNotice(current.sub);
+		res.status(204).end();
+	});
+
+	get("/owner/sign-in-help/activity", async (req, res) => {
+		const current = await deps.requireSignedIn(req, res);
+		if (!current) return;
+		res.setHeader("Cache-Control", "no-store").status(200).json({
+			object: "sign_in_help_activity",
+			events: (await listSignInHelpActivity(current.sub)) as unknown as Record<string, unknown>[],
+		} as Record<string, unknown>);
+	});
+
+	/** A link is used signed out, like an invitation: nobody's session is in the browser that sets the password. */
+	async function mayUseHelpLink(req: R, res: S): Promise<boolean> {
+		res.setHeader("Cache-Control", "no-store");
+		if (!deps.enabled) {
+			error(res, 404, "owner_auth_disabled", "Owner sign-in is disabled.");
+			return false;
+		}
+		if (!deps.csrfAuthorized(req, res)) return false;
+		if (!(await deps.readSession(req))) return true;
+		error(res, 409, "already_signed_in", "Sign out to use this link.");
+		return false;
+	}
+
+	function unavailableHelpLink(res: S): void {
+		error(res, 404, "sign_in_help_link_unavailable", "This link can't be used any more. Ask for a new one.");
+	}
+
+	/** The link's person, only while the link can be used and their password is the app's own. */
+	async function usableHelpLink(token: string) {
+		const link = await previewSignInHelpLink(token);
+		if (!link) return null;
+		const person = await deps.people.findBySubject(link.subjectId);
+		return person && deps.credentialSourceFor(person) === "app" ? link : null;
+	}
+
+	post("/owner/sign-in-help/preview", async (req, res) => {
+		if (!(await mayUseHelpLink(req, res))) return;
+		const link = await usableHelpLink(field(req, "token"));
+		if (!link) {
+			unavailableHelpLink(res);
+			return;
+		}
+		res.status(200).json({ object: "sign_in_help_link", helperName: link.helperName, signInName: link.signInName });
+	});
+
+	post("/owner/sign-in-help/use", async (req, res) => {
+		if (!(await mayUseHelpLink(req, res))) return;
+		const token = field(req, "token");
+		if (!(await usableHelpLink(token))) {
+			unavailableHelpLink(res);
+			return;
+		}
+		const newPassword = field(req, "newPassword");
+		if (Array.from(newPassword).length < OWNER_PASSWORD_MIN_LENGTH) {
+			error(res, 400, "owner_password_too_short", `New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`);
+			return;
+		}
+		if (isBlockedOwnerPassword(newPassword)) {
+			error(res, 400, "owner_password_too_common", OWNER_PASSWORD_TOO_COMMON_MESSAGE);
+			return;
+		}
+		// The fenced write checks the link again: it may have been used, cancelled or taken away meanwhile.
+		const used = await useSignInHelpLink({ token, newVerifier: await createOwnerPasswordVerifier(newPassword) });
+		if (!used) {
+			unavailableHelpLink(res);
+			return;
+		}
+		// No session is made here, for anyone: the person signs in with the password they just chose.
+		res.status(200).json({ object: "sign_in_help_used", signInName: used.signInName });
+	});
+
 	const resolvePublicOrigin = deps.resolvePublicOrigin;
 	if (!resolvePublicOrigin) return;
+
+	post("/owner/people/:personId/sign-in-help", requireAdmin, async (req, res: S) => {
+		if (!deps.csrfAuthorized(req, res)) return;
+		const personId = req.params?.personId ?? "";
+		const target = (await deps.people.list()).find((person) => person.personId === personId);
+		// The same answer for "no such person" and "did not turn help on": the route exists only for those who did.
+		if (!target || deps.credentialSourceFor(target) !== "app") {
+			res.sendNotFound();
+			return;
+		}
+		// The fenced write checks again that the reader is an active admin and the person still has help on.
+		const issued = await issueSignInHelpLink(adminSubject(req), personId);
+		if (issued.kind !== "issued") {
+			res.sendNotFound();
+			return;
+		}
+		// Like an invitation, the token travels in the fragment, so it never reaches a server log.
+		const link = new URL("/sign-in-help", resolvePublicOrigin(req));
+		link.hash = new URLSearchParams({ token: issued.token }).toString();
+		res.setHeader("Cache-Control", "no-store").status(201).json({
+			object: "sign_in_help_link",
+			expiresAt: issued.expiresAt,
+			link: link.href,
+			name: issued.name,
+		});
+	});
 
 	get("/owner/people/invites", requireAdmin, async (_req, res: S) => {
 		res.setHeader("Cache-Control", "no-store").status(200).json({ invites: await listPeopleInvites() });

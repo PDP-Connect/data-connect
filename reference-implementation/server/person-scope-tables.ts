@@ -171,6 +171,8 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   people_oidc_config:
     "the install's one sign-in provider setting, draft and active; read by the sign-in page for its button label, admin-only to change",
   people_invites: "invitations an admin issued to join the install",
+  people_sign_in_help_links:
+    "one-use links an admin made for a person who turned on admin help; read only by the two people named on the row (people-sign-in-help.ts), admin-only to make",
   pairwise_identity_deployment: "pairwise identifier keys",
   pairwise_identity_issuer_migrations: "pairwise identifier key migrations",
   pairwise_identity_legacy_backfills: "pairwise identifier backfill state",

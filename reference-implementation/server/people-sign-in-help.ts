@@ -1,0 +1,273 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Admin help getting back in, for a person who chose it (DESIGN-DRAFT3 §B).
+ *
+ * Off unless the person turns it on. With it on, an active admin can make a one-use link, valid for one hour,
+ * that lets that person choose a new password. The admin never sees or sets the password, and making the link
+ * gives the admin no session and nothing of the person's. Using the link does what the recovery code does
+ * (`passwordResetEndStatements`): every session of the person ends, and so do their tokens for scripts and
+ * tools. It leaves a notice for the person until they dismiss it. It does not replace the recovery code: if
+ * someone else used the link, the person's own code still gets them back in.
+ *
+ * A link is stored only as the SHA-256 of its token and is bound to the person and to the revision of their
+ * choice. Making a link and using it each run in one fenced write (`withPeopleWriteFence` on `people` and the
+ * link table, the same `people` fence pause, removal and role changes take), so neither can pass a check that
+ * a turn-off, pause, removal or demotion has already undone. Those write the link's end too, so both people's
+ * Activity says why it stopped working.
+ *
+ * Only for a person with their own password. A person who signs in only through a sign-in service gets back in
+ * through that service; a link here would add a password the admin could set, so the server refuses it.
+ */
+
+import { createHash, randomBytes } from "node:crypto";
+import { type OwnerPasswordVerifier, parseOwnerPasswordVerifier } from "./owner-password-verifier.ts";
+import {
+	createPeopleStore,
+	type FenceTransaction,
+	LIVE_HELP_LINK,
+	passwordResetEndStatements,
+	sqlAll,
+} from "./stores/people-store.ts";
+
+export const SIGN_IN_HELP_LINK_SECONDS = 60 * 60;
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
+const LOCKED_TABLES = ["people", "people_sign_in_help_links"] as const;
+/** A person whose own choice and standing allow a link: active, with their own password, and help on. */
+const CAN_BE_HELPED = "p.removed_at IS NULL AND p.paused_at IS NULL AND p.verifier_json IS NOT NULL AND p.sign_in_help_on = 1";
+const ACTIVE_ADMIN = "h.is_admin = 1 AND h.removed_at IS NULL AND h.paused_at IS NULL";
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+function hashToken(token: string): string {
+	return createHash("sha256").update(token).digest("hex");
+}
+
+function fence<T>(body: (tx: FenceTransaction) => Promise<T>): Promise<T> {
+	return createPeopleStore().withPeopleWriteFence(LOCKED_TABLES, body);
+}
+
+export interface SignInHelpState {
+	/** The person has a password of their own and is active, so help can be turned on. */
+	readonly available: boolean;
+	readonly on: boolean;
+	/** A link was used and the person has not dismissed the notice yet. */
+	readonly notice: { readonly helperName: string; readonly usedAt: number } | null;
+}
+
+interface StateRow {
+	available: number | boolean;
+	on: number | string;
+	helper_name: string | null;
+	used_at: number | string | null;
+}
+
+/** The signed-in person's own choice and notice. Reads only their row and the link their notice names. */
+export async function readSignInHelp(subjectId: string): Promise<SignInHelpState | null> {
+	const [row] = await sqlAll<StateRow>(
+		`SELECT (p.verifier_json IS NOT NULL AND p.removed_at IS NULL AND p.paused_at IS NULL) AS available,
+		   p.sign_in_help_on AS "on", h.name AS helper_name, l.used_at
+		 FROM people p
+		 LEFT JOIN people_sign_in_help_links l ON l.link_id = p.sign_in_help_notice_link_id AND l.person_id = p.person_id
+		 LEFT JOIN people h ON h.person_id = l.helper_id
+		 WHERE p.subject_id = ?`,
+		[subjectId],
+	);
+	if (!row) return null;
+	return {
+		available: Boolean(row.available),
+		on: Number(row.on) === 1,
+		notice: row.used_at === null ? null : { helperName: row.helper_name ?? "", usedAt: Number(row.used_at) },
+	};
+}
+
+export type SetSignInHelpResult = "changed" | "unchanged" | "unavailable";
+
+/**
+ * Turn the person's own help on or off. Turning it off ends any unused link at once; either change moves the
+ * revision on, so a link made before cannot be used after.
+ */
+export async function setSignInHelp(subjectId: string, on: boolean): Promise<SetSignInHelpResult> {
+	return await fence(async (tx) => {
+		const [person] = await tx.query<{ person_id: string; on: number | string; available: number | boolean }>(
+			`SELECT person_id, sign_in_help_on AS "on",
+			   (verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL) AS available
+			 FROM people WHERE subject_id = ?`,
+			[subjectId],
+		);
+		if (!person) return "unavailable";
+		if (on && !person.available) return "unavailable";
+		if ((Number(person.on) === 1) === on) return "unchanged";
+		const now = nowSeconds();
+		await tx.exec(
+			"UPDATE people SET sign_in_help_on = ?, sign_in_help_revision = sign_in_help_revision + 1 WHERE person_id = ?",
+			[on ? 1 : 0, person.person_id],
+		);
+		if (!on) {
+			await tx.exec(
+				`UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'turned_off' WHERE person_id = ? AND ${LIVE_HELP_LINK}`,
+				[now, person.person_id, now],
+			);
+		}
+		return "changed";
+	});
+}
+
+export async function dismissSignInHelpNotice(subjectId: string): Promise<void> {
+	await fence(async (tx) => {
+		await tx.exec("UPDATE people SET sign_in_help_notice_link_id = NULL WHERE subject_id = ?", [subjectId]);
+	});
+}
+
+export type IssueSignInHelpResult =
+	| { readonly kind: "issued"; readonly token: string; readonly expiresAt: number; readonly name: string }
+	| { readonly kind: "forbidden" | "not_found" | "unavailable" };
+
+/**
+ * An active admin makes a link for another person who has help on. A new link ends the person's earlier
+ * unused one, so at most one works at a time.
+ */
+export async function issueSignInHelpLink(adminSubject: string, personId: string): Promise<IssueSignInHelpResult> {
+	return await fence(async (tx) => {
+		const [helper] = await tx.query<{ person_id: string }>(
+			`SELECT h.person_id FROM people h WHERE h.subject_id = ? AND ${ACTIVE_ADMIN}`,
+			[adminSubject],
+		);
+		if (!helper) return { kind: "forbidden" };
+		const [person] = await tx.query<{ name: string; can_be_helped: number | boolean; revision: number | string }>(
+			`SELECT p.name, (${CAN_BE_HELPED}) AS can_be_helped, p.sign_in_help_revision AS revision
+			 FROM people p WHERE p.person_id = ? AND p.purged_at IS NULL AND p.person_id <> ?`,
+			[personId, helper.person_id],
+		);
+		if (!person) return { kind: "not_found" };
+		if (!person.can_be_helped) return { kind: "unavailable" };
+		const now = nowSeconds();
+		await tx.exec(
+			`UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'replaced' WHERE person_id = ? AND ${LIVE_HELP_LINK}`,
+			[now, personId, now],
+		);
+		const token = randomBytes(32).toString("base64url");
+		const expiresAt = now + SIGN_IN_HELP_LINK_SECONDS;
+		await tx.exec(
+			`INSERT INTO people_sign_in_help_links(link_id, token_hash, person_id, helper_id, help_revision, issued_at, expires_at)
+			 VALUES(?, ?, ?, ?, ?, ?, ?)`,
+			[`hlp_${randomBytes(16).toString("base64url")}`, hashToken(token), personId, helper.person_id, Number(person.revision), now, expiresAt],
+		);
+		return { kind: "issued", token, expiresAt, name: person.name };
+	});
+}
+
+/** The link's row, only while every condition for using it holds. */
+const USABLE_LINK = `SELECT l.link_id, p.person_id, p.subject_id, p.sign_in_name, h.name AS helper_name
+	FROM people_sign_in_help_links l
+	JOIN people p ON p.person_id = l.person_id
+	JOIN people h ON h.person_id = l.helper_id
+	WHERE l.token_hash = ? AND l.used_at IS NULL AND l.ended_at IS NULL AND l.expires_at > ?
+	  AND ${CAN_BE_HELPED} AND p.sign_in_help_revision = l.help_revision AND ${ACTIVE_ADMIN}`;
+
+interface UsableRow {
+	link_id: string;
+	person_id: string;
+	subject_id: string;
+	sign_in_name: string | null;
+	helper_name: string;
+}
+
+/** Whether a link can be used now, who it is for and who made it. Changes nothing. */
+export async function previewSignInHelpLink(
+	token: string,
+): Promise<{ readonly subjectId: string; readonly signInName: string | null; readonly helperName: string } | null> {
+	if (!TOKEN_PATTERN.test(token)) return null;
+	const [row] = await sqlAll<UsableRow>(USABLE_LINK, [hashToken(token), nowSeconds()]);
+	return row ? { subjectId: row.subject_id, signInName: row.sign_in_name, helperName: row.helper_name } : null;
+}
+
+/**
+ * Spend the link and set the new password in one fenced write: the password is set, every session and token
+ * for scripts and tools of the person ends, and the notice is left. No session is made for anyone. Returns
+ * null when the link cannot be used (unknown, used, expired, cancelled, or help taken away since it was made).
+ */
+export async function useSignInHelpLink(input: {
+	readonly token: string;
+	readonly newVerifier: OwnerPasswordVerifier;
+}): Promise<{ readonly signInName: string | null } | null> {
+	if (!TOKEN_PATTERN.test(input.token)) return null;
+	const verifierJson = JSON.stringify(parseOwnerPasswordVerifier(input.newVerifier));
+	return await fence(async (tx) => {
+		const now = nowSeconds();
+		const [link] = await tx.query<UsableRow>(USABLE_LINK, [hashToken(input.token), now]);
+		if (!link) return null;
+		await tx.exec("UPDATE people_sign_in_help_links SET used_at = ? WHERE link_id = ? AND used_at IS NULL", [now, link.link_id]);
+		await tx.exec(
+			"UPDATE people SET verifier_json = ?, sign_in_help_notice_link_id = ? WHERE person_id = ?",
+			[verifierJson, link.link_id, link.person_id],
+		);
+		for (const [sql, params] of passwordResetEndStatements(link.subject_id, now)) await tx.exec(sql, params);
+		return { signInName: link.sign_in_name };
+	});
+}
+
+export type SignInHelpEventKind = "issued" | "used" | "expired" | "cancelled";
+export type SignInHelpEndReason = "turned_off" | "replaced" | "access_ended" | "admin_role_removed" | "restored";
+
+export interface SignInHelpEvent {
+	readonly at: number;
+	readonly id: string;
+	readonly kind: SignInHelpEventKind;
+	/** The other person: the admin who made the link, or the person it was for. */
+	readonly otherName: string;
+	readonly reason: SignInHelpEndReason | null;
+	/** Whether the reader made the link (`helper`) or the link was for them (`person`). */
+	readonly role: "helper" | "person";
+}
+
+interface LinkRow {
+	link_id: string;
+	person_id: string;
+	helper_id: string;
+	person_name: string;
+	helper_name: string;
+	issued_at: number | string;
+	expires_at: number | string;
+	used_at: number | string | null;
+	ended_at: number | string | null;
+	ended_reason: SignInHelpEndReason | null;
+	reader: string;
+}
+
+/**
+ * Every help link the reader made or that was for them, as events, newest first. Expiry is when an unused,
+ * uncancelled link's hour ran out; nothing is written then.
+ */
+export async function listSignInHelpActivity(subjectId: string): Promise<SignInHelpEvent[]> {
+	const rows = await sqlAll<LinkRow>(
+		`SELECT l.link_id, l.person_id, l.helper_id, p.name AS person_name, h.name AS helper_name,
+		   l.issued_at, l.expires_at, l.used_at, l.ended_at, l.ended_reason, r.person_id AS reader
+		 FROM people r
+		 JOIN people_sign_in_help_links l ON l.person_id = r.person_id OR l.helper_id = r.person_id
+		 JOIN people p ON p.person_id = l.person_id
+		 JOIN people h ON h.person_id = l.helper_id
+		 WHERE r.subject_id = ?`,
+		[subjectId],
+	);
+	const now = nowSeconds();
+	const events: SignInHelpEvent[] = [];
+	for (const row of rows) {
+		const role = row.helper_id === row.reader ? "helper" : "person";
+		const otherName = role === "helper" ? row.person_name : row.helper_name;
+		const event = (kind: SignInHelpEventKind, at: number, reason: SignInHelpEndReason | null = null) =>
+			events.push({ at, id: `${row.link_id}:${kind}`, kind, otherName, reason, role });
+		event("issued", Number(row.issued_at));
+		if (row.used_at !== null) event("used", Number(row.used_at));
+		else if (row.ended_at !== null) event("cancelled", Number(row.ended_at), row.ended_reason);
+		else if (Number(row.expires_at) <= now) event("expired", Number(row.expires_at));
+	}
+	return events.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id));
+}
+
+/** Which people have help on and can be helped now, for the admin's People list. */
+export async function listPeopleWhoCanBeHelped(): Promise<Set<string>> {
+	const rows = await sqlAll<{ person_id: string }>(`SELECT p.person_id FROM people p WHERE ${CAN_BE_HELPED}`);
+	return new Set(rows.map((row) => row.person_id));
+}

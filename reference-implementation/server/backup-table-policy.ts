@@ -347,6 +347,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     classification: "backup_required",
     reason: "Pending invites survive restart. The storage restore step cancels them because they may have been used after the backup.",
   },
+  people_sign_in_help_links: {
+    classification: "backup_required",
+    reason: "Admin help links are both people's Activity history. The storage restore step cancels unused ones because they may have been used after the backup.",
+  },
   people_oidc_config: {
     classification: "backup_required",
     reason: "The household sign-in provider configuration must survive restores for people who rely on it.",

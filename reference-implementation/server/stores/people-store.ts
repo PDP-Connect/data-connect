@@ -244,6 +244,21 @@ function personValues(
 	];
 }
 
+/**
+ * What setting a new password without the old one ends, on both ways back in (the recovery code here and an
+ * admin's help link in people-sign-in-help.ts): every session of the person and their tokens for scripts and
+ * tools. Approvals given to apps stay.
+ */
+export function passwordResetEndStatements(subjectId: string, now: number): Array<[string, readonly unknown[]]> {
+	return [
+		["UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL", [now, subjectId]],
+		["UPDATE tokens SET revoked = TRUE WHERE subject_id = ? AND token_kind = 'owner' AND revoked = FALSE", [subjectId]],
+	];
+}
+
+/** Unused help links that still work; `?` is the clock. Ended by everything that takes help away. */
+export const LIVE_HELP_LINK = "used_at IS NULL AND ended_at IS NULL AND expires_at > ?";
+
 export interface RecoverPasswordInput {
 	readonly newRecoveryCodeHash: string;
 	readonly newVerifier: OwnerPasswordVerifier;
@@ -340,6 +355,12 @@ function accessEndOperations(person: PersonRecord, now: number): Array<[string, 
 	record("DELETE FROM pending_consents WHERE subject_id = ?", [subject]);
 	record("DELETE FROM consent_challenges WHERE owner_subject_id = ?", [subject]);
 	record("DELETE FROM people_invites WHERE inviter_id = ?", [person.personId]);
+	// A help link dies with the person's access, and with the access of the admin who made it.
+	record(
+		`UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'access_ended'
+		 WHERE (person_id = ? OR helper_id = ?) AND ${LIVE_HELP_LINK}`,
+		[now, person.personId, person.personId, now],
+	);
 
 	record("UPDATE device_enrollment_codes SET status = 'revoked', revoked_at = ? WHERE owner_subject_id = ? AND status = 'pending'", [at, subject]);
 	record(
@@ -468,6 +489,15 @@ export async function changePersonAccess(input: {
 	});
 }
 
+/** An admin who is no longer one cannot have made a link that still works. */
+function endHelpLinksOfDemotedAdmin(personId: string): [string, readonly unknown[]] {
+	const now = nowSeconds();
+	return [
+		`UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'admin_role_removed' WHERE helper_id = ? AND ${LIVE_HELP_LINK}`,
+		[now, personId, now],
+	];
+}
+
 type RoleChangeResult =
 	| { kind: "changed"; subjectId: string }
 	| { kind: "forbidden" | "last_admin" | "not_found" };
@@ -499,6 +529,7 @@ export async function setPersonAdmin(
 				isAdmin ? 1 : 0,
 				personId,
 			]);
+			if (!isAdmin) tx.exec(...endHelpLinksOfDemotedAdmin(personId));
 			return { kind: "changed", subjectId: target.subject_id };
 	});
 	}
@@ -520,6 +551,7 @@ export async function setPersonAdmin(
 			isAdmin ? 1 : 0,
 			personId,
 		]);
+		if (!isAdmin) await tx.exec(...endHelpLinksOfDemotedAdmin(personId));
 		return { kind: "changed", subjectId: target.subject_id };
 	});
 }
@@ -895,14 +927,9 @@ export function createPeopleStore(): PeopleStore {
 					);
 					const subject = claimed.rows[0]?.subject_id;
 					if (!subject) return false;
-					await client.query(
-						"UPDATE owner_sessions SET revoked_at = $1 WHERE subject_id = $2 AND revoked_at IS NULL",
-						[now, subject],
-					);
-					await client.query(
-						"UPDATE tokens SET revoked = TRUE WHERE subject_id = $1 AND token_kind = 'owner' AND revoked = FALSE",
-						[subject],
-					);
+					for (const [sql, params] of passwordResetEndStatements(subject, now)) {
+						await client.query(forPostgres(sql), [...params]);
+					}
 					return true;
 				});
 			}
@@ -924,16 +951,10 @@ export function createPeopleStore(): PeopleStore {
 					const subject = database
 						.prepare("SELECT subject_id FROM people WHERE person_id = ?")
 						.get<{ subject_id: string }>(input.personId)?.subject_id;
-					database
-						.prepare(
-							"UPDATE owner_sessions SET revoked_at = ? WHERE subject_id = ? AND revoked_at IS NULL",
-						)
-						.run(now, subject);
-					database
-						.prepare(
-							"UPDATE tokens SET revoked = 1 WHERE subject_id = ? AND token_kind = 'owner' AND revoked = 0",
-						)
-						.run(subject);
+					if (!subject) return false;
+					for (const [sql, params] of passwordResetEndStatements(subject, now)) {
+						database.prepare(sql).run(...params);
+					}
 					return true;
 				})
 				.immediate();
