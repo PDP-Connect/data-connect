@@ -7,23 +7,26 @@ import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NO_WAY_IN } from "pdpp-reference-implementation/sign-in-service-words";
 import { type PeopleRosterModel, peopleRoster } from "./people-model.ts";
+import { PersonDateProvider, type PersonDateSettings } from "../../history/person-date-context.tsx";
 
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 
 const base = { canRestore: false, canHelpSignIn: false, current: false, role: "person" as const, signInContact: null, state: "active" as const };
 
-async function renderRoster(roster: PeopleRosterModel) {
+async function renderRoster(roster: PeopleRosterModel, settings: PersonDateSettings = { language: "en-US", zone: 0 }) {
   const { PeopleRoster } = await import("./people-roster.tsx");
   const { document } = new JSDOM(
     renderToStaticMarkup(
-      <PeopleRoster
-        cancelInvite={async () => ({ ok: true })}
-        changePerson={async () => ({ ok: true })}
-        helpSignIn={async () => ({ ok: false, message: "unused" })}
-        inviteOffered
-        inviteAction={<button type="button">Invite someone</button>}
-        roster={roster}
-      />
+      <PersonDateProvider settings={settings}>
+        <PeopleRoster
+          cancelInvite={async () => ({ ok: true })}
+          changePerson={async () => ({ ok: true })}
+          helpSignIn={async () => ({ ok: false, message: "unused" })}
+          inviteOffered
+          inviteAction={<button type="button">Invite someone</button>}
+          roster={roster}
+        />
+      </PersonDateProvider>
     )
   ).window;
   return document;
@@ -129,28 +132,41 @@ test("on a server with a sign-in service a person left with no way in is told so
   assert.deepEqual(said, [NO_WAY_IN]);
 });
 
-test("a removed person who cannot sign in has a reason and no Bring back control", async () => {
+test("removed rows show the scheduled date in the reader's zone and why Bring back is or is not offered", async () => {
+  // The same instant is Dec 8 west of UTC, but Dec 9 east of UTC.
+  const deletesAt = Date.parse("2026-12-09T00:30:00Z") / 1000;
+  const expiredAt = Date.parse("2026-12-01T00:30:00Z") / 1000;
   const parsed = peopleRoster.parse({
     activeSignInService: null,
     people: [
-      { ...base, id: "blocked", name: "Former service member", state: "being removed", cantRestoreReason: "no_way_in", signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
-      { ...base, id: "restorable", name: "Password member", state: "being removed", canRestore: true, signInName: "restorable", signInMethod: "Password", signInWays: { password: true, service: null }, storageBytes: 0 },
-      { ...base, id: "expired", name: "Expired removal", state: "being removed", signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
+      { ...base, id: "blocked", name: "Former service member", state: "being removed", cantRestoreReason: "no_way_in", deletesAt, restoreDeadlinePassed: false, signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
+      { ...base, id: "restorable", name: "Password member", state: "being removed", canRestore: true, deletesAt, restoreDeadlinePassed: false, signInName: "restorable", signInMethod: "Password", signInWays: { password: true, service: null }, storageBytes: 0 },
+      { ...base, id: "expired", name: "Expired removal", state: "being removed", deletesAt: expiredAt, restoreDeadlinePassed: true, signInName: null, signInMethod: "Unavailable", signInWays: { password: false, service: null }, storageBytes: 0 },
     ],
     invites: [],
   });
-  const document = await renderRoster({ ...parsed, now: 1 });
-  const row = (name: string) => [...document.querySelectorAll("li")].find((li) => li.textContent?.includes(name));
-  const blocked = row("Former service member");
-  assert.ok(blocked);
-  assert.equal([...blocked.querySelectorAll("p")].some((line) => line.textContent === "No way to sign in"), true);
-  assert.equal(
-    [...blocked.querySelectorAll("p")].some((line) => line.textContent === "Can’t be brought back: they would have no way to sign in."),
-    true
-  );
-  assert.equal(blocked.querySelector("button"), null);
-  assert.equal(row("Password member")?.querySelector("button")?.textContent, "Bring back");
-  assert.doesNotMatch(row("Expired removal")?.textContent ?? "", /Bring back|Can’t be brought back/);
+  // The deadline flag, not the page clock used for formatting, decides whether to show a date.
+  const roster = { ...parsed, now: Date.parse("2026-11-29T12:00:00Z") / 1000 };
+  for (const [settings, date] of [
+    [{ language: "en-US", zone: "America/Los_Angeles" }, "Dec 8"],
+    [{ language: "en-GB", zone: "Asia/Tokyo" }, "9 Dec"],
+  ] as const) {
+    const document = await renderRoster(roster, settings);
+    const row = (name: string) => [...document.querySelectorAll("li")].find((li) => li.textContent?.includes(name));
+    const blocked = row("Former service member");
+    assert.ok(blocked);
+    const method = [...blocked.querySelectorAll("p")].find((line) => line.textContent === "No way to sign in");
+    assert.equal(method?.nextElementSibling?.textContent, `Their data here is deleted on ${date}. Can’t be brought back: they would have no way to sign in.`);
+    assert.equal([...blocked.querySelectorAll("p")].filter((line) => line.textContent?.includes("Can’t be brought back")).length, 1);
+    assert.equal(blocked.querySelector("button"), null);
+    const ready = row("Password member");
+    assert.ok([...(ready?.querySelectorAll("p") ?? [])].some((line) => line.textContent === `Their data here is deleted on ${date}. Until then you can bring them back.`));
+    assert.equal(ready?.querySelector("button")?.textContent, "Bring back");
+    const expired = row("Expired removal");
+    assert.ok(expired, "the unpurged person is still listed");
+    assert.doesNotMatch(expired.textContent ?? "", /Their data here is deleted on|Bring back|bring them back|Can’t be brought back/);
+    assert.equal(expired.querySelector("button"), null);
+  }
 });
 
 test("a sign-in service with no name yet is called your sign-in service", async () => {

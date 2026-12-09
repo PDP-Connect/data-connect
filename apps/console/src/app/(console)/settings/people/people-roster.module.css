@@ -83,6 +83,9 @@
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
+.method > p {
+  margin: 0;
+}
 /* The waiting words wrap like the rest of the sentence: with a service name up to 100 characters, they can be wider than a phone. */
 .waiting {
   white-space: normal;
@@ -112,13 +115,6 @@
   align-items: center;
   justify-content: flex-end;
   min-width: 2.5rem;
-}
-.restoreReason {
-  margin: 0;
-  max-inline-size: min(11rem, 38vw);
-  font-size: var(--text-second);
-  color: var(--muted-foreground);
-  overflow-wrap: anywhere;
 }
 .menuTrigger {
   display: inline-flex;

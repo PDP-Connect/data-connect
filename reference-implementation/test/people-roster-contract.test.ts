@@ -81,16 +81,21 @@ test("People roster contract", async (t) => {
       verifier: null,
     });
     const now = Math.floor(Date.now() / 1000);
+    // An unexpired cutoff shortly after UTC midnight is the previous day in the reader’s time zone.
+    const deleteDay = new Date(now * 1000);
+    deleteDay.setUTCHours(0, 30, 0, 0);
+    deleteDay.setUTCDate(deleteDay.getUTCDate() + 2);
+    const deletesAt = deleteDay.getTime() / 1000;
     // Seed the removed state for these synthetic rows, clearing the earlier pause as the removal path does.
     await store.withPeopleWriteFence(["people"], async (tx) => {
-      await tx.exec("UPDATE people SET removed_at = ?, paused_at = NULL WHERE person_id IN (?, ?)", [now, withPassword.personId, noWayIn.personId]);
+      await tx.exec("UPDATE people SET removed_at = ?, paused_at = NULL WHERE person_id IN (?, ?)", [deletesAt - PERSON_REMOVAL_RETENTION_SECONDS, withPassword.personId, noWayIn.personId]);
       await tx.exec("UPDATE people SET removed_at = ? WHERE person_id = ?", [now - PERSON_REMOVAL_RETENTION_SECONDS - 1, expired.personId]);
     });
 
     const response = await requestPeople(world.asUrl, managementPath, A.sessionCookie);
     assert.equal(response.status, 200);
     const { people } = (await response.json()) as {
-      people: Array<{ id: string; state: string; canRestore: boolean; cantRestoreReason?: string }>;
+      people: Array<{ id: string; state: string; canRestore: boolean; cantRestoreReason?: string; deletesAt?: number; restoreDeadlinePassed?: boolean }>;
     };
     const ready = people.find((person) => person.id === withPassword.personId);
     const blocked = people.find((person) => person.id === noWayIn.personId);
@@ -103,26 +108,41 @@ test("People roster contract", async (t) => {
     assert.equal(blocked?.cantRestoreReason, "no_way_in");
     assert.equal(outsideWindow?.canRestore, false);
     assert.equal(outsideWindow?.cantRestoreReason, undefined);
+    assert.equal(ready?.deletesAt, deletesAt);
+    assert.equal(blocked?.deletesAt, deletesAt);
+    assert.equal(outsideWindow?.deletesAt, now - 1);
+    assert.equal(ready?.restoreDeadlinePassed, false);
+    assert.equal(blocked?.restoreDeadlinePassed, false);
+    assert.equal(outsideWindow?.restoreDeadlinePassed, true);
+    assert.equal(people.find((person) => person.state === "active")?.deletesAt, undefined);
+    assert.equal(people.find((person) => person.state === "active")?.restoreDeadlinePassed, undefined);
 
     const ordinary = await requestPeople(world.asUrl, peoplePath, A.sessionCookie);
     assert.equal(ordinary.status, 200);
-    assert.doesNotMatch(await ordinary.text(), /cantRestoreReason|no_way_in/);
+    assert.doesNotMatch(await ordinary.text(), /cantRestoreReason|no_way_in|deletesAt|restoreDeadlinePassed/);
 
+    const timeZone = "America/Los_Angeles";
+    const year = new Intl.DateTimeFormat("en-GB", { year: "numeric", timeZone });
+    const date = new Intl.DateTimeFormat("en-GB", {
+      day: "numeric", month: "short", timeZone,
+      ...(year.format(deleteDay) === year.format(now * 1000) ? {} : { year: "numeric" }),
+    }).format(deleteDay);
     const page = await fetch(new URL(peoplePath, world.asUrl), {
-      headers: { Accept: "text/html", Cookie: A.sessionCookie },
+      headers: { Accept: "text/html", "Accept-Language": "en-GB", Cookie: `${A.sessionCookie}; dc-time-zone=America%2FLos_Angeles` },
       redirect: "manual",
     });
     assert.equal(page.status, 200);
     const sections = (await page.text()).match(/<section class="hosted-ui-surface">[\s\S]*?<\/section>/g) ?? [];
     const blockedRow = sections.find((section) => section.includes("Former service member"));
     assert.ok(blockedRow);
-    assert.match(blockedRow, /<dd>No way to sign in<\/dd>/);
-    assert.ok(blockedRow.includes("Can’t be brought back: they would have no way to sign in."));
+    assert.ok(blockedRow.includes(`<dd>No way to sign in<p>Their data here is deleted on ${date}. Can’t be brought back: they would have no way to sign in.</p></dd>`));
     assert.doesNotMatch(blockedRow, /<button|<form|Bring back/);
     const readyRow = sections.find((section) => section.includes(`${peoplePath}/${withPassword.personId}/access`));
-    assert.ok(readyRow?.includes(">Bring back</button>"));
+    assert.ok(readyRow);
+    assert.ok(readyRow.includes(">Bring back</button>"));
+    assert.ok(readyRow.includes(`<p>Their data here is deleted on ${date}. Until then you can bring them back.</p>`));
     const expiredRow = sections.find((section) => section.includes("Expired removal"));
     assert.ok(expiredRow);
-    assert.doesNotMatch(expiredRow, /Bring back|Can’t be brought back/);
+    assert.doesNotMatch(expiredRow, /Their data here is deleted on|<button|<form|Bring back|Can’t be brought back/);
   });
 });

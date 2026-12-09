@@ -26,7 +26,8 @@
  */
 
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
-import { CANT_RESTORE_NO_WAY_IN, LINK_WAITING, NO_WAY_IN } from "./sign-in-service-words.ts";
+import { DAY_COOKIE, personDate, personDateSettings, TIME_ZONE_COOKIE } from "@pdpp/display/date-words";
+import { LINK_WAITING, NO_WAY_IN, removedPersonDateLine } from "./sign-in-service-words.ts";
 import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
@@ -175,12 +176,14 @@ function rosterRestoreOffer(
 	person: PersonRecord,
 	facts: Parameters<typeof canSignInWhenRestored>[1],
 	now: number,
-): { canRestore: boolean; cantRestoreReason?: "no_way_in" } {
+): { canRestore: boolean; cantRestoreReason?: "no_way_in"; deletesAt?: number; restoreDeadlinePassed?: boolean } {
 	if (person.removedAt === null) return { canRestore: person.pausedAt !== null };
-	if (person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS <= now) return { canRestore: false };
+	const deletesAt = person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS;
+	const deadline = { deletesAt, restoreDeadlinePassed: deletesAt <= now };
+	if (deadline.restoreDeadlinePassed) return { canRestore: false, ...deadline };
 	return canSignInWhenRestored(person, facts)
-		? { canRestore: true }
-		: { canRestore: false, cantRestoreReason: "no_way_in" };
+		? { canRestore: true, ...deadline }
+		: { canRestore: false, cantRestoreReason: "no_way_in", ...deadline };
 }
 
 /** The sign-in service as a way in: named once a sign-in has proven the link, and said to wait until then. */
@@ -706,6 +709,7 @@ ${elsewhere}
 					...(management ? {
 						id: person.id, current: person.current, canRestore: person.canRestore, canHelpSignIn: person.canHelpSignIn,
 						...(person.cantRestoreReason ? { cantRestoreReason: person.cantRestoreReason } : {}),
+						...(person.deletesAt === undefined ? {} : { deletesAt: person.deletesAt, restoreDeadlinePassed: person.restoreDeadlinePassed }),
 						// R26 items 7 and 12: joined through the service by the rule, and whether their last groups still match it.
 						// The name of the sign-in service this person signs in through, if any.
 						signInService: person.signInService,
@@ -740,6 +744,8 @@ ${elsewhere}
 		}
 		const csrf = deps.ensureCsrfToken(req, res);
 		const numbers = new Intl.NumberFormat("en");
+		const cookies = parseCookieHeader(req.headers.cookie);
+		const { language, zone } = personDateSettings(req.headers["accept-language"], cookies[DAY_COOKIE], cookies[TIME_ZONE_COOKIE]);
 		const rows = entries.map((person) => {
 			const role = person.isAdmin ? "person" : "admin";
 			const action = person.isAdmin ? "Remove admin" : "Make admin";
@@ -755,9 +761,12 @@ ${elsewhere}
 					${renderCsrfHiddenField(csrf)}
 					<button type="submit" name="action" value="${action}" class="hosted-ui-button">${label}</button>
 				</form>`;
-			const restoreAction = person.canRestore
+			const restoreAction = person.canRestore && person.restoreDeadlinePassed !== true
 				? accessForm("restore", person.removedAt === null ? "Let back in" : "Bring back")
-				: person.cantRestoreReason === "no_way_in" ? `<p>${CANT_RESTORE_NO_WAY_IN}</p>` : "";
+				: "";
+			const removalLine = person.deletesAt === undefined ? "" : removedPersonDateLine(
+				personDate(person.deletesAt * 1000, zone, language, now * 1000), person,
+			);
 			const inactiveActions = self ? "" : [
 				restoreAction,
 				inactive ? "" :
@@ -771,7 +780,7 @@ ${elsewhere}
 				<dl>
 					<dt>Sign-in name</dt><dd>${escapeHtml(person.signInName ?? "Not set")}</dd>
 					${person.signInContact ? `<dt>${person.signInContact.includes("@") ? "Email" : "Username"}</dt><dd>${escapeHtml(person.signInContact)}</dd>` : ""}
-					<dt>Sign-in method</dt><dd>${person.cantRestoreReason === "no_way_in" ? NO_WAY_IN : person.signInMethod}</dd>
+					<dt>Sign-in method</dt><dd>${person.cantRestoreReason === "no_way_in" ? NO_WAY_IN : person.signInMethod}${removalLine ? `<p>${escapeHtml(removalLine)}</p>` : ""}</dd>
 					<dt>Space used</dt><dd>${person.storageBytes == null ? "Calculating" : `${numbers.format(person.storageBytes)} bytes`}</dd>
 				</dl>
 				${roleForm}
@@ -848,7 +857,7 @@ ${elsewhere}
 					res,
 					409,
 					"person_has_no_way_in",
-					"This person could not sign in if restored: they have no password, and the sign-in service they used is no longer set up here. Invite them again instead.",
+					"This person could not sign in if restored: they have no password, and the sign-in service they used is no longer set up here.",
 				);
 				return;
 			// "already": a repeat of a change whose answer was lost. Its follow-up runs again; that is safe.
