@@ -13,17 +13,17 @@ import { CopyField } from "../components/copy-field.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { waitingRequestLine } from "../apps/app-access-words.ts";
+import { approvalAppName, approvalIdentity, localAppName } from "@pdpp/display";
+import { appSecondLine } from "../apps/app-rows.tsx";
+import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
-import { approvalAppName } from "@pdpp/display";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
 import { type ReactNode, useState } from "react";
 import { approvedFromWait } from "./connect-status.ts";
-
 import { AssistantRows } from "./assistant-rows.tsx";
-import { assistantNeedsAddressKind, inlineAssistantName, localAssistantNamesFor, namedAssistantName, selectedAssistant } from "./assistants.ts";
-import { MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
+import { assistantNeedsAddressKind, inlineAssistantName, namedAssistantName, selectedAssistant } from "./assistants.ts";
+import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTER_ADDRESS_NOTE, SERVER_ADDRESS_UNCHECKED } from "./remote-access.ts";
 import type { ServerAddress } from "./server-address.ts";
 import { questionsForKinds } from "./questions.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
@@ -132,12 +132,12 @@ export function ConnectView({
     return joinList(names, language);
   };
   const accessRow = (app: AppAccess) => {
-    const place = ["this computer", "no address given", app.name].includes(app.place) ? "" : app.place;
+    const local = !app.verifiedHost && app.place === "this computer";
     return (
       <Row
         key={app.hrefId}
-        name={accessSummary(app) || "Review access"}
-        second={[place, app.verified ? "" : "Identity not verified"].filter(Boolean).join(" · ")}
+        name={local ? localAppName(app.name) : accessSummary(app) || "Review access"}
+        second={appSecondLine(app, appIdentityLine(app))}
         href={`/apps/${encodeURIComponent(app.hrefId)}`}
       />
     );
@@ -150,16 +150,26 @@ export function ConnectView({
   const pending = apps.filter((app) => app.state === "waiting" && app.pendingId);
   const pendingRows = (
     <>
-      {pending.map((app) => (
-        <div key={app.pendingId}>
-          <p className="rr-g-second">{waitingRequestLine(app)}</p>
-          <Link className={primaryActionClass} href={`/apps/approvals/${encodeURIComponent(app.pendingId!)}`} onClick={() => {
-            const url = new URL(window.location.href);
-            url.searchParams.set("request", app.pendingId!);
-            window.history.replaceState(window.history.state, "", url);
-          }}>See what it wants to read</Link>
-        </div>
-      ))}
+      {pending.map((app) => {
+        const identity = approvalIdentity({
+          name: app.name,
+          verifiedHost: app.verifiedHost,
+          setUpOnServer: app.setUpOnServer === true,
+          returnHost: knownAppPlace(app.place),
+        });
+        return (
+          <div key={app.pendingId}>
+            <p className="rr-g-second"><bdi>{identity.title}</bdi></p>
+            {identity.address ? <p className="rr-g-second"><bdi>{identity.address}</bdi></p> : null}
+            {identity.warning ? <p className="rr-g-second">{identity.warning}</p> : null}
+            <Link className={primaryActionClass} href={`/apps/approvals/${encodeURIComponent(app.pendingId!)}`} onClick={() => {
+              const url = new URL(window.location.href);
+              url.searchParams.set("request", app.pendingId!);
+              window.history.replaceState(window.history.state, "", url);
+            }}>See what it wants to read</Link>
+          </div>
+        );
+      })}
       {moreApprovals > 0 ? <Row name={`${formatCount(moreApprovals, language)} more requests`} href="/apps" /> : null}
     </>
   );
@@ -315,7 +325,7 @@ export function ConnectView({
           ) : null}
           {explainLoopback ? (
             <p className="rr-g-second">
-              <Link className="underline" href="/connect-an-app">{localAssistantNamesFor(language)} on this computer can connect now.</Link>
+              <Link className="underline" href="/connect-an-app">{LOCAL_APP_GUIDANCE}</Link>
             </p>
           ) : null}
         </>
@@ -325,7 +335,9 @@ export function ConnectView({
   steps.push({
     title: `Add DataConnect in ${inlineName}`,
     state: blocked || passwordMissing ? "later" : "current",
-    content: blocked || passwordMissing || !mcpUrl ? undefined : (
+    content: blocked || passwordMissing || !mcpUrl ? (
+      <p className="rr-g-second">{awaitingCopyValue(assistant.commandForAddress ? "command" : "address", steps.length)}</p>
+    ) : (
       <>
         {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
         <ol className="rr-g-steps">

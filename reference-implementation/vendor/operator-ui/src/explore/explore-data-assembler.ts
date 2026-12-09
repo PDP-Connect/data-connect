@@ -580,6 +580,7 @@ interface StreamUiMetadata {
   declaredFieldTypes?: DeclaredFieldTypes | undefined;
   fieldCapabilities: ExplorerFieldCapability[];
   fieldNames?: readonly string[] | undefined;
+  fieldSchema?: Readonly<Record<string, unknown>>;
 }
 
 export function fieldCapabilitiesFromMetadata(metadata: StreamMetadata | null): ExplorerFieldCapability[] {
@@ -701,6 +702,7 @@ async function loadStreamUiMetadata(
         declaredFieldTypes: declaredTypesFromCapabilities(fieldCapabilities) ?? fallbackDeclaredTypes,
         fieldCapabilities,
         fieldNames: metadataFieldNames(fieldCapabilities) ?? fallbackFieldNames,
+        fieldSchema: Object.fromEntries(Object.entries(metadata?.field_capabilities ?? {}).map(([name, field]) => [name, field?.schema])),
       },
       warning: null,
     };
@@ -841,6 +843,7 @@ function timelineRecordToEntry(
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
   attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>,
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
 ): ExplorerFeedEntry {
   const metaKey = searchTimestampMetadataKey(rec.connector_id, rec.stream);
   const data =
@@ -897,7 +900,7 @@ function timelineRecordToEntry(
   );
   const sourceName = summary ? formatConnectionDisplayName(null, summary.connector_display_name, rec.connector_id) : undefined;
   const { preview, hasChildLine } = timelinePreviewWithChildLine(
-    buildRecordPreview(kind, data, dtypes, droles, attachments.get(metaKey)) ?? undefined,
+    buildRecordPreview(kind, data, dtypes, droles, attachments.get(metaKey), undefined, fieldSchemas.get(metaKey)) ?? undefined,
     rec.child_line,
   );
   return {
@@ -944,6 +947,7 @@ function mergedTimelinePageEntries(
   allowedInstanceIds: ReadonlySet<string>,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
   attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>,
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
   // EXCLUSION (facet "is not" / `-con:`/`-stream:`). The PRIMARY mechanism is now
   // SERVER-SIDE (the endpoint excludes excluded partitions at enumeration, so counts
   // stay exact). This client-side drop is DEFENCE-IN-DEPTH — the same belt-and-braces
@@ -984,7 +988,8 @@ function mergedTimelinePageEntries(
         declaredFieldRoles,
         manifestFieldNames,
         timestampMetadata,
-        attachments
+        attachments,
+        fieldSchemas
       )
     );
 }
@@ -1110,6 +1115,7 @@ function mergedEntryKey(entry: ExplorerFeedEntry): string {
 interface UpcomingPresentationCtx {
   allowedInstanceIds: ReadonlySet<string>;
   attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>;
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   /** Declared presentation ROLES per connector::stream (parallel to declaredFieldTypes). */
   declaredFieldRoles: ReadonlyMap<string, DeclaredFieldRoles>;
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
@@ -1147,6 +1153,7 @@ function capturePage1Upcoming(
     ctx.allowedInstanceIds,
     ctx.timestampMetadata,
     ctx.attachments,
+    ctx.fieldSchemas,
     ctx.exclude
   );
   // The server's upcoming_total is EXACT and already excludes the excluded partitions
@@ -1193,6 +1200,7 @@ async function loadUpcomingTrailPages(
       ctx.allowedInstanceIds,
       ctx.timestampMetadata,
       ctx.attachments,
+      ctx.fieldSchemas,
       ctx.exclude
     );
     for (const entry of entries) {
@@ -1222,6 +1230,7 @@ async function loadMergedTimelineFeed(
   filterConnections: ReadonlySet<string>,
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
   attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>,
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
   // EXCLUSION (facet "is not" / `-con:`/`-stream:`): instance ids + streams to drop
   // from BOTH the past feed and the Upcoming projection, applied client-side over the
   // loaded window. Empty sets drop nothing.
@@ -1288,6 +1297,10 @@ async function loadMergedTimelineFeed(
         // Only page 1 carries the Upcoming head; give it the larger upcoming limit so
         // the bounded future set is revealed on first expand (the others discard it).
         ...(stepIndex === 0 ? { upcomingLimit: UPCOMING_PAGE_LIMIT } : {}),
+        // The head is shown with the Upcoming trail's later pages: bind it to the trail's ordering, so a change of
+        // order between these requests is refused (and the page restarts) instead of mixing two orders. Needed most
+        // when there is no feed trail, because page 1 is then a fresh read with no cursor of its own.
+        ...(stepIndex === 0 && upcomingTrail[0] ? { upcomingTrailHead: upcomingTrail[0] } : {}),
         ...(step.rewindToFirstPage ? { rewindToFirstPage: true } : {}),
         excludeConnectionIds,
         excludeStreams,
@@ -1332,6 +1345,7 @@ async function loadMergedTimelineFeed(
         manifestFieldNames,
         timestampMetadata,
         attachments,
+        fieldSchemas,
       });
       upcomingEntries = head.entries;
       upcomingTotal = head.total;
@@ -1351,6 +1365,7 @@ async function loadMergedTimelineFeed(
         allowedInstanceIds,
         timestampMetadata,
         attachments,
+        fieldSchemas,
         exclude
       ),
       accumulated,
@@ -1374,6 +1389,7 @@ async function loadMergedTimelineFeed(
       manifestFieldNames,
       timestampMetadata,
       attachments,
+      fieldSchemas,
     });
     upcomingNextCursor = walked.nextCursor;
     upcomingHasMore = walked.hasMore;
@@ -1416,6 +1432,7 @@ function toTimeRangeEntry({
   data,
   declaredFieldTypes,
   fieldCapabilities,
+  fieldSchema,
   emittedAt,
   recordId,
   sinceMs,
@@ -1427,6 +1444,7 @@ function toTimeRangeEntry({
   data: Record<string, unknown>;
   declaredFieldTypes: DeclaredFieldTypes | undefined;
   fieldCapabilities: readonly ExplorerFieldCapability[];
+  fieldSchema: Readonly<Record<string, unknown>> | undefined;
   emittedAt: string;
   recordId: string;
   sinceMs: number | null;
@@ -1457,7 +1475,7 @@ function toTimeRangeEntry({
     emittedAt,
     // No `summary`: this body-backed row renders from declared-role `preview` slots.
     kind,
-    preview: buildRecordPreview(kind, data, declaredFieldTypes, declaredFieldRoles) ?? undefined,
+    preview: buildRecordPreview(kind, data, declaredFieldTypes, declaredFieldRoles, [], undefined, fieldSchema) ?? undefined,
     recordId,
     stream: streamName,
   };
@@ -1645,6 +1663,7 @@ function timeRangeTask(
     dataSource: DashboardDataSource;
     declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
     manifestFieldNames: ReadonlyMap<string, readonly string[]>;
+    fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   }
 ): TimeRangeTask {
   const { consentTimeField, rangeFilterable, streamName } = target;
@@ -1682,6 +1701,7 @@ function timeRangeTask(
             declaredFieldTypes: metadata.declaredFieldTypes,
             emittedAt: record.emitted_at,
             fieldCapabilities: metadata.fieldCapabilities,
+            fieldSchema: { ...metadata.fieldSchema, ...context.fieldSchemas.get(metaKey) },
             recordId: record.id,
             sinceMs,
             streamName,
@@ -1792,6 +1812,7 @@ async function loadTimeRangeFeed(
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>,
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>,
   manifestFieldNames: ReadonlyMap<string, readonly string[]>,
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>,
   filterStreams: ReadonlySet<string>,
   // EXCLUDE scope ("is not" / `-con:`/`-stream:`): skip excluded connections + streams
   // at the fetch source so the time-range feed honors "everything except X".
@@ -1821,6 +1842,7 @@ async function loadTimeRangeFeed(
           dataSource,
           declaredFieldTypes,
           manifestFieldNames,
+          fieldSchemas,
         })
       );
     }
@@ -2493,6 +2515,7 @@ async function dispatchFeed(args: {
   filteredSummaries: RefConnectorIdentitySummary[];
   filterStreamSet: ReadonlySet<string>;
   attachments: ReadonlyMap<string, readonly DeclaredAttachment[]>;
+  fieldSchemas: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   timestampMetadata: ReadonlyMap<string, SearchTimestampMetadata>;
   manifestFieldNames: ReadonlyMap<string, readonly string[]>;
   declaredFieldTypes: ReadonlyMap<string, DeclaredFieldTypes>;
@@ -2527,6 +2550,7 @@ async function dispatchFeed(args: {
     filteredSummaries,
     filterStreamSet,
     attachments,
+    fieldSchemas,
     timestampMetadata,
     manifestFieldNames,
     declaredFieldTypes,
@@ -2575,6 +2599,7 @@ async function dispatchFeed(args: {
       timestampMetadata,
       declaredFieldTypes,
       manifestFieldNames,
+      fieldSchemas,
       filterStreamSet,
       exclude,
       dataSource
@@ -2597,6 +2622,7 @@ async function dispatchFeed(args: {
     filterConnectionSet,
     timestampMetadata,
     attachments,
+    fieldSchemas,
     exclude,
     feedDirection,
     dataSource
@@ -2641,6 +2667,7 @@ interface ManifestMetadata {
   declaredFieldTypes: Map<string, DeclaredFieldTypes>;
   /** Field names from manifest schema.properties, keyed by connector::stream. */
   manifestFieldNames: Map<string, readonly string[]>;
+  fieldSchemas: Map<string, Readonly<Record<string, unknown>>>;
   /**
    * Declared exact-filterable scalar field names per connector::stream — the
    * fields a `field:value` operator may push to the server as `filter[field]=`.
@@ -2829,6 +2856,7 @@ function indexManifestStream(
     declaredFieldRoles: Map<string, DeclaredFieldRoles>;
     declaredFieldTypes: Map<string, DeclaredFieldTypes>;
     manifestFieldNames: Map<string, readonly string[]>;
+    fieldSchemas: Map<string, Readonly<Record<string, unknown>>>;
     serverFilterableFields: Map<string, Set<string>>;
     streamDisplayLabels: Map<string, string>;
     timestampMetadata: Map<string, SearchTimestampMetadata>;
@@ -2845,7 +2873,8 @@ function indexManifestStream(
   });
   const props = stream.schema?.properties;
   const fieldNames = props && typeof props === "object" ? Object.keys(props) : undefined;
-  if (fieldNames) {
+  if (props && fieldNames) {
+    maps.fieldSchemas.set(key, props);
     maps.manifestFieldNames.set(key, fieldNames);
   }
   const declared = extractDeclaredFieldTypes(stream);
@@ -2901,6 +2930,7 @@ async function buildManifestMetadata(dataSource: Pick<DashboardDataSource, "list
     declaredFieldRoles: new Map<string, DeclaredFieldRoles>(),
     declaredFieldTypes: new Map<string, DeclaredFieldTypes>(),
     manifestFieldNames: new Map<string, readonly string[]>(),
+    fieldSchemas: new Map<string, Readonly<Record<string, unknown>>>(),
     serverFilterableFields: new Map<string, Set<string>>(),
     streamDisplayLabels: new Map<string, string>(),
     timestampMetadata: new Map<string, SearchTimestampMetadata>(),
@@ -3035,7 +3065,7 @@ export async function presentTimelineRecords(
 ): Promise<ExplorerFeedEntry[]> {
   const meta = await buildManifestMetadata(dataSource);
   const entries = records.map(record => timelineRecordToEntry(record, sources, meta.declaredFieldTypes,
-    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments)).map(entry => withManifestFacts(entry, meta));
+    meta.declaredFieldRoles, meta.manifestFieldNames, meta.timestampMetadata, meta.attachments, meta.fieldSchemas)).map(entry => withManifestFacts(entry, meta));
   return nameEntriesFromFirstChild(entries, meta, dataSource);
 }
 
@@ -3585,6 +3615,7 @@ export async function assembleExplorerData(
   const [feedDispatch, peek] = await Promise.all([
     dispatchFeed({
       attachments: manifestMetadata.attachments,
+      fieldSchemas: manifestMetadata.fieldSchemas,
       cursorTrail,
       dataSource,
       declaredFieldRoles,
@@ -3622,7 +3653,7 @@ export async function assembleExplorerData(
           const key = searchTimestampMetadataKey(entry.connectorId, entry.stream);
           const data = recordData(record.data);
           const kind = classifyRecordKind(entry.stream, data, declaredFieldTypes.get(key), manifestFieldNames.get(key), declaredFieldRoles.get(key)).kind;
-          entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key)) ?? undefined;
+          entry.preview = buildRecordPreview(kind, data, declaredFieldTypes.get(key), declaredFieldRoles.get(key), [], undefined, manifestMetadata.fieldSchemas.get(key)) ?? undefined;
           const display = pickSearchDisplayTimestamp({ data, emittedAt: entry.emittedAt, metadata: timestampMetadata.get(key) });
           if (display.isSemantic) {
             entry.eventAt = recordEventTime(display.value, data, declaredFieldRoles.get(key));

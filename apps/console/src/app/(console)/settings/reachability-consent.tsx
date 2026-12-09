@@ -185,7 +185,7 @@ export function PlainDisclosure({ value, except, providerId }: { value: unknown;
   const sentences = disclosureSentences(value, except, providerId, dates);
   if (sentences.length === 0) return null;
   return (
-    <ul className="grid gap-2">
+    <ul className="grid gap-2" data-prose="">
       {sentences.map((sentence) => (
         <li key={sentence}>{sentence}</li>
       ))}
@@ -205,19 +205,22 @@ export function ApprovalDisclosure({
   consent,
   actionDisclosure,
   shown = [],
+  showStructured = false,
 }: {
   consent: ApprovalConsent;
   actionDisclosure?: unknown;
   shown?: readonly string[];
+  /** An outer fold can hold the structured view even when its sentences were readable. */
+  showStructured?: boolean;
 }) {
   const bound = { disclosure: actionDisclosure, disclosures: consent.disclosures };
   const readable = readDisclosure(bound, consent.scope.providerId);
-  const open = readable.unreadable || readable.sentences.length === 0;
+  const open = showStructured || readable.unreadable || readable.sentences.length === 0;
   return (
     <>
       <PlainDisclosure value={bound} except={shown} providerId={consent.scope.providerId} />
       {consent.facts ? <ConsentFacts facts={consent.facts} providerId={consent.scope.providerId} /> : null}
-      <DisclosureDetails open={open} value={consent.disclosures} providerId={consent.scope.providerId} />
+      {consent.disclosures == null ? null : <DisclosureDetails open={open} value={consent.disclosures} providerId={consent.scope.providerId} />}
     </>
   );
 }

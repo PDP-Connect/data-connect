@@ -39,6 +39,18 @@ test("first-answer: empty first-run keeps Add a data source current", async () =
   assert.doesNotMatch(html, /It reads only what you allow/);
 });
 
+test("the first setup step says where the copy is kept: a computer the owner chooses, or this server for someone invited", async () => {
+  const { HomeSetup } = await import("./home-setup.tsx");
+  const inputs = buildDemoInputs("calm", homeHrefs);
+  inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
+  const data = buildHomeViewModel({ ...(inputs), language: "en-US" });
+  const owner = renderToStaticMarkup(React.createElement(HomeSetup, { data }));
+  assert.match(owner, /DataConnect keeps a copy of your own data on a computer you choose\./);
+  const invited = renderToStaticMarkup(React.createElement(HomeSetup, { data, invited: true }));
+  assert.match(invited, /DataConnect keeps a copy of your own data on this server\./);
+  assert.doesNotMatch(invited, /a computer you choose/);
+});
+
 test("skipping setup with no sources keeps the add-source action and hides the records section", async () => {
   const { StandingOverview } = await import("./standing-overview.tsx");
   const inputs = buildDemoInputs("calm", homeHrefs);

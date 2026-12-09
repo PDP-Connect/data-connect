@@ -55,7 +55,7 @@ export function OriginForm({ action, draft, busy, onAllow, onRetry }: {
       <p className="rr-g-text-body text-muted-foreground">
         DataConnect checks that this address reaches this computer. It changes nothing on your side.
       </p>
-      <ul className="rr-g-stack" aria-label="What is true before any check">
+      <ul className="rr-g-stack" aria-label="What is true before any check" data-prose>
         <li className="rr-g-text-body">{REMOTE_ACCESS_SIGN_IN_NOTICE}</li>
         <li className="rr-g-text-body">DataConnect charges nothing for this. Your own domain and hosting cost whatever you pay for them.</li>
       </ul>
