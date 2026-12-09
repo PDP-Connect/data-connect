@@ -296,6 +296,61 @@ test("Turn off ends a repeated check's wait without starting the earlier queued 
   assert.equal(world.routes.length, 1);
 });
 
+test("Turn off while a restart settles what was left opens nothing and forgets the way", async (t) => {
+  const settling = deferred();
+  const resume = deferred();
+  const world = leftOnWith(t, async () => "127.0.0.1:8765");
+  const settle = world.library.settle;
+  world.library.settle = async (request) => {
+    if (request.intent !== "off" && !world.calls.some(([name]) => name === "settle")) {
+      settling.resolve();
+      await resume.promise;
+    }
+    return settle(request);
+  };
+  const booting = world.route.boot();
+  await settling.promise;
+  const stopping = world.route.stop();
+  resume.resolve();
+  const [, off] = await Promise.all([booting, stopping]);
+  assert.equal(off.intent, "off");
+  assert.equal(world.routes.length, 0, "the restart opened nothing after Turn off");
+  assert.equal(existsSync(world.file), false, "the owner turned it off: the choice is forgotten");
+  assert.equal(world.route.stayOn().state, "off");
+});
+
+test("Turn off while a restart is opening the route opens nothing and forgets the way", async (t) => {
+  const opening = deferred();
+  const resume = deferred();
+  let tries = 0;
+  const world = leftOnWith(t, async () => {
+    if (++tries === 2) {
+      opening.resolve();
+      await resume.promise;
+    }
+    return "127.0.0.1:8765";
+  });
+  const booting = world.route.boot();
+  await opening.promise;
+  const stopping = world.route.stop();
+  resume.resolve();
+  const [, off] = await Promise.all([booting, stopping]);
+  assert.equal(off.intent, "off");
+  assert.equal(world.routes.length, 0, "the restart opened nothing after Turn off");
+  assert.equal(existsSync(world.file), false);
+  assert.equal(world.route.stayOn().state, "off");
+});
+
+test("a route that ended while what it left is unknown never says Off since", async (t) => {
+  const world = routeOver(t);
+  await world.route.boot();
+  await world.route.start({ need: "internet", way: WAY });
+  world.last()!.set({ error: { code: "invalid_input", message: "" } as never, exposure: "unknown", intent: "on", status: "off" });
+  assert.deepEqual(world.route.stayOn(), { routeId: null, state: "cleanup-unconfirmed" });
+  world.last()!.set({ exposure: "none" });
+  assert.equal(world.route.stayOn().state, "off-since", "once nothing may be reachable, it says since when it is off");
+});
+
 test("a shutdown after the restart wait starts no route", async (t) => {
   const opening = deferred();
   const resume = deferred();
@@ -431,6 +486,11 @@ test("the one stay-on status, from the library's status object", () => {
     ],
   ];
   for (const [label, snapshot, expected] of cases) assert.deepEqual(stayOnStatus(snapshot, memory), expected, label);
+  // Off since is never said while what may be reachable is unknown: the address may still work.
+  for (const [label, snapshot] of [
+    ["stopped retrying", snapshotOf({ down: { cause: "provider", retrying: false, since: "2026-12-09T01:00:00.000Z", words: "" }, exposure: "unknown", intent: "on", status: "down" })],
+    ["ended the start", snapshotOf({ error: { code: "invalid_input", message: "" } as never, exposure: "unknown", intent: "on", status: "off" })],
+  ] as const) assert.deepEqual(stayOnStatus(snapshot, memory), { routeId: null, state: "cleanup-unconfirmed" }, `unknown exposure, ${label}`);
   const stale = onAt("https://on.example", {});
   assert.deepEqual(
     stayOnStatus(stale, memory, Date.parse(stale.address!.validUntil!) + 1),
@@ -524,13 +584,18 @@ test("the owner routes: state, ways, start, answer and stop, each answered with 
 
 test("owner actions wait for the first settle, run one at a time, and stop once the app shuts down", async (t) => {
   let finish: (snapshot: RouteSnapshot) => void = () => undefined;
-  const world = routeOver(t, { settle: () => new Promise<RouteSnapshot>((resolve) => (finish = resolve)) });
+  let settles = 0;
+  const world = routeOver(t, {
+    settle: () => (++settles === 1 ? new Promise<RouteSnapshot>((resolve) => (finish = resolve)) : Promise.resolve(snapshotOf())),
+  });
   const booting = world.route.boot();
   await assert.rejects(world.route.start({ need: "internet", way: WAY }), { code: "busy" }, "a start during the first settle is refused");
-  await assert.rejects(world.route.stop(), { code: "busy" });
+  // A Turn off during the first settle waits for it, then turns the route off.
+  const stopping = world.route.stop();
   assert.equal(world.route.mayCarryOutsideRequests(), true, "a settle that has not answered rules nothing out");
   finish(snapshotOf());
   await booting;
+  assert.equal((await stopping).intent, "off");
 
   // Two Turn ons for different ways at once: the later one is the route that stays.
   const [first, second] = await Promise.all([

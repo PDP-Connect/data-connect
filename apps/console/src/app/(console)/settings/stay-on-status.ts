@@ -115,11 +115,16 @@ export function stayOnOf(data: unknown): StayOnState | null {
   return value && typeof value === "object" && typeof (value as { state?: unknown }).state === "string" ? (value as StayOnState) : null;
 }
 
-/** An address was left on, but the first check has not found out what is still reachable. */
+/**
+ * The status every place shows, from one /state answer. While what may be reachable is unknown, it never says
+ * Off since: an address left on whose first check has not answered is being checked, and any other is one that
+ * may still work.
+ */
 export function stayOnForDisplay(data: unknown): StayOnDisplayState | null {
   const answer = data as { route?: unknown; exposure?: unknown } | null;
   const status = stayOnOf(data);
-  return answer?.route === null && answer.exposure === "unknown" && status?.state === "returning"
-    ? { state: "checking-left-on" }
-    : status;
+  if (answer?.exposure !== "unknown") return status;
+  if (answer.route === null && status?.state === "returning") return { state: "checking-left-on" };
+  if (status?.state === "off-since") return { routeId: null, state: "cleanup-unconfirmed" };
+  return status;
 }
