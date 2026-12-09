@@ -201,7 +201,11 @@ export const signInHelpLink = z.object({
   /** The link is on the address the person's browser used: it is passed on as made. */
   onPersonsAddress: z.boolean(),
 });
-export type HelpSignInResult = ({ ok: true } & z.infer<typeof signInHelpLink>) | { ok: false; message: string };
+/** `addressGone`: no link was made, because the person's address is gone; the dialog says so with their name. */
+export type HelpSignInResult =
+  | ({ ok: true } & z.infer<typeof signInHelpLink>)
+  | { ok: false; message: string }
+  | { ok: false; addressGone: true };
 
 export type CreateInvitationResult =
   | ({ ok: true } & z.infer<typeof createdInvitation>)

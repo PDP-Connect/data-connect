@@ -13,15 +13,20 @@ export const SIGN_IN_HELP_PATH = "/settings/password-and-sign-in";
 /** A change that did not save, here and on the People page. */
 export const CHANGE_NOT_SAVED = "That change couldn’t be saved. Try again.";
 export const HELP_LINK_FAILED = "Could not make a link for this person. Try again.";
-/** The person's browser was set up at an address that is no longer among the addresses this DataConnect is set up to use (whether an address answers now is not checked), so a link could not work. */
-export const HELP_LINK_ADDRESS_GONE =
-  "This person turned on admin help at an address this DataConnect no longer uses, so a link would not work. They can find the ways back in on the Forgot password page.";
+/**
+ * No link was made: the person turned help on at an address that is no longer among those this server is set up
+ * to use (whether an address answers now is not checked). Ruled by the design lead (#1418); `name` is the
+ * person's name as the People list shows it.
+ */
+export function helpLinkAddressGone(name: string): string {
+  return `${name} turned on sign-in help at an address this server no longer uses, so a link would not work. They can find other ways back in on the Forgot password page.`;
+}
 
 /** The recovery-code step while joining. */
 export function joinHelpLabel(admin: string): string {
   return `Also let ${admin} help if I lose this code.`;
 }
-export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it on later in Settings, under My sign-in.";
+export const JOIN_HELP_FAILED = "Couldn’t turn on sign-in help. You can turn it on later in Settings, under My sign-in.";
 
 /** Settings › My sign-in. */
 export const SETTING_LABEL = "Let an admin help me get back in";
@@ -54,7 +59,7 @@ export const SETTING_PASSWORD_PROMPT = "Enter your password to turn this on.";
  */
 export function noticeSentence(helperName: string, date: string): string {
   const link = helperName ? `The sign-in help link ${helperName} made` : "A sign-in help link";
-  return `${link} was used to set a new password on ${date}. If this wasn’t you, change your password and turn off admin help.`;
+  return `${link} was used to set a new password on ${date}. If this wasn’t you, change your password and turn off sign-in help.`;
 }
 
 /** People, the admin's side. */
@@ -71,12 +76,13 @@ export const LINK_SIGNED_IN = "Sign out first. This link is for someone signing 
 /** A link works only in the browser where the person turned help on. */
 export const LINK_OTHER_BROWSER =
   "This link works only in the browser where you turned on sign-in help. Open it there, or use your recovery code.";
+/** A link opened at another address than the one where the person turned help on (design lead, #1418). */
 export const LINK_ADDRESS_CHANGED =
-  "This link no longer works, because this server’s address has changed. Use your recovery code to sign in.";
+  "This link works only at the address where you turned on sign-in help. Open it there, or use your recovery code to sign in.";
 export const LINK_USE_RECOVERY_CODE = "Use your recovery code";
 /** The same two pages for a person with no recovery code: the Forgot password page lists what works for them. */
 export const LINK_OTHER_BROWSER_NO_CODE = "This link works only in the browser where you turned on sign-in help. Open it there.";
-export const LINK_ADDRESS_CHANGED_NO_CODE = "This link no longer works, because this server’s address has changed.";
+export const LINK_ADDRESS_CHANGED_NO_CODE = "This link works only at the address where you turned on sign-in help. Open it there.";
 export const LINK_OTHER_WAYS = "Other ways back in";
 export const LINK_ENDS_SESSIONS = "This signs you out on every device and ends access for your scripts and tools.";
 
@@ -104,7 +110,7 @@ function endWords(event: SignInHelpEvent): string {
   const other = event.otherName || "someone who was removed";
   switch (event.reason) {
     case "turned_off":
-      return event.role === "person" ? "you turned off admin help" : `${other} turned off admin help`;
+      return event.role === "person" ? "you turned off sign-in help" : `${other} turned off sign-in help`;
     case "replaced":
       return "a newer link replaced it";
     case "access_ended":
@@ -126,7 +132,7 @@ export function activitySentence(event: SignInHelpEvent): string {
       case "issued":
         return `${other} made a link for you to choose a new password.`;
       case "used":
-        return `The sign-in help link ${other} made was used to set a new password. You were signed out everywhere.`;
+        return `The sign-in help link ${other} made was used to set a new password. You were signed out on every device.`;
       case "expired":
         return `${other}’s link expired unused.`;
       default:

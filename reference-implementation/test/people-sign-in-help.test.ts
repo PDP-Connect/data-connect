@@ -253,7 +253,7 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 	const sentences = (cookie: string) =>
 		call(cookie, "/owner/sign-in-help/activity").then((answer) => words.signInHelpActivity.parse(answer.body).events.map(words.activitySentence));
 	assert.ok((await sentences(b4)).includes("Admin made a link for you to choose a new password."));
-	assert.ok((await sentences(b4)).includes("The sign-in help link Admin made was used to set a new password. You were signed out everywhere."));
+	assert.ok((await sentences(b4)).includes("The sign-in help link Admin made was used to set a new password. You were signed out on every device."));
 	assert.ok((await sentences(a)).includes("You made a link for B to choose a new password."));
 	assert.ok((await sentences(a)).includes("The sign-in help link you made for B was used to set a new password."));
 	for (const [events, role, otherName] of [[forB, "person", "Admin"], [forA, "helper", "B"]] as const) {
@@ -441,6 +441,8 @@ test("with several people, the Forgot password page lists every way back in", as
 	// Nobody here was given a recovery code, so that way is not offered (#1404: only to someone who has one).
 	assert.ok(!html.includes("Use your recovery code"), "no recovery-code way without a code holder");
 	for (const words of [
+		// #1404's sentence, ruled for this page with several people (design lead, #1418).
+		"A device that is still signed in keeps working. It can’t set a new password without the old one.",
 		"Ask the person who manages this DataConnect",
 		"If you turned on help, ask them for a link to choose a new password.",
 		"Files you uploaded and history a service no longer keeps are gone.",

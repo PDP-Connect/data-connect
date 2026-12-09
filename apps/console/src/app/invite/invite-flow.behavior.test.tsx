@@ -1026,7 +1026,7 @@ test("if turning on admin help fails, the step says so and still lets her contin
       await act(async () => checkbox(container, "I saved").click());
       await act(async () => checkbox(container, "Also let Sam help").click());
       await act(async () => button(container, "Continue").click());
-      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t turn on admin help/);
+      assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t turn on sign-in help/);
       assert.equal(checkbox(container, "Also let Sam help").checked, false);
       assert.ok(container.querySelector('a[href="/"]'));
     }

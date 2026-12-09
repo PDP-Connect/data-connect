@@ -19,7 +19,7 @@ import {
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
-import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
+import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, helpLinkAddressGone, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { spaceWords } from "../space-used-words.ts";
 import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, signInWay } from "./people-model.ts";
@@ -235,7 +235,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
       if (result.ok) {
         setHelpLink({ name: person.name, link: result.link });
       } else {
-        setFailure(result.message);
+        setFailure("addressGone" in result ? helpLinkAddressGone(person.name) : result.message);
       }
     } catch {
       setFailure(HELP_LINK_FAILED);
