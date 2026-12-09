@@ -4,11 +4,17 @@
 // The space figures People and Storage show, on two people sharing one server (SQLite, or PostgreSQL
 // when the runner names one). The admin gets each person's total and the server's total, nothing
 // finer; a member gets neither. Per-source sizes stay each person's own (people-access-replay.test.ts).
+// The server's total is what is stored, each stored thing once; it is not the people's sizes added.
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { issueOwnerToken } from "../server/auth.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
-import { applyRetainedSizeBlobDelta, rebuildRetainedSize } from "../server/retained-size-read-model.ts";
+import {
+  applyRetainedSizeBlobDelta,
+  getPersonalRetainedSize,
+  rebuildRetainedSize,
+} from "../server/retained-size-read-model.ts";
 import { createPeopleInvite, createPeopleStore, redeemPeopleInvite } from "../server/stores/people-store.ts";
 import type { PeopleWorld } from "./helpers/people/world.ts";
 import { startPeopleWorld } from "./helpers/people/world.ts";
@@ -100,7 +106,9 @@ test("an admin gets each person's total and the server's total, and nothing fine
   assert.ok(typeof aBytes === "number" && aBytes > 0);
   assert.ok(typeof bBytes === "number" && bBytes > 0);
   assert.equal(bytesOf(body, "Cam Empty"), 0);
-  assert.equal(body.serverStorageBytes, aBytes + bBytes, "the server total is every person's total added");
+  // What is stored, once: the sum of what each owner's own Storage page says they store.
+  const ownStorage = await Promise.all([A, B].map((person) => getPersonalRetainedSize(person.subject)));
+  assert.equal(body.serverStorageBytes, ownStorage[0].total_retained_bytes + ownStorage[1].total_retained_bytes);
   for (const person of [A, B]) {
     for (const marker of [person.connectionId, person.connectorId, person.recordKey, "attachments"]) {
       assert.ok(!raw.includes(marker), `no per-source detail: ${marker}`);
@@ -114,7 +122,7 @@ test("an admin gets each person's total and the server's total, and nothing fine
     assert.equal(bytesOf(managed, entry.name), entry.storageBytes, entry.name);
   }
 
-  // A recount pending after B stores more: both figures stay at the last full measurement.
+  // A recount pending after B binds more: B's size stays at the last full measurement.
   await applyRetainedSizeBlobDelta({
     blobBytesDelta: 731,
     connectorId: B.connectorId,
@@ -123,7 +131,6 @@ test("an admin gets each person's total and the server's total, and nothing fine
   });
   const pending = (await listing(A.sessionCookie)).body;
   assert.equal(bytesOf(pending, b.name), bBytes);
-  assert.equal(pending.serverStorageBytes, body.serverStorageBytes);
 
   // A paused person's data is still stored: their figure and the total stay.
   const pause = await fetch(new URL(`/owner/people/${b.personId}/access`, world.asUrl), {
@@ -147,4 +154,40 @@ test("an admin gets each person's total and the server's total, and nothing fine
     });
     assert.equal(restore.status, 204);
   }
+});
+
+test("one stored thing that two people's sources bind counts for each of them, and once in the server total", async () => {
+  const { A, B } = world.people;
+  const [a, b] = await Promise.all([people.findBySubject(A.subject), people.findBySubject(B.subject)]);
+  assert.ok(a && b);
+  await rebuildRetainedSize();
+  const earlier = (await listing(A.sessionCookie)).body;
+
+  // B's source stores the exact bytes A's source stored: content-addressed, so it binds A's blob, not a copy.
+  const shared = Buffer.from("secret bytes of a");
+  const upload = await fetch(
+    `${world.rsUrl}/v1/blobs?${new URLSearchParams({
+      connector_id: B.connectorId,
+      connector_instance_id: B.connectionId,
+      record_key: "attach_b_shared",
+      stream: "attachments",
+    })}`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${await issueOwnerToken(B.subject, { clientId: "pdpp_cli" })}`,
+        "Content-Type": "text/plain",
+      },
+      body: shared,
+    }
+  );
+  assert.equal(upload.status, 200);
+  assert.equal(((await upload.json()) as { blob_id: string }).blob_id, A.blobId, "one stored thing, two sources");
+  await rebuildRetainedSize();
+  const later = (await listing(A.sessionCookie)).body;
+
+  assert.equal(bytesOf(later, a.name), bytesOf(earlier, a.name), "A's size is unchanged");
+  assert.equal(bytesOf(later, b.name), Number(bytesOf(earlier, b.name)) + shared.byteLength, "B's size counts it");
+  assert.equal(later.serverStorageBytes, earlier.serverStorageBytes, "the server total counts it once");
+  assert.ok(Number(bytesOf(later, a.name)) + Number(bytesOf(later, b.name)) > Number(later.serverStorageBytes));
 });

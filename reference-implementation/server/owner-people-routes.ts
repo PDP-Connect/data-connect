@@ -37,8 +37,8 @@ import {
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
-import { personStoredBytes, serverStoredBytes } from "./people-storage.ts";
-import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
+import { personStoredBytes } from "./people-storage.ts";
+import { listPeopleRetainedBytes, readServerStoredBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
@@ -356,9 +356,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	}
 
 	get("/owner/people", requireAdmin, async (req, res) => {
-		const [people, totals, invites, activeProvider] = await Promise.all([
+		const [people, totals, serverStorageBytes, invites, activeProvider] = await Promise.all([
 			deps.people.list(),
 			listPeopleRetainedBytes(),
+			readServerStoredBytes(),
 			listPeopleInvites(),
 			readOidcConfig("active"),
 		]);
@@ -409,7 +410,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 					state: "invited",
 					storageBytes: 0,
 				})),
-				serverStorageBytes: serverStoredBytes(totals),
+				serverStorageBytes,
 			});
 			return;
 		}
