@@ -16,6 +16,7 @@ for (const [name, viewport] of [
   ["laptop", { width: 1366, height: 768 }],
 ] as const) {
   test(`Connect recovers when its production bundles arrive late (${name})`, async ({ page, context }, testInfo) => {
+    test.skip(process.env.E2E_CONSOLE_MODE === "dev", "This test holds production Next.js bundles.")
     expect(process.env.E2E_CONSOLE_MODE).toBe("production")
     await page.setViewportSize(viewport)
     await page.emulateMedia({ colorScheme: "light" })
