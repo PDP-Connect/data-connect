@@ -195,8 +195,8 @@ export interface OwnerAuthPlaceholderOptions {
    * Whether a request is proven to come from the device the server runs on.
    * With owner auth off, only such a request is admitted as the owner: a
    * request through a tunnel, or from a page that points its own host name at
-   * this machine, is refused. Defaults to "every request is", for fixtures that
-   * build the placeholder without a request pipeline.
+   * this machine, is refused. Defaults to "no request is", so wiring that
+   * leaves it out admits nobody as the owner rather than everybody.
    */
   isFromThisDevice?: (req: AuthRequest) => boolean;
   /**
@@ -1487,7 +1487,7 @@ export function createOwnerAuthPlaceholder({
   sameSite = "lax",
   forceSecureCookies = false,
   allowUnauthenticatedWhenDisabled = true,
-  isFromThisDevice = () => true,
+  isFromThisDevice = () => false,
   csrfSecret: csrfSecretOverride = null,
   loginRateLimit = {},
   householdProviderOrigin,
