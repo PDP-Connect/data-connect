@@ -38,3 +38,33 @@ test("the page does not wait for the count before it draws the rows", () => {
   assert.doesNotMatch(page, /await readKindTotal/);
   assert.doesNotMatch(page, /await optionalServerData\(resolveConnectionForRecordsRoute/);
 });
+
+// 1,500 against 32: the heading printed the stream's own total, the sidebar printed the rows loaded so far (one page).
+const arrived = (value: number | null) => Object.assign(Promise.resolve(value), { status: "fulfilled" as const, value });
+
+test("the heading and the sidebar beside the chosen kind print the same number from the same read", async () => {
+  const { ExploreScopeLine, KindFacetCount } = await import("./explore-canvas.tsx");
+  const total = arrived(1500);
+  const heading = renderToStaticMarkup(<ExploreScopeLine countLine={null} kindTotal={total} onClear={() => {}} scopeWords="Owned games · Steam" />);
+  const side = renderToStaticMarkup(<KindFacetCount loaded={32} total={total} />);
+  assert.match(heading, /1,500 records/);
+  assert.match(side, />1,500</);
+  assert.doesNotMatch(side, /32/);
+});
+
+test("when the total could not be read, the sidebar says its number is only what has loaded", async () => {
+  const { KindFacetCount } = await import("./explore-canvas.tsx");
+  assert.match(renderToStaticMarkup(<KindFacetCount loaded={32} total={arrived(null)} />), />32 so far</);
+});
+
+test("while the total is on its way the sidebar shows no number that could contradict it", async () => {
+  const { ConnectionFacets } = await import("./explore-canvas.tsx");
+  const never = new Promise<number | null>(() => {});
+  const connection = { connectionId: "c1", connectorId: "steam", displayName: "Steam", streams: ["owned_games"] };
+  const groups = [{ connectionId: "c1", connectorId: "steam", displayName: "Steam", loadedTotal: 32, streams: [{ excluded: false, loadedCount: 32, selected: true, stream: "owned_games" }] }];
+  const html = renderToStaticMarkup(
+    <ConnectionFacets connections={[connection]} connectorIcons={{}} countFor={() => 0} excluded={[]} groups={groups} kindTotal={never} onToggle={() => {}} onToggleExclude={() => {}} onToggleExcludeStream={() => {}} onToggleStream={() => {}} selected={["c1"]} />
+  );
+  assert.match(html, /Owned games/);
+  assert.doesNotMatch(html, />32</);
+});

@@ -53,7 +53,7 @@ const DETECTS_HTTP_404_410 =
   /err\s+instanceof\s+ResourceServerHttpError\s*&&\s*\(err\.status\s*===\s*404\s*\|\|\s*err\.status\s*===\s*410\)/;
 const BOUNDED_STATE_COPY = /not\s+available/i;
 const RETHROWS_UNKNOWN = /throw\s+err;/;
-const HUMAN_KIND_RE = /humanizeFieldLabel\(streamName\)/;
+const HUMAN_KIND_RE = /sourceRecordLabel\(streamName, manifests \? findManifestForConnectorId\(manifests, connectorId\)\?\.streams : undefined\)/;
 const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
 const HEALTH_TITLE_RE = /what arrived/;

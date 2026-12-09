@@ -63,6 +63,18 @@
   font-family: var(--font-mono);
   font-size: var(--text-second);
 }
+/* Long ids, addresses and values wrap inside the screen: a word may break anywhere rather than push the page wider. */
+.rr-g-page[data-page-kind="technical"] :is(dd, dt, td, th, li, p, code, kbd, summary) {
+  overflow-wrap: anywhere;
+}
+.rr-g-page[data-page-kind="technical"] .rr-g-label-value-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: theme(--breakpoint-sm)) {
+  .rr-g-page[data-page-kind="technical"] .rr-g-label-value-grid {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+}
 .rr-g-page[data-page-kind="technical"] pre {
   margin: 0;
   padding: var(--pad-block);
