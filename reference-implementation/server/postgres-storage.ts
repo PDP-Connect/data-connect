@@ -480,6 +480,29 @@ export const SPINE_HOME_READ_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
+/** The index the PostgreSQL Explore reads order by when they place a record by event time, else first-copy time. */
+export const PLACEMENT_TIME_INDEX_NAME = "idx_pg_records_placement_time";
+
+/** The partial index of live records with no placement. `rs.explore.record_buckets` counts undated records only once it is valid. */
+export const PLACEMENT_MISSING_INDEX_NAME = "idx_pg_records_placement_missing";
+
+export const EXPLORE_PLACEMENT_READ_INDEXES = [
+  {
+    name: PLACEMENT_TIME_INDEX_NAME,
+    table: "records",
+    columns: "connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC",
+    where: "COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL",
+  },
+  // Live records with no placement: the bounded undated count (UNDATED_COUNT_CAP) reads this index, never the table.
+  // Expected plan: Limit -> Index Only Scan using idx_pg_records_placement_missing, ending at the cap + 1st row.
+  {
+    name: PLACEMENT_MISSING_INDEX_NAME,
+    table: "records",
+    columns: "connector_instance_id, stream",
+    where: "deleted = FALSE AND COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NULL",
+  },
+] as const satisfies readonly ReadPathIndex[];
+
 /**
  * The record list's own order, for streams that order by `emitted_at` (those with no `cursor_field`): newest first,
  * then primary key, over the rows that are not deleted (postgres-records.ts, `queryPostgresRecordPage`). Without it
@@ -498,10 +521,12 @@ export const RECORDS_LIST_ORDER_INDEXES = [
   },
 ] as const satisfies readonly ReadPathIndex[];
 
+// The existing after-listen maintenance owns concurrent build, cancellation and invalid-index repair.
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [
   ...RUN_HISTORY_INSTANCE_INDEXES,
   ...SPINE_HOME_READ_INDEXES,
   ...RECORDS_LIST_ORDER_INDEXES,
+  ...EXPLORE_PLACEMENT_READ_INDEXES,
 ];
 // The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
 // connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
@@ -3835,6 +3860,7 @@ async function bootstrapPostgresSchemaOnce({
         record_key TEXT NOT NULL,
         record_json JSONB NOT NULL,
         emitted_at TEXT NOT NULL,
+        first_copied_at TEXT,
         -- Record SEMANTIC time (manifest consent_time_field/cursor_field from
         -- record_json, coerced/epoch-aware, fallback emitted_at). Drives the
         -- Explore merged-timeline SORT; pagination/membership stays anchored on
@@ -4677,6 +4703,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresRunHistoryCompletedAtNullable(client);
     await migratePostgresRunHistorySchedulerManagedDefault(client, { log });
     await migratePostgresConnectorMaintenanceCursorNameCheck(client);
+    await ensurePostgresRecordsPlacementColumns(client, { log });
     await migratePostgresRecordsBlobSearchInstanceColumns(client);
     // Legacy blob tables gain connector_instance_id in the migration above.
     await client.query(`CREATE INDEX IF NOT EXISTS idx_blobs_instance_blob_id
@@ -6978,7 +7005,8 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
   operationName: string,
   timeouts: PostgresMigrationTimeouts,
   log: StorageLog,
-  operation: () => Promise<T>
+  operation: () => Promise<T>,
+  blocked: { readonly data: string; readonly tables: string } = { data: "run_history ownership data", tables: "run_history or spine_events" }
 ): Promise<T> {
   for (let attempt = 1; attempt <= PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS; attempt += 1) {
     try {
@@ -6990,7 +7018,7 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
       }
       if (attempt === PG_RUN_HISTORY_MIGRATION_RETRY_ATTEMPTS) {
         throw new Error(
-          `Postgres boot migration ${operationName} timed out after ${attempt} attempts (${timeoutKind}; lock_timeout=${timeouts.lockTimeoutMs}ms; statement_timeout=${timeouts.statementTimeoutMs}ms). The timed-out transaction rolled back and the last committed migration cursor remains intact. Bootstrap stopped to avoid serving with incomplete run_history ownership data. Resolve transactions blocking run_history or spine_events (inspect pg_stat_activity/pg_locks), then restart.`,
+          `Postgres boot migration ${operationName} timed out after ${attempt} attempts (${timeoutKind}; lock_timeout=${timeouts.lockTimeoutMs}ms; statement_timeout=${timeouts.statementTimeoutMs}ms). The timed-out transaction rolled back and the last committed migration cursor remains intact. Bootstrap stopped to avoid serving with incomplete ${blocked.data}. Resolve transactions blocking ${blocked.tables} (inspect pg_stat_activity/pg_locks), then restart.`,
           { cause: err }
         );
       }
@@ -7002,6 +7030,43 @@ async function retryPostgresRunHistoryMigrationTimeout<T>(
     }
   }
   throw new Error(`Postgres boot migration ${operationName} exhausted its retry loop unexpectedly.`);
+}
+
+/**
+ * The columns Explore places a record by: `records.semantic_time` (DEFAULT '', so O(1): no mass UPDATE on the live
+ * table; the chunked backfill fills real values) and `records.first_copied_at` (nullable, no default, so existing rows
+ * stay NULL). Both ADD COLUMNs are catalog-only (no rewrite), but each needs ACCESS EXCLUSIVE on `records`, and
+ * `ADD COLUMN IF NOT EXISTS` takes that lock even when the column is already there. A request for it queues every
+ * later read and write on `records` behind it, so with a long transaction on `records` an unbounded wait keeps the
+ * service from starting. So the ALTER runs only when the column is missing, and then under the bounded lock wait and
+ * retry of the run_history repairs: a contended `records` stops boot with a typed, resumable error. Ingest and the
+ * placement reads need the columns, so boot does not serve without them.
+ */
+async function ensurePostgresRecordsPlacementColumns(
+  client: PoolClient,
+  { log = NOOP_STORAGE_LOG }: { log?: StorageLog } = {}
+): Promise<void> {
+  const columns = [
+    { column: "semantic_time", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS semantic_time TEXT NOT NULL DEFAULT ''" },
+    { column: "first_copied_at", ddl: "ALTER TABLE records ADD COLUMN IF NOT EXISTS first_copied_at TEXT" },
+  ] as const;
+  for (const { column, ddl } of columns) {
+    // biome-ignore lint/performance/noAwaitInLoops: two sequential catalog changes at boot.
+    if (await hasPostgresColumn(client, "records", column)) {
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: two sequential catalog changes at boot.
+    await retryPostgresRunHistoryMigrationTimeout(
+      `records ${column} column`,
+      PG_RUN_HISTORY_DEFAULT_TIMEOUTS,
+      log,
+      () =>
+        withPostgresMigrationTimeouts(client, PG_RUN_HISTORY_DEFAULT_TIMEOUTS, async () => {
+          await client.query(ddl);
+        }),
+      { data: "the records placement columns", tables: "records" }
+    );
+  }
 }
 
 async function migratePostgresRunHistorySchedulerManagedDefault(
@@ -7369,13 +7434,10 @@ async function ensurePostgresChangesFloor(client: PoolClient): Promise<void> {
 
 async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient): Promise<void> {
   await withPostgresAdvisoryLock(client, RECORDS_BLOB_SEARCH_INDEX_LOCK_ID, async () => {
-    // semantic_time on EXISTING records tables: add (idempotent), DEFAULT '' so the
-    // boot migration is O(1) (no mass UPDATE on the live multi-million-row table —
-    // that bloat/lock is avoided). Existing rows keep ''; the substrate read
-    // COALESCEs '' -> emitted_at, so the merged-timeline sort is no worse than the
-    // prior order until the chunked per-record semantic backfill (Step B) populates
-    // the real values. New writes set semantic_time at ingest.
-    await client.query("ALTER TABLE records ADD COLUMN IF NOT EXISTS semantic_time TEXT NOT NULL DEFAULT ''");
+    // semantic_time and first_copied_at are added by `ensurePostgresRecordsPlacementColumns`, under a bounded lock wait.
+    // Existing rows keep semantic_time ''; the substrate read COALESCEs '' -> emitted_at, so the merged-timeline sort is
+    // no worse than the prior order until the chunked per-record semantic backfill (Step B) populates the real values.
+    // New writes set semantic_time at ingest.
     await ensurePostgresIndexDefinition(client, {
       createSql:
         "CREATE INDEX IF NOT EXISTS idx_pg_records_lookup ON records(connector_instance_id, stream, record_key)",
