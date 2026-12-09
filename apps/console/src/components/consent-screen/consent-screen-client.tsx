@@ -43,6 +43,7 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalHeadline,
   approvalHeadlineName,
+  approvalSentenceName,
   approvalLabels,
   approvalCheckDates,
   approvalPickerNeedsSource,
@@ -217,6 +218,11 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
 /** What this server vouches for about the app. The headline and the identity section both read this, and only this. */
 function clientTrustFacts(client: ConsentScreenModel["client"]) {
   return { setUpOnServer: client.trust === "verified", verifiedHost: client.trust === "domain" ? client.domain : null };
+}
+
+/** The name the headline may use: none unless this server vouches for the app. Sentences about what the app may do use the same answer. */
+function vouchedAppName(client: ConsentScreenModel["client"], checked: boolean): string | null {
+  return approvalHeadlineName({ name: client.nameNotice ? null : client.name, ...clientTrustFacts(client), checked });
 }
 
 /** The app identity and return address backed by this approval request. */
@@ -726,6 +732,7 @@ function purposeLine(model: ConsentScreenModel): string | undefined {
 
 export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
   const { language } = usePersonDate();
+  const vouchedName = vouchedAppName(inputModel.client, review?.facts.identityChecked !== false);
   // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose. That rule is
   // unchanged: the technical-list fold below only moves lists, it never adds to or removes from what can be chosen.
   const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
@@ -995,7 +1002,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     } catch {
       submitting.current = false;
       setSubmitState("failed");
-      setSubmitError(`This request could not be completed. Go back to ${model.client.name} and try again.`);
+      setSubmitError(`This request could not be completed. Go back to ${approvalSentenceName(vouchedName, "middle")} and try again.`);
     }
   }
 
@@ -1042,7 +1049,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   }
 
   if (completed) {
-    return <ConsentFinished allowed={completed === "accept"} appName={model.client.name} />;
+    return <ConsentFinished allowed={completed === "accept"} appName={vouchedName} />;
   }
 
   // One Allow for both modes: a picker posts the owner's choices; a review posts its own form.
@@ -1097,8 +1104,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const afterYouAllow = model.sources.length ? (
     <RowGroup label={approvalLabels.after}>
-      <p>{approvalCopies(model.client.name)}</p>
-      {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, model.client.name)}</bdi></p> : null}
+      <p>{approvalCopies(approvalSentenceName(vouchedName))}</p>
+      {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, approvalSentenceName(vouchedName))}</bdi></p> : null}
       {model.afterGrant ? <div className={styles.endNotes}>
         {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
         <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>
@@ -1287,7 +1294,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         submit={decision}
         technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
-        title={approvalHeadline(approvalHeadlineName({ name: model.client.nameNotice ? null : model.client.name, ...clientTrustFacts(model.client), checked: review?.facts.identityChecked !== false }), services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
+        title={approvalHeadline(vouchedName, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
         {failure ? (
           <p role="alert" ref={failureRef}>
@@ -1348,19 +1355,22 @@ function BackToApps() {
   return <a className={buttonClass({ tone: "outlined" })} href="/apps">Apps</a>;
 }
 
+/** `appName` is the name this server vouches for, or null: the page then says "this app" and repeats no claimed name. */
 export function ConsentFinished({ appName, allowed, reopened }: {
-  appName: string;
+  appName: string | null;
   allowed: boolean;
   reopened?: { refusedByOwner: boolean };
 }) {
+  const middle = approvalSentenceName(appName, "middle");
+  const start = approvalSentenceName(appName);
   const title = allowed
-    ? reopened ? approvalAllowed(appName) : `Done. ${appName} can now read what you chose.`
-    : approvalRefused(appName, reopened?.refusedByOwner === true);
+    ? reopened ? approvalAllowed(middle) : `Done. ${start} can now read what you chose.`
+    : approvalRefused(reopened?.refusedByOwner === true ? middle : start, reopened?.refusedByOwner === true);
   return (
     <main className={styles.page}>
       <DataConnectMark />
       <TaskPage
-        intro={reopened ? undefined : allowed ? `You can close this page and go back to ${appName}.` : "You can close this page."}
+        intro={reopened ? undefined : allowed ? `You can close this page and go back to ${middle}.` : "You can close this page."}
         submit={reopened ? <BackToApps /> : undefined}
         title={title}
       />

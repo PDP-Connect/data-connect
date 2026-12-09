@@ -12,7 +12,7 @@
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { connectionAccountLabels, approvalBreadth, approvalRetention, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
+import { connectionAccountLabels, approvalBreadth, approvalHeadlineName, approvalRetention, approvalSentenceName, approvalSelectionLimits, humanizeFieldLabel, unknownAppName } from "@pdpp/display";
 import type {
   ConsentReviewFacts,
   ConsentScreenModel,
@@ -139,6 +139,15 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
     : null;
   const verifiedHost = registeredHost && registeredHost === input.client?.verified_domain ? registeredHost : null;
   const trust = verifiedHost ? (input.client?.set_up_on_server === true ? "verified" : "domain") : "unverified";
+  const nameNotice = input.identityUnreadable || givenName?.trim() ? null : unknownAppName;
+  // The retention sentence says what the app promises, so it names the app only when this server vouches for it,
+  // exactly as the headline does.
+  const sentenceName = approvalSentenceName(approvalHeadlineName({
+    name: nameNotice ? null : appName,
+    setUpOnServer: trust === "verified",
+    verifiedHost: trust === "domain" ? verifiedHost : null,
+    checked: !input.identityUnreadable,
+  }));
   const model: ConsentScreenModel = {
     accessMode: { supported: [artifact.access_mode], value: artifact.access_mode },
     challenge: detail.approval_id,
@@ -148,7 +157,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       logo: null,
       monogram: Array.from(appName)[0]?.toUpperCase() ?? "?",
       name: appName,
-      nameNotice: input.identityUnreadable || givenName?.trim() ? null : unknownAppName,
+      nameNotice,
       policyLinks,
       returnTo: input.client?.return_host ?? null,
       trust,
@@ -159,7 +168,7 @@ export function reviewedConsent(input: ReviewedConsentInput): ReviewedConsent | 
       declared: true,
       description: artifact.purpose_description ?? "",
     },
-    retention: approvalRetention(appName, artifact.retention),
+    retention: approvalRetention(sentenceName, artifact.retention),
     reviewDigest: detail.approval_review_revision,
     sources,
   };

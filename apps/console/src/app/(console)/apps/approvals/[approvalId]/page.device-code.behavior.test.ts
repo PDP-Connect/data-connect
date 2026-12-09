@@ -155,6 +155,26 @@ test("a consent request listed with no client read says it could not check who a
     const html = await render();
     assert.match(html, /Says it is Concert Finder\./);
     assert.doesNotMatch(html, /can(?:&#x27;|')t tell where you go/);
+    // Nothing vouches for the name, so what the app promises about keeping data is said of "this app".
+    assert.match(html, /This app promises to delete its copy after 30 days\./);
+    assert.doesNotMatch(html, /Concert Finder promises/);
+  } finally {
+    review = saved;
+  }
+});
+
+// Risk: a pending-list row for another app was used as the proof of who is asking, so the request showed as checked
+// while its own app had no facts. Oracle: the markup when the only list row belongs to a different app.
+test("a list row for another app is no evidence about the request, so the request says it could not check who asks", async () => {
+  const saved = review;
+  review = consentReview;
+  try {
+    listed = { data: [consentRow({ client_id: "some_other_client", client: { display_name: "Other Helper", registered_at: null, return_host: "other.example", verified_domain: "other.example" } })] };
+    const html = await render();
+    couldNotCheck(html);
+    assert.doesNotMatch(html, /Other Helper|other\.example/);
+    // Only what the request itself says, as a claim.
+    assert.match(html, /Says it is Concert Finder\./);
   } finally {
     review = saved;
   }

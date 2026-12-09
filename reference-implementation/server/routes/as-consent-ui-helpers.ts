@@ -34,6 +34,7 @@ import {
   approvalBarPinned,
   approvalHeadline,
   approvalHeadlineName,
+  approvalSentenceName,
   approvalLabels,
   approvalPickerNeedsSource,
   approvalPickerNote,
@@ -922,6 +923,8 @@ export async function buildHostedMcpConsentChallengeModel(
   // display name when the metadata carries one, with `client_id` only as the
   // fallback — and `displayName` already encodes exactly that precedence.
   const clientName = clientDisplay?.displayName ?? "This app";
+  // What the sentences about keeping data call the app: its name only when this server vouches for it.
+  const sentenceSubject = clientDisplay ? consentSentenceName(clientDisplay) : approvalSentenceName(null);
   const logo = await resolveConsentClientLogo(client, clientLogoFetchOptions);
   return {
     accessMode: {
@@ -966,8 +969,8 @@ export async function buildHostedMcpConsentChallengeModel(
     // showing it as the app's own words.
     purpose: { code: HOSTED_MCP_PICKER_PURPOSE_CODE, declared: false, description: HOSTED_MCP_PICKER_PURPOSE_DESCRIPTION },
     recordIdentifiers: recordIdentifierDisclosure,
-    retention: buildHostedMcpRetentionSentence(clientName),
-    afterGrant: buildHostedMcpHeldDataDisclosure(clientName),
+    retention: buildHostedMcpRetentionSentence(sentenceSubject),
+    afterGrant: buildHostedMcpHeldDataDisclosure(sentenceSubject),
     reviewDigest: computeHostedMcpPickerSnapshotDigest(rows, clientDisplay),
     sources: rows.map((row) => ({
       account: row.connectionName ?? "",
@@ -1374,7 +1377,8 @@ function renderConsentPolicyLinks(clientDisplay: ConsentClientDisplay | null, ui
 
 function renderConsentPageIntro(title: string, ui: ConsentUiRenderer, app?: string): string {
   const intro = ui.renderPageIntro({ title });
-  // Only a headline that starts with the app's name has the name to set apart; "An app wants to read …" does not.
+  // Only a headline that states a vouched app name has a name to set apart. "An app wants to read …" has none, even when the
+  // app's own claimed name happens to be "An" or "An app".
   if (!app || !title.startsWith(app)) {
     return intro;
   }
@@ -1387,7 +1391,7 @@ function renderConsentIntro(client: ConsentClientDisplay, title: string, ui: Con
   const seed = client.displayName.trim().toLowerCase() || "?";
   const hash = seed.split("").reduce((value, char) => (value * 31 + char.charCodeAt(0)) % Number.MAX_SAFE_INTEGER, 0);
   const mark = `<span class="hosted-ui-client-monogram" style="--pdpp-monogram-hue:${hues[hash % hues.length]}" aria-hidden="true"><bdi>${ui.escapeHtml(client.monogram)}</bdi></span>`;
-  return `<div class="hosted-ui-consent-head">${mark}${renderConsentPageIntro(title, ui, client.displayName)}</div>`;
+  return `<div class="hosted-ui-consent-head">${mark}${renderConsentPageIntro(title, ui, headlineName(client) ?? undefined)}</div>`;
 }
 
 /**
@@ -1412,6 +1416,14 @@ function consentTrustFacts(client: ConsentTrustFacts) {
     setUpOnServer: client.setUpOnServer === true || (!client.isUnverified && !client.verifiedDomain),
     verifiedHost: client.isUnverified ? null : client.verifiedDomain,
   };
+}
+
+/**
+ * How sentences about what the app may keep or do refer to it: the same vouched name as the headline, or "This app".
+ * The headline is the only place that decides a name is stated; these sentences never repeat a name it left out.
+ */
+export function consentSentenceName(client: ConsentTrustFacts): string {
+  return approvalSentenceName(headlineName(client));
 }
 
 /** The name an approval headline may use: none unless this server vouches for it, so the headline says "An app". */
@@ -2659,7 +2671,7 @@ function renderReviewedBatchConsentHtml(
     ...approvalSections({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
       duration: renderBatchDuration(cards, review.expires_at, sources, ui),
-      after: renderAfterYouAllow(renderBatchCopies(clientDisplay.displayName, cards, sources, ui), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+      after: renderAfterYouAllow(renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(sources, ui),
     }),
     renderConsentActionPair(actions, renderReviewedConfirmation(), batchSummaryLine(cards, review.expires_at)),
@@ -2770,7 +2782,7 @@ function renderBatchConsentHtml(
   const sources = batchSummarySources(cards, sourceNames);
   const title = approvalHeadline(headlineName(clientDisplay), sources.map(source => source.service || source.name));
   const duration = renderBatchDuration(cards, null, sources, ui, Boolean(sourceFormId));
-  const copies = renderBatchCopies(clientDisplay.displayName, cards, sources, ui, Boolean(sourceFormId));
+  const copies = renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui, Boolean(sourceFormId));
   const sourceSelection = sourceFormId
     ? `<section class="hosted-ui-batch-sources" aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
@@ -2817,7 +2829,7 @@ function renderBatchConsentHtml(
     }),
     actions,
     sourceFormId && !approveAllSuppressed
-      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${renderConsentKinds(sourcesWithoutIndex(sources), ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
+      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui)}${renderConsentKinds(sourcesWithoutIndex(sources), ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
       : "",
     renderConsentDetails(batchDetails),
     renderConsentPolicyLinks(clientDisplay, ui),
@@ -2923,7 +2935,7 @@ ${hiddenInputs(hidden, ui)}
       ...approvalSections({
         identity: renderSingleConsentIdentity(client, ui, "", knownRedirectHost([returnTo])),
         duration: renderApprovalDuration(duration, ui),
-        after: renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)], keep)),
+        after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(client), ui, [buildHostedMcpRetentionSentence(consentSentenceName(client))], keep)),
         read: renderConsentKinds(sources, ui),
       }),
       renderConsentActionPair([allow, deny].join("\n"), renderReviewedConfirmation()),
@@ -3014,7 +3026,7 @@ function renderReviewedSingleConsentHtml(
     ...approvalSections({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
-      after: renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+      after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), review.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
@@ -3178,7 +3190,7 @@ export function renderPendingGrantConsentHtml(
     ...approvalSections({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
-      after: renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)])),
+      after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)])),
       read: renderConsentKinds(groups, ui),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
@@ -3404,6 +3416,8 @@ const RETENTION_ON_EXPIRY_COPY: Record<string, string> = {
  */
 /** Core §6:1284-1299. This server issues ordinary grants without processing permission. */
 export function buildHostedMcpHeldDataDisclosure(clientName: string, retentionSentence = buildHostedMcpRetentionSentence(clientName)) {
+  // "This app" is the generic subject of a sentence that starts with it; inside a sentence it is "this app".
+  const middleName = clientName === approvalSentenceName(null) ? approvalSentenceName(null, "middle") : clientName;
   return {
     summary: [
       // §6:1288,1290: held data and the absence of a stated retention ceiling.
@@ -3421,13 +3435,13 @@ export function buildHostedMcpHeldDataDisclosure(clientName: string, retentionSe
       // §6:1294.
       `${clientName} does not check while it is not running. It learns of your request only when it next runs and gets an answer.`,
       // §6:1295.
-      `If this server stops answering for good and no time limit was stated, ${clientName} may keep and use the data for the approved purpose indefinitely.`,
+      `If this server stops answering for good and no time limit was stated, ${middleName} may keep and use the data for the approved purpose indefinitely.`,
       // §6:1297; §7 Erasure: complete scope and all three stated exclusions plus legal retention.
-      `Deleting data from ${clientName} covers everything it received, what it derives from it, processors’ copies and backups. Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.`,
+      `Deleting data from ${middleName} covers everything it received, what it derives from it, processors’ copies and backups. Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.`,
       // §6:1298.
       `${clientName} must still follow any stated time limit for keeping data. You can decline access if no limit is stated.`,
       // §6:1299. Conditional because the server cannot know whether an app offers deletion.
-      `If ${clientName} offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.`,
+      `If ${middleName} offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.`,
     ],
   };
 }
@@ -3496,6 +3510,7 @@ export async function renderHostedMcpSourceSelection(
   // The name the owner reads, used in every sentence that talks about the
   // requester, so the page never says "this app" where it knows the name.
   const clientName = clientDisplay?.displayName ?? "This app";
+  const sentenceSubject = clientDisplay ? consentSentenceName(clientDisplay) : approvalSentenceName(null);
   const sourceServices = [...new Map(rows.map(row => [row.connectorId, row.connectorTypeLabel])).values()];
   const pickerTitle = approvalHeadline(clientDisplay ? headlineName(clientDisplay) : null, sourceServices);
   // Stale-review-revision rejection (AS-conformance #15): bind exactly what
@@ -4462,7 +4477,7 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     identity: (rows.length ? `<div class="hosted-ui-picker-scroll">${introduction}` : "") + validationBanner,
     duration,
     after: rows.length
-      ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)]), renderHostedMcpHeldDataDisclosure(clientName, ui))
+      ? renderAfterYouAllow(renderApprovalCopies(sentenceSubject, ui, [buildHostedMcpRetentionSentence(sentenceSubject)]), renderHostedMcpHeldDataDisclosure(sentenceSubject, ui))
       : "",
     read: `<section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
     <h2 class="pdpp-title" tabindex="-1">${approvalLabels.read}</h2>

@@ -164,7 +164,8 @@ test("both approval pages keep the same sections in the same order, with the sam
     lines.slice(lines.indexOf(approvalLabels.after) + 1, lines.indexOf(approvalLabels.read));
   const hostedAfter = between(pages.hosted);
   const consoleAfter = between(pages.console);
-  assert.ok(hostedAfter.includes(approvalCopies("Scene Assistant")));
+  // This app proved nothing, so the sentences about what it may keep say "This app", as the headline says "An app".
+  assert.ok(hostedAfter.includes(approvalCopies("This app")));
   assert.deepEqual(hostedAfter, consoleAfter, "everything said under After you allow, including the held-data fold, matches");
 });
 
@@ -180,6 +181,9 @@ test("both approval pages say the same headline and the same Allow button, and n
   }
 });
 
+/** Everything said under After you allow, including the held-data fold. */
+const afterYouAllow = (lines: readonly string[]) => lines.slice(lines.indexOf(approvalLabels.after) + 1, lines.indexOf(approvalLabels.read));
+
 // Risk: a name an app gave about itself, with nothing verified, became the headline DataConnect states ("Scene Assistant
 // wants to read Steam") while a smaller section under it warned the name was not verified. Oracle: the headline each page
 // draws, read through the real server page and the real console page, for one app that proved nothing and one that proved
@@ -192,12 +196,27 @@ test("both approval pages keep a claimed name out of the headline, and use it in
     assert.deepEqual(headline(named.markup[name]), ["An app wants to read Steam"], `${name} page: an unverified name is not the headline`);
     assert.ok(lines.some(line => line.startsWith("Says it is Scene Assistant.")), `${name} page keeps the claimed name under Who is asking`);
     assert.ok(!lines.some(line => /^Scene Assistant wants to read/.test(line)), `${name} page never states the claimed name as a fact`);
+    const after = afterYouAllow(lines);
+    assert.ok(after.some(line => line.startsWith("This app ")), `${name} page: the consequence sentences say this app`);
+    assert.ok(!after.some(line => line.includes("Scene Assistant")), `${name} page: the consequence sentences repeat no claimed name`);
   }
 
   const vouched = await bothPages(accountsOf(3), undefined, VOUCHED);
   for (const name of ["hosted", "console"] as const) {
     assert.deepEqual(headline(vouched.markup[name]), ["Scene Assistant wants to read Steam"], `${name} page: a vouched name is the headline`);
+    const after = afterYouAllow(vouched[name]);
+    assert.ok(after.some(line => line.startsWith("Removing access stops new reads. Scene Assistant may keep")), `${name} page: a vouched name is used in the consequence sentences`);
   }
+});
+
+// Risk: the server page set apart the first letters of "An app wants to read Steam" as a bold name when the app had called
+// itself "An", because it checked the claimed name, not the name DataConnect vouches for. Oracle: the real server page.
+test("the server page sets a name apart in the headline only when the headline states a vouched name", async () => {
+  const claimedAn = { client: { ...CLIENT, client_display: { name: "An" } }, query: QUERY };
+  const unvouched = await bothPages(accountsOf(1), undefined, claimedAn);
+  assert.match(unvouched.markup.hosted, /<h1>An app wants to read Steam<\/h1>/, "no part of the generic headline is set apart as a name");
+  const vouched = await bothPages(accountsOf(1), undefined, VOUCHED);
+  assert.match(vouched.markup.hosted, /<h1><bdi>Scene Assistant<\/bdi> wants to read Steam<\/h1>/);
 });
 
 // A type with no copied records is still offered and still counted: "N of M" never shrinks because a type is empty.

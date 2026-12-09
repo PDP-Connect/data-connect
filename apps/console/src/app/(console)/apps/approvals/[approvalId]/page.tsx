@@ -14,6 +14,7 @@ import { approveReviewedPendingApprovalAction, denyPendingApprovalAction } from 
 import { DamagedRequestPage } from "../../damaged-request.tsx";
 import { NoRecordRequestPage } from "../../no-record-request.tsx";
 import { noRecordOfApp } from "../../no-record-request-words.ts";
+import { approvalHeadlineName } from "@pdpp/display";
 import { appSourceNamer, pendingApprovalAppName } from "../../app-access.ts";
 import { loadGrantConnectorManifests } from "../../load-grant-connector-manifests.ts";
 import { ConsentFinished, ConsentUnavailable } from "../../../../../components/consent-screen/consent-screen-client.tsx";
@@ -60,13 +61,15 @@ export default async function ApprovalReviewPage({
     if (!(err instanceof RefNotFoundError)) throw err;
     const outcome = await findApprovalOutcome(approvalId);
     if (!outcome || outcome.state === "waiting") notFound();
+    // A decided request carries only the app's name and, when DataConnect verified it, the address. The name is used
+    // in these sentences on the same terms as the headline: only when that address was verified.
+    const vouchedName = approvalHeadlineName({ name: outcome.name ? pendingApprovalAppName(outcome.name, "") : null, verifiedHost: outcome.address });
     if (outcome.state === "expired") {
-      return <ConsentUnavailable kind="expired" expiredReview={{ appName: pendingApprovalAppName(outcome.name, "the app") }} />;
+      return <ConsentUnavailable kind="expired" expiredReview={{ appName: vouchedName ?? "the app" }} />;
     }
     const allowed = outcome.state === "approved";
     const refusedByOwner = outcome.refusedByOwner === true;
-    const appName = pendingApprovalAppName(outcome.name, allowed || refusedByOwner ? "this app" : "This app");
-    return <ConsentFinished allowed={allowed} appName={appName} reopened={{ refusedByOwner }} />;
+    return <ConsentFinished allowed={allowed} appName={vouchedName} reopened={{ refusedByOwner }} />;
   }
   // Allow was pressed for an app the server has no record of: there is nothing to approve, only to remove.
   if (detail.kind === "consent" && query.approval_error && noRecordOfApp(query.approval_error)) {
@@ -91,11 +94,14 @@ export default async function ApprovalReviewPage({
   const requestsAgree =
     detail.approval_id === approvalId && (listed === null || (listed.approval_id === detail.approval_id && listed.kind === detail.kind));
   const detailClientId = detail.kind === "consent" ? detail.approval_review.client.client_id : detail.client_id;
-  const client = requestsAgree && listed?.client_id === detailClientId ? listed.client ?? null : null;
-  // Who is asking is read from the listed row's own facts: a row that names an app but carries none, or a list that
-  // could not be read at all, means the check could not be made.
+  // Only a list row for this very request (same id, kind and app) can say who is asking. A row that does not match
+  // the reviewed request is not evidence about it, and the reviewed request's own app id decides what could be checked.
+  const boundRow = requestsAgree && listed !== null && listed.client_id === detailClientId ? listed : null;
+  const client = boundRow?.client ?? null;
+  // A consent request that names an app but has no facts about it, or whose list could not be read at all, means the
+  // check could not be made.
   const identityUnreadable = requestIdentityUnreadable(
-    listed ? { client: listed.client ?? null, client_id: listed.client_id, kind: listed.kind } : { client: null, client_id: null, kind: detail.kind },
+    { client, client_id: detailClientId, kind: detail.kind },
     clientListFailed,
   );
   const person = await readPersonDateSettings();

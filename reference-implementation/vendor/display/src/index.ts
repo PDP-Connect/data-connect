@@ -35,6 +35,7 @@ export {
   approvalDurationWords,
   approvalHeadline,
   approvalHeadlineName,
+  approvalSentenceName,
   approvalLabels,
   approvalPickerNeedsSource,
   approvalHostedSingleUseLabel,

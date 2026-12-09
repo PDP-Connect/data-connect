@@ -228,6 +228,17 @@ export function approvalHeadlineName(input: {
 }
 
 /**
+ * How a sentence refers to the app. Sentences that say what the app may do, keep or has done name it only when
+ * {@link approvalHeadlineName} returned a name, so they never repeat a name the headline left out. Without one the
+ * sentence says "this app" ("This app" where it starts the sentence).
+ */
+export function approvalSentenceName(vouched: string | null | undefined, position: "start" | "middle" = "start"): string {
+  const name = vouched?.trim();
+  if (name && name !== unknownAppName) return approvalAppName(name, "");
+  return position === "start" ? "This app" : "this app";
+}
+
+/**
  * The headline of every approval page. The name an app gave is never stated as a fact here: pass the result of
  * {@link approvalHeadlineName}, which is no name unless DataConnect vouches for it, and the headline says "An app".
  * Who the app says it is goes under the headline.

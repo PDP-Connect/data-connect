@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { APPROVAL_SECTION_ORDER, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalSections, approvalSelectionLimits, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
+import { APPROVAL_SECTION_ORDER, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalSections, approvalSelectionLimits, approvalSentenceName, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
 
 test("approval section order is identity, duration, after, read, independent of insertion order", () => {
   assert.deepEqual(APPROVAL_SECTION_ORDER, ["identity", "duration", "after", "read"]);
@@ -53,4 +53,12 @@ test("an app is named in the headline only when DataConnect vouches for it, from
     assert.equal(vouched, !identity.title.startsWith("Says it is"), JSON.stringify(facts));
     assert.equal(approvalHeadline(approvalHeadlineName({ name, ...facts }), ["Steam"]), vouched ? `${name} wants to read Steam` : "An app wants to read Steam");
   }
+});
+
+// Risk: the headline left a claimed name out, but the sentences about keeping data and what the app may do repeated it.
+test("a sentence names an app only when the headline would, and otherwise says this app", () => {
+  assert.equal(approvalSentenceName(approvalHeadlineName({ name: "Concert Finder", verifiedHost: "concert.example" })), "Concert Finder");
+  assert.equal(approvalSentenceName(approvalHeadlineName({ name: "Concert Finder" })), "This app");
+  assert.equal(approvalSentenceName(approvalHeadlineName({ name: "Concert Finder" }), "middle"), "this app");
+  assert.equal(approvalSentenceName(unknownAppName), "This app");
 });

@@ -59,6 +59,7 @@ import {
   computeHostedMcpPickerReviewDigest,
   HOSTED_MCP_PICKER_DEFAULT_ACCESS_MODE,
   HOSTED_MCP_PICKER_SUPPORTED_ACCESS_MODES,
+  consentSentenceName,
   parseAuthorizeAuthorizationDetails,
   renderHostedMcpDecisionReview,
   renderHostedMcpSourceSelection,
@@ -1089,7 +1090,7 @@ async function renderNativeMcpConfirmation(
   const body = req.body ?? {};
   const duration = nativeReviewDuration(decision.accessMode, decision.grant.opts.grantExpiresAt ?? null);
   const clientDisplay = buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi);
-  const keep = approvalCopies(clientDisplay.displayName);
+  const keep = approvalCopies(consentSentenceName(clientDisplay));
   const confirmation: NativeMcpDecision = {
     decisionDigest: decision.digest,
     duration,
