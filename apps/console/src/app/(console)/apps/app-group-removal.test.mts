@@ -96,7 +96,7 @@ test("the connections fold after three, and show all on request", async () => {
 test("a group that returns to a verified address says so quietly, and Remove all is not the first control", async () => {
   render(React.createElement(AppPage, { app: nextToVerified }));
   const text = document.body.textContent ?? "";
-  assert.match(text, /Its access goes to claude\.ai\./);
+  assert.match(text, /After you approve, the browser returns to claude\.ai\./);
   assert.doesNotMatch(text, /couldn’t confirm who runs this app|not confirmed|If you don’t recognize it/);
   assert.doesNotMatch(text, /Another app also calls itself/);
   const removeAll = screen.getByRole("button", { name: "Remove all" });

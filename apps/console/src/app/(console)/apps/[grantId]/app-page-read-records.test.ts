@@ -128,25 +128,29 @@ test("the sentence about what removing access does is in the confirm step, not s
 
 const unverified = (app: NonNullable<ReturnType<typeof buildAppPractice>["apps"][number]>, over: Record<string, unknown>) =>
   ({ ...app, verified: false, verifiedHost: null, returnsToVerifiedOrigin: false, localSignIns: false, ...over }) as typeof app;
-const identityOf = (html: string) => html.match(/<span class="rr-g-second">((?:DataConnect checked|This app gave|Its access goes|A program on this computer)[^<]*)<\/span>/)?.[1]?.replaceAll("&#x27;", "’");
-const OLD_WORDS = /couldn’t confirm who runs this app|Returns to|not confirmed|Origin not confirmed|sign-in/i;
+const identityOf = (html: string) => html.match(/<span class="rr-g-second">((?:DataConnect checked|This app gave|After you approve)[^<]*)<\/span>/)?.[1]?.replaceAll("&#x27;", "’");
+const OLD_WORDS = /couldn’t confirm who runs this app|Its access goes|not confirmed|Origin not confirmed|sign-in/i;
 
 test("an app page says what is known about who runs it in one sentence, in each state, never what it could not find out", async () => {
   const app = buildAppPractice("several").apps.find(item => item.state === "reading");
   assert.ok(app);
   const cases: Array<[string, typeof app, string]> = [
-    ["verified", app, "DataConnect checked that chatgpt.com runs this app."],
-    ["a public address nobody verified", unverified(app, { place: "notes.example" }), "This app gave its own name. Its access goes to notes.example. If you don’t recognize it, remove its access."],
-    ["the address of a verified app of the same name", unverified(app, { place: "chatgpt.com", returnsToVerifiedOrigin: true }), "Its access goes to chatgpt.com."],
-    ["this computer", unverified(app, { place: "this computer" }), "A program on this computer connected under this name. If you don’t recognize it, remove its access."],
-    ["connections on this computer", unverified(app, { place: "this computer", localSignIns: true }), "A program on this computer connected under this name. If you don’t recognize a connection, remove it below."],
+    ["verified: what was checked, at which address", app, "DataConnect checked this app’s details at chatgpt.com."],
+    ["a callback address nobody verified: where the browser returns, not where data goes", unverified(app, { place: "notes.example" }), "This app gave its own name. After you approve, the browser returns to notes.example. If you don’t recognize it, remove its access."],
+    ["the address of a verified app of the same name", unverified(app, { place: "chatgpt.com", returnsToVerifiedOrigin: true }), "After you approve, the browser returns to chatgpt.com."],
+    ["a local return: the browser comes back here, nothing about where the app runs", unverified(app, { place: "this computer" }), "This app gave its own name. After you approve, the browser returns to this computer. If you don’t recognize it, remove its access."],
+    ["connections on this computer", unverified(app, { place: "this computer", localSignIns: true }), "This app gave its own name. After you approve, the browser returns to this computer. If you don’t recognize a connection, remove it below."],
     ["no address", unverified(app, { place: "no address given" }), "This app gave its own name and no address. If you don’t recognize it, remove its access."],
+    ["a name made from the app's address is not a name it gave", unverified(app, { place: "notes.example", nameGiven: false }), "This app gave no name. After you approve, the browser returns to notes.example. If you don’t recognize it, remove its access."],
+    ["no name and no address", unverified(app, { place: "no address given", nameGiven: false }), "This app gave no name and no address. If you don’t recognize it, remove its access."],
   ];
   for (const [state, item, sentence] of cases) {
     const html = await renderApp({ app: item });
     assert.equal(identityOf(html), sentence, state);
     assert.equal(html.split(sentence).length - 1, 1, `${state}: said once`);
     assert.doesNotMatch(html, OLD_WORDS, state);
+    assert.doesNotMatch(html, /Returns to/, state);
+    assert.doesNotMatch(identityOf(html) ?? "", /runs this app|access goes|A program on this computer/, `${state}: claims nothing about who runs the app or where its data goes`);
     assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/, state);
   }
 });

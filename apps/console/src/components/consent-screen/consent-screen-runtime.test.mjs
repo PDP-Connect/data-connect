@@ -150,6 +150,23 @@ test("an app that is not verified says what it said about itself, with no trust 
   assertPlainCopy(view.container);
 });
 
+test("a return to this computer says where the browser goes, never where the app runs", () => {
+  const local = structuredClone(model);
+  local.client.trust = "unverified";
+  local.client.returnTo = "127.0.0.1:17912";
+  const view = render(
+    createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      model: local,
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  const block = within(view.container).getByText("Who is asking").closest("section");
+  assert.ok(block, "the block");
+  assert.match(block.textContent ?? "", /After you approve, you come back to this computer\./);
+  assert.doesNotMatch(block.textContent ?? "", /runs on this computer|127\.0\.0\.1/);
+});
+
 test("domain proof does not say the website is unverified", () => {
   const domainModel = structuredClone(model);
   domainModel.client.trust = "domain";

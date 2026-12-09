@@ -58,23 +58,23 @@ export function appConnectionsLine(count: number): string {
 }
 
 /**
- * The one sentence under an app's title: what is known about who runs it, and what to do if you do not recognize it.
- * It says "checked" only for an app DataConnect checked, and never says what it could not find out.
+ * The one sentence under an app's title: what was checked, or what the app said about itself and which address the
+ * browser returns to after approval. It never says who runs the app or where its data goes: neither is known.
  */
 export function appIdentitySentence(
-  app: Pick<AppAccess, "localSignIns" | "place" | "returnsToVerifiedOrigin" | "verified" | "verifiedHost">
+  app: Pick<AppAccess, "localSignIns" | "nameGiven" | "place" | "returnsToVerifiedOrigin" | "verified" | "verifiedHost">
 ): string {
-  if (app.verified && app.verifiedHost) return `DataConnect checked that ${app.verifiedHost} runs this app.`;
-  if (app.returnsToVerifiedOrigin) return `Its access goes to ${app.place}.`;
-  if (app.place === "this computer") {
-    return `A program on this computer connected under this name. ${
-      app.localSignIns ? "If you don’t recognize a connection, remove it below." : "If you don’t recognize it, remove its access."
-    }`;
-  }
+  if (app.verified && app.verifiedHost) return `DataConnect checked this app’s details at ${app.verifiedHost}.`;
+  if (app.returnsToVerifiedOrigin) return `After you approve, the browser returns to ${app.place}.`;
+  const named = app.nameGiven !== false;
+  const care = app.place === "this computer" && app.localSignIns
+    ? "If you don’t recognize a connection, remove it below."
+    : "If you don’t recognize it, remove its access.";
   if (!app.place || app.place === "no address given") {
-    return "This app gave its own name and no address. If you don’t recognize it, remove its access.";
+    return `${named ? "This app gave its own name and no address." : "This app gave no name and no address."} ${care}`;
   }
-  return `This app gave its own name. Its access goes to ${app.place}. If you don’t recognize it, remove its access.`;
+  const returns = app.place === "this computer" ? "this computer" : app.place;
+  return `${named ? "This app gave its own name." : "This app gave no name."} After you approve, the browser returns to ${returns}. ${care}`;
 }
 
 /** Said under an app nobody confirmed that gives a verified app's name but returns somewhere else. */

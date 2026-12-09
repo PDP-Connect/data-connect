@@ -34,6 +34,8 @@ export interface AppAccess {
   hrefId: string;
   lastRead: string | null;
   name: string;
+  /** False when the name shown is a stand-in (a host taken from the app's address, or none), not one the app gave. */
+  nameGiven?: boolean;
   neverRead?: boolean;
   pendingId?: string;
   place: string;
@@ -388,6 +390,8 @@ export function groupGrantAccessByApp(
     const suppliedName = registration.client_name.trim();
     const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
       ? "" : suppliedName;
+    // A name made from the app's own address is not a name the app gave.
+    const nameGiven = Boolean(name) && registration.client_name_source !== "client_id";
     const place = registration.returns_to_this_computer
       ? "this computer"
       : registration.return_host ? canonicalHost(registration.return_host) : "no address given";
@@ -403,6 +407,7 @@ export function groupGrantAccessByApp(
         hrefId: "",
         lastRead: null,
         name: pendingApprovalAppName(name, verifiedHost ?? (place === "no address given" ? UNKNOWN_APP_NAME : place)),
+        nameGiven,
         place: verifiedHost ?? place,
         verified: verifiedHost !== null,
         verifiedHost,

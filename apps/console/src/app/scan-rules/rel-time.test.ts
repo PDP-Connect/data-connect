@@ -21,4 +21,5 @@ test("source: the approval instruction 'started this yourself a moment ago' is n
   const file = "apps/console/src/current.ts";
   assert.deepEqual(rule.violations('"Approve only if you started this yourself a moment ago."', file), []);
   assert.ok(rule.violations('"You started this yourself a moment ago, 5m ago"', file).length);
+  assert.ok(rule.violations('"Updated a moment ago"', file).length, "any other 'ago' is still flagged");
 });

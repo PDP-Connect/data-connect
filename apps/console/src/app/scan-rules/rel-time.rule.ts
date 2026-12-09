@@ -53,7 +53,7 @@ export const rule: ScanRule = {
       if (intlConstructor(node, "RelativeTimeFormat")) return "Intl.RelativeTimeFormat";
       const copy = timeCopyText(node);
       // "Approve only if you started this yourself a moment ago." is an instruction, not a written time.
-      const written = copy?.replace(/started this yourself a moment ago/giu, "");
+      const written = copy?.replace("Approve only if you started this yourself a moment ago.", "");
       return copy && written && /\b(?:ago|just\s+now)\b/iu.test(written) ? copy.trim().slice(0, 80) : undefined;
     });
   },

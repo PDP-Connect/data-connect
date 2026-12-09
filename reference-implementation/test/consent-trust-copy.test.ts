@@ -65,6 +65,12 @@ for (const [client, verified] of [[domainClient, true], [operatorClient, false]]
   });
 }
 
+test("a return to this computer says where the browser goes, not where the app runs", () => {
+  const html = renderPendingGrantConsentHtml({ returnHost: "127.0.0.1:17912", request: { client: operatorClient, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } } as never, "request", null, "csrf", "DataConnect", ui);
+  assert.match(html, /After you approve, you come back to this computer\./);
+  assert.doesNotMatch(html, /runs on this computer/);
+});
+
 test("a metadata-document app without its own name keeps the missing-name notice when an operator name is not displayed", () => {
   const client = { client_id: "https://example.com/client.json", registration_mode: "client_id_metadata_document" };
   const config = resolveOperatorTrustConfig({ trustedClients: [{ client_id: client.client_id, client_name: "Operator-approved name" }] });

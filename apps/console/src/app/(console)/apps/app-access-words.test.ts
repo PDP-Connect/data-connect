@@ -58,7 +58,7 @@ test("a request from an app with no name says where approval leads and asks for 
   );
   assert.equal(
     pendingClientLine({ display_name: null, registered_at: null, return_host: "127.0.0.1:17912", verified_domain: null }),
-    "It runs on this computer. Approve only if you started this yourself a moment ago."
+    "After you approve, you come back to this computer. Approve only if you started this yourself a moment ago."
   );
   assert.equal(
     pendingClientLine({ display_name: null, registered_at: "2026-11-29T11:57:00Z", return_host: "claude.ai", verified_domain: "claude.ai" }),
