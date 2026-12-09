@@ -38,7 +38,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
       ? row.time
       : formatReadRelativeTime(displayTime, { language, now, zone });
   const eventTime = underDayHeading ? null : declaredRecordDateTime(entry.preview?.eventAt, zone, language);
-  const accountName = account === undefined ? entry.connectionDisplayName ?? entry.sourceName ?? "Data source" : account ?? undefined;
+  const accountName = account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined;
   const second = detail ?? exploreRecordSecond(entry, { account: accountName, hideKind });
   // A second line that ends in the source's name (no record text after it) is drawn whole, wrapping at the name's own
   // punctuation; a line that carries record text after the name stays one line, cut at its end.
