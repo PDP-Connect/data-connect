@@ -2048,10 +2048,3 @@ test("a removed data source with an account is named by its service and that acc
   const checkbox = view.getByRole("checkbox", { name: `Spotify · scene-account, ${SAVED("3 records")}` });
   assert.doesNotMatch(checkbox.closest("section")?.textContent ?? "", /\(removed\)/);
 });
-  const view = renderChooser(chooserModel);
-  assert.deepEqual(chooserModel.sources.map((source) => source.connectionId), ["removed-a"]);
-  const row = view.getByRole("checkbox", { name: /Spotify/ }).closest("section");
-  assert.match(row?.textContent ?? "", /Spotify.*Saved from a data source that was removed\./s);
-  // A screen reader hears the removed state on the checkbox too, not just the service.
-  assert.ok(view.getByRole("checkbox", { name: "Spotify, Saved from a data source that was removed." }));
-});

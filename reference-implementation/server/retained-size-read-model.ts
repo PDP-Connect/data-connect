@@ -369,7 +369,7 @@ function createRetainedSizePostgresStore() {
                 current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
                 record_count, record_history_count, blob_count, record_rejection_count,
-                dirty, computed_at
+                dirty, computed_at, bounds_dirty, earliest_ingested_at, latest_ingested_at
            FROM retained_size_stream
            ${where}
            ORDER BY connector_instance_id ASC, stream ASC`,
@@ -465,7 +465,7 @@ function createRetainedSizeSqliteStore() {
                         current_record_json_bytes, record_history_json_bytes, blob_bytes,
                 record_rejection_payload_bytes,
                         record_count, record_history_count, blob_count, record_rejection_count,
-                        dirty, computed_at
+                        dirty, computed_at, bounds_dirty, earliest_ingested_at, latest_ingested_at
                  FROM retained_size_stream`;
       const filters = collectOptionalFilters({ connectorId, connectorInstanceId, stream }, STREAM_FILTER_FIELDS);
       const params = filterValues(filters);
@@ -3106,34 +3106,27 @@ async function seedColdConnections(
 /**
  * What survives of each named archived entry, from its stored per-stream figures: how many records it holds and the
  * first and last time one was saved. A count not yet computed or behind a pending recount is unknown (`null`); so are
- * the days while their bounds are. Callers pass only entries they have already checked belong to the person.
+ * the days while their bounds are. Like `listRetainedSizeStreams`, this reads by connection: callers pass only entries
+ * they have already found among the person's own connections.
  */
 export async function readArchivedEntryFacts(connectorInstanceIds: readonly string[]): Promise<Map<string, ArchivedEntryFacts>> {
   const ids = [...new Set(connectorInstanceIds)];
-  if (ids.length === 0) return new Map();
-  const rows = await sqlAll<{
-    bounds_dirty: number | string | null;
-    connector_instance_id: string;
-    dirty: number | string | null;
-    record_count: number | string | null;
-    saved_from: string | null;
-    saved_until: string | null;
-  }>(
-    `SELECT connector_instance_id, SUM(record_count) AS record_count, MAX(dirty) AS dirty, MAX(bounds_dirty) AS bounds_dirty,
-            MIN(earliest_ingested_at) AS saved_from, MAX(latest_ingested_at) AS saved_until
-       FROM retained_size_stream WHERE connector_instance_id IN (${ids.map(() => "?").join(", ")})
-      GROUP BY connector_instance_id`,
-    ids
-  );
-  return new Map(rows.map((row) => {
-    const counted = Number(row.dirty ?? 1) === 0;
-    const bounded = counted && Number(row.bounds_dirty ?? 1) === 0;
-    return [row.connector_instance_id, {
-      record_count: counted ? Number(row.record_count ?? 0) : null,
-      saved_from: bounded ? row.saved_from : null,
-      saved_until: bounded ? row.saved_until : null,
-    }];
-  }));
+  const store = getRetainedSizeStore();
+  const read = await Promise.all(ids.map(async (connectorInstanceId) =>
+    [connectorInstanceId, (await store.listStreamRows({ connectorInstanceId })) as RetainedSizeRow[]] as const));
+  return new Map(read.flatMap(([id, rows]) => (rows.length ? [[id, archivedEntryFactsOf(rows)] as const] : [])));
+}
+
+function archivedEntryFactsOf(rows: readonly RetainedSizeRow[]): ArchivedEntryFacts {
+  const counted = rows.every((row) => Number(row.dirty ?? 1) === 0);
+  const bounded = counted && rows.every((row) => Number(row.bounds_dirty ?? 1) === 0);
+  const days = (field: "earliest_ingested_at" | "latest_ingested_at") =>
+    rows.flatMap((row) => (typeof row[field] === "string" && row[field] ? [row[field] as string] : [])).sort();
+  return {
+    record_count: counted ? rows.reduce((total, row) => total + Number(row.record_count ?? 0), 0) : null,
+    saved_from: bounded ? days("earliest_ingested_at")[0] ?? null : null,
+    saved_until: bounded ? days("latest_ingested_at").at(-1) ?? null : null,
+  };
 }
 
 export async function listPersonalStoredFigures(scope: PersonScope) {
