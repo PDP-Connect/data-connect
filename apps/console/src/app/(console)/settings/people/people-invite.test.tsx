@@ -14,6 +14,8 @@ const globals: Record<string, unknown> = { React, window: dom.window, document: 
 for (const name of Object.getOwnPropertyNames(dom.window)) {
   if (!(name in globalThis) && !(name in globals)) globals[name] = (dom.window as unknown as Record<string, unknown>)[name];
 }
+// Node has its own FormData, which cannot read a form from this window.
+globals.FormData = dom.window.FormData;
 for (const [name, value] of Object.entries(globals)) Object.defineProperty(globalThis, name, { configurable: true, value, writable: true });
 
 mock.module("next/navigation", {

@@ -292,6 +292,7 @@
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
 			"AS GET /owner/people/first-invite",
 			"AS GET /owner/session",
+			"AS POST /owner/me/name",
 			"AS POST /owner/people/first-invite"
 		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
@@ -300,6 +301,7 @@
 			"AS GET /owner/session",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
+			"AS POST /owner/me/name",
 			"AS POST /owner/people/invites",
 			"RS GET /v1/owner/reachability/state"
 		],
@@ -1207,6 +1209,7 @@
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"AS POST /owner/me/name",
 			"AS POST /owner/people/:personId/access",
 			"AS POST /owner/people/:personId/role",
 			"AS POST /owner/people/first-invite",
@@ -2345,7 +2348,8 @@
 		],
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/settings/people/people-data.ts#requestPeople@1"
+			"app/(console)/settings/people/people-data.ts#requestPeople@1",
+			"app/(console)/settings/your-name-actions.ts#saveYourName@1"
 		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -2353,7 +2357,8 @@
 			"app/(console)/settings/people/people-data.ts#requestPeople@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
-			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2",
+			"app/(console)/settings/your-name-actions.ts#saveYourName@1"
 		],
 		"console action (console)/settings/quit-desktop-actions.ts#readRunningSyncs": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -2898,7 +2903,8 @@
 			"app/(console)/settings/people/people-data.ts#requestPeople@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
-			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
+			"app/(console)/settings/reachability-forward.ts#forwardReachability@2",
+			"app/(console)/settings/your-name-actions.ts#saveYourName@1"
 		],
 		"console page /settings/remote-access": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",

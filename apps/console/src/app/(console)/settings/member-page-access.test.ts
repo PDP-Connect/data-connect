@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import * as React from "react";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import { recordFetches } from "../lib/owner-token-admission.harness.ts";
 
@@ -115,7 +116,9 @@ test("each server management page opens for the admin and answers Page not found
   await t.test("People and the account menu show the admin's own name; Admin is only the badge", async () => {
     cookie = admin;
     const { default: People } = await import("./people/page.tsx");
-    const people = renderToStaticMarkup(await People({ searchParams: Promise.resolve({}) }) as React.ReactElement);
+    // The roster's actions read the app router; the page itself is rendered as the server renders it.
+    const people = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} as never },
+      await People({ searchParams: Promise.resolve({}) }) as React.ReactElement));
     assert.match(people, />Ada<span[^>]*>Admin<\/span>/, "the admin's row: their name, then the role badge");
     assert.equal(people.match(/>Admin</g)?.length, 1, "Admin appears once, as the badge");
 

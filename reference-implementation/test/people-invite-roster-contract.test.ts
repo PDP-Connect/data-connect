@@ -13,6 +13,8 @@ test("the management roster returns invitation expiry and cancel target without 
     const firstInvite = await requestPeople(world.asUrl, `${peoplePath}/first-invite`, A.sessionCookie, { signInName: "owner" });
     assert.equal(firstInvite.status, 200);
     assert.equal(((await firstInvite.json()) as { invitingAllowed: boolean }).invitingAllowed, true);
+    // An invitation shows who sent it, so the admin names themself first.
+    assert.equal((await requestPeople(world.asUrl, "/owner/me/name", A.sessionCookie, { name: "Ada" })).status, 204);
     const created = await requestPeople(world.asUrl, `${peoplePath}/invites`, A.sessionCookie, { name: "Invited member" });
     assert.equal(created.status, 201);
     const invite = (await created.json()) as { id: string; expiresAt: number; link: string };

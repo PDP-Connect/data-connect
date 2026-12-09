@@ -71,6 +71,7 @@ test("inviting stays off through an ownership failure and opens when the same in
     hasOutsideAddress: false,
     invitingAllowed: false,
     object: "first_invite_check",
+    yourName: "Ada",
     signInName: null,
   });
   assert.ok(await issueOwnerToken("stray-invite-test", { clientId: "pdpp_cli" }));
