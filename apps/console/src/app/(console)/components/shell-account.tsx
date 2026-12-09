@@ -122,6 +122,9 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     let confirmedSignOut = false;
     // A tab that was hidden (not unloaded or frozen) keeps its page. It is rechecked in the background on return.
     let recheckOnReturn = false;
+    // A page asked for a fresh read (it changed what the account shows) while a read that left earlier was
+    // still out. That read may carry the old answer, so one more read follows it.
+    let recheckAfterCurrent = false;
     let sessionChangeDetected = false;
 
     function handleSessionChange() {
@@ -167,6 +170,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       if (sessionChangeDetected) return;
       if (background && (checking || !accountVisible)) return;
       if (!background) clearAccount();
+      // A read that leaves now answers every request made before it.
+      recheckAfterCurrent = false;
       const nextController = new AbortController();
       controller = nextController;
       // Time out the visible check even if a transport ignores abort and never settles.
@@ -260,6 +265,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
             checking = false;
             setChecking(false);
             if (recheckOnReturn && document.visibilityState !== "hidden") resumeIfVisible();
+            else if (recheckAfterCurrent && document.visibilityState !== "hidden") refreshAccount(accountVisible);
           }
         });
     }
@@ -306,7 +312,15 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     }
 
     function onRecheckRequested() {
-      if (document.visibilityState === "hidden" || checking) return;
+      if (document.visibilityState === "hidden") {
+        // A kept page is read again when it is shown; a suspended one starts from a fresh read anyway.
+        if (!suspended && accountVisible) recheckOnReturn = true;
+        return;
+      }
+      if (checking) {
+        recheckAfterCurrent = true;
+        return;
+      }
       refreshAccount(accountVisible);
     }
 

@@ -106,3 +106,76 @@ test("after a successful check the account menu shows the saved name without a r
     dom.window.close();
   }
 });
+
+test("a Check that answers while the menu's earlier read is still out gets a fresh read once that read finishes", async () => {
+  savedName = "Admin";
+  sessionReads.length = 0;
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: "http://localhost/settings/people/before-invite" });
+  const previousFetch = globalThis.fetch;
+  Object.assign(globalThis, { React, self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  for (const name of ["Element", "HTMLElement", "HTMLInputElement", "HTMLFormElement", "Node", "Event", "FormData", "PageTransitionEvent"] as const) {
+    Object.defineProperty(globalThis, name, { configurable: true, value: (dom.window as never)[name] });
+  }
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
+  // The menu's first read is held open: it left before the save, so its answer carries the old name.
+  let answerFirstRead: (response: Response) => void = () => undefined;
+  globalThis.fetch = (async (url: string) => {
+    sessionReads.push(String(url));
+    if (sessionReads.length === 1) {
+      return await new Promise<Response>((resolve) => {
+        answerFirstRead = resolve;
+      });
+    }
+    return Response.json(account());
+  }) as typeof fetch;
+  const { createRoot } = await import("react-dom/client");
+  const { OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountHeader } = await import("../../components/shell-account.tsx");
+  const { BeforeInviteCheck } = await import("./before-invite-check.tsx");
+  const container = document.querySelector("#root") as HTMLElement;
+  const root = createRoot(container);
+  try {
+    await React.act(async () =>
+      root.render(
+        <OwnerAccountScopeBoundary answer={account()} scope={{ kind: "signed", preferencesScope: "scope-sam" }}>
+          <OwnerAccountProvider>
+            <aside aria-label="Account">
+              <ShellAccountHeader />
+            </aside>
+            <BeforeInviteCheck
+              passwordSet
+              state={{ displayName: "Admin", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+            />
+          </OwnerAccountProvider>
+        </OwnerAccountScopeBoundary>
+      )
+    );
+    assert.equal(sessionReads.length, 1, "set-up: the menu's first read is out");
+    const menu = () => container.querySelector("summary")?.textContent ?? "";
+
+    const nameInput = container.querySelector<HTMLInputElement>("input[name='display-name']")!;
+    await React.act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(nameInput, "Casey Lee");
+      nameInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    const check = [...container.querySelectorAll("button")].find((b) => b.textContent === "Check");
+    assert.ok(check, "a button named Check");
+    await React.act(async () => check.click());
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    assert.equal(savedName, "Casey Lee", "set-up: the check saved the name while the first read was out");
+
+    // The read that left before the save answers now, with the old name.
+    await React.act(async () => answerFirstRead(Response.json({ ...account(), name: "Admin" })));
+    await React.act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    assert.equal(sessionReads.length, 2, "one fresh read follows the one that was out");
+    assert.match(menu(), /Casey Lee/, "and the menu shows the saved name");
+  } finally {
+    await React.act(async () => root.unmount());
+    globalThis.fetch = previousFetch;
+    dom.window.close();
+  }
+});
