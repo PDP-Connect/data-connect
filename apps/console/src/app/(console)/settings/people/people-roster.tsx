@@ -209,7 +209,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
                 {person.storageBytes === null ? null : (
                   <>
                     {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
-                    <span className="sr-only max-[40rem]:not-sr-only">Space used: </span>
+                    <span className="sr-only max-sm:not-sr-only">Space used: </span>
                     {spaceWords(person.storageBytes)}
                   </>
                 )}
