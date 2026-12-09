@@ -3,6 +3,7 @@
 
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
+import { isThisDeviceHost } from "./this-device-host.ts";
 
 export const approvalLabels = {
   identity: "Who is asking",
@@ -209,13 +210,36 @@ export function approvalRefused(app: string, byOwner = true): string {
   return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
 }
 
+/**
+ * Where an address is, for people: on this computer when it names this device (`isThisDeviceHost`, the
+ * rule every gate uses), else its host name, with the port only when it is not the usual one. An address
+ * may be a host ("127.0.0.1:18702", "[::1]", "example.com:8443") or an origin ("https://example.com").
+ * Without a scheme, 80 and 443 are the usual ports.
+ */
+export function approvalPlace(address: string): { thisComputer: true } | { thisComputer: false; host: string } {
+  const text = address.trim();
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(text);
+  const url = URL.parse(hasScheme ? text : `http://${text}`);
+  if (!url || !url.hostname) return { thisComputer: false, host: text };
+  if (isThisDeviceHost(url.hostname)) return { thisComputer: true };
+  const usualPort = !url.port || (!hasScheme && (url.port === "443" || url.port === "80"));
+  return { thisComputer: false, host: usualPort ? url.hostname : `${url.hostname}:${url.port}` };
+}
+
+/** Where this DataConnect is, beside its name at the top of an approval page. */
+export function approvalServerPlace(address: string): string {
+  const place = approvalPlace(address);
+  return place.thisComputer ? "on this computer" : place.host;
+}
+
 export function approvalReturnTo(host: string | null | undefined, unreadable = false): string {
   if (unreadable) {
     return "Could not check where the app sends you back.";
   }
   if (!host) return "";
   // A return address says where the browser goes next, not where the app runs.
-  return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/iu.test(host) ? "After you approve, you come back to this computer." : `After you approve, you go back to ${host}.`;
+  const place = approvalPlace(host);
+  return place.thisComputer ? "After you approve, you come back to this computer." : `After you approve, you go back to ${place.host}.`;
 }
 
 const approvalDateFormat = new Intl.DateTimeFormat("en-GB", {

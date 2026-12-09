@@ -49,6 +49,7 @@ import {
   approvalDurationChoiceLabels,
   approvalPickerNote,
   approvalReturnTo,
+  approvalServerPlace,
   approvalSaysName,
   approvalVerifiedLine,
   approvalReviewNote,
@@ -679,7 +680,8 @@ export interface ConsentReviewProps {
 }
 
 type ConsentScreenProps = {
-  dataConnectHost?: string;
+  /** This DataConnect's public origin; the header says where it is in people's words. */
+  dataConnectAddress?: string;
   demoOnly?: boolean;
   model: ConsentScreenModel;
   openKinds?: boolean;
@@ -716,7 +718,7 @@ function jumpToSources(event: { preventDefault(): void }) {
   jumpToSourceList(event, SOURCE_LIST_ID);
 }
 
-export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
+export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectAddress, rejectAction, review }: ConsentScreenProps) {
   // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose.
   const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
     ...source, streams: source.streams.filter(stream => isOwnerRecordKind(stream.name, source.connectorId ?? "")),
@@ -1237,7 +1239,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
   return (
     <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={clock === null ? "false" : "true"}>
-      {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
+      {review?.technicalHref ? null : <DataConnectMark address={dataConnectAddress} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
         stickySubmit
@@ -1325,14 +1327,14 @@ export function ConsentFinished({ appName, allowed, reopened }: {
   );
 }
 
-function DataConnectMark({ host }: { host?: string }) {
+function DataConnectMark({ address }: { address?: string }) {
   return (
     <header className={styles.railFooter}>
       <a className={styles.railFooter} href="/">
         <img alt="" height={20} src="/icon" width={20} />
         <span>DataConnect</span>
       </a>
-      {host ? <span className="pdpp-caption">{host}</span> : null}
+      {address ? <span className="pdpp-caption">{approvalServerPlace(address)}</span> : null}
     </header>
   );
 }

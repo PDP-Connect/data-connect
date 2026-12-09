@@ -60,6 +60,13 @@ test("a request from an app with no name says where approval leads and asks for 
     pendingClientLine({ display_name: null, registered_at: null, return_host: "127.0.0.1:17912", verified_domain: null }),
     "After you approve, you come back to this computer. Approve only if you started this yourself a moment ago."
   );
+  // Every address on this device reads the same, by the one rule the gates use; the usual port is not said.
+  for (const host of ["127.0.0.2:3000", "[::1]:8080", "localhost"]) {
+    assert.match(pendingClientLine({ display_name: null, registered_at: null, return_host: host, verified_domain: null }), /^After you approve, you come back to this computer\./, host);
+  }
+  for (const [host, said] of [["tools.example:443", "tools.example"], ["tools.example:8443", "tools.example:8443"], ["127.evil.example", "127.evil.example"]]) {
+    assert.match(pendingClientLine({ display_name: null, registered_at: null, return_host: host, verified_domain: null }), new RegExp(`^After you approve, you go back to ${said.replace(/\./g, "\\.")}\\.`), host);
+  }
   assert.equal(
     pendingClientLine({ display_name: null, registered_at: "2026-11-29T11:57:00Z", return_host: "claude.ai", verified_domain: "claude.ai" }),
     "Verified at claude.ai"
