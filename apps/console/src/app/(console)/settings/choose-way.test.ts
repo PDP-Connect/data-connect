@@ -237,6 +237,23 @@ test("the words table is the installed relay library's own words, way by way", (
   }
 });
 
+// "Only this computer" for the Tailscale public way rests on how the library starts Funnel: in its HTTPS mode,
+// this computer's Tailscale ends TLS with a key made and kept on this computer, and Tailscale's relay passes the
+// encrypted stream on without reading it (Tailscale's Funnel and HTTPS pages, cited in the PR that added this).
+// A release that passes the stream through to the app, or ends TLS anywhere else, fails here until the words change.
+test("the Tailscale public way names only this computer as its reader only while Funnel ends TLS on this computer", () => {
+  const library = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
+  const recipe = JSON.parse(readFileSync(join(library, "adapters", "tailscale-funnel.definition.json"), "utf8")).definition;
+  assert.equal(approvedWayWords["tailscale-funnel"].reader, "Only this computer");
+  // The way started for a session: `tailscale funnel --https=<port>` ends TLS in this computer's Tailscale.
+  assert.equal(recipe.recipes.create.program, "tailscale");
+  assert.deepEqual(recipe.recipes.create.args.slice(0, 3), ["funnel", "--yes", "--https={port}"]);
+  assert.equal(recipe.recipes.create.args.some((arg: string) => /^--(tcp|tls-terminated-tcp)\b/.test(arg)), false);
+  // The way kept across restarts: the listener this computer's Tailscale serves is HTTPS, not a TCP pass-through.
+  assert.deepEqual(recipe.durableRecipe.listener.tcp, { HTTPS: true });
+  assert.equal(recipe.durableRecipe.listener.funnel, true);
+});
+
 test("a way whose words or offer the library leaves unknown is listed under no name", () => {
   const unknown = { known: false as const, reason: "not-declared" };
   const field = (name: string) => ({ ...libraryWayFacts("lan").person, [name]: unknown });
