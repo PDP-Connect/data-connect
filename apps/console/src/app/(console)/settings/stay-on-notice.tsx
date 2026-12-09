@@ -54,11 +54,12 @@ export function StayOnNotice() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = async () => {
       const response = await fetch("/api/reachability/state", { cache: "no-store", credentials: "same-origin" }).catch(() => null);
+      // Every answer is read to its end, refusals and errors too: a body left unread keeps the request
+      // open, and a page that reads again every few seconds would never finish loading.
+      const payload = response ? ((await response.json().catch(() => null)) as { ok?: boolean; data?: unknown } | null) : null;
       if (!active) return;
       if (response && (response.status === 401 || response.status === 403)) return;
-      const payload = response?.ok ? ((await response.json().catch(() => null)) as { ok?: boolean; data?: unknown } | null) : null;
-      if (!active) return;
-      if (payload?.ok) setStatus(stayOnOf(payload.data));
+      if (response?.ok && payload?.ok) setStatus(stayOnOf(payload.data));
       timer = setTimeout(() => void read(), STAY_ON_NOTICE_POLL_MS);
     };
     void read();

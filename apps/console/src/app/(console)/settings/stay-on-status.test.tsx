@@ -6,10 +6,13 @@
 // Every case starts from the same /state answer.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
 import { remoteAccessRowNeedsAttention, remoteAccessWords } from "./remote-access-summary.ts";
-import { StayOnNoticeView } from "./stay-on-notice.tsx";
+import { StayOnNotice, StayOnNoticeView } from "./stay-on-notice.tsx";
 import { type StayOnState, stayOnOf, stayOnWords } from "./stay-on-status.ts";
 
 const NOON_UTC = Date.parse("2026-12-08T12:00:00.000Z");
@@ -105,4 +108,36 @@ test("off with no cause shows nothing beyond the page's own Off", () => {
 test("a /state answer without stayOn (a host that keeps nothing on) shows nothing", () => {
   assert.equal(stayOnOf({ routes: [] }), null);
   assert.equal(stayOnOf(null), null);
+});
+
+test("the notice reads every answer to its end, refusals and errors too, so no read stays open", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
+  const saved = { fetch: globalThis.fetch, window: globalThis.window, document: globalThis.document };
+  Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  try {
+    for (const [status, body] of [
+      [409, { ok: false, error: { code: "host_runtime_unavailable" } }],
+      [403, { ok: false, error: { code: "forbidden" } }],
+      [200, { ok: true, data: answer({ state: "off", routeId: null }) }],
+    ] as const) {
+      const answered: Response[] = [];
+      globalThis.fetch = async () => {
+        const response = new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+        answered.push(response);
+        return response;
+      };
+      const root = createRoot(dom.window.document.getElementById("root")!);
+      await act(async () => {
+        root.render(<PersonDateProvider settings={{ language: "en-US", zone: 0 }}><StayOnNotice /></PersonDateProvider>);
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      act(() => root.unmount());
+      assert.equal(answered.length, 1, `${status}: one read`);
+      assert.equal(answered[0]!.bodyUsed, true, `${status}: the answer was read to its end`);
+    }
+  } finally {
+    Object.assign(globalThis, saved);
+  }
 });
