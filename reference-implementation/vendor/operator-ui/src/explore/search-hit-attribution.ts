@@ -136,6 +136,7 @@ export function attributeSearchHit(
 
   return {
     connectionDisplayName: displayName,
-    connectionId: hitConnectionId ?? resolved?.connection_id ?? null,
+    // The canonical id of the connection the hit names, or the id it carries when that connection is not visible.
+    connectionId: resolved?.connection_id ?? hitConnectionId ?? null,
   };
 }
