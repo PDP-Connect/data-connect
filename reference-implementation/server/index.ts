@@ -10015,14 +10015,15 @@ async function startServerOwned(
   let reachabilitySettled = opts.reachability !== undefined;
   // A host that failed to start cannot list or close what an earlier run left, so that stays unknown.
   let reachabilityHostFailed = false;
-  const remoteAccessPostureOn = remoteAccessPostureOnReader(runtimeDataDir);
+  const remoteAccessPosture = remoteAccessPostureOnReader(runtimeDataDir);
+  await remoteAccessPosture.ready;
   const reachableFromOutside =
     opts.reachableFromOutside ??
     (() =>
       serverMayBeReachableFromOutside({
         hostFailed: reachabilityHostFailed,
         hostUnavailable: Boolean(reachability?.unavailable),
-        postureOn: remoteAccessPostureOn(),
+        postureOn: remoteAccessPosture.isOn(),
         serviceMayCarry: reachability?.service?.mayCarryOutsideRequests() === true,
         settled: reachabilitySettled,
       }));
@@ -10322,9 +10323,14 @@ async function startServerOwned(
   runtimeContext.selfCallRsUrl = `http://${selfCallUrlHost}:${rsPort}`;
   await controller.promoteBrowserSurfaceLeasesAfterBoot();
   logger.info({ port: rsPort, url: `http://${bindUrlHost}:${rsPort}` }, "resource server listening");
-  if (!opts.reachability) {
-    void reachability?.service?.recoverFromLibrary().catch(() => logger.warn("reachability library recovery remains unknown"));
-  }
+  // Until this settles, and after it fails, what the library holds is unknown, so no request is proven local.
+  const reachabilityRecoveryDone: Promise<void> =
+    !opts.reachability && reachability?.service
+      ? reachability.service.recoverFromLibrary().then(
+          () => undefined,
+          () => logger.warn("reachability library recovery remains unknown")
+        )
+      : Promise.resolve();
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
   owner.checkpoint("resource server bound");
 
@@ -10831,6 +10837,8 @@ async function startServerOwned(
     // evidence-sweep round — see connector-maintenance-sweep.ts).
     stopConnectorMaintenanceSweep,
     stopPostgresDerivedIndexMaintenance,
+    // Settles when the boot listing of the reachability library has succeeded or failed.
+    reachabilityRecoveryDone,
     // Closes the routes this host owns. The CLI shutdown path awaits it before
     // storage closes; it is bounded and idempotent.
     stopReachability: async () => {

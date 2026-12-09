@@ -245,13 +245,9 @@ test("open People refuses the roster if another person becomes active after the 
     post() {},
   });
   const { req, res } = makeReqRes({ accept: "application/json" });
-  const [gate, rosterGuard] = chain;
-  assert.ok(gate && rosterGuard);
-  let admitted = false;
-  await gate(req, res, () => {
-    admitted = true;
-  });
-  assert.ok(admitted, "a request from this computer passes the shared no-password gate");
+  // A request from this computer passes the shared no-password gate, then the role recheck refuses it.
+  const [rosterGuard] = chain;
+  assert.ok(rosterGuard);
   await rosterGuard(req, res, () => assert.fail("the roster handler must not read any rows"));
   assert.equal(res.statusCode, 401);
   assert.deepEqual(Object.keys(res.body ?? {}), ["error"]);
