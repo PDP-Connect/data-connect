@@ -70,7 +70,11 @@ export const importantViewScenes = [
       steam("a", steamRun(2)),
       { run: "a", via: "owner", script: steamRun(2, [skip("friends", "rate_limited", "Steam asked to slow down")]) },
     ],
-    pages: [{ path: "/sync-history/{run:a}", expect: "Not copied: your Steam friends." }],
+    pages: [{
+      path: "/sync-history/{run:a}",
+      expect: "Not copied this time",
+      also: [{ in: "Not copied this time", text: "Your Steam friends" }, { in: "Not copied this time", text: "Steam asked DataConnect to slow down." }],
+    }],
   }),
   defineScene({
     id: "source-sign-in-expired",
