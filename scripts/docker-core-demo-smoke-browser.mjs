@@ -221,6 +221,8 @@ try {
   const shareClaudeCode = page.getByRole("checkbox", { name: "Claude Code", exact: true });
   const allowAccess = page.getByRole("button", { name: "Allow", exact: true });
   await shareClaudeCode.check();
+  // Allow also waits for the person's own tick on "This is what I want to share."
+  await page.getByRole("checkbox", { name: "This is what I want to share.", exact: true }).check();
   // Allow enables only when React state holds the selection. If a
   // toggle still did not register, re-toggle from the observed checkbox state.
   for (let attempt = 1; ; attempt += 1) {
