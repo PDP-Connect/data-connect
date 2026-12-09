@@ -649,16 +649,12 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   const sentence = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
   // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
   // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
-  const wouldOfferSyncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canActOnSource(source);
-  const stepIsRequired = stop.bounded === true && !retryByItself;
-  const syncAgain = wouldOfferSyncAgain && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(), stepIsRequired) : null;
-  // No answer from the server withholds the button, not the fact: the tries are spent and the next step is still the person's.
-  const needsOwner = wouldOfferSyncAgain && stepIsRequired && manualStartUnknown(source) ? true : undefined;
+  const syncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(), stop.bounded === true && !retryByItself) : null;
   // While a try is coming the stop is DataConnect's to fix, not a problem to show; the last failed try is a fault for Home.
   const problem = stop.bounded === true && retryByItself ? false : stop.failure;
   // The stop's own entry says which button is preferred (none, for a stop only an update or the runtime fixes). That is
   // a suggestion: the page's generic "Sync now" stays whenever the server admits one.
-  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, ...(needsOwner ? { needsOwner } : {}), genericStart: true, sentence: { text: sentence, slot: null }, problem }, isUnknownStop(stop) ? "unexplained" : "explained");
+  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, genericStart: true, sentence: { text: sentence, slot: null }, problem }, isUnknownStop(stop) ? "unexplained" : "explained");
 }
 
 /**
@@ -736,7 +732,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
-  return { needsOwner: cause.needsPerson || (failed && (canStartSync(source) || (canActOnSource(source) && manualStartUnknown(source))) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && (cause.action === "Sign in again" ? canActOnSource(source) : canStartSync(source)) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && (cause.action === "Sign in again" ? canActOnSource(source) : canStartSync(source)) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
 export type SourceGapClass = "needs_person" | "automatic_retry" | "not_retried" | "informational";
@@ -1049,16 +1045,21 @@ export function cutOffWords(offersStep: boolean, manual: boolean): string {
   return offersStep ? "Sync again to copy the rest." : CUT_OFF_BY_CLOSE;
 }
 export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusOptions): SourceAnswer {
-  const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...source, schedule: null } : source, options);
-  // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
-  // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
-  const matched = newestSyncFinished(source) && matchedStatus.stop ? finishedAnswer(source, options, matchedStatus) : matchedStatus;
+  const settled = (value: RefConnectorSummary): MatchedStatus => {
+    const matchedStatus = matchSourceStatus(options.scheduleConfirmed === false ? { ...value, schedule: null } : value, options);
+    // The one place that decides whether a row may speak for the whole run: not when the newest sync finished. The row says
+    // whether it does (`saysSyncStopped`) before any wording is chosen, so a new branch or new words cannot get past this.
+    return newestSyncFinished(value) && matchedStatus.stop ? finishedAnswer(value, options, matchedStatus) : matchedStatus;
+  };
+  const matched = settled(source);
   const { needsOwner, stop, keepsOwnerStep, ...rest } = matched;
   void keepsOwnerStep; // presentation-only: it never reaches the answer
   // Whether a manual start works is the server's answer alone (`manual_start`): whatever the newest run was, while it
   // refuses no control that starts a sync is shown (a "Sync now" or a first-sync retry the server would turn down is worse than none); a repair is not a sync and stays.
   const action = manualStartWithheld(source) && rest.action && STARTS_ORDINARY_SYNC.has(rest.action.kind) ? null : rest.action;
-  const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner, action }) };
+  // No answer from the server withholds the button, not the fact that the step is the person's: whether the person is needed is read as if a start were admitted.
+  const needs = manualStartUnknown(source) ? settled({ ...source, manual_start: { admitted: true } }) : { needsOwner, action };
+  const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner: needs.needsOwner, action: needs.action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
   const text = cutOffWords(Boolean(answer.action), source.source_kind === "manual");
