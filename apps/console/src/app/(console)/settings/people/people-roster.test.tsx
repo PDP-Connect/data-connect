@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PeopleRosterModel } from "./people-model.ts";
+import { type PeopleRosterModel, peopleRoster } from "./people-model.ts";
 
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 
@@ -80,16 +80,49 @@ test("people roster renders identity, sign-in method, space and separate invitat
   assert.equal(document.querySelector('button[aria-label="More actions for Sam Rivera"]'), null);
 });
 
-test("a size never worked out says so in words, and no line is a dash", async () => {
+test("a person whose size is not known yet shows no figure and no waiting word", async () => {
   const { PeopleRoster } = await import("./people-roster.tsx");
-  // As the server sends them: one person's data sources were never all measured (null), the other has none (0).
-  const person = { current: false, canRestore: false, signInContact: null, signInMethod: "Password", role: "person", state: "active" } as const;
+  // The server sends null until every one of a person's data sources has been measured.
+  const parsed = peopleRoster.parse({
+    people: [
+      {
+        id: "owner",
+        current: true,
+        canRestore: false,
+        name: "Sam Rivera",
+        signInName: "sam",
+        signInContact: null,
+        signInMethod: "Password",
+        role: "admin",
+        state: "active",
+        storageBytes: null,
+      },
+    ],
+    invites: [],
+  });
+  const { document } = new JSDOM(
+    renderToStaticMarkup(
+      <PeopleRoster
+        cancelInvite={async () => ({ ok: true })}
+        changePerson={async () => ({ ok: true })}
+        inviteAction={<button type="button">Invite someone</button>}
+        roster={{ ...parsed, now: 1_000_000 }}
+      />
+    )
+  ).window;
+  const row = document.querySelector("li")?.textContent ?? "";
+  assert.ok(row.includes("Sam Rivera") && row.includes("sam"), "the row still shows who they are");
+  assert.ok(!/calculating|measuring|counting|\bGB\b|\bMB\b|\bB\b/i.test(row), "no size and no waiting word");
+  assert.equal([...document.querySelectorAll("li p")].at(-1)?.textContent, "", "the empty cell stays so the columns line up");
+});
+
+test("a person with nothing connected shows 0 B, and no sign-in line is a dash", async () => {
+  const { PeopleRoster } = await import("./people-roster.tsx");
+  // As the server sends it: a person with no data source stores nothing (0), and has no sign-in name.
+  const person = { current: false, canRestore: false, signInContact: null, signInMethod: "Password", role: "person", state: "paused" } as const;
   const roster: PeopleRosterModel = {
     now: 1_000_000,
-    people: [
-      { ...person, id: "measuring", name: "Maya Rivera", signInName: "maya", storageBytes: null },
-      { ...person, id: "empty", name: "Jo Rivera", signInName: null, state: "paused", storageBytes: 0 },
-    ],
+    people: [{ ...person, id: "empty", name: "Jo Rivera", signInName: null, storageBytes: 0 }],
     invites: [],
   };
   const { document } = new JSDOM(
@@ -102,10 +135,7 @@ test("a size never worked out says so in words, and no line is a dash", async ()
       />
     )
   ).window;
-  const rows = [...document.querySelectorAll("li")].map((item) => item.textContent ?? "");
-  assert.ok(rows[0]?.includes("Working out the size"), rows[0]);
-  assert.ok(rows[1]?.includes("0 B"), "a person with nothing connected stores nothing");
-  const text = document.body.textContent ?? "";
-  assert.ok(!text.includes("—"), "no dash anywhere");
-  assert.ok(!text.includes("Calculating"));
+  const row = document.querySelector("li")?.textContent ?? "";
+  assert.ok(row.includes("0 B"), "a person with nothing connected stores nothing");
+  assert.ok(!(document.body.textContent ?? "").includes("—"), "no dash anywhere");
 });

@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { connectionAccountLabels } from "./approval-words.ts";
-import { formatConnectionDisplayName } from "./connector-display.ts";
+import { connectionAccountLabels, statedConnectionAccount } from "./approval-words.ts";
+import { sourcePresentationName, type SourcePresentationInput, type SourcePresentationName } from "./source-presentation-name.ts";
+import { formatConnectionDisplayName, formatConnectorKeyForDisplay } from "./connector-display.ts";
 
 /** What `formatConnectionDisplayName` returns when neither the connection nor its service has a name. */
 export const NO_NAME_FALLBACK = "this data source";
@@ -17,7 +18,7 @@ export function connectionDisplayName(
   disambiguator?: string | null
 ): string {
   const base = formatConnectionDisplayName(connectionName, connectorName, connectorId);
-  return disambiguator ? `${base} · ${disambiguator}` : base;
+  return sourcePresentationName({ id: "", serviceId: connectorId ?? "", service: base, account: disambiguator }).line;
 }
 export interface ConnectionNameRow {
   connection_id: string;
@@ -72,5 +73,35 @@ export function sourceConnectionDisplayName(row: ConnectionNameRow, accountLabel
   const saved = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
   return !accountLabel || saved === accountLabel || saved === `${service} - ${accountLabel}`
     ? saved
-    : `${service} · ${accountLabel}`;
+    : sourcePresentationName({ id: row.connection_id, serviceId: row.connector_id, service, account: accountLabel }).line;
+}
+
+/** The visible connector inventory contains all available siblings; never add a sibling solely by its name. */
+export function connectionPresentationNames(
+  rows: readonly ConnectionNameRow[],
+  formatDate?: (date: string) => string,
+): Map<string, SourcePresentationName> {
+  const grouped = new Map<string, SourcePresentationInput[]>();
+  for (const row of rows) {
+    const serviceId = row.connector_id;
+    const service = formatConnectionDisplayName(null, row.connector_display_name, serviceId);
+    const input: SourcePresentationInput = {
+      id: row.connection_id,
+      serviceId,
+      service: service === NO_NAME_FALLBACK ? formatConnectorKeyForDisplay(serviceId) : service,
+      account: row.connection_account_label ?? statedConnectionAccount({
+        accountIdentity: row.connection_account_identity,
+        displayName: row.display_name,
+        id: row.connection_id,
+        service: serviceId,
+        serviceName: row.connector_display_name,
+      }),
+      connectedAt: row.connection_added_at,
+    };
+    const group = grouped.get(serviceId) ?? [];
+    group.push(input);
+    grouped.set(serviceId, group);
+  }
+  return new Map([...grouped.values()].flatMap(group => group.map(row =>
+    [row.id, sourcePresentationName(row, group, formatDate)] as const)));
 }

@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Menu } from "@base-ui/react/menu";
+import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -17,7 +18,6 @@ import {
 } from "../../../../components/ui/dialog.tsx";
 import { Button } from "../../components/button.tsx";
 import { ListPage } from "../../components/page-kinds.tsx";
-import { spaceUsedWords } from "../space-used-words.ts";
 import type { PeopleActionResult, PeopleChange, PeopleRosterModel } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 
@@ -204,7 +204,8 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
               </div>
               <div className={styles.signInDetails}>
                 <p className={styles.method}>{person.signInMethod}</p>
-                <p className={styles.space}>{spaceUsedWords(person.storageBytes)}</p>
+                {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a "measuring" word. The empty cell keeps the grid. */}
+                <p className={styles.space}>{person.storageBytes === null ? null : formatStorageBytes(person.storageBytes)}</p>
               </div>
               <div className={styles.actions}>
                 <PersonActions onChange={(change) => choose(person, change)} pending={pending} person={person} />

@@ -165,6 +165,7 @@ import {
   StaleStorageGenerationError,
 } from "./storage-generation.ts";
 import {
+  firstCopiedAtNow,
   getChangeHistoryLimit,
   nowIso,
   RecordIngestRunTerminalError,
@@ -1404,6 +1405,8 @@ function writeRecordChange({
     effectiveEmittedAt,
     nextVersion,
     semanticTime,
+    // first_copied_at is this server's clock at the first copy, never the envelope's emitted_at.
+    firstCopiedAtNow(effectiveEmittedAt),
   ]);
   exec(referenceQueries.recordsIngestInsertRecordChangeUpsert, [
     connectorId,

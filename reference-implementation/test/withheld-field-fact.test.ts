@@ -29,6 +29,7 @@ import { closePostgresStorage } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer, type TestServer } from "./helpers/close-test-server.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -38,13 +39,6 @@ interface Backend {
 }
 
 type JsonObject = Record<string, unknown>;
-
-interface TestServer {
-  asPort: number;
-  asServer: import("node:http").Server;
-  rsPort: number;
-  rsServer: import("node:http").Server;
-}
 
 const CLIENT_ID = "concert_recommendation_app";
 const OWNER_CLIENT_ID = "cli_longview";
@@ -137,18 +131,6 @@ async function fetchJson(url: string, options: RequestInit = {}): Promise<{ body
   }
   const body = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as JsonObject) : {};
   return { body, status: response.status, text };
-}
-
-async function closeServer(server: TestServer | null): Promise<void> {
-  if (!server) {
-    return;
-  }
-  server.asServer.closeAllConnections();
-  server.rsServer.closeAllConnections();
-  await Promise.allSettled([
-    new Promise<void>((resolve) => server.asServer.close(() => resolve())),
-    new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
-  ]);
 }
 
 async function issueOwnerToken(asUrl: string): Promise<string> {
@@ -252,7 +234,7 @@ async function runScenario(backend: Backend): Promise<{ hybridForAppStatus: numb
   let server: TestServer | null = null;
 
   try {
-    server = (await startServer({
+    server = await startServer({
       ownerAuthSubjectId: OWNER_ID,
       asPort: 0,
       ...(backend.databaseUrl ? { databaseUrl: backend.databaseUrl, storageBackend: "postgres" as const } : {}),
@@ -266,7 +248,7 @@ async function runScenario(backend: Backend): Promise<{ hybridForAppStatus: numb
       rsPort: 0,
       semanticRetrievalSupported: true,
       startClientEventDeliveryWorker: false,
-    })) as TestServer;
+    });
 
     await registerConnector(runtimeManifest(connectorKey));
     const asUrl = `http://localhost:${server.asPort}`;
@@ -370,18 +352,19 @@ async function runScenario(backend: Backend): Promise<{ hybridForAppStatus: numb
     }
     return { hybridForAppStatus: hybridForApp.status };
   } finally {
-    await closeServer(server);
-    configureNativeManifest(null);
-    await closePostgresStorage();
-    closeDb();
+    try {
+      if (server) await closeTestServer(server);
+    } finally {
+      configureNativeManifest(null);
+      await closePostgresStorage();
+      closeDb();
+    }
   }
 }
 
-const HYBRID_FAULT = "hybrid search answers an app 500 when its lexical half finds anything: lexical search envelope data must be a search-result object";
-
 test("each read sends an app only the fields it was approved for, and the owner every field, on SQLite", async (t) => {
   const { hybridForAppStatus } = await runScenario({ name: "sqlite" });
-  await t.test("hybrid search answers an app that finds granted text", { skip: HYBRID_FAULT }, () => {
+  await t.test("hybrid search answers an app that finds granted text", () => {
     assert.equal(hybridForAppStatus, 200);
   });
 });
@@ -391,7 +374,7 @@ test("each read sends an app only the fields it was approved for, and the owner 
 }, async (t) => {
   assert.ok(configuredPostgresTestUrl);
   const { hybridForAppStatus } = await runScenario({ databaseUrl: configuredPostgresTestUrl, name: "postgres" });
-  await t.test("hybrid search answers an app that finds granted text", { skip: HYBRID_FAULT }, () => {
+  await t.test("hybrid search answers an app that finds granted text", () => {
     assert.equal(hybridForAppStatus, 200);
   });
 });

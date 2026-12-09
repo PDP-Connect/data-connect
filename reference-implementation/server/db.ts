@@ -1952,6 +1952,9 @@ CREATE TABLE IF NOT EXISTS records (
   record_key    TEXT NOT NULL,
   record_json   TEXT NOT NULL,
   emitted_at    TEXT NOT NULL,
+  -- When this server first copied the record: this server's clock at the first copy (never the envelope's emitted_at), set
+  -- once on insert and never updated. NULL for rows copied before the column existed.
+  first_copied_at TEXT,
   -- The record's SEMANTIC time (when the thing happened): the manifest
   -- consent_time_field / cursor_field value from record_json, coerced to ISO
   -- (epoch-aware), falling back to emitted_at when no semantic field is declared
@@ -7246,6 +7249,8 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   }
   migrateLocalDeviceConnectorInstances(raw, opts);
   migrateRecordSemanticTimeColumn(raw);
+  // Deliberately nullable: existing writes do not prove when a record was first copied.
+  addColumnIfMissing(raw, "records", "first_copied_at", "TEXT");
   raw.exec(`
 DROP INDEX IF EXISTS idx_records_lookup;
 DROP INDEX IF EXISTS idx_records_version;
@@ -7254,6 +7259,10 @@ DROP INDEX IF EXISTS idx_blob_bindings_record;
 CREATE INDEX IF NOT EXISTS idx_records_lookup ON records(connector_instance_id, stream, record_key);
 CREATE INDEX IF NOT EXISTS idx_records_version ON records(connector_instance_id, stream, version);
 CREATE INDEX IF NOT EXISTS idx_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC);
+CREATE INDEX IF NOT EXISTS idx_records_placement_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC)
+  WHERE COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_records_placement_missing ON records(connector_instance_id, stream)
+  WHERE deleted = 0 AND COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NULL;
 CREATE INDEX IF NOT EXISTS idx_records_canonical_count ON records(connector_instance_id, deleted, stream, emitted_at);
 CREATE INDEX IF NOT EXISTS idx_record_changes_record ON record_changes(connector_instance_id, stream, record_key, version);
 CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connector_instance_id, stream, emitted_at);

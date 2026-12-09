@@ -104,21 +104,14 @@ export function fileRejectionCopy(code: string | undefined, name: string, fallba
   }
 }
 
-export function fileFormatCopy(format: string | null | undefined, name: string): string {
-  switch (format) {
-    case "strava_account_export_csv": return "Activity CSV";
-    case "strava_account_export_zip": return "Activity archive";
-    case "whatsapp_chat_export": return "Chat text file";
-    case "whatsapp_chat_export_zip": return "Chat archive";
-    case "legacy_records":
-    case "semantic_segments":
-    case "timeline_objects": return "Timeline export";
-    case "apple_health_export_xml": return "Health data file";
-    case "apple_health_export_zip": return "Health data archive";
-    case "viewing_activity_csv": return "Viewing history CSV";
-    case "viewing_activity_zip": return "Viewing history archive";
-    default: return `${name} export`;
-  }
+export function uploadFileLabel(manifest: {
+  setup?: { manual_or_upload?: { label?: string | null } | null } | null;
+  source?: { display?: { name?: string | null } | null } | null;
+  display_name?: string | null;
+} | null | undefined, fallbackName: string): string {
+  // Keep this precedence until the shared manifest service-name helper lands.
+  const name = manifest?.source?.display?.name?.trim() || manifest?.display_name?.trim() || fallbackName;
+  return manifest?.setup?.manual_or_upload?.label?.trim() || `${name} export`;
 }
 
 export const programCopy = {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { declaredRecordDateTime } from "../explore/record-calendar-day.ts";
 import type { PersonZone } from "../history/day-cut.ts";
-import { type ReadingItem, readingAuthorLabel, singularKind } from "../sources/lib/reading-view.ts";
+import { type ReadingItem, readingAuthorLabel } from "../sources/lib/reading-view.ts";
 import { TechnicalDisclosure } from "./page-kinds.tsx";
 import { RecordBodyText } from "./record-body-text.tsx";
 import { ReadingFocus } from "./reading-focus.tsx";
@@ -15,12 +15,13 @@ import { Row, RowGroup } from "./row.tsx";
  * and later pages are links, so a long conversation is never one page. `kind` is the plural the links
  * name ("messages").
  */
-export function ReadingView({ items, focusId, earlierHref, laterHref, kind, fromStartHref, parentKind, sourceName, zone = 0 }: {
+export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kindSingular, fromStartHref, parentKind, sourceName, zone = 0 }: {
   items: readonly ReadingItem[];
   focusId?: string | undefined;
   earlierHref?: string | undefined;
   laterHref?: string | undefined;
   kind: string;
+  kindSingular: string;
   /** Set when the opened message is past what the page could reach: it is shown alone, and this reads from the start. */
   fromStartHref?: string | undefined;
   /** What the record read in order is called, in the singular ("conversation"). */
@@ -58,7 +59,7 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, from
       </ol>
       {fromStartHref ? (
         <>
-          <p className="rr-g-reading__notice">{`This ${singularKind(kind)} is far into a long ${parentKind ?? "record"}.`}</p>
+          <p className="rr-g-reading__notice">{`This ${kindSingular} is far into a long ${parentKind ?? "record"}.`}</p>
           <RowGroup><Row href={fromStartHref} name={`Read the ${parentKind ?? "record"} from the start`} /></RowGroup>
         </>
       ) : null}

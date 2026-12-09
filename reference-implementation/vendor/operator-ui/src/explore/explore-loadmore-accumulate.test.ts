@@ -608,3 +608,47 @@ test("Upcoming trail mid-walk: a non-null last cursor keeps Load-more available"
   assert.equal(data.upcomingNextCursor, "ucursor-3", "still more to reach → the next upcoming cursor is offered");
   assert.equal(data.upcomingHasMore, true, "Load-more upcoming stays available mid-walk");
 });
+
+/**
+ * Upcoming-only Load more across a change of order. With no feed trail, the Upcoming head comes from a fresh first
+ * page while the `ucursors` trail resumes from cursors read in the order the trail was opened with. The fake server
+ * keeps one rule of the real one: a request that names a cursor (`upcomingCursor`, `upcomingTrailHead`) is refused with
+ * `invalid_cursor` when that cursor was read in another order than the request's own. Order "new" puts B before A;
+ * order "old" puts A before B. The trail was opened in "new", so its one cursor resumes after B.
+ */
+function orderChangingDataSource(headOrder: "new" | "old", trailOrder: "new" | "old") {
+  const order = { new: ["B", "A"], old: ["A", "B"] } as const;
+  const upcoming = (key: string) => ({ ...upcomingRecords("u", 1)[0], record_key: key, data: { title: key } }) as ExploreTimelineRecord;
+  const refusal = () => Object.assign(new Error("This page of Explore is out of date."), { code: "invalid_cursor" });
+  const orderOf = (cursor: string) => (cursor.startsWith("new:") ? "new" : "old");
+  const ds = makeTrailDataSource(new Map(), []);
+  return {
+    ...ds,
+    listExploreTimeline: (opts?: { upcomingCursor?: string | null; upcomingTrailHead?: string | null }): Promise<ExploreTimelinePage> => {
+      if (opts?.upcomingCursor) {
+        if (orderOf(opts.upcomingCursor) !== trailOrder) return Promise.reject(refusal());
+        return Promise.resolve(upcomingPage([upcoming(order[trailOrder][1])], null));
+      }
+      if (opts?.upcomingTrailHead && orderOf(opts.upcomingTrailHead) !== headOrder) return Promise.reject(refusal());
+      return Promise.resolve(timelinePageWithUpcoming([], [upcoming(order[headOrder][0])], 2, `${headOrder}:after-head`));
+    },
+  } satisfies DashboardDataSource;
+}
+
+test("Upcoming-only Load more: a head read in another order than its trail is refused, never mixed", async () => {
+  // Same order: the head and the trail show each upcoming record once.
+  const settled = await assembleExplorerData({ ucursors: "new:after-head" }, orderChangingDataSource("new", "new"), "https://rs.test");
+  assert.deepEqual(settled.upcoming.map((e) => e.recordId), ["B", "A"]);
+  // An index repair that falls back to the old order for the head's request and returns to the new order before the
+  // trail's request. Unbound, the head would show A (first in the old order) and the trail A again, and B would be
+  // shown nowhere. The head is refused instead, so the page restarts Explore from the top.
+  await assert.rejects(
+    assembleExplorerData({ ucursors: "new:after-head" }, orderChangingDataSource("old", "new"), "https://rs.test"),
+    (error: Error & { code?: string }) => error.code === "invalid_cursor"
+  );
+  // The trail read in the other order is refused as before.
+  await assert.rejects(
+    assembleExplorerData({ ucursors: "new:after-head" }, orderChangingDataSource("new", "old"), "https://rs.test"),
+    (error: Error & { code?: string }) => error.code === "invalid_cursor"
+  );
+});
