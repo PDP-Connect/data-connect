@@ -227,8 +227,15 @@ test("sending the invite to the sign-in service keeps it until the server says i
       assert.equal(saved(), token, "a sign-in that did not use this invite does not end it");
 
       // The person joined through the service: the server says this invite is no longer open, and it ends.
+      // Signing out would lead to an invite that can't be used, so the page offers only the way on.
       signedIn = "ended";
-      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy3));
+      await refresh(dom, (again) => {
+        assert.match(again.textContent ?? "", expectedCopy3);
+        assert.match(again.textContent ?? "", /This invite can’t be used any more\./);
+        assert.doesNotMatch(again.textContent ?? "", /sign out/i);
+        const actions = Array.from(again.querySelectorAll("a[href='/'], button")).map((item) => item.textContent);
+        assert.deepEqual(actions, ["Back to DataConnect"]);
+      });
       assert.equal(saved(), null, "a person who joined with this invite does not keep it in the tab");
     },
     `#token=${token}`,
@@ -679,6 +686,35 @@ function onlyValidTokenIsKnown(path: string, body: unknown) {
     ? Response.json(preview)
     : Response.json({ error: { code: "invite_unavailable", message: "This invite can't be used any more." } }, { status: 404 });
 }
+
+test("a link opened while the invite page is open replaces what it shows, as on a first load", async () => {
+  const asked: unknown[] = [];
+  await withInvite(
+    (path, body) => {
+      asked.push(body);
+      return onlyValidTokenIsKnown(path, body);
+    },
+    async (container, dom) => {
+      const open = async (hash: string) => {
+        await act(async () => {
+          dom.window.location.hash = hash;
+          await new Promise((settle) => dom.window.setTimeout(settle, 0));
+        });
+      };
+      assert.match(container.textContent ?? "", expectedCopy1);
+      // Only the fragment changes, so the page is not loaded again.
+      await open("#token=made-up-token");
+      assert.match(container.textContent ?? "", expectedCopy4);
+      assert.doesNotMatch(container.textContent ?? "", expectedCopy1);
+      assert.equal(dom.window.location.hash, "", "the token leaves the address");
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), null, "the earlier invite ends");
+      await open(`#token=${token}`);
+      assert.match(container.textContent ?? "", expectedCopy1);
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), token);
+      assert.deepEqual(asked, [{ token }, { token: "made-up-token" }, { token }]);
+    }
+  );
+});
 
 test("opening a link that can't be used ends the saved invite, so a refresh never shows the earlier one", async () => {
   const asked: unknown[] = [];
