@@ -8,7 +8,8 @@
 // route and it never returns the submitted secret. Owner-agent intent may point
 // at the owner-session capture page, but it never carries the credential itself.
 
-import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
+import { ownPersonScope, type PersonScope } from "../person-scope.ts";
+import type { ReadAuthority } from "../read-authority.ts";
 import {
   type ConnectorManifestLike,
   expectedStaticSecretCredentialKind,
@@ -161,14 +162,16 @@ interface ConnectorInstanceStore {
     sourceKind: string;
     sourceBindingKey: string;
   }) => Promise<ConnectorInstanceRow | null> | ConnectorInstanceRow | null;
-  updateStaticSecretBinding: (input: {
-    connectorInstanceId: string;
-    connectorId: string;
-    ownerSubjectId: string;
-    sourceBinding: Record<string, unknown>;
-    sourceBindingKey: string;
-    updatedAt: string;
-  }) => Promise<ConnectorInstanceRow | null> | ConnectorInstanceRow | null;
+  updateStaticSecretBinding: (
+    scope: PersonScope,
+    input: {
+      connectorInstanceId: string;
+      connectorId: string;
+      sourceBinding: Record<string, unknown>;
+      sourceBindingKey: string;
+      updatedAt: string;
+    }
+  ) => Promise<ConnectorInstanceRow | null> | ConnectorInstanceRow | null;
   updateStatus: (
     connectorInstanceId: string,
     args: {
@@ -500,10 +503,10 @@ function parseCaptureBody(
 
 async function updateDraftSetupFieldsBeforeProbe(
   ctx: MountRefStaticSecretCredentialsContext,
+  scope: PersonScope,
   input: {
     connectorId: string;
     connectorInstanceId: string;
-    ownerSubjectId: string;
     setupFields?: Record<string, string>;
   }
 ): Promise<void> {
@@ -535,10 +538,9 @@ async function updateDraftSetupFieldsBeforeProbe(
   // kind survives this write exactly as `updateStaticSecretBinding`'s own
   // guard (widened to admit `paused`) expects.
   binding.setup_fields = input.setupFields;
-  await store.updateStaticSecretBinding({
+  await store.updateStaticSecretBinding(scope, {
     connectorId: input.connectorId,
     connectorInstanceId: input.connectorInstanceId,
-    ownerSubjectId: input.ownerSubjectId,
     sourceBinding: binding,
     sourceBindingKey: instance.sourceBindingKey,
     updatedAt: ctx.now ? ctx.now() : new Date().toISOString(),
@@ -583,16 +585,17 @@ function currentBindingOrThrow(current: ConnectorInstanceRow): Record<string, un
 }
 
 async function resolveIdentityBindingConflict(
+  scope: PersonScope,
   ctx: MountRefStaticSecretCredentialsContext,
   store: ConnectorInstanceStore,
   current: ConnectorInstanceRow,
   sourceBindingKey: string,
   originalError: unknown,
-  input: { connectorId: string; ownerSubjectId: string }
+  connectorId: string
 ): Promise<ClaimedStaticSecretIdentity> {
   const winner = await store.getByBinding({
-    connectorId: input.connectorId,
-    ownerSubjectId: input.ownerSubjectId,
+    connectorId,
+    ownerSubjectId: scope.personId,
     sourceBindingKey,
     sourceKind: "account",
   });
@@ -615,7 +618,7 @@ async function resolveIdentityBindingConflict(
     const now = nowFor(ctx);
     await store.updateStatus(current.connectorInstanceId, {
       credentialStateChange: {
-        actorId: input.ownerSubjectId,
+        actorId: scope.personId,
         actorType: "owner_session",
         cause: "duplicate_static_secret_identity",
       },
@@ -630,17 +633,21 @@ async function resolveIdentityBindingConflict(
 
 async function claimProbedStaticSecretIdentity(
   ctx: MountRefStaticSecretCredentialsContext,
+  scope: PersonScope,
   input: {
     connectorId: string;
     connectorInstanceId: string;
-    ownerSubjectId: string;
     probedIdentity: string;
     secret: string;
     setupFields?: Record<string, string>;
   }
 ): Promise<ClaimedStaticSecretIdentity> {
   const store = requireConnectorInstanceStore(ctx);
-  const { identity, sourceBindingKey } = staticSecretIdentityClaim(input);
+  const { identity, sourceBindingKey } = staticSecretIdentityClaim({
+    connectorId: input.connectorId,
+    ownerSubjectId: scope.personId,
+    probedIdentity: input.probedIdentity,
+  });
   const current = await currentInstanceOrThrow(store, input.connectorInstanceId);
   const binding = currentBindingOrThrow(current);
   // `paused` is admitted alongside `active`: a recovered historical-archive
@@ -668,10 +675,9 @@ async function claimProbedStaticSecretIdentity(
     binding.setup_fields = input.setupFields;
   }
   try {
-    const updated = await store.updateStaticSecretBinding({
+    const updated = await store.updateStaticSecretBinding(scope, {
       connectorId: input.connectorId,
       connectorInstanceId: input.connectorInstanceId,
-      ownerSubjectId: input.ownerSubjectId,
       sourceBinding: binding,
       sourceBindingKey,
       updatedAt: nowFor(ctx),
@@ -687,7 +693,7 @@ async function claimProbedStaticSecretIdentity(
     if (!isStaticSecretBindingUniqueConflict(err)) {
       throw err;
     }
-    return resolveIdentityBindingConflict(ctx, store, current, sourceBindingKey, err, input);
+    return resolveIdentityBindingConflict(scope, ctx, store, current, sourceBindingKey, err, input.connectorId);
   }
 }
 
@@ -1295,7 +1301,8 @@ async function runStaticSecretCredentialCapture(
   connectorInstanceId: string,
   state: CaptureRequestState
 ): Promise<void> {
-  const ownerSubjectId = ownDataOwner(req);
+  const scope = ownPersonScope(req);
+  const ownerSubjectId = scope.personId;
   state.ownerSubjectId = ownerSubjectId;
   const capture = parseCaptureBody(ctx, res, req.body);
   if (!capture) {
@@ -1348,10 +1355,9 @@ async function runStaticSecretCredentialCapture(
   if (submittedSetupFields === null) {
     return;
   }
-  await updateDraftSetupFieldsBeforeProbe(ctx, {
+  await updateDraftSetupFieldsBeforeProbe(ctx, scope, {
     connectorId: namespace.connectorId,
     connectorInstanceId: namespace.connectorInstanceId,
-    ownerSubjectId,
     ...(submittedSetupFields ? { setupFields: submittedSetupFields } : {}),
   });
 
@@ -1385,9 +1391,8 @@ async function runStaticSecretCredentialCapture(
     return;
   }
   const { probedIdentity } = probeOutcome;
-  const { deduplicated, responseNamespace } = await claimOrGuardReplacement(ctx, {
+  const { deduplicated, responseNamespace } = await claimOrGuardReplacement(ctx, scope, {
     namespace,
-    ownerSubjectId,
     probedIdentity,
     secret,
     ...(submittedSetupFields ? { submittedSetupFields } : {}),
@@ -1410,19 +1415,18 @@ async function runStaticSecretCredentialCapture(
 // are never consulted as proof here (see assertActiveReplacementAllowedWithoutProbe).
 async function claimOrGuardReplacement(
   ctx: MountRefStaticSecretCredentialsContext,
+  scope: PersonScope,
   input: {
     namespace: ConnectorNamespace;
-    ownerSubjectId: string;
     probedIdentity: { detail: string | null; identity: string } | null;
     secret: string;
     submittedSetupFields?: Record<string, string>;
   }
 ): Promise<{ deduplicated: boolean; responseNamespace: ConnectorNamespace }> {
   if (input.probedIdentity) {
-    const claim = await claimProbedStaticSecretIdentity(ctx, {
+    const claim = await claimProbedStaticSecretIdentity(ctx, scope, {
       connectorId: input.namespace.connectorId,
       connectorInstanceId: input.namespace.connectorInstanceId,
-      ownerSubjectId: input.ownerSubjectId,
       probedIdentity: input.probedIdentity.identity,
       secret: input.secret,
       ...(input.submittedSetupFields ? { setupFields: input.submittedSetupFields } : {}),
