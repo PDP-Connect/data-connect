@@ -417,3 +417,13 @@ test("a request for one named account shows that account under the source name",
   const html = visibleMarkup(render(detail));
   assert.match(html, /work@example\.com/);
 });
+
+test("a return place that cannot be read is said in words on the review and shown as sent only under Technical details", () => {
+  const client: PendingApprovalClient = { display_name: "Notes", registered_at: null, return_host: "exa mple.com", verified_domain: null };
+  const review = render(consent(), false, client);
+  assert.ok(review.includes("DataConnect can&#x27;t tell where you go after you approve.") || review.includes("DataConnect can&#39;t tell where you go after you approve."));
+  assert.doesNotMatch(review, /exa mple|No address given/, "the review's words never show the text as sent");
+  const technical = render(consent(), false, client, false, true);
+  assert.match(technical, /<p>Return host as sent: <bdi>exa mple\.com<\/bdi><\/p>/, "under Technical details, as plain text");
+  assert.doesNotMatch(technical, /href="[^"]*exa mple/, "never a link");
+});

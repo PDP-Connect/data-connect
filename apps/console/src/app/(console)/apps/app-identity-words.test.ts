@@ -42,10 +42,11 @@ test("a return address is said as a place: this computer for any address on this
   }
 });
 
-test("a return address that cannot be read is said in neutral words, never as given", () => {
+test("a return place that cannot be read is said in the design lead's words, never as given and never as no address", () => {
   for (const host of ["exa mple.com", "[127.0.0.1]", "notes.example:99999"]) {
-    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, "Its return address could not be read.", host);
+    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, "DataConnect can't tell where you go after you approve.", host);
   }
+  assert.equal(pendingClientIdentity("Notes", client({ return_host: null })).address, "No address given.", "no place at all stays its own sentence");
 });
 
 test("a request whose own details could not be read says so and claims nothing", () => {

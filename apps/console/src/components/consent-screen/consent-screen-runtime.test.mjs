@@ -151,6 +151,27 @@ test("an unverified request names the callback without a trust chip", () => {
   assertPlainCopy(view.container);
 });
 
+test("a return place that cannot be read says DataConnect can't tell, and the text as sent is not on the page", () => {
+  const unreadable = structuredClone(model);
+  unreadable.client.trust = "unverified";
+  unreadable.client.returnTo = "exa mple.com";
+  const view = render(
+    createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      model: unreadable,
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    })
+  );
+  assert.ok(view.getByText("DataConnect can't tell where you go after you approve."));
+  // The text as sent is only in the Technical details fold (the request as plain text), never in the page's words.
+  const words = view.container.cloneNode(true);
+  for (const pre of words.querySelectorAll("pre")) pre.remove();
+  assert.doesNotMatch(words.textContent ?? "", /exa mple|No address given/);
+  assert.match([...view.container.querySelectorAll("pre")].map((pre) => pre.textContent).join(""), /"returnTo": "exa mple\.com"/);
+  assert.equal(view.container.querySelector('a[href*="exa"]'), null, "never a link");
+  cleanup();
+});
+
 test("the header says where this DataConnect is in people's words, never a raw address", () => {
   const header = (address) => {
     const view = render(createElement(ConsentScreen, {
