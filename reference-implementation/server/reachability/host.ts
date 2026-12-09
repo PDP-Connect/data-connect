@@ -64,6 +64,12 @@ export type ReachabilityHostInput = {
   rsPort: number;
   owner: string;
   passwordConfigured: boolean;
+  /**
+   * Whether the server asks for the owner's sign-in right now. The server row opens a route only while it
+   * does: with no sign-in, a request a route relays from outside can look like one from this device.
+   * Defaults to `passwordConfigured`.
+   */
+  ownerSignInOn?: () => boolean;
   /** Test seam; when omitted the service keeps its production recovery policy. */
   recoveryRetry?: Partial<RecoveryRetry>;
   /** "server" asks for the headless row where no desktop supervisor is present. */
@@ -109,6 +115,31 @@ function cipherSource(env: NodeJS.ProcessEnv): () => CredentialCipher | null {
   };
 }
 
+/**
+ * The server row's gates, in one place so they can be tested: a route opens, and is applied, only while the
+ * server asks for the owner's sign-in. `prepare` runs when a route is reviewed and `currentTarget` when it is
+ * reviewed and again when it is applied. The target is always the resource server's loopback port.
+ */
+export function serverRoutePolicy(input: {
+  ownerSignInOn: () => boolean;
+  rsPort: number;
+  socketHomeUsable: () => void;
+}): { prepare: () => Promise<void>; currentTarget: () => Promise<string> } {
+  const requireSignIn = () => {
+    if (!input.ownerSignInOn()) throw new ReachabilityError("owner_password_required");
+  };
+  return {
+    prepare: async () => {
+      input.socketHomeUsable();
+      requireSignIn();
+    },
+    currentTarget: async () => {
+      requireSignIn();
+      return `127.0.0.1:${input.rsPort}`;
+    },
+  };
+}
+
 export async function startServerReachability(input: ReachabilityHostInput): Promise<StartedReachability | undefined> {
   if (!(Number.isInteger(input.rsPort) && input.rsPort > 0)) {
     // A route needs a fixed target. An ephemeral port is not one.
@@ -123,6 +154,12 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
     Object.entries(SERVER_ROW.capabilities).map(([id, value]) => [id, { known: true, value }] as const)
   );
   hostCapabilities["runtime.session"] = { known: true, value: SERVER_ROW.usage.has("session") };
+  const ownerSignInOn = input.ownerSignInOn ?? (() => input.passwordConfigured);
+  const policy = serverRoutePolicy({
+    ownerSignInOn,
+    rsPort: input.rsPort,
+    socketHomeUsable: () => requireUsableSocketHome(home, "PDPP_DATA_DIR"),
+  });
   const service = await createReachabilityService(
     {
       hostCapabilities,
@@ -137,7 +174,7 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
       recoverAtBoot: true,
       ...(input.recoveryRetry !== undefined ? { recoveryRetry: input.recoveryRetry } : {}),
       acknowledgeDisconnect: async () => undefined,
-      prepare: async () => requireUsableSocketHome(home, "PDPP_DATA_DIR"),
+      ...policy,
       query: {
         home,
         owner: SERVER_STORAGE_OWNER,
@@ -157,6 +194,7 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
   // Where the listener binds is the one fact the lifecycle needs about confinement.
   service.observeHostConfinement({ known: true, value: isLoopbackBindHost(input.bindHost) });
   return {
+    passwordSet: async () => ownerSignInOn(),
     service,
     serviceVerifier: createServiceVerifier(),
     usage: (kind) => {

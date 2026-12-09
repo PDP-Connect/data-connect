@@ -10,6 +10,7 @@ const api = (async () => {
   mock.module("server-only", { exports: {} });
   mock.module("../lib/owner-token.ts", {
     exports: {
+      referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
       getAsInternalUrl: () => "http://reference.invalid",
       getOwnerToken: async () => "test-owner-token",
       ReferenceServerUnreachableError: class extends Error {},

@@ -15,6 +15,7 @@ mock.module(new URL("../../components/recordroom-shell-with-palette.tsx", import
 });
 mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getAsInternalUrl: () => "http://rs.test",
     ReferenceServerUnreachableError: class extends Error {},
   },

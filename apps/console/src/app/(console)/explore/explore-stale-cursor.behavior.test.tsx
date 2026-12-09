@@ -80,6 +80,7 @@ mock.module(new URL("../lib/data-source.ts", import.meta.url).href, { exports: {
 mock.module(new URL("../lib/verify-session.ts", import.meta.url).href, { exports: { verifyDashboardSession: async () => undefined } });
 mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, {
   exports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     ReferenceServerUnreachableError,
     getAsInternalUrl: () => "http://as.test",
     getRsInternalUrl: () => "http://rs.test",

@@ -117,3 +117,16 @@ test("a public origin is locked even on a loopback bind", () => {
   assert.equal(p.refuseBootReason, null);
   assert.equal(p.allowUnauthenticatedOwnerWhenDisabled, false);
 });
+
+// A name that starts with "127." is a public DNS name, not a loopback address.
+test("a declared origin or bind host that merely starts with 127. is exposed, not loopback", () => {
+  for (const referenceOrigin of ["https://127.evil.com", "http://127.0.0.1.nip.io:7662"]) {
+    const p = posture({ referenceOrigin });
+    assert.equal(p.hosted, true, referenceOrigin);
+    assert.equal(p.ownerAuthRequired, true, referenceOrigin);
+    assert.equal(p.allowUnauthenticatedOwnerWhenDisabled, false, referenceOrigin);
+  }
+  assert.equal(isLoopbackBindHost("127.evil.com"), false);
+  assert.equal(posture({ bindHost: "127.evil.com" }).hosted, true);
+  assert.equal(posture({ referenceOrigin: "http://127.0.0.1:7662" }).hosted, false, "a real loopback origin stays local");
+});
