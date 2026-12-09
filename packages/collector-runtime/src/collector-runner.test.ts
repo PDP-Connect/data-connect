@@ -2060,6 +2060,7 @@ test("a skipped capped backfill compacts only when its outbox qualifies", async 
       autoCompact: { minReclaimableBytes: reclaimableBytes + (shouldCompact ? 0 : 1) },
       baseUrl: "https://collector.invalid",
       connector: {
+        args: [],
         command: "fixture-would-fail-if-started",
         connector_id: connectorId,
         protocol_capabilities: [],
