@@ -655,7 +655,7 @@ test("an effectful setup action waits for Allow, and Allow runs it with its own 
 
 test("Choose another way selects the next way without running the step", async () => {
   const effectful = action({ effects: { ...none, requiresPrivilege: true } });
-  const second = { ...provider, providerId: "tunnl-gg", label: "Second" };
+  const second = { ...provider, providerId: "tunnl-gg", label: "Second", addressStability: { known: true, value: "ephemeral" } };
   const handler = host({
     "/catalog": ok({ ...catalog, providers: [provider, second] }),
     "/drafts": (call) => ok(call.body?.providerId === "localhost-run" ? draftWith([effectful]) : draftWith()),
@@ -1040,7 +1040,7 @@ test("a review that expires between the console's check and the approve is refus
 test("a hung old draft does not block preparation of a newly selected way", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "setTimeout"] });
   const never = deferred<Result>();
-  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
+  const other = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", addressStability: { known: true, value: "ephemeral" } };
   const nextDraft = { ...draftWith(), draftId: "d-next" };
   const nextReview = review("rev-next", "digest-next");
   nextReview.candidate.providerId = other.providerId;
@@ -1138,7 +1138,7 @@ test("an older missing-password observation cannot overwrite a newer true poll",
 
 test("a route preparation read stops applying after the selected way changes", async () => {
   const oldState = deferred<Result>();
-  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare" };
+  const alternate = { ...provider, providerId: "cloudflare-named", label: "Cloudflare", addressStability: { known: true, value: "ephemeral" } };
   const signIn = action({ step: { actor: "owner", purpose: "authorize" } });
   const handler = host({
     "/catalog": ok({ ...catalog, providers: [provider, alternate] }),
@@ -1204,7 +1204,7 @@ test("real trial-consent action: Turn on shows the trial's own facts, and one cl
     icon(1, "eye");
     assert.match(factLines[1] ?? "", /The service that provides the temporary address can see what passes through\./);
     icon(2, "timer");
-    assert.match(factLines[2] ?? "", /Free\. This address changes each time DataConnect restarts\. You will need to give your assistant the new one\./);
+    assert.match(factLines[2] ?? "", /Free\. This address is temporary\. It can stop or change at any time, and your assistant will then need the new one\. Good for trying DataConnect, not for staying connected\./);
     // The trial's own review heading and paragraph moved into the closed Details below the button.
     const details = card.querySelector("[data-disclosure]");
     assert.ok(details, "the card has one Details");
