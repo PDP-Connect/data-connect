@@ -9,6 +9,7 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
 import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
+import { midSentenceKind } from "../lib/source-record-label.ts";
 import { recordCalendarDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
@@ -164,10 +165,10 @@ export function declaredKindLabels(streams: readonly Pick<StreamManifestEntry, "
 /** Names a kind for one account; without an account it answers only when every account that has the kind says it the same way. */
 export type KindLabeler = (stream: string, connectionId?: string | null) => string;
 
-export function kindLabeler(connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "streamLabels">[]): KindLabeler {
+export function kindLabeler(connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "streamLabels" | "streams">[]): KindLabeler {
   return (stream, connectionId) => {
     if (connectionId) return exploreKindLabel(stream, connections.find((connection) => connection.connectionId === connectionId)?.streamLabels?.[stream]);
-    const said = new Set(connections.map((connection) => connection.streamLabels?.[stream]));
+    const said = new Set(connections.filter((connection) => connection.streams.includes(stream)).map((connection) => connection.streamLabels?.[stream]));
     const [only] = said;
     return exploreKindLabel(stream, said.size === 1 ? only : undefined);
   };
@@ -267,7 +268,7 @@ export function exploreCountLine(args: {
  * Kinds come first, then sources; a chosen exclusion reads "Not …". Names are the ones the rows show.
  */
 export function exploreScopeWords(args: {
-  connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "displayName" | "streamLabels">[];
+  connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "displayName" | "streamLabels" | "streams">[];
   excludeConnectionIds: readonly string[];
   excludeStreams: readonly string[];
   selectedConnectionIds: readonly string[];
@@ -331,7 +332,10 @@ export function groupDateFallbackRuns<T extends FallbackSource>(
     const first = open[0];
     if (first && open.length > 1) {
       const source = sourceName(first);
-      const label = `${formatCount(open.length, language)} ${kindOf(first.stream, first.connectionId).toLowerCase()}`;
+      const kind = kindOf(first.stream, first.connectionId);
+      const sourceDisplayName = source ?? first.sourceName ?? first.connectionDisplayName;
+      const noun = midSentenceKind(kind, sourceDisplayName ? { displayName: sourceDisplayName } : undefined) ?? kind;
+      const label = `${formatCount(open.length, language)} ${noun}`;
       items.push({
         label: source === null ? label : `${label} from ${source}`,
         run: open,

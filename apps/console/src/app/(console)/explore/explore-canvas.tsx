@@ -40,7 +40,7 @@
 "use client";
 
 import { countWords } from "@pdpp/display/plain-words";
-import { zoneName } from "../history/day-cut.ts";
+import { DEFAULT_LANGUAGE, zoneName } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
@@ -1820,9 +1820,10 @@ export function ConnectionFacets({
 // ─── Feed row ─────────────────────────────────────────────────────
 
 /** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
-const ExploreRowContext = createContext<{ kindChosen: boolean; kindOf: KindLabeler; multiAccountConnectors: ReadonlySet<string>; singleSource: boolean; zone: ViewerTimeZone }>({
+const ExploreRowContext = createContext<{ kindChosen: boolean; kindOf: KindLabeler; language: string; multiAccountConnectors: ReadonlySet<string>; singleSource: boolean; zone: ViewerTimeZone }>({
   kindChosen: false,
   kindOf: (stream) => exploreKindLabel(stream),
+  language: DEFAULT_LANGUAGE,
   singleSource: false,
   multiAccountConnectors: new Set(),
   zone: 0,
@@ -1896,7 +1897,7 @@ function BurstRow({
 }) {
   const [rep] = burst.entries;
   const entryCount = burst.entries.length;
-  const { kindOf } = useContext(ExploreRowContext);
+  const { kindOf, language } = useContext(ExploreRowContext);
   const kindLabel = rep?.stream ? kindOf(rep.stream, rep.connectionId) : "Records";
   const sourceName = rep?.connectionDisplayName ?? "Data source";
   // Keep each record directly reachable while limiting the initial page to its
@@ -1928,7 +1929,7 @@ function BurstRow({
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
       <div className="rr-x-burst__rows">
-        {groupDateFallbackRuns(visibleEntries, undefined, undefined, undefined, kindOf).map((item) => {
+        {groupDateFallbackRuns(visibleEntries, undefined, language, undefined, kindOf).map((item) => {
           if ("run" in item) {
             return (
               <FeedRunRow key={`run:${item.run.map(explorerPeekParam).join("|")}`} label={item.label} run={item.run} selectedPeekParam={selectedPeekParam}>
@@ -2177,7 +2178,7 @@ function FeedDays({
     };
   };
 }) {
-  const { kindChosen } = useContext(ExploreRowContext);
+  const { kindChosen, kindOf, language } = useContext(ExploreRowContext);
   if (dayGroups.length === 0) {
     const state = zeroResultsProps?.exploreState;
     const hasFilters = Boolean(
@@ -2244,7 +2245,7 @@ function FeedDays({
                 grouping layer; rendering separate bursts-then-singles arrays here is
                 what produced the live across-burst misorder (23m→19m→31m), so the
                 JSX never re-derives the order — it switches on the unit kind. */}
-            {dayItems(g.units, !kindChosen).map((dayItem) => {
+            {dayItems(g.units, !kindChosen, { kindOf, language }).map((dayItem) => {
               if (dayItem.kind === "burst") {
                 const { burst } = dayItem;
                 return (
@@ -2499,11 +2500,12 @@ function FeedBody({
     return {
       kindChosen,
       kindOf: kindLabeler(data.connections),
+      language,
       multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
       singleSource: data.selectedConnectionIds.length === 1,
       zone,
     };
-  }, [data.connections, data.selectedConnectionIds, kindChosen, zone]);
+  }, [data.connections, data.selectedConnectionIds, kindChosen, language, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language), [data.upcoming, now, zone, language]);

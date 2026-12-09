@@ -31,7 +31,7 @@ test("activity uses the requested sentence and keeps technical row facts folded"
   const src = await readFile(PAGE, "utf8");
   // DIRECTION.md §What the look is for: few words, with technical detail folded away.
   assert.ok(src.includes("What apps read and when."));
-  assert.ok(src.includes('<summary className="cursor-pointer whitespace-nowrap">Technical event data</summary>'));
+  assert.match(src, /<details>\s*<summary className="cursor-pointer">Technical event data<\/summary>/);
 });
 
 test("the Activity entry names disclosed source, kind and count when present", async () => {
@@ -62,17 +62,20 @@ test("activity details do not add a second breadcrumb with a loose separator", a
   assert.doesNotMatch(src, /<span aria-hidden="true" style=\{\{ margin: "0 calc\(var\(--spacing\) \* 2\)" \}\}>/);
 });
 
-test("the technical event data cell keeps its words on one line, and Peek too", async () => {
+test("the technical event data summary can wrap while the desktop Peek link stays on one line", async () => {
   const src = await readFile(PAGE, "utf8");
-  assert.match(src, /<summary className="[^"]*\bwhitespace-nowrap\b[^"]*">Technical event data<\/summary>/);
+  const summary = src.match(/<summary className="([^"]+)">Technical event data<\/summary>/);
+  assert.ok(summary?.[1], "the summary stays the event data disclosure control");
+  assert.ok(summary[1].split(/\s+/).includes("cursor-pointer"));
+  assert.ok(!summary[1].split(/\s+/).includes("whitespace-nowrap"), "the fixed-width summary must allow wrapping");
   assert.match(src, /<Link className="[^"]*\bwhitespace-nowrap\b[^"]*" href=\{peekHref\} scroll=\{false\}>Peek<\/Link>/);
 });
 
-test("a technical page lets every long value wrap inside a phone-width screen (390 px)", async () => {
+test("technical page styles allow long values to wrap", async () => {
   const css = await readFile(fileURLToPath(new URL("../../../styles/grammar.css", import.meta.url)), "utf8");
   const technical = css.match(/\.rr-g-page\[data-page-kind="technical"\] :is\(([^)]*)\) \{[^}]*overflow-wrap: anywhere;/);
   assert.ok(technical, "technical pages wrap long values anywhere");
-  for (const tag of ["dd", "dt", "td", "code", "li", "p"]) assert.ok(technical[1]?.split(",").map((part) => part.trim()).includes(tag), `${tag} wraps`);
+  for (const tag of ["dd", "dt", "td", "code", "li", "p", "summary"]) assert.ok(technical[1]?.split(",").map((part) => part.trim()).includes(tag), `${tag} wraps`);
   // A one-column grid whose track may shrink below its longest word; the two-column form keeps the same rule.
   assert.match(css, /\.rr-g-page\[data-page-kind="technical"\] \.rr-g-label-value-grid \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
   assert.match(css, /\.rr-g-page\[data-page-kind="technical"\] \.rr-g-label-value-grid \{[^}]*grid-template-columns: auto minmax\(0, 1fr\);/);

@@ -15,6 +15,7 @@ import {
   exploreKindFacetCount,
   exploreKindLabel,
   exploreRecordRow,
+  groupDateFallbackRuns,
   kindLabeler,
   exploreResultsLine,
   exploreScopeWords,
@@ -172,7 +173,7 @@ test("record names reject placeholders, identifiers and field-name values", () =
 });
 
 test("exploreScopeWords names the chosen kind and source in words", () => {
-  const connections = [{ connectionId: "c1", displayName: "Gmail" }];
+  const connections = [{ connectionId: "c1", displayName: "Gmail", streams: ["message_bodies", "labels"] }];
   const none = { connections, excludeConnectionIds: [], excludeStreams: [], selectedConnectionIds: [], selectedStreams: [] };
   assert.equal(exploreScopeWords(none), null);
   assert.equal(exploreScopeWords({ ...none, selectedStreams: ["message_bodies"], selectedConnectionIds: ["c1"] }), "Message bodies · Gmail");
@@ -211,6 +212,27 @@ test("the chosen-kind heading and the filter chips use the same declared label, 
   const other: ExplorerConnectionFacet = { connectionId: "s1", connectorId: "slack", displayName: "Slack", streamLabels: { messages: "Chat messages" }, streams: ["messages"] };
   assert.equal(kindLabeler([gmail, other])("messages"), "Messages");
   assert.equal(kindLabeler([gmail, other])("messages", "s1"), "Chat messages");
+});
+
+test("a kind uses a shared declaration only across accounts that actually contain it", () => {
+  const unrelated: ExplorerConnectionFacet = { connectionId: "s1", connectorId: "fixture", displayName: "Other account", streams: ["messages"] };
+  const input = { connections: [gmail, unrelated], excludeConnectionIds: [], excludeStreams: [], selectedConnectionIds: [], selectedStreams: ["message_bodies"] };
+  assert.equal(kindLabeler(input.connections)("message_bodies"), "The text of your emails");
+  assert.equal(exploreScopeWords(input), "The text of your emails");
+  const unlabeled = { ...unrelated, streams: ["message_bodies"] };
+  assert.equal(kindLabeler([gmail, unlabeled])("message_bodies"), "Message bodies");
+  const agrees = { ...unlabeled, streamLabels: { message_bodies: "The text of your emails" } };
+  assert.equal(kindLabeler([gmail, agrees])("message_bodies"), "The text of your emails");
+});
+
+test("date-fallback runs use the shared mid-sentence casing without flattening the declared name", () => {
+  const rows = [1, 2].map((id) => ({
+    connectionId: "same-account", connectorId: "fixture", displayAt: "2026-06-19", recordId: String(id),
+    sourceName: "Fixture source", stream: "activity",
+  }));
+  assert.deepEqual(groupDateFallbackRuns(rows, undefined, "en-GB", undefined, () => "Your API events on Device X"), [
+    { label: "2 API events on Device X from Fixture source", run: rows },
+  ]);
 });
 
 test("the chosen kind's sidebar number is the heading's exact total; a total that is not known says so", () => {
