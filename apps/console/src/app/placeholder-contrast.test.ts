@@ -85,3 +85,22 @@ test("Explore's toolbar buttons, query chevron and lens buttons, and the sources
     assert.match(new RegExp(`^\\${selector} \\{[^}]*\\}`, "m").exec(components)?.[0] ?? "", /var\(--control-border/, selector);
   }
 });
+
+// The People "…" buttons were painted with the divider token (1.46:1 on the page). Read the colours from the rules that draw them, so going back to a divider colour fails here.
+test("the People row '…' button's edge and focus ring reach 3:1 on the page, card and popover in both themes", () => {
+  const css = readFileSync(resolve(here, "(console)/settings/people/people-roster.module.css"), "utf8");
+  const edge = /\.menuTrigger \{[^}]*\}/.exec(css)?.[0] ?? "";
+  const focus = /\.menuTrigger:focus-visible,[^{]*\{[^}]*\}/.exec(css)?.[0] ?? "";
+  const painted = (rule: string, property: string) => new RegExp(`${property}:[^;]*var\\(--([a-z-]+)\\)`).exec(rule)?.[1] as string;
+  assert.equal(painted(edge, "border"), "control-border");
+  const ring = painted(focus, "outline");
+  assert.equal(ring, "ring");
+  for (const scope of [":root", '[data-theme="dark"]']) {
+    for (const surface of ["background", "card", "popover"]) {
+      for (const name of ["control-border", ring]) {
+        const ratio = contrast(oklchToLinear(token(scope, name)), oklchToLinear(token(scope, surface)));
+        assert.ok(ratio >= 3, `${scope} ${name} on ${surface}: ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+});
