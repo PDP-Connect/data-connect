@@ -22,7 +22,6 @@ export async function createReachabilityService(
   if (!(options.identity && options.secretBackend && options.hostCapabilities)) {
     throw new ReachabilityError("host_configuration_required");
   }
-  let service: ReachabilityService;
   const { stayOnStateDir, ...policy } = host;
   const api = createGozar({
     ...options,
@@ -62,7 +61,7 @@ export async function createReachabilityService(
   const stayOn = stayOnStateDir && currentTarget
     ? new StayOn({ api, home: host.query.home, intents: stayIntentFile(stayOnStateDir), currentTarget })
     : undefined;
-  service = new ReachabilityService(api, {
+  const service = new ReachabilityService(api, {
     ...policy,
     ...(stayOn ? { stayOn } : {}),
     hostCapabilities: options.hostCapabilities,

@@ -121,7 +121,6 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
   // read with currentTarget.
   const newService = async (bootId: string, options: { desktop?: boolean } = {}) => {
     const identity = { bootId, instanceId: "fixture-instance" }
-    let service: ReachabilityService
     const harness = await createTestingGozar({ acknowledgeOrigin: async (request) => {
       assert.equal(service.approvesChallengeAuthority(new URL(request.origin).host), false, "allocation alone grants no Host permission")
       const reply = await service.acknowledgeOrigin(request)
@@ -129,7 +128,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
       return reply
     }, effects: effects.effects, hostCapabilities, identity, secretBackend })
     harnesses.push(harness)
-    service = new ReachabilityService(harness.gozar, {
+    const service = new ReachabilityService(harness.gozar, {
       acknowledgeDisconnect: async () => undefined,
       hostCapabilities,
       identity,

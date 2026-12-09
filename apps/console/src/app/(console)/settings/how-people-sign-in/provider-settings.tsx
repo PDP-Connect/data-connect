@@ -105,8 +105,7 @@ export function ProviderSettings({ hasPassword, testResult }: { hasPassword: boo
               type="url"
               value={fields.issuer}
             />
-            <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
-            <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
+            <p className="rr-g-prose">Use the address your sign-in service gives for apps that sign people in.</p>
           </Field>
           <Field id="provider-client-id" label="App ID">
             <input

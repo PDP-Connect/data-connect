@@ -18,13 +18,14 @@ mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () =>
 mock.module("../../../components/recordroom-shell-with-palette.tsx", { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("main", { "data-testid": "normal-frame" }, children) } });
 let root: import("react-dom/client").Root;
 let ResolvedSurface: typeof import("./stream-viewer.tsx").ResolvedSurface;
+let StreamSurface: typeof import("./stream-viewer.tsx").StreamSurface;
 let SignInPreview: typeof import("./sign-in-preview.tsx").SignInPreview;
 let LaunchPresentation: typeof import("../../../connect/browser-session/[connectorId]/launch/launch-panel.tsx").LaunchPresentation;
 let FirstSyncBody: typeof import("../../../connect/status/[connectionId]/first-sync-body.tsx").FirstSyncBody;
 let firstSyncOutcome: typeof import("../../../connect/status/[connectionId]/first-sync-outcome.ts").firstSyncOutcome;
 test.before(async () => {
   const { createRoot } = await import("react-dom/client");
-  ({ ResolvedSurface } = await import("./stream-viewer.tsx"));
+  ({ ResolvedSurface, StreamSurface } = await import("./stream-viewer.tsx"));
   ({ SignInPreview } = await import("./sign-in-preview.tsx"));
   ({ LaunchPresentation } = await import("../../../connect/browser-session/[connectorId]/launch/launch-panel.tsx"));
   ({ FirstSyncBody } = await import("../../../connect/status/[connectionId]/first-sync-body.tsx"));
@@ -61,6 +62,23 @@ test("practice draws the real full-screen dialog, controls and panel without a b
       }
     }
   } finally { globalThis.fetch = originalFetch; await render(null); }
+});
+
+test("the button that ends a step follows the step's kind, not the service", async () => {
+  const cases = [
+    { kind: "manual_action", message: "Finish signing in to Northwind in the page above.", step: /Step 1 of 2: sign in/, button: "I've signed in" },
+    { kind: "manual_action", message: "Enter the 6-digit code Northwind sent to your phone, in the page above.", step: /Step 2 of 2: enter the security code/, button: "I've entered the code" },
+    { kind: "otp", message: "Enter the 6-digit code Northwind sent to your phone.", step: /Step 2 of 2: enter the security code/, button: "Continue" },
+  ];
+  for (const { kind, message, step, button } of cases) {
+    await render(React.createElement(StreamSurface, { connector: flowPreview.connector, interactionId: "sample-step", interactionKind: kind, interactionMessage: message, interactionRequiresResponse: true, pollForResolution: false, previewState: kind === "otp" ? "browser-code" : "browser-step", runId: "practice-run" }));
+    const panel = dom.window.document.querySelector('form[aria-label="Finish signing in"]');
+    assert.ok(panel, `${kind}: the panel is drawn`);
+    assert.match(panel.textContent ?? "", step, `${kind}: ${message}`);
+    const submit = panel.querySelector('button[type="submit"]');
+    assert.equal(submit?.textContent, button, `${kind}: ${message}`);
+  }
+  await render(null);
 });
 
 test("the shared heading counts sign-in steps only before confirmation and copying", async () => {

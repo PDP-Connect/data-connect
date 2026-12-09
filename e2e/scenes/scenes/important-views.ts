@@ -236,7 +236,7 @@ export const importantViewScenes = [
     pages: [{
       path: "/settings/people",
       heading: "People",
-      expect: "Just you so far.",
+      expect: "Invite someone to keep their own data here.",
     }],
   }),
 ] as const
