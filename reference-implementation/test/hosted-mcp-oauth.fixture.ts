@@ -971,7 +971,7 @@ export function buildHostedMcpPickerForm({
   challenge: string;
   sourceSelections: SourceSelection[];
   accessMode?: string;
-  grantDuration?: { digestTerms: { accessMode: string; grantExpiry: string }; value: string };
+  grantDuration?: { digestTerms: { accessMode: string; grantExpiry: string }; endDate?: string; value: string };
   grantExpiry?: string;
 }): URLSearchParams {
   const params = new URLSearchParams();
@@ -989,6 +989,9 @@ export function buildHostedMcpPickerForm({
   }
   if (grantDuration) {
     params.append("grant_duration", grantDuration.value);
+    if (grantDuration.endDate !== undefined) {
+      params.append("grant_end_date", grantDuration.endDate);
+    }
   }
   for (const { connectorId, connectionId = null, streamNames } of sourceSelections) {
     params.append("selection", encodeHostedMcpSelection({ connectionId, connectorId }));

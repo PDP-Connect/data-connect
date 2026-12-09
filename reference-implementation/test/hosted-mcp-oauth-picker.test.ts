@@ -303,6 +303,91 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       }
     });
 
+    // ── "Pick a date": the fifth length, a day the person picks ──
+    const dayFromNow = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10);
+    const pickDay = (date: string) => ({ digestTerms: { accessMode: "continuous", grantExpiry: date }, endDate: date, value: "custom" });
+    const issueDirect = async (tag: string, fields: Partial<Parameters<typeof buildHostedMcpPickerForm>[0]>) => {
+      const verifier = randomBytes(32).toString("base64url");
+      const params = buildHostedMcpPickerForm({
+        challenge: pkceChallenge(verifier),
+        client,
+        sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+        state: tag,
+        ...fields,
+      });
+      return { params, response: await exchangePackageCode({ asUrl, client, params }), verifier };
+    };
+
+    await t.test("Pick a date: the saved end is the end of the picked day in UTC, on the picker, the two-step path and the console's accept route", async () => {
+      const date = dayFromNow(40);
+      const end = `${date}T23:59:59.999Z`;
+      const direct = await issueDirect("custom-direct", { grantDuration: pickDay(date) });
+      assert.equal(direct.response.status, 302, await direct.response.clone().text());
+      const [directGrant] = await grantsFromCode(asUrl, client, direct.verifier, direct.response.headers.get("location"));
+      assert.equal(Date.parse(String(directGrant?.expires_at)), Date.parse(end), "picker: the grant ends at the end of the picked day");
+      assert.equal(directGrant?.access_mode, "continuous");
+
+      const reviewed = await approveReviewed(asUrl, client, spotify, "custom-reviewed", { grantDuration: pickDay(date) });
+      assert.equal(Date.parse(String(reviewed.expiresAt)), Date.parse(end), "two-step: the saved review issues exactly the picked day");
+      const cutoff = new Intl.DateTimeFormat("en-GB", {
+        day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
+      }).format(new Date(end));
+      assert.ok(reviewed.page.replace(/<[^>]+>/g, " ").includes(`Until ${cutoff} UTC.`), `the review states ${cutoff} UTC before issuance`);
+
+      const { response, verifier } = await acceptOnChallenge("custom-accept", (model, base) => ({
+        ...acceptBody(model, base, { digestTerms: pickDay(date).digestTerms, duration: "custom" }),
+        grant_end_date: date,
+      }));
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const [accepted] = await grantsFromCode(asUrl, client, verifier, stringField(response.body, "redirect_url"));
+      assert.equal(Date.parse(String(accepted?.expires_at)), Date.parse(end), "console accept: the same end");
+    });
+
+    await t.test("Pick a date refuses a missing, past, too distant or unreal day, and a word in place of a day; nothing is issued", async () => {
+      for (const bad of [undefined, "", " ", dayFromNow(-1), dayFromNow(6 * 365), "2031-02-30", "90d", "never", "1y"]) {
+        const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+        const { response } = await issueDirect(`custom-bad-${bad}`, {
+          grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: bad?.trim() ?? "" }, endDate: bad, value: "custom" },
+        });
+        const text = await response.text();
+        assert.equal(response.status, 400, `${JSON.stringify(bad)} must be refused`);
+        assert.equal(response.headers.get("location"), null);
+        if (!bad?.trim() || bad === "90d" || bad === "never" || bad === "1y") {
+          assert.ok(text.includes("Choose an end date first."), `${JSON.stringify(bad)}: ${text.slice(0, 200)}`);
+        }
+        assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before, "nothing is stored");
+      }
+      const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+      const { response } = await acceptOnChallenge("custom-accept-bad", (model, base) =>
+        acceptBody(model, base, { digestTerms: { accessMode: "continuous", grantExpiry: "" }, duration: "custom" })
+      );
+      assert.equal(response.status, 400, "console accept: a missing day is refused");
+      assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before);
+    });
+
+    await t.test("a day sent with another length is ignored, and a changed day cannot ride on another day's digest", async () => {
+      const ignored = await issueDirect("custom-ignored", {
+        grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: "never" }, endDate: dayFromNow(10), value: "never" },
+      });
+      assert.equal(ignored.response.status, 302, "the chosen length decides; a stray day is not a second answer");
+      const [grant] = await grantsFromCode(asUrl, client, ignored.verifier, ignored.response.headers.get("location"));
+      assert.equal(grant?.expires_at ?? null, null, "Until I remove it");
+
+      const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+      const verifier = randomBytes(32).toString("base64url");
+      const params = buildHostedMcpPickerForm({
+        challenge: pkceChallenge(verifier),
+        client,
+        grantDuration: pickDay(dayFromNow(20)),
+        sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+        state: "custom-stale",
+      });
+      params.set("grant_end_date", dayFromNow(400));
+      const stale = await exchangePackageCode({ asUrl, client, params });
+      assert.equal(stale.status, 400, "the page's digest covers the day");
+      assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before);
+    });
+
     await t.test("the two-step confirm refuses the new field and issues nothing, then still honours the saved choice", async () => {
       const verifier = randomBytes(32).toString("base64url");
       const params = buildHostedMcpPickerForm({

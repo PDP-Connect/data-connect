@@ -24,6 +24,7 @@ import test from "node:test";
 import { approvalDurationChoiceLabels } from "@pdpp/display";
 
 import {
+  HOSTED_MCP_CUSTOM_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
   HOSTED_MCP_GRANT_DURATION_CHOICES,
@@ -216,12 +217,16 @@ test("console calendar bounds are accepted at end of day and reject the followin
 
 // ── One posted length ────────────────────────────────────────────────────────
 
-test("the four lengths come in the console's order with the shared words", () => {
+test("the five lengths come in the console's order with the shared words", () => {
   assert.deepEqual(
     HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => [choice.id, choice.label]),
     [["24h", "24 hours"], ["90d", "90 days"], ["1y", "1 year"], ["never", "Until I remove it"]]
   );
-  assert.deepEqual(HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => choice.label), Object.values(approvalDurationChoiceLabels));
+  // "Pick a date" is the fifth: it stands for a day the person picks, not a fixed expiry.
+  assert.deepEqual(
+    [...HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => choice.label), approvalDurationChoiceLabels[HOSTED_MCP_CUSTOM_GRANT_DURATION_ID]],
+    Object.values(approvalDurationChoiceLabels)
+  );
   assert.equal(HOSTED_MCP_DEFAULT_GRANT_DURATION_ID, "90d", "the default stays 90 days");
 });
 
@@ -237,6 +242,21 @@ test("each length expands to the two fields the old form posted, and resolves to
     assert.deepEqual(expanded, { accessMode: want.accessMode, grantExpiry: want.grantExpiry });
     assert.deepEqual(resolveGrantExpiry(want.grantExpiry, want.accessMode, NOW), { expiresAt: want.expiresAt });
   }
+});
+
+test("Pick a date expands to the picked day, and refuses any answer that is not a day the server accepts", () => {
+  const day = (offset: number) => new Date(NOW + offset * 86_400_000).toISOString().slice(0, 10);
+  assert.deepEqual(expandGrantDuration({ grant_duration: "custom", grant_end_date: day(40) }, NOW), { accessMode: "continuous", grantExpiry: day(40) });
+  assert.deepEqual(resolveGrantExpiry(day(40), "continuous", NOW), { expiresAt: `${day(40)}T23:59:59.999Z` });
+  for (const bad of [undefined, "", " ", "90d", "never", "1y", day(-1), day(6 * 365), "2031-02-30", ["2031-01-01"], 20310101]) {
+    const expanded = expandGrantDuration({ grant_duration: "custom", grant_end_date: bad }, NOW);
+    assert.ok(expanded && "error" in expanded, `${JSON.stringify(bad)} must be refused`);
+  }
+  assert.deepEqual(expandGrantDuration({ grant_duration: "custom" }, NOW), { error: "Choose an end date first." });
+  // Beside an older field it is refused like every other length.
+  assert.ok("error" in (expandGrantDuration({ grant_duration: "custom", grant_end_date: day(40), grant_expiry: "never" }, NOW) ?? {}));
+  // A day sent with another length is not a second answer.
+  assert.deepEqual(expandGrantDuration({ grant_duration: "1y", grant_end_date: day(40) }, NOW), { accessMode: "continuous", grantExpiry: "1y" });
 });
 
 test("a request without the new field is left to the older two fields", () => {

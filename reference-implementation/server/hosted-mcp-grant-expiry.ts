@@ -35,7 +35,7 @@
  * "24 hours" choice of one list.
  */
 
-import { approvalDurationChoiceLabels } from "@pdpp/display";
+import { approvalChooseEndDate, approvalDurationChoiceLabels } from "@pdpp/display";
 
 /** An expiry option the picker offers. `days: null` means no scheduled end. */
 export interface GrantExpiryOption {
@@ -90,6 +90,14 @@ export const HOSTED_MCP_GRANT_DURATION_CHOICES: readonly GrantDurationChoice[] =
   ),
 ]);
 
+/**
+ * The fifth choice, "Pick a date": access lasts through the end of a day the person picks. It is not in
+ * `HOSTED_MCP_GRANT_DURATION_CHOICES` because it stands for no fixed expiry id; its date arrives in
+ * `GRANT_END_DATE_FIELD` and becomes the `grant_expiry` the approval path validates and digests.
+ */
+export const HOSTED_MCP_CUSTOM_GRANT_DURATION_ID = "custom" satisfies GrantDurationChoice["id"];
+export const GRANT_END_DATE_FIELD = "grant_end_date";
+
 /** The choice selected when the page loads. */
 export const HOSTED_MCP_DEFAULT_GRANT_DURATION_ID = HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID as GrantDurationChoice["id"];
 
@@ -114,7 +122,8 @@ export const GRANT_DURATION_OUT_OF_DATE = "This page is out of date. Start again
  * refuse the field outright instead: see `refusesGrantDuration`.
  */
 export function expandGrantDuration(
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  nowMs: number = Date.now()
 ): { error: string } | { accessMode: string; grantExpiry: string } | null {
   if (body.grant_duration === undefined) {
     return null;
@@ -124,6 +133,16 @@ export function expandGrantDuration(
     return { error: GRANT_DURATION_OUT_OF_DATE };
   }
   const submitted = typeof body.grant_duration === "string" ? body.grant_duration.trim() : "";
+  if (submitted === HOSTED_MCP_CUSTOM_GRANT_DURATION_ID) {
+    // Only a whole date is an answer. A missing date, or a value that is not one ("90d"), is refused rather than
+    // read as a quick-fill id or the default, so the saved end is always the day the person picked.
+    const date = typeof body[GRANT_END_DATE_FIELD] === "string" ? body[GRANT_END_DATE_FIELD].trim() : "";
+    const dated = date ? resolveDatedExpiry(date, nowMs) : null;
+    if (!dated) {
+      return { error: approvalChooseEndDate };
+    }
+    return "error" in dated ? dated : { accessMode: "continuous", grantExpiry: date };
+  }
   const choice = HOSTED_MCP_GRANT_DURATION_CHOICES.find((candidate) => candidate.id === submitted);
   if (!choice) {
     return { error: DURATION_ERROR };

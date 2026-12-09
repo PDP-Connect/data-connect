@@ -37,7 +37,7 @@ import type {
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
 import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
-import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
+import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, GRANT_END_DATE_FIELD, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
 import {
   type StreamScopeError,
@@ -1595,6 +1595,7 @@ async function buildChallengeApprovalBody(
     // Carried through so the shared expansion in the approval handler sees it
     // (and refuses it beside either older field) exactly as on the form route.
     grant_duration: submitted.grant_duration,
+    [GRANT_END_DATE_FIELD]: submitted[GRANT_END_DATE_FIELD],
     grant_expiry: submitted.grant_expiry,
     review_digest: submitted.review_digest,
     selection,

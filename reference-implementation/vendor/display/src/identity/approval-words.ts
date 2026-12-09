@@ -303,7 +303,7 @@ export const HOSTED_SINGLE_USE_TTL_MS = HOSTED_SINGLE_USE_HOURS * 60 * 60 * 1000
 export const approvalHostedSingleUseLabel = `${HOSTED_SINGLE_USE_HOURS} hours`;
 
 /**
- * The four lengths every approval page offers, in the order they are shown.
+ * The five lengths every approval page offers, in the order they are shown; "custom" ends on a date the person picks.
  * The console page and the server-drawn page both read their words from here.
  */
 export const approvalDurationChoiceLabels = {
@@ -311,7 +311,13 @@ export const approvalDurationChoiceLabels = {
   "90d": "90 days",
   "1y": "1 year",
   never: "Until I remove it",
+  custom: "Pick a date",
 } as const;
+
+/** The label of the date field shown with "Pick a date". Access lasts through the end of that day in UTC. */
+export const approvalEndDateLabel = "End date (UTC)";
+/** Why Allow is greyed while "Pick a date" is chosen without a date the server accepts. */
+export const approvalChooseEndDate = "Choose an end date first.";
 
 export const approvalDurationWords = {
   ongoing: "Until you remove it.",
@@ -390,6 +396,7 @@ export const approvalDurationChoiceLength: Record<keyof typeof approvalDurationC
   "90d": `for ${approvalDurationChoiceLabels["90d"]}`,
   "1y": `for ${approvalDurationChoiceLabels["1y"]}`,
   never: "until you remove it",
+  custom: "until the end of the day you pick (UTC)",
 };
 
 /**

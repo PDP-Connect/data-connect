@@ -47,7 +47,9 @@ import {
   approvalPickerNeedsSource,
   approvalBarPinned,
   approvalDurationChoiceLength,
+  approvalChooseEndDate,
   approvalDurationChoiceLabels,
+  approvalEndDateLabel,
   approvalPickerNote,
   approvalIdentity,
   approvalReviewNote,
@@ -1018,7 +1020,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     if (nothingChosen) {
       summary = approvalPickerNeedsSource;
     } else if (invalidExpiry) {
-      summary = "Choose an end date first.";
+      summary = approvalChooseEndDate;
     } else if (invalidRange) {
       summary = approvalCheckDates;
     } else {
@@ -1313,7 +1315,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
   // page cannot offer a duration the accept route would reject. The bare date
   // input still accepts any date the server's bounds allow.
   return <div className={styles.grantExpiryRow}>
-    {[{id:"once",label:approvalDurationChoiceLabels["24h"],days:null}, ...options, {id:"custom",label:"Pick a date",days:null}].map(option =>
+    {[{id:"once",label:approvalDurationChoiceLabels["24h"],days:null}, ...options, {id:"custom",label:approvalDurationChoiceLabels.custom,days:null}].map(option =>
       <Button tone="outlined" className={styles.chip} aria-pressed={choice === option.id} key={option.id}
         onClick={() => {
           setChoice(option.id);
@@ -1323,8 +1325,8 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options }: 
         {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry, language) : option.label}
       </Button>)}
     {choice === "custom" ? <label className={styles.dateControl}>
-      <span>End date (UTC)</span>
-      <CalendarDateInput aria-label="End date (UTC)" className={styles.dateInput} min={grantExpiryDateBounds().min} max={grantExpiryDateBounds().max} value={expiry} onChange={event => setExpiry(event.target.value)} />
+      <span>{approvalEndDateLabel}</span>
+      <CalendarDateInput aria-label={approvalEndDateLabel} className={styles.dateInput} min={grantExpiryDateBounds().min} max={grantExpiryDateBounds().max} value={expiry} onChange={event => setExpiry(event.target.value)} />
     </label> : null}
   </div>;
 }

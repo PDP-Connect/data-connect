@@ -106,6 +106,31 @@ test("approval order finds the keep sentence with the real app name in the middl
   }
 })
 
+test("approval order needs the same five lengths, in order, on a picker", async () => {
+  const page = await browser.newPage({ viewport: { height: 900, width: 390 } })
+  const radio = (label: string, checked = false) => `<label><input type="radio" name="grant_duration"${checked ? " checked" : ""}> ${label}</label>`
+  const html = (choices: string) => `
+    <h2>For how long</h2>
+    <fieldset>${choices}</fieldset>
+    <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+    <div data-account-head>Steam</div>
+    <div style="position:fixed;bottom:0"><p>1 data source</p><button>Allow</button><button>Don't allow</button></div>`
+  const lengthProblems = async (choices: string) => {
+    await page.setContent(html(choices))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    return (await approvalOrderProblems(page, { mode: "picker", sources: 1 })).filter(problem => problem.startsWith("Offer the lengths"))
+  }
+  try {
+    const four = ["24 hours", "90 days", "1 year", "Until I remove it"]
+    assert.deepEqual(await lengthProblems([...four, "Pick a date"].map(label => radio(label)).join("")), [])
+    assert.deepEqual(await lengthProblems(`${four.map(label => radio(label)).join("")}<button aria-pressed="true">4 Mar 2027</button>`), [], "a chosen day may stand for its name")
+    assert.equal((await lengthProblems(four.map(label => radio(label)).join(""))).length, 1, "four lengths are one short")
+    assert.equal((await lengthProblems([four[1], four[0], four[2], four[3], "Pick a date"].map(label => radio(label!)).join(""))).length, 1, "the order is checked")
+  } finally {
+    await page.close()
+  }
+})
+
 test("approval order measures the whole pinned region against 132px", async () => {
   const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
   const html = (below: number) => `

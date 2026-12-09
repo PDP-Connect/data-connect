@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalConfirmFirst, approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
+import { approvalChooseEndDate, approvalConfirmFirst, approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -480,6 +480,144 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
     }
   }
   assert.equal(digests.size, 4, "each length gives a different digest");
+});
+
+// "Pick a date" on the server-drawn page: the day the person picks is what the page hashes, what the review shows and
+// what the grant keeps, with or without scripts.
+const DAY = 86_400_000;
+const utcDay = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const grantRows = () => getDb().prepare("SELECT access_mode, expires_at FROM grants").all() as Array<{ access_mode: string; expires_at: string | null }>;
+
+test("with scripts on, Pick a date waits for a day the server accepts, and the grant ends at the end of that day in UTC", async () => {
+  const p = await openPickerDom();
+  try {
+    const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
+    const window = p.dom.window as MinimalWindow;
+    const box = mustExist(p.sourceBoxIn(mustExist(p.sources()[0], "source")), "source checkbox");
+    box.checked = true;
+    p.fire(box, "change");
+    tickConfirmation(p);
+    const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
+    const note = () => p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent;
+    const endDate = mustExist(p.form.querySelector('input[name="grant_end_date"]'), "the date field");
+    const custom = mustExist(p.form.querySelector('input[name="grant_duration"][value="custom"]'), "Pick a date");
+    custom.checked = true;
+    p.fire(custom, "change");
+    assert.equal(endDate.value, new Date(Date.now() + 90 * DAY).toISOString().slice(0, 10), "the day starts 90 days ahead, as on the app's page");
+    for (const bad of ["", utcDay(-1), utcDay(6 * 365)]) {
+      endDate.value = bad;
+      p.fire(endDate, "change");
+      assert.equal(allow.disabled, true, `${JSON.stringify(bad)}: Allow is greyed`);
+      assert.equal(note(), approvalChooseEndDate);
+    }
+    const date = utcDay(45);
+    const end = `${date}T23:59:59.999Z`;
+    endDate.value = date;
+    p.fire(endDate, "change");
+    const digest = mustExist(await p.awaitDecisionDigest(), "the page hashes the picked day");
+    assert.equal(allow.disabled, false);
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    const until = approvalEnd(Date.parse(end), { includeTime: true, timeZone: timeZone || "UTC" });
+    const sentence = `${until.replace(/^./u, (letter) => letter.toUpperCase())}${timeZone && timeZone !== "UTC" ? "" : " UTC"}.`;
+    assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, sentence, "the page states the instant access ends");
+
+    const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+    body.set("decision", "allow");
+    assert.deepEqual([body.getAll("grant_duration"), body.getAll("grant_end_date"), body.get("decision_digest")], [["custom"], [date], digest]);
+    const stale = new URLSearchParams(body);
+    stale.set("grant_end_date", utcDay(46));
+    assert.equal((await fetch(url, { body: stale, method: "POST", redirect: "manual" })).status, 400, "another day than the hashed one is refused");
+    assert.equal(grantRows().length, 0);
+    const approved = await fetch(url, { body, method: "POST", redirect: "manual" });
+    assert.equal(approved.status, 302, await approved.clone().text());
+    const grants = grantRows();
+    assert.equal(grants.length, 1);
+    assert.equal(grants[0]?.access_mode, "continuous");
+    assert.equal(Date.parse(String(grants[0]?.expires_at)), Date.parse(end), "the grant keeps exactly the picked day");
+  } finally {
+    await p.close();
+  }
+});
+
+test("without scripts, Pick a date carries the picked day into the saved review and the grant, and refuses a missing day", async () => {
+  const p = await openPickerDom(1, false);
+  try {
+    const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
+    const window = p.dom.window as MinimalWindow;
+    const post = (body: URLSearchParams, action = url) => fetch(action, { body, method: "POST", redirect: "manual" });
+    const source = mustExist(p.sources()[0], "source");
+    mustExist(p.sourceBoxIn(source), "source checkbox").checked = true;
+    mustExist(p.streamsIn(source)[0], "kind checkbox").checked = true;
+    mustExist(p.form.querySelector('input[name="grant_duration"][value="custom"]'), "Pick a date").checked = true;
+    const endDate = mustExist(p.form.querySelector('input[name="grant_end_date"]'), "the date field");
+    const formBody = () => {
+      const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+      body.set("decision", "allow");
+      return body;
+    };
+    assert.equal(endDate.value, "", "without scripts the field starts empty");
+    const missing = await post(formBody());
+    assert.equal(missing.status, 400);
+    assert.ok((await missing.text()).includes(approvalChooseEndDate), "the person is told to choose a day");
+    assert.equal(grantRows().length, 0);
+
+    const date = utcDay(30);
+    const end = `${date}T23:59:59.999Z`;
+    endDate.value = date;
+    const review = await post(formBody());
+    assert.equal(review.status, 200, "the first native submit shows the exact decision");
+    const { window: confirmation } = new JSDOM(await review.text()) as { window: MinimalWindow };
+    const cutoff = new Intl.DateTimeFormat("en-GB", {
+      day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
+    }).format(new Date(end));
+    assert.ok((confirmation.document.querySelector("body")?.textContent ?? "").includes(`Until ${cutoff} UTC.`), "the review names the picked day's end");
+    const confirm = mustExist(confirmation.document.querySelector('form[action="/oauth/authorize/mcp-package/confirm"]'), "confirm form");
+    mustExist(confirmation.document.querySelector('input[name="confirm_reviewed_decision"]'), "the review page's tick").checked = true;
+    const confirmed = new URLSearchParams(Array.from(new confirmation.FormData(confirm)));
+    assert.equal(confirmed.has("grant_end_date"), false, "the second step carries only the saved record's reference");
+    const approved = await post(new URLSearchParams([...confirmed, ["grant_duration", "custom"], ["grant_end_date", utcDay(300)]]), `${url}/confirm`);
+    assert.equal(approved.status, 400, "a length sent to the second step is refused; the saved day cannot be swapped");
+    const issued = await post(confirmed, `${url}/confirm`);
+    assert.equal(issued.status, 302);
+    const grants = grantRows();
+    assert.equal(grants.length, 1);
+    assert.equal(Date.parse(String(grants[0]?.expires_at)), Date.parse(end), "the grant keeps the day the review showed");
+  } finally {
+    await p.close();
+  }
+});
+
+test("with a picked day, Clear greys Allow and Don't allow issues nothing", async () => {
+  const p = await openPickerDom();
+  try {
+    const url = `http://localhost:${p.server.asPort}/oauth/authorize/mcp-package`;
+    const window = p.dom.window as MinimalWindow;
+    const box = mustExist(p.sourceBoxIn(mustExist(p.sources()[0], "source")), "source checkbox");
+    box.checked = true;
+    p.fire(box, "change");
+    tickConfirmation(p);
+    const custom = mustExist(p.form.querySelector('input[name="grant_duration"][value="custom"]'), "Pick a date");
+    custom.checked = true;
+    p.fire(custom, "change");
+    await p.awaitDecisionDigest();
+    const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
+    assert.equal(allow.disabled, false);
+    p.click("[data-hosted-mcp-clear-sources]");
+    assert.equal(allow.disabled, true, "Clear leaves nothing to allow");
+    assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
+    assert.equal(p.decisionDigestField()?.value, "", "no digest is left for the cleared choice");
+    box.checked = true;
+    p.fire(box, "change");
+    await p.awaitDecisionDigest();
+    const body = new URLSearchParams(Array.from(new window.FormData(p.form)));
+    body.set("decision", "cancel");
+    const refused = await fetch(`${url}/cancel`, { body, method: "POST", redirect: "manual" });
+    assert.equal(refused.status, 302);
+    assert.equal(new URL(mustExist(refused.headers.get("location"), "refusal redirect")).searchParams.get("error"), "access_denied");
+    assert.equal(grantRows().length, 0, "Don't allow with a picked day issues nothing");
+  } finally {
+    await p.close();
+  }
 });
 
 test("fixed choices show a local prospective cutoff and refresh while the owner waits", async () => {
