@@ -2388,6 +2388,7 @@ async function loadSearchFeed(
       return {
         connectionDisplayName: attribution.connectionDisplayName,
         connectionId: attribution.connectionId,
+        ...(attribution.inferred && { connectionInferred: true as const }),
         connectorId: hit.connector_id,
         displayAt: display.value,
         displayIsSemantic: display.isSemantic,
@@ -2460,6 +2461,7 @@ async function loadSearchFeed(
     return {
       connectionDisplayName: attribution.connectionDisplayName,
       connectionId: attribution.connectionId,
+      ...(attribution.inferred && { connectionInferred: true as const }),
       connectorId: hit.connector_id,
       displayAt: display.value,
       displayIsSemantic: display.isSemantic,

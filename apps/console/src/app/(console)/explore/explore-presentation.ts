@@ -242,6 +242,14 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
   return entry.hasOwnContent === false ? { muted: true, text: "No text" } : undefined;
 }
 
+/**
+ * Whether every row shown is from the one connection the person chose, so no row needs to say its source. A search
+ * hit that named no connection was matched to this one by its connector type alone, so it may be another account's.
+ */
+export function oneChosenSourceShown(selectedConnectionIds: readonly string[], rows: readonly Pick<ExplorerFeedEntry, "connectionInferred">[]): boolean {
+  return selectedConnectionIds.length === 1 && !rows.some((row) => row.connectionInferred);
+}
+
 /** The one row's visible text, kept free of wire names and technical identifiers. */
 export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt">, now: number, zone: ViewerTimeZone, language: string) {
   return {

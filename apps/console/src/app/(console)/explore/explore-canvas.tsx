@@ -183,6 +183,7 @@ import {
   exploreScopeWords,
   groupDateFallbackRuns,
   isMixedFeedRow,
+  oneChosenSourceShown,
   kindLabeler,
   type KindLabeler,
 } from "./explore-presentation.ts";
@@ -2501,10 +2502,10 @@ function FeedBody({
       kindOf: kindLabeler(data.connections),
       language,
       multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
-      singleSource: data.selectedConnectionIds.length === 1,
+      singleSource: oneChosenSourceShown(data.selectedConnectionIds, [...data.feed, ...data.upcoming]),
       zone,
     };
-  }, [data.connections, data.selectedConnectionIds, kindChosen, language, zone]);
+  }, [data.connections, data.feed, data.selectedConnectionIds, data.upcoming, kindChosen, language, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language), [data.upcoming, now, zone, language]);
