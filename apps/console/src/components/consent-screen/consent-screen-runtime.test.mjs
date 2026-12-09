@@ -59,7 +59,7 @@ globalThis.ResizeObserver = class {
 };
 const { ConsentScreen, ConsentUnavailable } = await import("./consent-screen-client.tsx");
 const { buildConsentDemoModel, resolveConsentDemoState } = await import("./consent-screen-demo.ts");
-const { buildHostedMcpConsentChallengeModel } = await import(
+const { buildHostedMcpConsentChallengeModel, renderHostedMcpSourceSelection } = await import(
   "../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts"
 );
 const { resolveStreamScopeSelection } = await import(
@@ -69,10 +69,8 @@ const { readShippedManifests } = await import(
   "../../../../../reference-implementation/test/helpers/shipped-manifests.ts"
 );
 const manifest = readShippedManifests().find((entry) => entry.file === "spotify.json").manifest;
-const model = await buildHostedMcpConsentChallengeModel(
-  "challenge",
-  "owner",
-  {
+function pickerCapabilities() {
+  return {
     canonicalConnectorKey: () => "spotify",
     encodeHostedMcpSelection: () => "source",
     encodeHostedMcpStreamSelection: ({ streamName }) => streamName,
@@ -83,10 +81,9 @@ const model = await buildHostedMcpConsentChallengeModel(
     listRegisteredConnectorIds: async () => [manifest.connector_id],
     listStreamsWithRecords: async () => [],
     projectBindingForWire: () => ({ display_name: "Spotify - owner", connection_id: "account" }),
-  },
-  {},
-  null
-);
+  };
+}
+const model = await buildHostedMcpConsentChallengeModel("challenge", "owner", pickerCapabilities(), {}, null);
 
 afterEach(cleanup);
 after(() => dom.window.close());
@@ -1693,6 +1690,89 @@ test("a purpose shows only when the app declared it, worded as the app's claim",
 });
 
 // ─── Fixed lengths and custom cutoffs stay truthful before Allow ─────────────
+
+test("Pick a date starts on the same calendar day in Console and hosted approval", async () => {
+  const hostedUi = await import("../../../../../reference-implementation/server/hosted-ui.ts");
+  const html = await renderHostedMcpSourceSelection("owner", null, "fixture", "DataConnect", pickerCapabilities(), hostedUi);
+  const savedZone = process.env.TZ;
+  const resolvedOptions = Object.getOwnPropertyDescriptor(Intl.DateTimeFormat.prototype, "resolvedOptions");
+  try {
+    for (const [zone, now, expected, chooseYearFirst, unknownZone] of [
+      ["America/Phoenix", "2026-12-04T06:55:00Z", "2027-03-03", false],
+      ["Asia/Tokyo", "2026-12-03T15:05:00Z", "2027-03-04", true],
+      // The browser zone is unknown at an instant whose Phoenix day differs from
+      // its UTC day, so both pages must prefill the UTC day (2027-03-04), not
+      // the Phoenix day (2027-03-03) the first case pins.
+      ["America/Phoenix", "2026-12-04T06:55:00Z", "2027-03-04", false, true],
+    ]) {
+      const label = unknownZone ? "unknown zone" : zone;
+      const endDateLabel = unknownZone ? "End date (UTC)" : "End date";
+      process.env.TZ = zone;
+      if (unknownZone) {
+        Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", {
+          configurable: true,
+          value: function () { return { ...resolvedOptions.value.call(this), timeZone: "" }; },
+        });
+      }
+      mock.timers.enable({ apis: ["Date"], now: Date.parse(now) });
+      const hosted = new JSDOM(html, {
+        pretendToBeVisual: true,
+        runScripts: "dangerously",
+        beforeParse(window) {
+          window.Date.now = () => Date.parse(now);
+          if (unknownZone && window.Intl) {
+            const hostedResolvedOptions = window.Intl.DateTimeFormat.prototype.resolvedOptions;
+            Object.defineProperty(window.Intl.DateTimeFormat.prototype, "resolvedOptions", {
+              configurable: true,
+              value: function () { return { ...hostedResolvedOptions.call(this), timeZone: "" }; },
+            });
+          }
+        },
+      });
+      try {
+        const view = pickerRegressionView(model);
+        await act(async () => {});
+        const hostedPicker = hosted.window.document;
+        const hostedDate = hostedPicker.querySelector('input[name="grant_end_date"]');
+        const hostedCustom = hostedPicker.querySelector('input[name="grant_duration"][value="custom"]');
+        const hostedYear = hostedPicker.querySelector('input[name="grant_duration"][value="1y"]');
+        assert.ok(hostedDate && hostedCustom && hostedYear);
+        assert.equal(hostedDate.getAttribute("aria-label"), endDateLabel, `${label}: hosted end date label`);
+        if (chooseYearFirst) {
+          hostedYear.click();
+          fireEvent.click(view.getByRole("button", { name: "1 year" }));
+        }
+        hostedCustom.click();
+        fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+        const consoleDate = view.getByLabelText(endDateLabel);
+        assert.equal(hostedDate.value, expected, `${label}: hosted prefill`);
+        assert.equal(consoleDate.value, hostedDate.value, `${label}: Console displays the same day`);
+
+        const typed = "2027-04-08";
+        hostedDate.value = typed;
+        hostedDate.dispatchEvent(new hosted.window.Event("change", { bubbles: true }));
+        fireEvent.change(consoleDate, { target: { value: typed } });
+        hostedYear.click();
+        fireEvent.click(view.getByRole("button", { name: "1 year" }));
+        hostedCustom.click();
+        fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+        assert.equal(hostedDate.value, typed, `${label}: hosted keeps the edited date`);
+        assert.equal(view.getByLabelText(endDateLabel).value, typed, `${label}: Console keeps the edited date`);
+      } finally {
+        hosted.window.close();
+        cleanup();
+        mock.timers.reset();
+        if (unknownZone && resolvedOptions) {
+          Object.defineProperty(Intl.DateTimeFormat.prototype, "resolvedOptions", resolvedOptions);
+        }
+      }
+    }
+  } finally {
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
+  }
+});
+
 test("fixed duration previews show prospective local end dates in any time zone", async () => {
   const savedZone = process.env.TZ;
   try {
