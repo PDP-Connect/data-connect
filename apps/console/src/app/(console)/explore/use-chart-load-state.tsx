@@ -14,13 +14,16 @@ export function useChartLoadState<Request>(key: string | null, request: Request 
   const readRequest = useEffectEvent(() => request);
   const [band, setBand] = useState<Band | null>(null);
   const [retryToken, setRetryToken] = useState({});
-  // With nothing to load, drop what was loaded, so a return to the same key reads as pending.
-  if ((key === null || request === null) && band !== null) setBand(null);
+  // Each new load starts from nothing, in the render that sees it, so what an earlier load left is never drawn for it.
+  const [startedFor, setStartedFor] = useState({ key, load, retryToken });
+  if (startedFor.key !== key || startedFor.load !== load || startedFor.retryToken !== retryToken) {
+    setStartedFor({ key, load, retryToken });
+    setBand(null);
+  }
   useEffect(() => {
     const currentRequest = readRequest();
     if (key === null || currentRequest === null) return;
     let cancelled = false;
-    setBand(null);
     const timer = setTimeout(() => setBand({ key, status: "slow" }), CHART_SLOW_DEADLINE_MS);
     load(currentRequest).then((result) => {
       if (!cancelled) setBand(result.ok ? { key, status: "loaded", series: result.series } : { key, status: "error" });
