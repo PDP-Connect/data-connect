@@ -29,7 +29,9 @@ import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
  * Why an archived source is on the list. Archived is only ever a recovered fragment: a data source that was removed
  * while its records were kept (server/recovered-fragment.ts). It never syncs and offers no action.
  */
-export const ARCHIVED_SENTENCE = "Saved from a data source that was removed.";
+import { ARCHIVED_SOURCE_SENTENCE } from "@pdpp/display";
+/** The one sentence for an archived entry; it lives in @pdpp/display so the server's approval chooser says it too. */
+export const ARCHIVED_SENTENCE = ARCHIVED_SOURCE_SENTENCE;
 
 export type SourceStatusRow =
   | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12
