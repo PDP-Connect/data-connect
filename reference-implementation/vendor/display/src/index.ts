@@ -108,6 +108,7 @@ export type {
 export { classifyRecordKind } from "./record/record-kind.ts";
 export type { GenericField, RecordPreview } from "./record/record-preview.ts";
 export { buildRecordPreview, humanRecordTitle, rowPrimary, rowSecondary } from "./record/record-preview.ts";
+export { isPageCode, recordWebUrl } from "./record/record-text.ts";
 export { ATTACHMENTS_ROLE, attachmentFields, attachmentsText, declaredAttachmentsFromMetadata, type DeclaredAttachment } from "./record/attachments-text.ts";
 export type { StructuredCell } from "./record/structured-value.ts";
 export { formatStructuredCell } from "./record/structured-value.ts";
@@ -158,6 +159,8 @@ export {
   RELATIVE_CUTOFF,
 } from "./time/timestamp.ts";
 
-export { labelOwnerSession } from "./identity/owner-session-label.ts";
+export { labelOwnerSession, UNNAMED_ACCOUNT_LABEL } from "./identity/owner-session-label.ts";
 
 export { declaredRecordContentFields, hasOwnRecordContent, isContentlessRecord, ownRecordContentFields, readableChildRelationships, RECORD_TEXT_SPACE } from "./record/contentless-record.ts";
+
+export { formattedRecordExcerpt, formattedRecordText, recordTextMediaType } from "./record/formatted-text-signs.ts";

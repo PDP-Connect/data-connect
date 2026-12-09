@@ -74,7 +74,7 @@ test("approval rows distinguish local, owner-set-up and unnamed requests", () =>
     ["Notebook", publicClient, ["Says it is Notebook.", "After you approve, you go back to notebook.example."]],
     ["Notebook", { ...publicClient, return_host: "this computer" }, ["Says it is Notebook.", "After you approve, you come back to this computer."]],
     ["Notebook", { ...publicClient, set_up_on_server: true, verified_domain: "server.example" }, ["Notebook · set up on this server"]],
-    ["An app that gave no name", { ...publicClient, display_name: null, return_host: null }, ["An app that gave no name.", "No address given"]],
+    ["An app that gave no name", { ...publicClient, display_name: null, return_host: null }, ["An app that gave no name.", "No address given."]],
     ["An app that gave no name", null, ["Could not check who is asking."]],
   ] as const) {
     const approval: PendingApproval = {
