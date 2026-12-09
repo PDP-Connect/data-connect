@@ -868,6 +868,7 @@
 			"AS DELETE /_ref/connectors/:connectorId/schedule",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/app-history/last-read",
+			"AS GET /_ref/connections",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/schedule",
@@ -889,6 +890,7 @@
 			"RS POST /v1/owner/connector-install/update"
 		],
 		"console page /data-sources/:connector/:stream": [
+			"AS GET /_ref/connections",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /owner/login",
@@ -904,6 +906,7 @@
 			"RS POST /v1/owner/show-on-today"
 		],
 		"console page /data-sources/:connector/:stream/:recordKey": [
+			"AS GET /_ref/connections",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /owner/login",
@@ -934,6 +937,7 @@
 		],
 		"console page /data-sources/:connector/technical": [
 			"AS DELETE /_ref/connectors/:connectorId/schedule",
+			"AS GET /_ref/connections",
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/schedule",
