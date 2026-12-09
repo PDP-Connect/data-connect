@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { z } from "zod";
 
 const slot = z.object({
@@ -11,7 +11,7 @@ const slot = z.object({
   clientId: z.string(),
   hasClientSecret: z.boolean(),
   label: z.string(),
-  revision: z.string(),
+  revision: z.string().min(1),
   tested: z.boolean(),
 });
 const configSchema = z.object({
@@ -28,14 +28,18 @@ const errorSchema = z.object({ error: z.object({ code: z.string(), configured_or
 type Config = z.infer<typeof configSchema>;
 type Fields = Pick<z.infer<typeof slot>, "issuer" | "clientId" | "label">;
 export type ProviderProblemMessage = { message: string; configuredOrigin: string | null };
-type Load = { config: Config } | { problem: ProviderProblemMessage } | null;
-const base = "/owner/provider";
+/** `unconfirmed`: a change may have been saved, so what is offered is "Check", which reads the saved state again. */
+type Load = { config: Config } | { problem: ProviderProblemMessage; unconfirmed: boolean } | null;
+const configPath = "/owner/provider/config";
+const enablePath = "/owner/provider/enable";
+type WritePath = typeof configPath | typeof enablePath;
+const unconfirmedMessage = "Couldn’t confirm the change. It may have been saved.";
 
 const testProblems: ReadonlyMap<string, string> = new Map([
   ["provider_admin_required", "Sign in as an admin to test the sign-in service."],
   ["provider_existing_proof_required", "Confirm your current sign-in before testing the new settings."],
   ["provider_password_rate_limited", "Too many attempts. Wait a moment before you try again."],
-  ["stale_provider_config", "The provider settings changed. Reload the page and test again."],
+  ["stale_provider_config", "The provider settings changed since this page opened. Open them again, then test."],
   ["provider_discovery_failed", "The provider’s address didn’t answer. Check the address and try again."],
   ["provider_busy", "The sign-in service is busy. Try again in a moment."],
   ["invalid_provider_attempt", "This test has expired. Start a new test sign-in."],
@@ -75,8 +79,8 @@ function difference(left: Fields, right: Fields): boolean {
   return left.issuer !== right.issuer || left.clientId !== right.clientId || left.label !== right.label;
 }
 
-function request(path: string, payload?: object, signal?: AbortSignal) {
-  return fetch(`${base}${path}`, {
+function request(path: WritePath, payload?: object, signal?: AbortSignal) {
+  return fetch(path, {
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",
@@ -125,18 +129,18 @@ function toProblemMessage(error: unknown, fallback: string): ProviderProblemMess
 }
 
 async function problem(response: Response, fallback: string): Promise<ProviderSettingsError> {
-  const parsed = errorSchema.safeParse(await response.json().catch(() => null));
-  const code = parsed.success ? parsed.data.error.code : "";
+  const body = errorSchema.safeParse(await response.json().catch(() => null));
+  return providerProblem(body.success ? body.data.error : { code: "" }, fallback);
+}
+
+function providerProblem({ code, configured_origin }: z.infer<typeof errorSchema>["error"], fallback: string) {
   const message = saveProblems.get(code) ?? testProblems.get(code) ?? fallback;
-  const configuredOrigin =
-    code === "provider_origin_mismatch" && parsed.success
-      ? safeConfiguredOrigin(parsed.data.error.configured_origin)
-      : null;
+  const configuredOrigin = code === "provider_origin_mismatch" ? safeConfiguredOrigin(configured_origin) : null;
   return new ProviderSettingsError(message, code, configuredOrigin);
 }
 
 async function readConfig(signal?: AbortSignal): Promise<Config> {
-  const response = await request("/config", undefined, signal);
+  const response = await request(configPath, undefined, signal);
   const fallback = "Couldn’t load the sign-in settings. Try again.";
   if (!response.ok) {
     throw await problem(response, fallback);
@@ -148,21 +152,98 @@ async function readConfig(signal?: AbortSignal): Promise<Config> {
   return config.data;
 }
 
-async function saveDraft(fields: Fields, clientSecret: string): Promise<string> {
-  const saved = await request("/config", {
-    issuer: fields.issuer.trim(),
-    clientId: fields.clientId.trim(),
-    label: fields.label.trim(),
-    clientSecret,
-  });
-  if (!saved.ok) {
-    throw await problem(saved, "Couldn’t save the sign-in settings. Try again.");
+type WriteReply = { status: number; body: unknown };
+type WriteAcknowledgement = { kind: "confirmed"; revision?: string };
+type WriteFailure = { kind: "refused"; issue: ProviderSettingsError } | { kind: "unconfirmed" };
+
+// These owner routes and their shared guards refuse before changing the settings.
+const sharedRefusals = new Set([
+  "400 provider_origin_mismatch",
+  "401 conflicting_credentials",
+  "401 no_credential",
+  "401 person_removed",
+  "401 provider_admin_required",
+  "401 unknown_person",
+  "403 csrf_token_invalid",
+  "403 provider_admin_required",
+  "403 server_pages_need_session",
+  "403 unsupported_credential",
+  "404 provider_origin_unconfigured",
+]);
+const writeRefusals = {
+  [configPath]: new Set([
+    "400 invalid_provider_config",
+    "409 credential_encryption_key_file_unreadable",
+    "409 credential_encryption_key_invalid",
+    "409 credential_encryption_key_missing",
+    "409 credential_plaintext_invalid",
+  ]),
+  [enablePath]: new Set(["409 identity_taken", "409 provider_only_people", "409 stale"]),
+};
+const writeFallback = {
+  [configPath]: "Couldn’t save the sign-in settings. Try again.",
+  [enablePath]: "Couldn’t turn on the sign-in service. Try again.",
+};
+
+function classifyWrite(path: WritePath, reply: WriteReply | null): WriteAcknowledgement | WriteFailure {
+  if (!reply || reply.status >= 500) return { kind: "unconfirmed" };
+  if (path === enablePath && reply.status === 204) return { kind: "confirmed" };
+  if (path === configPath && reply.status === 201) {
+    const revision = revisionSchema.safeParse(reply.body);
+    if (revision.success) return { kind: "confirmed", revision: revision.data.revision };
   }
-  const result = revisionSchema.safeParse(await saved.json().catch(() => null));
-  if (!result.success) {
-    throw new Error("Couldn’t confirm the saved draft. Reload the page before trying again.");
+  const refusal = errorSchema.safeParse(reply.body);
+  if (refusal.success) {
+    const key = `${reply.status} ${refusal.data.error.code}`;
+    if (sharedRefusals.has(key) || writeRefusals[path].has(key)) {
+      return { kind: "refused", issue: providerProblem(refusal.data.error, writeFallback[path]) };
+    }
   }
-  return result.data.revision;
+  return { kind: "unconfirmed" };
+}
+
+async function writeSettings(
+  path: WritePath,
+  payload: object,
+  onReadBack?: () => void
+): Promise<(WriteAcknowledgement & { config: Config }) | WriteFailure> {
+  let reply: WriteReply | null = null;
+  try {
+    const response = await request(path, payload);
+    const { status } = response;
+    const body = status === 204 || status >= 500 ? null : await response.json().catch(() => null);
+    reply = { status, body };
+  } catch {
+    // The request may have reached the server even if fetch produced no response.
+  }
+  const outcome = classifyWrite(path, reply);
+  if (outcome.kind !== "confirmed") return outcome;
+  onReadBack?.();
+  const config = await readConfig().catch(() => null);
+  return config ? { ...outcome, config } : { kind: "unconfirmed" };
+}
+
+type FoldState = { open: boolean; revision: number };
+type FoldEvent =
+  | { type: "activated" | "test-started" | "test-passed" | "refused" | "edit" | "undo" | "test-cancelled" }
+  | { type: "toggled"; open: boolean; revision: number };
+
+function reduceFold(state: FoldState, event: FoldEvent): FoldState {
+  switch (event.type) {
+    case "activated":
+      return { open: false, revision: state.revision + 1 };
+    case "test-started":
+    case "test-passed":
+    case "refused":
+    case "edit":
+    case "test-cancelled":
+      return { open: true, revision: state.revision + 1 };
+    case "undo":
+      return state;
+    case "toggled":
+      // A queued toggle can report an older DOM state before React commits the new one.
+      return event.revision === state.revision && event.open !== state.open ? { ...state, open: event.open } : state;
+  }
 }
 
 function initialFeedback(testResult?: string): string | null {
@@ -187,8 +268,24 @@ export function useProviderSettings(testResult?: string) {
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState(false);
   const [needsTest, setNeedsTest] = useState(false);
+  const [fold, dispatchFold] = useReducer(reduceFold, { open: false, revision: 0 });
+  const previouslyActive = useRef<boolean | null>(null);
+  // Set while a change may have been saved; kept on screen until a read of the settings succeeds, so a failed
+  // read never replaces "it may have been saved" with a plain read error.
+  const unconfirmed = useRef(false);
 
-  function setLoaded(nextConfig: Config) {
+  function setLoaded(nextConfig: Config, returnedTestFailure = false) {
+    if (nextConfig.active) {
+      if (previouslyActive.current === false) {
+        dispatchFold({ type: "activated" });
+      } else if (returnedTestFailure) {
+        dispatchFold({ type: "refused" });
+      } else if (nextConfig.draft?.tested) {
+        dispatchFold({ type: "test-passed" });
+      }
+    }
+    previouslyActive.current = nextConfig.active !== null;
+    unconfirmed.current = false;
     setLoad({ config: nextConfig });
     setFields(savedFields(nextConfig));
     setSecretPresent(false);
@@ -196,7 +293,17 @@ export function useProviderSettings(testResult?: string) {
   }
 
   function loadFailed(error: unknown) {
-    setLoad({ problem: toProblemMessage(error, "Couldn’t load the sign-in settings. Try again.") });
+    setLoad(
+      unconfirmed.current
+        ? { problem: { message: unconfirmedMessage, configuredOrigin: null }, unconfirmed: true }
+        : { problem: toProblemMessage(error, "Couldn’t load the sign-in settings. Try again."), unconfirmed: false }
+    );
+  }
+
+  /** The change may or may not have gone through: only reading the settings again can say. */
+  function uncertain() {
+    unconfirmed.current = true;
+    setLoad({ problem: { message: unconfirmedMessage, configuredOrigin: null }, unconfirmed: true });
   }
 
   useEffect(() => {
@@ -204,7 +311,7 @@ export function useProviderSettings(testResult?: string) {
     readConfig(controller.signal).then(
       (nextConfig) => {
         if (!controller.signal.aborted) {
-          setLoaded(nextConfig);
+          setLoaded(nextConfig, initialFeedback(testResult) !== null);
         }
       },
       (error: unknown) => {
@@ -230,15 +337,28 @@ export function useProviderSettings(testResult?: string) {
     clearResultFromAddress();
   }
 
-  function changeField(field: keyof Fields, value: string) {
-    setFields((current) => ({ ...current, [field]: value }));
+  function refuse(message: string | ProviderProblemMessage, currentConfig = config) {
+    setFeedback(message);
+    if (currentConfig?.active) dispatchFold({ type: "refused" });
+  }
+
+  function edit(nextFields: Fields, nextSecretPresent: boolean, nextClearSecret: boolean) {
     clearFeedback();
+    if (!config?.active) return;
+    const stillEdited = nextSecretPresent || nextClearSecret || difference(nextFields, savedFields(config));
+    dispatchFold({ type: stillEdited ? "edit" : "undo" });
+  }
+
+  function changeField(field: keyof Fields, value: string) {
+    const nextFields = { ...fields, [field]: value };
+    setFields(nextFields);
+    edit(nextFields, secretPresent, clearSecret);
   }
 
   async function retry() {
     setLoad(null);
     try {
-      setLoaded(await readConfig());
+      setLoaded(await readConfig(), feedback !== null);
     } catch (error) {
       loadFailed(error);
     }
@@ -251,22 +371,42 @@ export function useProviderSettings(testResult?: string) {
     clearFeedback();
     const mustSave = !config.draft || changed;
     if (mustSave && existingSecret && !clientSecret && !clearSecret) {
-      setFeedback("Enter the app secret again, or choose to use an app without a secret.");
+      refuse("Enter the app secret again, or choose to use an app without a secret.");
       return;
     }
+    if (config.active) dispatchFold({ type: "test-started" });
     setBusy(true);
     try {
-      const revision = mustSave ? await saveDraft(fields, clearSecret ? "" : clientSecret) : config.draft?.revision;
-
-      const current = await readConfig();
+      let revision = config.draft?.revision;
+      let current: Config;
+      if (mustSave) {
+        const outcome = await writeSettings(configPath, {
+          issuer: fields.issuer.trim(),
+          clientId: fields.clientId.trim(),
+          label: fields.label.trim(),
+          clientSecret: clearSecret ? "" : clientSecret,
+        });
+        if (outcome.kind === "unconfirmed") {
+          uncertain();
+          return;
+        }
+        if (outcome.kind === "refused") {
+          refuse(outcome.issue);
+          return;
+        }
+        current = outcome.config;
+        revision = outcome.revision;
+      } else {
+        current = await readConfig();
+      }
       setLoaded(current);
       if (current.draft?.revision !== revision) {
-        setFeedback("The provider settings changed. Check them before testing again.");
+        refuse("The provider settings changed. Check them before testing again.", current);
         return;
       }
       setProof(true);
     } catch (error) {
-      setFeedback(toProblemMessage(error, "Couldn’t prepare the test sign-in. Try again."));
+      refuse(toProblemMessage(error, "Couldn’t prepare the test sign-in. Try again."));
     } finally {
       setBusy(false);
     }
@@ -279,18 +419,15 @@ export function useProviderSettings(testResult?: string) {
     clearFeedback();
     setBusy(true);
     try {
-      const saved = await request("/enable", { revision: config.draft.revision });
-      if (!saved.ok) {
-        const issue = await problem(saved, "Couldn’t turn on the sign-in service. Try again.");
-        if (issue.code === "stale") {
-          setNeedsTest(true);
-        }
-        setFeedback(toProblemMessage(issue, "Couldn’t turn on the sign-in service. Try again."));
-        return;
+      const outcome = await writeSettings(enablePath, { revision: config.draft.revision }, () => setLoad(null));
+      if (outcome.kind === "unconfirmed") {
+        uncertain();
+      } else if (outcome.kind === "refused") {
+        if (outcome.issue.code === "stale") setNeedsTest(true);
+        refuse(outcome.issue);
+      } else {
+        setLoaded(outcome.config);
       }
-      await retry();
-    } catch {
-      setFeedback("Couldn’t confirm the change. Reload the page before trying again.");
     } finally {
       setBusy(false);
     }
@@ -305,20 +442,25 @@ export function useProviderSettings(testResult?: string) {
     existingSecret,
     feedback,
     fields,
+    fold,
     load,
     prepareTest,
     proof,
     providerProofLabel,
     retry,
     tested,
-    cancelProof: () => setProof(false),
+    toggleFold: (open: boolean) => dispatchFold({ type: "toggled", open, revision: fold.revision }),
+    cancelProof: () => {
+      setProof(false);
+      if (config?.active) dispatchFold({ type: "test-cancelled" });
+    },
     changeSecret: (present: boolean) => {
       setSecretPresent(present);
-      clearFeedback();
+      edit(fields, present, clearSecret);
     },
     changeClearSecret: (clear: boolean) => {
       setClearSecret(clear);
-      clearFeedback();
+      edit(fields, secretPresent, clear);
     },
   };
 }

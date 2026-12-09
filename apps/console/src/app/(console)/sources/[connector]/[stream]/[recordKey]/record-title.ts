@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, humanRecordTitle, humanizeFieldLabel, parseFieldRole, type PreviewKind, type RecordPreview, rowPrimary } from "@pdpp/display";
+import { isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { exploreRecordTitle } from "../../../../explore/explore-presentation.ts";
 import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
 
@@ -32,7 +33,14 @@ export function recordCrumbLabel(titlePreview: RecordPreview, streamName: string
 }
 
 
-type DetailCapability = { granted?: boolean | undefined; role?: unknown; schema?: unknown; type?: unknown };
+type DetailCapability = {
+  granted?: boolean | undefined;
+  role?: unknown;
+  schema?: unknown;
+  type?: unknown;
+  currency?: unknown;
+  currency_field?: unknown;
+};
 
 /**
  * The detail route receives both live access metadata and the connector's
@@ -53,7 +61,9 @@ export function recordDetailModel(
     const property = properties?.[name];
     const declared = property && typeof property === "object" && "x_pdpp_role" in property ? property.x_pdpp_role : undefined;
     return {
-      granted: capability?.granted !== false,
+      currency: typeof capability?.currency === "string" ? capability.currency : undefined,
+      currency_field: typeof capability?.currency_field === "string" ? capability.currency_field : undefined,
+      granted: isFieldGranted(capability),
       name,
       role: typeof capability?.role === "string" ? capability.role : typeof declared === "string" ? declared : undefined,
       type: typeof capability?.type === "string" ? capability.type : undefined,

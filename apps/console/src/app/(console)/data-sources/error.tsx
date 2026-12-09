@@ -80,7 +80,7 @@ function SourcesErrorContent({ error, retry }: ReadErrorProps) {
     return (
       <ErrorFrame>
         <ErrorPage
-          description="The server turned this request down. If DataConnect was just updated, reload the page."
+          description="The server turned this request down. If DataConnect was just updated, try again."
           error={error}
           onRetry={retry}
           pageName="Data sources"

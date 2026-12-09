@@ -7,7 +7,13 @@
   "exports": {
     ".": "./src/index.ts",
     "./health": "./src/health/axis-vocabulary.ts",
-    "./zone": "./src/time/zone-calendar.ts"
+    "./zone": "./src/time/zone-calendar.ts",
+    "./relative-time": "./src/time/relative-time.ts",
+    "./date-words": "./src/time/date-words.ts",
+    "./plain-words": "./src/text/plain-words.ts",
+    "./run-status": "./src/source/run-status.ts",
+    "./binding-kinds": "./src/source/binding-kinds.ts",
+    "./standing-words": "./src/identity/standing-words.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

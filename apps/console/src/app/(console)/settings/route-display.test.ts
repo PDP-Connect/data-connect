@@ -15,12 +15,13 @@ import {
   routeSentence,
   CHECKING_LINE,
   needsActionSentence,
+  routePortNote,
   STOPPED_SENTENCE,
   stoppedSentence,
   TEMPORARY_STOPPED_SENTENCE,
   type RouteDisplayInput,
 } from "./route-display.ts";
-import { diedRoute } from "./real-gozar-shapes.fixture.ts";
+import { diedRoute, projectCatalogFixture, projectRouteFixture } from "./real-gozar-shapes.fixture.ts";
 
 // Values copied from the secret-free /v1/owner/reachability/state snapshots of
 // the packaged native walk (plan050 evidence state-snapshots-run2.jsonl, same
@@ -70,41 +71,60 @@ test("the card never rests on Not confirmed yet: an unverified route has no proo
 
 // The relay library's own words, copied from a fresh install (rehearsal picture 50).
 const libraryRemedyText = "Verify the public HTTPS trial. Gozar requires an independent challenge over TLS; the SSH process and known-hosts are fine.";
-const liveUnverified = (remedyId?: string): RouteDisplayInput => ({
+// The temporary address's way: the one way whose address can stop working within minutes.
+const temporaryWay = "localhost-run";
+const liveUnverified = (remedyId?: string, providerId: string | null = null): RouteDisplayInput => ({
   state: "usable", routeState: "verified", cleanup: { state: "none" },
   presentation: { label: "Not confirmed" } as never,
   verification: { status: "unverified", vantage: "public", observedAt: "2026-11-18T07:08:13.767Z" },
+  providerId,
   ...(remedyId ? { binding: { remedy: { id: remedyId } } } : {}),
 });
 
 test("a live address that did not pass its check says Needs your action and then what to do", () => {
-  const route = liveUnverified("verify-trial");
+  const route = liveUnverified("verify-trial", temporaryWay);
   const headline = routeHeadline(route, "unknown", false);
   assert.equal(headline, "Needs your action");
   assert.equal(needsActionSentence(route, { headline, attention: null, proofRefreshUnsupported: false }), TEMPORARY_STOPPED_SENTENCE);
-  assert.equal(needsActionSentence(liveUnverified("reconnect-trial"), { headline, attention: null, proofRefreshUnsupported: false }), TEMPORARY_STOPPED_SENTENCE);
+  assert.equal(needsActionSentence(liveUnverified("reconnect-trial", temporaryWay), { headline, attention: null, proofRefreshUnsupported: false }), TEMPORARY_STOPPED_SENTENCE);
   assert.equal(TEMPORARY_STOPPED_SENTENCE, "This temporary address stopped working. Turn it on again to get a new address. Apps you connected through the old address need the new one.");
 });
 
 test("a cause this console has no sentence for reads the plain one, never the library's text", () => {
   for (const id of ["some-future-remedy", libraryRemedyText, undefined]) {
-    const route = liveUnverified(id);
+    const route = { ...liveUnverified(id), addressStability: { known: true, value: "stable" } } as const;
     const sentence = stoppedSentence(route);
     assert.equal(sentence, STOPPED_SENTENCE);
     assert.equal(sentence, "This address stopped working. Turn it on again.");
-    assert.doesNotMatch(sentence, /Gozar|TLS|SSH|known-hosts|trial/);
+    assert.doesNotMatch(sentence ?? "", /Gozar|TLS|SSH|known-hosts|trial/);
+  }
+});
+
+test("a stopped temporary address reads the temporary-address sentence by its way, with any remedy id or none", () => {
+  const headline = "Needs your action";
+  for (const id of [undefined, "some-future-remedy"]) {
+    const route = liveUnverified(id, temporaryWay);
+    assert.equal(stoppedSentence(route), TEMPORARY_STOPPED_SENTENCE);
+    assert.equal(needsActionSentence(route, { headline, attention: null, proofRefreshUnsupported: false }), TEMPORARY_STOPPED_SENTENCE);
+    assert.equal(attentionSentence("lost", route, "Temporary address", utc), TEMPORARY_STOPPED_SENTENCE);
+    assert.equal(attentionSentence("recheck-failed", route, "Temporary address", utc), TEMPORARY_STOPPED_SENTENCE);
+  }
+  // A remedy id alone no longer makes an address temporary: the way decides.
+  for (const providerId of ["made-up-lasting-way", null]) {
+    assert.equal(stoppedSentence(liveUnverified("verify-trial", providerId)), STOPPED_SENTENCE);
+    assert.match(attentionSentence("lost", liveUnverified("reconnect-trial", providerId), "Made-up service", utc), /^Your address stopped working\. Made-up service closed the connection\./);
   }
 });
 
 test("the temporary-address sentence also replaces the generic one when a re-check failed or the host lost it", () => {
-  const route = liveUnverified("verify-trial");
+  const route = liveUnverified("verify-trial", temporaryWay);
   assert.equal(attentionSentence("recheck-failed", route, "Tunnel service", utc), TEMPORARY_STOPPED_SENTENCE);
   assert.equal(attentionSentence("lost", route, "Tunnel service", utc), TEMPORARY_STOPPED_SENTENCE);
   assert.match(attentionSentence("recheck-failed", liveUnverified("x"), "Tunnel service", utc), /^We can't confirm the address still works\./);
 });
 
 test("when nothing can be done the card does not say Needs your action", () => {
-  const closed: RouteDisplayInput = { ...liveUnverified("verify-trial"), cleanup: { state: "confirmed" } };
+  const closed: RouteDisplayInput = { ...liveUnverified("verify-trial", temporaryWay), cleanup: { state: "confirmed" } };
   assert.equal(routeHeadline(closed, "unknown", false), "Off");
   const route = liveUnverified();
   assert.equal(needsActionSentence(route, { headline: "Off", attention: null, proofRefreshUnsupported: false }), null);
@@ -123,6 +143,7 @@ test("the first check reads Turning on even though the server calls the route un
   const unpublished = { label: "Unpublished", actions: [], reason: null } as RouteDisplayInput["presentation"];
   const fresh: RouteDisplayInput = {
     state: "usable", routeState: "detected", cleanup: { state: "none" }, presentation: unpublished,
+    addressStability: { known: true, value: "stable" },
     verification: { status: "unverified", vantage: "public", observedAt: null },
   };
   for (const phase of ["applying", "detected", "checking"]) assert.equal(routeHeadline(fresh, phase, false), "Turning on", phase);
@@ -305,4 +326,42 @@ test("server presentation controls On even when the raw route and lifecycle say 
   assert.equal(routeHeadline(route, "verified", false), "Needs your action");
   assert.match(proofLine(route, Date.now()), /Not confirmed yet/);
   assert.equal(routeHeadline({ ...route, presentation: { label: "Verified", actions: [], reason: null } }, "verified", false), "On");
+});
+
+test("declared stability controls which stopped-address sentence is shown", () => {
+  const selected = (providerId: string, addressStability: unknown) => {
+    const { providers: [way] } = projectCatalogFixture({
+      schemaVersion: 1, catalogRevision: "catalog-1", observedAt: "2026-12-08T00:00:00.000Z",
+      providers: [{
+        providerId, addressStability, availability: {},
+        configuration: { actions: [], inputRequirements: [], credentials: {}, values: {} },
+        facts: [], prerequisites: [],
+      }],
+    });
+    return { ...liveUnverified("unknown-remedy", providerId), addressStability: way?.addressStability };
+  };
+  const temporary = selected("future-way", { known: true, value: "ephemeral" });
+  assert.equal(stoppedSentence(temporary), TEMPORARY_STOPPED_SENTENCE);
+  assert.equal(attentionSentence("lost", temporary, "Public address", utc), TEMPORARY_STOPPED_SENTENCE);
+  assert.equal(attentionSentence("recheck-failed", temporary, "Public address", utc), TEMPORARY_STOPPED_SENTENCE);
+  const lasting = selected(temporaryWay, { known: true, value: "stable" });
+  assert.equal(stoppedSentence(lasting), STOPPED_SENTENCE);
+  assert.equal(stoppedSentence(selected("future-way", { known: false, reason: "not-observed" })), STOPPED_SENTENCE);
+  assert.equal(stoppedSentence(selected(temporaryWay, { known: false, reason: "not-observed" })), TEMPORARY_STOPPED_SENTENCE);
+});
+
+test("once a way is on, its route says whether the address has a port; without that the route says nothing", () => {
+  const note = "Made-up note the way wrote about its port.";
+  assert.equal(routePortNote(projectRouteFixture({ portInAddress: true, portNote: note })), note);
+  assert.equal(routePortNote(projectRouteFixture({ portInAddress: false, portNote: null })), null);
+  assert.equal(routePortNote(projectRouteFixture({ portInAddress: true, portNote: null })), null, "the way wrote no note");
+  assert.equal(routePortNote(projectRouteFixture({ portInAddress: true, portNote: "   " })), null, "blank note");
+  const undecided = projectRouteFixture({ portInAddress: null, portNote: note });
+  assert.deepEqual(undecided.properties, { address: { portInAddress: null, portNote: note } });
+  assert.equal(routePortNote(undecided), undefined, "not known");
+  const partial = projectRouteFixture({ portInAddress: false });
+  assert.deepEqual(partial.properties, { address: { portInAddress: false } });
+  const absent = projectRouteFixture();
+  assert.equal(Object.hasOwn(absent, "properties"), false);
+  assert.equal(routePortNote(absent), undefined, "facts absent");
 });

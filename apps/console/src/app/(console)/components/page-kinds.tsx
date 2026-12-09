@@ -18,7 +18,7 @@
  */
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { type ListGroupData, RowGroups } from "./row.tsx";
 import { SupportCopy } from "./support-copy.tsx";
 import { TechnicalDetailsLink } from "./technical-details-link.tsx";
@@ -35,6 +35,8 @@ type FrameProps = {
   mark?: ReactNode;
   /** One sentence under the title, in second text. */
   intro?: ReactNode;
+  /** What a Thing holds ("1,204 records"), on its own line under the name; never beside the title. */
+  count?: ReactNode;
   /** A Thing's state line or a Check's verdict: one sentence at state size, with its one action. */
   state?: ReactNode;
   /** The one head action (a List's "add"). */
@@ -81,6 +83,23 @@ function Trail({ items }: { items: readonly Crumb[] }) {
   );
 }
 
+/** A form disclosure for settings already in use, closed unless `open`; an unset label leaves setup unfolded. */
+export function SettingsDisclosure({ label, open, onToggle, ref, children }: {
+  label: string | undefined;
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
+  ref?: Ref<HTMLDetailsElement>;
+  children: ReactNode;
+}) {
+  if (label === undefined) return <>{children}</>;
+  return (
+    <details ref={ref} open={open || undefined} onToggle={onToggle ? (event) => onToggle(event.currentTarget.open) : undefined}>
+      <summary>{label}</summary>
+      <div className="rr-g-stack">{children}</div>
+    </details>
+  );
+}
+
 export function TechnicalDisclosure({ label, children, open }: { label: string; children: ReactNode; open?: boolean }) {
   return (
     <details className="rr-g-technical" open={open || undefined}>
@@ -90,7 +109,7 @@ export function TechnicalDisclosure({ label, children, open }: { label: string; 
   );
 }
 
-function PageFrame({ kind, title, trail, mark, intro, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
+function PageFrame({ kind, title, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
   const hasBody = Boolean(children || rows?.length);
   const content = (
     <>
@@ -104,6 +123,7 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
           {action ? <div>{action}</div> : null}
         </div>
         {intro ? <p className="rr-g-page__intro">{intro}</p> : null}
+        {count !== undefined && count !== null ? <p className="rr-g-page__count">{count}</p> : null}
         {state ? <div className="rr-g-page__state">{state}</div> : null}
       </header>
       {hasBody ? <div className="rr-g-page__body">{rows?.length ? <RowGroups groups={rows} /> : null}{children}</div> : null}
@@ -126,17 +146,16 @@ function PageFrame({ kind, title, trail, mark, intro, state, action, submit, sti
   );
 }
 
-type Common = Omit<FrameProps, "kind" | "mark" | "state" | "action" | "submit" | "stickySubmit" | "submitPinned" | "rows">;
+type Common = Omit<FrameProps, "kind" | "count" | "mark" | "state" | "action" | "submit" | "stickySubmit" | "submitPinned" | "rows">;
 
 /** Home, Data sources, Apps, Settings, Tokens, Webhooks... Head, summary, groups of rows. */
 export function ListPage({ summary, action, ...rest }: Common & { summary?: ReactNode; action?: ReactNode; state?: ReactNode; rows?: readonly ListGroupData[] }) {
   return <PageFrame kind="list" {...rest} action={action} intro={rest.intro ?? summary} />;
 }
 
-/** One source, one app, one record, one sync, one token. `count` is what it holds, beside its name. */
+/** One source, one app, one record, one sync, one token. `count` is what it holds, on its own line under the name. */
 export function ThingPage({ mark, state, count, title, ...rest }: Common & { mark?: ReactNode; state?: ReactNode; count?: ReactNode }) {
-  const named = count === undefined || count === null ? title : <>{title} <span className="rr-g-page__count">{count}</span></>;
-  return <PageFrame kind="thing" {...rest} mark={mark} state={state} title={named} />;
+  return <PageFrame kind="thing" {...rest} count={count} mark={mark} state={state} title={title} />;
 }
 
 /** Add a source, a setup step, connect an app, approve a request. */

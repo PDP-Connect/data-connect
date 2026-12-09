@@ -665,6 +665,46 @@ describe("reference stack staging contract", () => {
     expect(result).toEqual({ manifest, reused: true, root })
   })
 
+  it("still verifies a reused root, and refuses to restage when the caller requires the current one", () => {
+    const root = fixtureRoot()
+    writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3}\n')
+    writeLaunchScript(root)
+    const manifest = buildManifest({
+      nodeBinary: process.execPath,
+      projectRoot: root,
+      stageRoot: root,
+      target: "linux-x64",
+      profile: "debug",
+    })
+    writeFileSync(
+      join(root, "manifest.json"),
+      `${JSON.stringify(manifest, null, 2)}\n`
+    )
+    const stage = options =>
+      stageReferenceStack({
+        projectRoot: root,
+        outputRoot: root,
+        nodeBinary: process.execPath,
+        target: "linux-x64",
+        profile: "debug",
+        ...options,
+      })
+
+    expect(stage({ requireCurrent: true }).reused).toBe(true)
+
+    // A staged file that no longer matches the manifest fails either way.
+    writeFileSync(join(root, "launch.mjs"), "// edited after staging\n")
+    expect(() => stage({})).toThrow(/failed integrity verification/)
+    expect(() => stage({ requireCurrent: true })).toThrow(
+      /failed integrity verification/
+    )
+
+    // Changed inputs: the release workflow's caller gets an error, never a
+    // fresh stage that no earlier check has seen.
+    writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3,"x":1}\n')
+    expect(() => stage({ requireCurrent: true })).toThrow(/no longer matches/)
+  })
+
   it.skipIf(process.platform !== "linux")(
     "reuses the explicit release stage from Tauri's target-triple hook",
     () => {

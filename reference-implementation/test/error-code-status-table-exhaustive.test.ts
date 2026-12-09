@@ -56,6 +56,7 @@ const EXPECTED_CODE_TO_STATUS = {
   connector_run_active: 409,
   connector_version_not_current: 403,
   connector_instance_busy: 503,
+  connector_instance_storage_stalled: 503,
   // The three config-revision codes. `stale_write` is a propose() whose
   // baseRevision/baseEpoch missed the current pointer, and `not_proposed` is a
   // confirm() against a revision that is not awaiting confirmation -- both are
@@ -134,6 +135,7 @@ const EXPECTED_CODE_TO_STATUS = {
   static_secret_identity_revoked: 409,
   static_secret_identity_unavailable: 503,
   static_secret_identity_unverified_replacement: 409,
+  storage_lock_timeout: 503,
   stream_not_declared: 404,
   unknown_field: 400,
   unsupported_version: 400,

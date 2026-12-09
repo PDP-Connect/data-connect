@@ -26,6 +26,6 @@ test("an optional catalog that never answers cannot keep the source page stream 
   const result = await AddAnotherAccount({ connectorKey: "gmail", deadlineMs: 5 });
   assert.match(
     renderToStaticMarkup(result),
-    /<p role="alert">Could not check whether another account can be added\. Reload this page to try again\.<\/p>/
+    /<p role="alert">Could not check whether another account can be added\. <button[^>]*>Try again<\/button><\/p>/
   );
 });

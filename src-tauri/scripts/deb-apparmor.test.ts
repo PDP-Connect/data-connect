@@ -148,6 +148,8 @@ describe("deb maintainer scripts", () => {
     apparmor: boolean
     // "rejects" fails the -Q parse check; "fails" fails only the -r load.
     parser: "ok" | "rejects" | "fails" | "absent"
+    // "absent" models a minimal image without desktop-file-utils.
+    desktopDatabase?: "absent"
   }) {
     root = mkdtempSync(join(tmpdir(), "dataconnect-deb-apparmor-"))
     const bin = join(root, "bin")
@@ -161,7 +163,9 @@ describe("deb maintainer scripts", () => {
       writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`)
       chmodSync(join(bin, name), 0o755)
     }
-    stub("update-desktop-database", "exit 0")
+    if (options.desktopDatabase !== "absent") {
+      stub("update-desktop-database", "exit 0")
+    }
     if (options.parser !== "absent") {
       stub(
         "apparmor_parser",
@@ -189,7 +193,11 @@ describe("deb maintainer scripts", () => {
           DATACONNECT_APPARMOR_SOURCE: source,
           DATACONNECT_APPARMOR_SYSFS: sysfs,
           // No /usr/sbin: the only apparmor_parser is the stub, if any.
-          PATH: `${bin}:/usr/bin:/bin`,
+          // With desktop-file-utils absent, hide the host's copy too.
+          PATH:
+            options.desktopDatabase === "absent"
+              ? bin
+              : `${bin}:/usr/bin:/bin`,
         },
       })
     const parserCalls = () =>
@@ -202,6 +210,18 @@ describe("deb maintainer scripts", () => {
     const result = run(postInstall, "configure")
     expect(result.status).toBe(0)
     expect(parserCalls()).toBe("")
+  })
+
+  it("post-install prints nothing and succeeds when update-desktop-database is absent", () => {
+    const { run } = setup({
+      apparmor: false,
+      parser: "absent",
+      desktopDatabase: "absent",
+    })
+    const result = run(postInstall, "configure")
+    expect(result.status).toBe(0)
+    expect(result.stderr).toBe("")
+    expect(result.stdout).toBe("")
   })
 
   it("post-install succeeds when apparmor_parser is absent", () => {
