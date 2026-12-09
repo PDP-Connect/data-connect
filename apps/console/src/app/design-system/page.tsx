@@ -19,7 +19,7 @@
  * from routing, which is why /_design 404s.)
  */
 
-import { Band, BandCell, Body, BodyLg, Caption, Carbon, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
+import { Band, BandCell, Body, BodyLg, Caption, Copyline, DataRow, DataRowDetail, DataRowMeta, DataRowWho, Display, DisplayMd, Endorse, Eyebrow, Heading, HumanSurface, IcField, IcInput, KV, KVRow, Label, Monogram, ProtocolSurface, Scope, Sheet, SheetBody, SheetFoot, SheetHead, SheetSerial, SheetTitle, Table, TableCell, TableHeader, TableHeaderRow, TableRow, Tag, Title, Typed, TypedSm } from "@pdpp/brand-react";
 import { relativeTime } from "@pdpp/display/relative-time";
 import type { Metadata } from "next";
 import { buttonClass } from "../(console)/components/button.tsx";
@@ -340,38 +340,6 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
             </Button>
           </SheetFoot>
         </Sheet>
-      </Section>
-
-      {/* ─── Carbon duplicate ─── */}
-      <Section title="Carbon — server's retained copy (max 2/screen)">
-        <Carbon>
-          <Sheet>
-            <SheetHead>
-              <SheetTitle>Pending consent — Acme Data Corp</SheetTitle>
-              <SheetSerial>req_pending_xyz</SheetSerial>
-            </SheetHead>
-            <SheetBody>
-              <Scope
-                description="Your financial statements and balances."
-                name="read:statements"
-                terms="read · 90 days"
-              />
-              <Scope description="Individual transaction records." name="read:transactions" terms="read · 90 days" />
-              <Scope description="Your name and contact details." name="read:identity" off terms="read · session" />
-            </SheetBody>
-            <SheetFoot>
-              <Copyline>Carbon pressed — your copy stays here</Copyline>
-              <div style={{ display: "flex", gap: "0.5rem" }}>
-                <Button tone="outlined">
-                  Refuse all
-                </Button>
-                <Button tone="filled">
-                  Approve 2 streams
-                </Button>
-              </div>
-            </SheetFoot>
-          </Sheet>
-        </Carbon>
       </Section>
 
       {/* ─── KV block ─── */}
