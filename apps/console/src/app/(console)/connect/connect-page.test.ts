@@ -3,6 +3,7 @@
 // First-answer brief Part B replaces the single address page with a URL-selected assistant path.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mcpEndpoint } from "./remote-access.ts";
@@ -37,7 +38,7 @@ test("a published server can connect an internet assistant through a forwarded l
   });
   assert.match(html, /Add DataConnect in ChatGPT/);
   assert.match(html, /https:\/\/data\.example\/mcp/);
-  assert.doesNotMatch(html, /localhost:18700/);
+  assert.doesNotMatch(html, /localhost:18700|The address to paste appears here/);
   assert.doesNotMatch(html, /Get an address|cannot reach|could not check how this server is reached/);
 });
 
@@ -518,8 +519,8 @@ test("an internet assistant keeps its address guidance and links to the local ch
   assert.match(named, /To use ChatGPT, give this server an address the internet can reach\. The server setup guide shows how\. If someone else runs this server, ask them\./);
   assert.match(named, /An address does not open your data\./);
   assert.match(named, /Server setup guide<\//);
-  assert.ok(named.includes('href="/connect-an-app">Claude Code and other apps on this computer can connect now.</a>'));
-  assert.doesNotMatch(named, /localhost:18700|aria-label="Server address"/);
+  assert.ok(named.includes('href="/connect-an-app">Apps on this computer can connect now.</a>'));
+  assert.doesNotMatch(named, /Claude Code|localhost:18700|aria-label="Server address"/);
   assert.doesNotMatch(named, /Other ways/);
 });
 
@@ -528,7 +529,8 @@ test("desktop keeps its address options and public or unknown addresses omit the
   const desktop = render({ ...base, origin: "http://localhost:18700", appId: "chatgpt", serverAddress: loopbackDesktop, remoteAccess: "Desktop address options" });
   assert.match(desktop, /Desktop address options/);
   assert.doesNotMatch(desktop, /Other ways/, "More ways is part of the list; it no longer links away");
-  assert.ok(desktop.includes("Claude Code and other apps on this computer can connect now."));
+  assert.ok(desktop.includes("Apps on this computer can connect now."));
+  assert.doesNotMatch(desktop, /Claude Code/);
   for (const html of [
     render({ ...base, origin: "http://192.168.2.1:18700", appId: "chatgpt" }),
     render({ ...base, origin: "https://data.example", appId: "chatgpt" }),
@@ -551,4 +553,39 @@ test("copy values are selectable wrapping text rather than single-line fields", 
   const html = render({ origin: "https://data.example", apps: [], appId: "claude-code" });
   assert.match(html, /<code[^>]*aria-label="Command"/);
   assert.match(render({ origin: "https://data.example", apps: [], appId: "chatgpt" }), /<code[^>]*aria-label="Server address"/);
+});
+
+test("the unavailable address step is a heading that explains the wait and cannot receive focus", () => {
+  const passwordGate = { status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} } as const;
+  for (const [serverAddress, gate, prerequisite] of [
+    [loopbackServer, undefined, 1],
+    [loopbackDesktop, undefined, 1],
+    [loopbackDesktop, passwordGate, 2],
+  ] as const) {
+    const html = render({ origin: "http://localhost:18700", apps: [], appId: "chatgpt", serverAddress, passwordGate: gate });
+    const dom = new JSDOM(html);
+    try {
+      const { document } = dom.window;
+      const heading = [...document.querySelectorAll("h2")].find((node) => node.textContent === "Add DataConnect in ChatGPT");
+      assert.ok(heading);
+      const step = heading.closest("li");
+      assert.equal(step?.getAttribute("data-state"), "later");
+      assert.equal(step?.querySelector("p")?.textContent, `The address to paste appears here once step ${prerequisite} is done.`);
+      assert.equal(step?.querySelector("a,button,[role=button],[tabindex],summary,input"), null);
+      assert.equal(heading.tabIndex, -1);
+      heading.focus();
+      assert.equal(document.activeElement, document.body);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test("the password step tells the command-copy assistant what it will paste", () => {
+  const html = render({
+    origin: "http://localhost:18700", apps: [], appId: "claude-code", serverAddress: loopbackDesktop,
+    passwordGate: { status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} },
+  });
+  assert.match(html, /The command to paste appears here once step 1 is done\./);
+  assert.doesNotMatch(html, /The address to paste|aria-label="Command"/);
 });
