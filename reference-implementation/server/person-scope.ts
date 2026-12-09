@@ -234,6 +234,11 @@ export function systemScope(purpose: string): SystemScope {
 // --- SQL filters for tables that reach a person through connector_instance_id. ---
 
 function personConnectionSql(column: string, person: string): string {
+  // The rule names the column twice. A SQLite caller may pass a positional `?` as the column (a single-row write
+  // for a bound connection id); a `?` cannot be read twice, so it is read once into a one-row table first.
+  if (column.includes("?")) {
+    return `EXISTS (SELECT 1 FROM (SELECT ${column} AS id) AS target WHERE ${personConnectionSql("target.id", person)})`;
+  }
   const owned = `${column} IN (SELECT own.connector_instance_id FROM connector_instances AS own WHERE own.owner_subject_id = ${person})`;
   const heldBySomeone = "SELECT held.connector_instance_id FROM connector_instances AS held WHERE held.owner_subject_id IS NOT NULL";
   return `(${owned} OR ((SELECT COUNT(*) FROM people) < 2 AND ${column} NOT IN (${heldBySomeone})))`;
