@@ -450,8 +450,8 @@ for (const state of ["demoted", "paused"] as const) {
       isAdmin: true, name: "Fixture admin", signInName: null, subjectId: `subject:${id}`, verifier: null,
     });
     const checked = await resolveReadAuthority(
-      { purpose: "server_page", req: { headers: {} }, source: "request" },
       { people, readSession: async () => ({ sub: actor.subjectId }) },
+      { purpose: "server_page", req: { headers: {} }, source: "request" },
     );
     assert.ok(checked.ok && checked.authority.access === "server_pages_only" && checked.authority.reader.kind === "admin_session");
     const scope = personScopeFromCheckedSubject(checked.authority.reader.subjectId, "read_authority");
