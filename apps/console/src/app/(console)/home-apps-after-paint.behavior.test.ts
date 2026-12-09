@@ -146,6 +146,7 @@ test("Home returns Today and labelled reserved regions before the summary read f
     assert.match(html, /Needs you/);
     assert.match(html, /Data sources/);
     assert.match(html, /Apps that can read your data/);
+    assert.match(html, /id="home-pending"/);
     assert.match(html, /Checking today’s overview…/);
     assert.doesNotMatch(html, /No app can read your data yet|Set up DataConnect/);
   } finally {

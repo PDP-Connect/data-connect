@@ -430,7 +430,10 @@ test("capture rejects a route still showing Reload after the loading deadline", 
     await page.setContent(`<nav>Apps</nav><main>${recovery}</main>`)
     assert.equal(await capturePageFailure(page, false), "loading_only")
     assert.equal(await capturePageFailure(page, true), null)
-    await page.setContent(`<main><h1>Apps</h1>${recovery}</main>`)
+    await page.setContent(`<main><section id="home-pending"><h1>Today</h1>${recovery}</section></main>`)
+    assert.equal(await capturePageFailure(page, false), "loading_only")
+    assert.equal(await capturePageFailure(page, true), null)
+    await page.setContent(`<main><h1>Today</h1><p>9 records</p>${recovery}</main>`)
     assert.equal(await capturePageFailure(page, false), null)
   } finally {
     await page.close()

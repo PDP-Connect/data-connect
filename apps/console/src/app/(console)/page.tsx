@@ -256,7 +256,7 @@ async function HomeSummaryRegion({ read, hasRecordTotal, deploymentHref, reloadH
 }
 
 function HomePending() {
-  return <ListPage title="Today">
+  return <ListPage id="home-pending" title="Today">
     <BoundedLoading>
       <p className="rr-g-second" role="status">Checking today’s overview…</p>
       <div className="rr-g-split">

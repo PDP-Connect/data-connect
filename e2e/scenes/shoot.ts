@@ -110,6 +110,7 @@ export interface ShotRecord {
   seed: { connections: Record<string, string>; runs: Record<string, string>; runStatus: Record<string, string> }
 }
 
+const PENDING_HOME = "#home-pending:visible"
 const LOADING_RECOVERY = "[data-loading-expired] > .rr-g-bounded-loading__expired:visible"
 const LOADING_REGION = '[role="status"]:has-text("Loading") + [aria-busy="true"]:visible'
 const PAGE_TITLE = ':is(h1, [role="heading"][aria-level="1"]):not([aria-busy="true"] *):visible'
@@ -129,6 +130,7 @@ export async function capturePageFailure(page: Page, loading: boolean): Promise<
   const errorHeading = page.getByRole("heading", { name: /^(.+ couldn.t load\.|This page could not be loaded\.|Something went wrong)$/ })
   if (await errorHeading.locator("visible=true").count()) return "error_page"
   if (loading) return null
+  if (await page.locator(PENDING_HOME).count()) return "loading_only"
 
   const loadingRegion = page.locator(`${LOADING_REGION}, ${LOADING_RECOVERY}`)
   return (await loadingRegion.count()) && !(await page.locator(PAGE_TITLE).count()) ? "loading_only" : null
@@ -166,7 +168,7 @@ async function waitForSceneText(page: Page, expected: string) {
   await page.getByText(expected).first().waitFor({ timeout }).catch(() => null)
   const remaining = timeout - (Date.now() - started)
   if (remaining > 0 && await capturePageFailure(page, false) === "loading_only") {
-    await page.locator(LOADING_REGION).first().waitFor({ state: "hidden", timeout: remaining }).catch(() => null)
+    await page.locator(`${PENDING_HOME}, ${LOADING_REGION}, ${LOADING_RECOVERY}`).first().waitFor({ state: "hidden", timeout: remaining }).catch(() => null)
   }
   await delay(300)
 }
@@ -472,9 +474,10 @@ async function capture(
                 // Observe both phases in the same region so another pending read can't satisfy this scene.
                 const region = pending.locator("xpath=ancestor::*[@data-loading-deadline][1]")
                 await region.getByRole("link", { name: "Reload", exact: true }).waitFor({ timeout: 9_500 })
+                await region.getByText(scenePage.expect, { exact: true }).waitFor({ timeout: 1_000 })
                 await pending.waitFor({ state: "hidden", timeout: 1_000 })
               } catch (error) {
-                failures.push({ code: "expectation", hint: "Check the pending line and its Reload action", message: `${path} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
+                failures.push({ code: "expectation", hint: "Check the pending line, recovery sentence, and Reload action in the same region", message: `${path} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
                 await page.close().catch(() => null)
                 continue
               }
