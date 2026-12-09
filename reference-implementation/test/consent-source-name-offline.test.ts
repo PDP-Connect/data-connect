@@ -34,7 +34,10 @@ function spotifyWithDeclaredSource(): Record<string, unknown> & { connector_id: 
     (stream) => stream.name === "top_artists"
   );
   assert.ok(topArtists);
-  const { coverage_strategy: _c, freshness_strategy: _f, incremental: _i, ...declarationStream } = topArtists as Record<string, unknown>;
+  const declarationStream = { ...topArtists } as Record<string, unknown>;
+  delete declarationStream.coverage_strategy;
+  delete declarationStream.freshness_strategy;
+  delete declarationStream.incremental;
   return {
     ...manifest,
     source_declaration: {

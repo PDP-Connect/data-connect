@@ -33,7 +33,7 @@ const OWNER_SUBJECT_ID = "owner_local";
 const OPEN_SESSION_COOKIE = "";
 
 interface JsonResult {
-  body: any;
+  body: unknown;
   status: number;
 }
 

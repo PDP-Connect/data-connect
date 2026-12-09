@@ -19,7 +19,6 @@ import type { Scene, SceneStep, Script } from "./scene-types.ts"
 import { type ClientRegistry, registeredClient, rememberClient } from "./client-registry.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
-import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
 import { artifactDigest, publish, readShippedManifests, registryKey } from "./world/registry.ts"
 
 export interface Seeded {
@@ -74,7 +73,7 @@ async function call(request: APIRequestContext, method: string, url: string, dat
   // The consent routes answer a page unless JSON is asked for; the others ignore it.
   const response = await request.fetch(url, { data, headers: { Accept: "application/json" }, method })
   const text = await response.text()
-  let body: any = null
+  let body: any
   try {
     body = JSON.parse(text)
   } catch {
@@ -130,8 +129,6 @@ export async function seedScene(scene: Scene, stack: Stack, context: BrowserCont
   const db = () => new DatabaseSync(stack.dbPath)
   // A checkout with world seams runs the real install service against the world's registry.
   const worldSeams = (existsSync(join(stack.codeRoot, "reference-implementation/test/helpers/world-seams.ts")) || existsSync(join(stack.codeRoot, "reference-implementation/server/world-seams.ts")))
-  let api: OwnerApi | null = null
-  const owner = async () => (api ??= ownerApi(stack.rsUrl, await mintOwnerToken(request, stack.asUrl)))
   // Live dials describe the world when it is looked at. Its past (the steps) ran with every
   // dependency answering, unless a `dial` step says otherwise; boot dials hold from the start.
   const liveDialsAtEnd = readDials(stack.worldDir)

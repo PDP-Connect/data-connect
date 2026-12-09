@@ -5509,7 +5509,8 @@ export async function runConnector(opts: RuntimeRunConnectorOptions): Promise<Ru
       if (msg.type === "DONE") {
         const doneError = validateDoneError(msg.status, msg.error as Parameters<typeof validateDoneError>[1]);
         if (doneError && !(doneError instanceof Error)) {
-          const { recovery_hint: _droppedRecoveryHint, ...connectorError } = doneError;
+          const connectorError = { ...doneError };
+          delete connectorError.recovery_hint;
           violation.connector_error = connectorError;
         }
       }

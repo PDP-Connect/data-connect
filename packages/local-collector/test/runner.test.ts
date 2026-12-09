@@ -3795,7 +3795,7 @@ test("an unrecovered failure gap delivered by an independent drain leaves the la
 test("a following successful pass without coverage evidence leaves a delivered failure gap unrecovered and the lane not reported-collected", async () => {
   const path = await tempOutboxPath();
   const outbox = new LocalDeviceOutbox({ path });
-  let gapId = "";
+  let gapId: string;
   try {
     acknowledgeTerminalCoverage(outbox, {
       id: "terminal-run-a",
