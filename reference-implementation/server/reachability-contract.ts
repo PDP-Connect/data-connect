@@ -77,6 +77,12 @@ export interface ReachabilityRequestContext {
    * passed through `evaluateReachabilityRequest`.
    */
   readonly provenLocal?: boolean
+  /**
+   * Whether the server may have been reachable from outside when this request
+   * arrived, so that no request was proven local (see `isProvenLocalRequest`).
+   * Absent on a request that never passed through `evaluateReachabilityRequest`.
+   */
+  readonly reachableFromOutside?: boolean
 }
 
 export const REACHABILITY_REQUEST_CONTEXT = Symbol.for(
@@ -766,7 +772,8 @@ export function evaluateReachabilityRequest(
     readonly reachableFromOutside: () => boolean
   }
 ): ReachabilityResponseDecision | null {
-  const provenLocal = isProvenLocalRequest(req, reachableFromOutside())
+  const outside = reachableFromOutside()
+  const provenLocal = isProvenLocalRequest(req, outside)
   discardUntrustedForwardedHeaders(req, contract)
   const publishedOrigin = publishedOrigins ? publishedOriginForRequest(req, contract, publishedOrigins()) : null
   attachReachabilityRequestContext(req, {
@@ -774,6 +781,7 @@ export function evaluateReachabilityRequest(
     referenceOrigin: contract.referenceOrigin,
     provenLocal,
     publishedOrigin,
+    reachableFromOutside: outside,
   })
   if (hosted && !publishedOrigin && !isAllowedRequestHost(req, contract)) {
     return {

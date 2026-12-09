@@ -71,6 +71,7 @@ import {
   type OwnerSessionSameSite,
 } from "./owner-session.ts";
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
+import { getReachabilityRequestContext } from "./reachability-contract.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
@@ -1423,15 +1424,28 @@ async function handleDesktopPairingRedeem(
     });
 }
 
-/**
- * The refusal for an owner request that is not proven to come from this device while the server has no owner
- * password. It also reaches a person at this computer while remote access is on, so it says what fixes both.
- */
+/** The refusal, with no password set, for a request from another device. */
 export const LOCAL_REQUESTS_ONLY = {
   code: "local_requests_only",
   message:
-    "This server has no owner password, so it answers owner requests only from the device it runs on, and only while remote access is off. Set an owner password to reach it from anywhere else.",
+    "This server has no password, so it answers only the computer it runs on. To use it from here, set a password where this server runs, then start it again.",
 } as const;
+
+/**
+ * The refusal, with no password set, while the server may be reachable from outside: then no request is proven
+ * to come from this computer, so this computer is refused too. Same code, so callers need not tell them apart.
+ */
+export const NOT_ANSWERING_WHILE_REACHABLE = {
+  code: LOCAL_REQUESTS_ONLY.code,
+  message:
+    "This server has no password. It may still be reachable from outside, so it is not answering, even on this computer. Set a password where this server runs, then start it again.",
+} as const;
+
+/** The no-password refusal for this request: which of the two states it was refused in. */
+export function localRequestsOnlyRefusal(req: unknown): { readonly code: string; readonly message: string } {
+  const context = getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0]);
+  return context?.reachableFromOutside === true ? NOT_ANSWERING_WHILE_REACHABLE : LOCAL_REQUESTS_ONLY;
+}
 
 function handleDisabledOwnerSession(
   req: AuthRequest,
@@ -1451,7 +1465,7 @@ function handleDisabledOwnerSession(
       .status(403)
       .setHeader("Content-Type", "application/json")
       .json({
-        error: { ...LOCAL_REQUESTS_ONLY, type: "permission_error" },
+        error: { ...localRequestsOnlyRefusal(req), type: "permission_error" },
       });
     return;
   }

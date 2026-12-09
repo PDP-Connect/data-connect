@@ -18,7 +18,7 @@ import {
 	openInstanceSession,
 	readAuthorityMiddleware,
 } from "./read-authority.ts";
-import { LOCAL_REQUESTS_ONLY, type createOwnerAuthPlaceholder } from "./owner-auth.ts";
+import { localRequestsOnlyRefusal, type createOwnerAuthPlaceholder } from "./owner-auth.ts";
 import { createPeopleStore } from "./stores/people-store.ts";
 
 type OwnerAuth = ReturnType<typeof createOwnerAuthPlaceholder>;
@@ -54,7 +54,8 @@ export function createInstallAdminGuard<Res>(deps: InstallAdminGuardDeps<Res>) {
 					return;
 				}
 				if (!auth.enabled && !deps.isFromThisDevice(req)) {
-					deps.refuse(res, 403, LOCAL_REQUESTS_ONLY.code, LOCAL_REQUESTS_ONLY.message);
+					const refusal = localRequestsOnlyRefusal(req);
+					deps.refuse(res, 403, refusal.code, refusal.message);
 					return;
 				}
 				const check = readAuthorityMiddleware<ReadAuthorityRequest & { readAuthority?: ReadAuthority }, Res>(

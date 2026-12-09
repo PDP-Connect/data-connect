@@ -28,6 +28,7 @@ import { fakeRouteScenarios } from "@tnunamak/gozar/testing";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { LOCAL_REQUESTS_ONLY, NOT_ANSWERING_WHILE_REACHABLE } from "../server/owner-auth.ts";
 import { ReachabilityService } from "../server/reachability/service.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
@@ -247,7 +248,9 @@ test("with no owner password, a request that does not come from this device gets
         for (const path of ["/_ref/records/timeline?limit=1", "/_ref/explore/records?limit=1", "/_ref/connections", "/_ref/deployment"]) {
           const answer = await send(asPort, "GET", path, headers(asPort));
           assert.equal(answer.status, 403, `${path}: ${answer.body.slice(0, 200)}`);
-          assert.equal((JSON.parse(answer.body) as { error?: { code?: string } }).error?.code, "local_requests_only", path);
+          const error = (JSON.parse(answer.body) as { error?: { code?: string; message?: string } }).error;
+          assert.equal(error?.code, "local_requests_only", path);
+          assert.equal(error?.message, LOCAL_REQUESTS_ONLY.message, `${path}: the refusal for a request from another device`);
         }
         const { steps, token } = await mintOwnerToken(asPort, headers(asPort));
         assert.equal(token, null, "no owner token is issued");
@@ -308,7 +311,12 @@ test("with no owner password and a route still published, the relay's requests a
       ];
       for (const { headers, name } of cases) {
         await t.test(name, async () => {
-          for (const path of ["/_ref/records/timeline?limit=1", "/owner/people", "/owner/people/first-invite"]) {
+          const records = await send(asPort, "GET", "/_ref/records/timeline?limit=1", { Accept: "application/json", ...headers });
+          assert.equal(records.status, 403, records.body.slice(0, 200));
+          const error = (JSON.parse(records.body) as { error?: { code?: string; message?: string } }).error;
+          assert.equal(error?.code, "local_requests_only");
+          assert.equal(error?.message, NOT_ANSWERING_WHILE_REACHABLE.message, "the refusal says the server may be reachable from outside");
+          for (const path of ["/owner/people", "/owner/people/first-invite"]) {
             const answer = await send(asPort, "GET", path, { Accept: "application/json", ...headers });
             assert.ok([401, 403].includes(answer.status), `${path}: ${answer.status} ${answer.body.slice(0, 200)}`);
           }
