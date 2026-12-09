@@ -35,6 +35,7 @@ import { sourceRecordCount } from "../lib/source-record-count.ts";
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
+import type { PersonZone } from "../history/day-cut.ts";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -646,6 +647,8 @@ export function toSourceInstanceView(
     language?: string;
     now?: Date;
     offset?: number;
+    /** The viewer's named zone, for dates that may fall on either side of a daylight-saving change. */
+    zone?: PersonZone;
   } = {}
 ): SourceInstanceView {
   const connectorId = summary.connector_id;
@@ -810,7 +813,7 @@ export function toSourceInstanceView(
     rowTitle: archived ? displayName : kind,
     rowLabel: archived ? null : accountLabel || null,
     archiveLine: archived
-      ? archivedEntryLine(summary.archive, { language, now: (options.now ?? new Date()).getTime(), zone: options.offset ?? 0 })
+      ? archivedEntryLine(summary.archive, { language, now: (options.now ?? new Date()).getTime(), zone: options.zone ?? options.offset ?? 0 })
       : null,
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
@@ -914,6 +917,8 @@ export function toSourcesView(
     language?: string;
     now?: Date;
     offset?: number;
+    /** The viewer's named zone, for dates that may fall on either side of a daylight-saving change. */
+    zone?: PersonZone;
   } = {}
 ): SourceInstanceView[] {
   const now = options.now ?? new Date();

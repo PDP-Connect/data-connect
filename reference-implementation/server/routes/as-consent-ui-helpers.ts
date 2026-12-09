@@ -1091,12 +1091,7 @@ async function buildConnectorPickerRows(
   }
   const accountInventory = inventory ?? connections;
   const labels = labelsForConnectionBindings(connectorId, connectorLabel, accountInventory, caps.projectBindingForWire);
-  // An archived entry is named by its service and the account it had, with its line under it: what it saved and when.
-  const archivedService = archivedSourceName(manifest);
-  const now = Date.now();
-  const archives = await archivesForConnectionBindings(
-    archivedService, archived, labels, caps.readArchivedEntryFacts ?? (async () => new Map()), now,
-  ).catch(() => new Map<string, ArchivedEntryFacts>());
+  const archivedWords = await archivedEntryWords(manifest, archived, labels, caps);
   const offered = [
     ...connections.map((conn) => ({ conn, isArchived: false })),
     ...archived.map((conn) => ({ conn, isArchived: true })),
@@ -1105,9 +1100,8 @@ async function buildConnectorPickerRows(
     offered.map(async ({ conn, isArchived }) => {
       const projected = caps.projectBindingForWire(conn);
       const connectionId = projected?.connection_id || conn.connectorInstanceId || null;
-      const connectionName = isArchived
-        ? archivedEntryLine(archives.get(conn.connectorInstanceId ?? ""), { language: "en-US", now, zone: "UTC" })
-        : connectionId ? labels.get(connectionId) || null : null;
+      const words = isArchived ? archivedWords.get(conn.connectorInstanceId ?? "") : undefined;
+      const connectionName = words ? words.line : connectionId ? labels.get(connectionId) || null : null;
       // Real holdings for THIS connection: count manifest-declared streams
       // that actually have at least one record, never the manifest's full
       // offering. A read failure degrades to "0 held" (honest: we don't know
@@ -1129,7 +1123,7 @@ async function buildConnectorPickerRows(
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
-        connectorTypeLabel: isArchived ? archivedEntryName(archivedService, labels.get(connectionId ?? "")) : connectorLabel,
+        connectorTypeLabel: words ? words.name : connectorLabel,
         icon: manifest.icon?.svg ? {
           backgroundColor: hexColorOrNull(manifest.brand?.background_color),
           color: manifest.icon.color ?? null,
@@ -1165,6 +1159,53 @@ async function buildConnectorPickerRows(
  */
 function archivedRowFacts(row: HostedMcpPickerRow): readonly string[] {
   return [row.connectorTypeLabel, row.connectionName ?? ""];
+}
+
+/** An archived entry as every approval step shows it: its name, then its line under it. */
+export interface ArchivedEntryWords {
+  /** The service and the account it had, e.g. "GitHub · scene-account". */
+  readonly name: string;
+  /** What it saved and when, e.g. "Saved from a data source that was removed. 1,204 records, saved Jun 9, 2025." */
+  readonly line: string;
+}
+
+/**
+ * The words for each of these archived entries of one service, by connector instance id. `labels` are the account
+ * labels over the person's whole list of that service. Dates are written in UTC and US English, as the account labels
+ * beside them are, so the hosted chooser, the Console and the final confirmation all show the same words.
+ */
+async function archivedEntryWords(
+  manifest: ConsentPickerManifest,
+  archived: readonly ConsentPickerBinding[],
+  labels: ReadonlyMap<string, string>,
+  caps: Pick<ConsentPickerCapabilities, "projectBindingForWire" | "readArchivedEntryFacts">,
+): Promise<Map<string, ArchivedEntryWords>> {
+  const service = archivedSourceName(manifest);
+  const now = Date.now();
+  const facts = await archivesForConnectionBindings(service, archived, labels, caps.readArchivedEntryFacts ?? (async () => new Map()), now)
+    .catch(() => new Map<string, ArchivedEntryFacts>());
+  return new Map(archived.map((binding) => {
+    const id = binding.connectorInstanceId ?? "";
+    const connectionId = caps.projectBindingForWire(binding)?.connection_id || id;
+    const words = {
+      line: archivedEntryLine(facts.get(id), { language: "en-US", now, zone: "UTC" }),
+      name: archivedEntryName(service, labels.get(connectionId)),
+    };
+    return [id, words] as const;
+  }));
+}
+
+/** The words the final confirmation shows for one chosen archived entry: the same as its row on the chooser. */
+export async function archivedChoiceWords(
+  connectorId: string,
+  manifest: ConsentPickerManifest,
+  inventory: readonly ConsentPickerBinding[],
+  choice: ConsentPickerBinding,
+  caps: ConsentPickerCapabilities,
+): Promise<ArchivedEntryWords | null> {
+  const label = ownerFacingConnectorLabel(manifest.display_name || manifest.name, ownerFacingConnectorKey(connectorId, caps));
+  const labels = labelsForConnectionBindings(connectorId, label, inventory, caps.projectBindingForWire);
+  return (await archivedEntryWords(manifest, [choice], labels, caps)).get(choice.connectorInstanceId ?? "") ?? null;
 }
 
 function ownerFacingConnectorKey(connectorId: string, caps: ConsentPickerCapabilities): string {
@@ -1524,6 +1565,8 @@ function renderConsentBreadth(display: ConsentDeclarationDisplay | undefined, ui
 interface ConsentSummarySource {
   name: string;
   service?: string | null | undefined;
+  /** Shown under the whole name in place of an account (an archived entry's line). */
+  line?: string | undefined;
   streams: StreamItem[];
   display?: ConsentDeclarationDisplay | undefined;
   index?: number;
@@ -1538,10 +1581,10 @@ function renderConsentSourceMark(name: string, iconSvg: string | null | undefine
 }
 
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
-  const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg }) => {
+  const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg, line }) => {
     const servicePrefix = service ? `${service} · ` : "";
-    const account = servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null;
-    const source = account ? service || name : name;
+    const account = line ?? (servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null);
+    const source = account && !line ? service || name : name;
     const mark = renderConsentSourceMark(service || source, iconSvg, ui);
     const types = streams.map(stream => {
       const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);

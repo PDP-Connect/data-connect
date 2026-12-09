@@ -51,6 +51,8 @@ import {
 } from "../hosted-mcp-stream-scope.ts";
 import {
   ActiveBindingLookupError,
+  archivedChoiceWords,
+  type ArchivedEntryWords,
   buildConsentClientDisplay,
   buildHostedMcpConsentChallengeModel,
   buildHostedMcpAuthorizationDetailForConnector,
@@ -377,6 +379,8 @@ interface SourceEntryAccumulator {
   }>;
   seenChildKeys: Set<string>;
   sourceMetadata: Array<{ connector_display_name: string; display_name: string | null }>;
+  /** For each source, in order: a chosen archived entry's name and line, as the chooser showed them; else null. */
+  archivedWords: Array<ArchivedEntryWords | null>;
   sourcesWithEmptyStreams: Array<{ connectorId: string; connectionId: string | null; connectorLabel: string }>;
   storageBindings: Array<{ connector_id: string }>;
 }
@@ -459,11 +463,12 @@ async function accumulateSourceEntry(
   // among.
   let active: ConsentPickerBinding[];
   let archivedChoice: ConsentPickerBinding | null = null;
+  let inventory: readonly ConsentPickerBinding[] = [];
   try {
     active = await caps.listActiveBindingsForGrant({ connectorId, ownerSubjectId });
     // An archived entry (records saved from a removed data source) is grantable only when chosen by its own id.
     if (connectionId && !active.some((row) => row.connectorInstanceId === connectionId)) {
-      const inventory = (await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId })) ?? [];
+      inventory = (await caps.listBindingsForLabels?.({ connectorId, ownerSubjectId })) ?? [];
       archivedChoice = inventory.find((row) =>
         row.connectorInstanceId === connectionId && row.ownerSubjectId === ownerSubjectId && isGrantableArchivedEntry(row, connectorId)
       ) || null;
@@ -549,6 +554,7 @@ async function accumulateSourceEntry(
     connector_display_name: manifest.display_name || manifest.name || connectorId,
     display_name: caps.projectBindingForWire(matchedBinding as ConsentPickerBinding)?.display_name ?? null,
   });
+  acc.archivedWords.push(archivedChoice ? await archivedChoiceWords(connectorId, manifest, inventory, archivedChoice, caps) : null);
   return "added";
 }
 
@@ -804,6 +810,7 @@ async function buildSourceAccumulator(
     decisionSources: [],
     seenChildKeys: new Set(),
     sourceMetadata: [],
+    archivedWords: [],
     sourcesWithEmptyStreams: [],
     storageBindings: [],
   };
@@ -1123,8 +1130,10 @@ async function renderNativeMcpConfirmation(
   const sources = acc.decisionSources.map((source, index) => {
     const meta = acc.sourceMetadata[index]!;
     const service = meta.connector_display_name;
+    const archived = acc.archivedWords[index];
     return {
-      name: meta.display_name ? `${service} · ${meta.display_name}` : service,
+      // A chosen archived entry reads as it did on the chooser: its name, with its line under it.
+      ...(archived ? { line: archived.line, name: archived.name } : { name: meta.display_name ? `${service} · ${meta.display_name}` : service }),
       service,
       streams: source.streams.map(stream => ({
         name: stream.name,
