@@ -259,12 +259,6 @@
 			"RS GET /v1/owner/autostart",
 			"RS POST /v1/owner/autostart"
 		],
-		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": [
-			"AS GET /owner/login",
-			"AS GET /owner/session",
-			"AS POST /owner/login",
-			"RS GET /v1/owner/credential/reveal"
-		],
 		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": [
 			"AS GET /owner/session",
 			"AS POST /owner/password/change"
@@ -275,16 +269,10 @@
 		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": [
 			"AS GET /owner/session"
 		],
-		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": [
-			"AS GET /owner/session"
-		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": [
 			"AS GET /owner/session"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": [
-			"AS GET /owner/session"
-		],
-		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": [
 			"AS GET /owner/session"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": [
@@ -1481,8 +1469,7 @@
 			"AS POST /owner/password/change",
 			"AS POST /owner/sessions/:publicId/revoke",
 			"AS POST /owner/sessions/revoke-all",
-			"AS POST /owner/sessions/revoke-others",
-			"RS GET /v1/owner/credential/reveal"
+			"AS POST /owner/sessions/revoke-others"
 		],
 		"console page /settings/people": [
 			"AS GET /owner/login",
@@ -1889,10 +1876,6 @@
 		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/autostart-client.ts#autostartFetch)"
 		],
-		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": [
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-credential-client.ts#revealOwnerCredential)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant)"
-		],
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": [
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction)",
@@ -1902,17 +1885,11 @@
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant)"
 		],
-		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": [
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant)"
-		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": [
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": [
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
-		],
-		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": [
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction)"
 		],
 		"console action (console)/settings/people/people-actions.ts#cancelInvite": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
@@ -2383,7 +2360,6 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console page /settings/password-and-sign-in": [
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/owner-credential-client.ts#revealOwnerCredential)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction)",
@@ -2682,11 +2658,6 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
-		"console action (console)/settings/owner-credential-actions.ts#revealOwnerCredentialAction": [
-			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential@1",
-			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential@2",
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
-		],
 		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction@1"
@@ -2697,16 +2668,10 @@
 		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
-		"console action (console)/settings/owner-password-actions.ts#requireOwnerOsReauthAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
-		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
-		],
-		"console action (console)/settings/owner-password-first-setup-actions.ts#restartAfterOwnerPasswordSetAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": [
@@ -3302,8 +3267,6 @@
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /settings/password-and-sign-in": [
-			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential@1",
-			"app/(console)/lib/owner-credential-client.ts#revealOwnerCredential@2",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction@1",
 			"app/(console)/settings/owner-password-data.ts#loadOwnerPasswordState@1",

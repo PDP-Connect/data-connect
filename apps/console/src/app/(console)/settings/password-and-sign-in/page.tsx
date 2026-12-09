@@ -5,7 +5,7 @@ import type { Metadata } from "next"
 import { ThingPage } from "../../components/page-kinds.tsx"
 import { RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../../lib/owner-credential-client.ts"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "../owner-password-data.ts"
 import { passwordHasControl } from "../owner-password-control.ts"
 import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
@@ -20,17 +20,17 @@ export const metadata: Metadata = { title: "Password and sign-in" }
 export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
   const practice = settingsPracticeFor((await searchParams)?.demo)
   const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory("/settings/password-and-sign-in")
-  const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet] = practice
-    ? [practice.revealProof, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
+  const [hasDesktopWindowProof, ownerPasswordState, ownerPasswordSet] = practice
+    ? [practice.inDesktopApp, { source: practice.passwordSource, isAdmin: true, severalPeople: false }, practice.passwordSet] as const
     : ownerSessions.enabled
-      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
+      ? await Promise.all([hasValidDesktopWindowProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
       : [false, null, false] as const
   const ownerPasswordSource = ownerPasswordState?.source
-  const canReveal = Boolean(ownerPasswordState?.isAdmin) && ownerPasswordSource === "desktop" && hasLocalRevealProof
+  const inDesktopApp = Boolean(ownerPasswordState?.isAdmin) && ownerPasswordSource === "desktop" && hasDesktopWindowProof
   // With nothing to press, the password is one sentence of the page, not a group headed "Password".
   const passwordLabel = ownerPasswordState && ownerPasswordSource && passwordHasControl({
-    canReveal,
-    credentialRevealPeopleAllowed: ownerPasswordState.credentialRevealPeopleAllowed,
+    inDesktopApp,
+    severalPeople: ownerPasswordState.severalPeople,
     source: ownerPasswordSource,
   }) ? "Password" : undefined
   return (
@@ -39,8 +39,8 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         {ownerPasswordState?.source ? (
           <RowGroup id="owner-password" label={passwordLabel}>
             <OwnerPasswordSetting
-              canReveal={canReveal}
-              credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
+              inDesktopApp={inDesktopApp}
+              severalPeople={ownerPasswordState.severalPeople}
               passwordSet={ownerPasswordSet}
               practice={!!practice}
               source={ownerPasswordState.source}

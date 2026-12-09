@@ -29,7 +29,6 @@ import {
 	createRequestManualUploadArtifactStore,
 	createRequestRecordRejectionStore,
 } from "../../../server/request-store-factories.ts";
-import { ownerCredentialRevealPeopleAllowed } from "../../../server/routes/owner-credential-reveal.ts";
 import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifier.ts";
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
@@ -590,7 +589,7 @@ const CONNECTOR_NOT_COMPARED = ["data.streams.freshness"];
 export const EXACT_ANSWER: Record<string, ExactSpec> = {
 	"AS GET /owner/password": {
 		expected: async ({ person, world }) => ({
-			credential_reveal_people_allowed: ownerCredentialRevealPeopleAllowed(await createPeopleStore().count()),
+			several_people: (await createPeopleStore().count()) > 1,
 			is_admin: person.admin,
 			minimumLength: OWNER_PASSWORD_MIN_LENGTH,
 			object: "owner_password",

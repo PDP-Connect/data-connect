@@ -726,7 +726,7 @@ test("the owner settings, connector list and live revisions are green only for e
 	const settingsA = (await expected(settings, A)) as Record<string, unknown>;
 	const settingsB = (await expected(settings, B)) as Record<string, unknown>;
 	assert.deepEqual(settingsB, {
-		credential_reveal_people_allowed: settingsB.credential_reveal_people_allowed,
+		several_people: settingsB.several_people,
 		is_admin: false,
 		minimumLength: 15,
 		object: "owner_password",

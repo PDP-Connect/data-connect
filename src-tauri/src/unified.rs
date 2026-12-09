@@ -1393,7 +1393,7 @@ fn ri_environment(
 /// console. One source keeps the two processes in agreement about who
 /// manages the owner password and where the request files the desktop
 /// watchers read are. In v0.7.59 only the RI got the flags: the console fell
-/// back to the RI's "env" answer, hid "Reveal password", and refused every
+/// back to the RI's "env" answer, hid the password controls, and refused every
 /// desktop-mediated action.
 fn managed_desktop_environment(
     data_dir: &Path,
@@ -2183,9 +2183,11 @@ fn origin_proof_key() -> &'static str {
     })
 }
 
-/// A random proof generated once per app process for owner-password reveal.
-/// Unlike `origin_proof_key`, this is authorization material: the RI accepts
-/// it before returning the generated owner password. If the OS RNG fails,
+/// A random proof generated once per app process, held by the desktop's own
+/// window. Unlike `origin_proof_key`, this is authorization material: the
+/// console and the RI accept it as proof that a request comes from that
+/// window. The "reveal" in its names is from before the app stopped showing
+/// its sign-in secret. If the OS RNG fails,
 /// startup must fail closed rather than fall back to a predictable value.
 fn owner_credential_reveal_proof_key() -> Result<&'static str, String> {
     static KEY: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();

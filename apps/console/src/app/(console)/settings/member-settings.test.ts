@@ -35,7 +35,7 @@ mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
 mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
   namedExports: {
     loadOwnerPasswordSet: async () => true,
-    loadOwnerPasswordState: async () => ({ credentialRevealPeopleAllowed: !several, isAdmin: admin, source: "app" }),
+    loadOwnerPasswordState: async () => ({ severalPeople: several, isAdmin: admin, source: "app" }),
     loadOwnerPasswordSource: async () => "app",
   },
 })
@@ -44,7 +44,7 @@ mock.module(new URL("./settings-summary-data.ts", import.meta.url).href, {
   namedExports: { loadSettingsSummary: async () => ({ tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: null }) },
 })
 mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, {
-  namedExports: { hasValidLocalOwnerCredentialRevealProofCookie: async () => false },
+  namedExports: { hasValidDesktopWindowProofCookie: async () => false },
 })
 const widget = (path: string, exportName: string, marker: string) =>
   mock.module(new URL(path, import.meta.url).href, { namedExports: { [exportName]: () => createElement("div", { "data-widget": marker }) } })

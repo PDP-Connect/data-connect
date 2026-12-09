@@ -35,6 +35,7 @@ import {
 import { restartDataConnect } from "./failure-recovery.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
 import { usePasswordWindow } from "./password-gate.ts";
+import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "./password-prompt.ts";
 import { isOpenThroughRoute } from "./remote-origin.ts";
 import { ERROR_MESSAGES, publicError } from "./reachability-errors.ts";
 import { requestReachability } from "./reachability-client.ts";
@@ -535,21 +536,19 @@ export function RemoteAccessSetting({
             ) : passwordMissing ? (
               canSetPasswordHere === true ? (
                 <div className="grid gap-2 border-y border-border/70 py-3">
-                  <h3 className="pdpp-label">Choose your own password for remote access</h3>
-                  <p className="rr-g-text-body max-w-prose">
-                    DataConnect made a password for you. To turn on remote access, choose your own password first.
-                  </p>
+                  <p className="rr-g-text-body max-w-prose">{PASSWORD_PROMPT}</p>
+                  <p className="rr-g-text-body max-w-prose">{PASSWORD_EFFECT}</p>
                   <div className="flex flex-wrap gap-3">
                     <Button disabled={waiting} onClick={() => void setPassword()} tone="filled" type="button">
-                      Choose a password
+                      {CHOOSE_PASSWORD}
                     </Button>
                   </div>
                 </div>
               ) : canSetPasswordHere === false ? (
-                <p className="rr-g-text-body">Set a password from the DataConnect app on the computer that runs it.</p>
+                <p className="rr-g-text-body">Choose a password in the DataConnect app on the computer that runs it.</p>
               ) : (
                 <p className="rr-g-text-body text-muted-foreground" role="status">
-                  Checking where you can set a password…
+                  Checking where you can choose a password…
                 </p>
               )
             ) : view.passwordMissing || !platformConfirmed ? null : (

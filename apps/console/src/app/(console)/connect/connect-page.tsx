@@ -32,6 +32,7 @@ import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
 import { completionSourceSummary } from "./completion-source-summary.ts";
 import type { PasswordStatus } from "../settings/password-gate.ts";
+import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "../settings/password-prompt.ts";
 import { StayOnNotice } from "../settings/stay-on-notice.tsx";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
@@ -279,12 +280,13 @@ export function ConnectView({
   const passwordMissing = passwordGate?.status === "missing";
   if (passwordGate && (passwordGate.status !== "set" || passwordGate.returned)) {
     steps.push({
-      title: "Set a password",
+      title: CHOOSE_PASSWORD,
       state: passwordGate.status === "set" ? "done" : "current",
       content: passwordGate.status === "missing" ? (
         <>
-          <p className="rr-g-second">Your assistant's sign-in page will ask for it.</p>
-          <Button tone="outlined" onClick={passwordGate.setPassword} type="button">Set password</Button>
+          <p className="rr-g-second">{PASSWORD_PROMPT}</p>
+          <p className="rr-g-second">{PASSWORD_EFFECT}</p>
+          <Button tone="outlined" onClick={passwordGate.setPassword} type="button">{CHOOSE_PASSWORD}</Button>
           {passwordGate.error ? <p role="alert">{passwordGate.error}</p> : null}
         </>
       ) : passwordGate.status === "unknown" ? (

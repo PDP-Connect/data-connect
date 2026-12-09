@@ -52,7 +52,7 @@ export function RecoveryKeySetting({
   severalPeople = false,
 }: {
   exportKit?: typeof exportRecoveryKitAction
-  /** "desktop" means DataConnect made the password, so the owner may not know it. */
+  /** "desktop" means the desktop app keeps the password, so it is changed in the app. */
   passwordSource?: "app" | "env" | "desktop" | null
   practice?: boolean
   practiceState?: RecoveryPracticeState
@@ -181,7 +181,7 @@ export function RecoveryKeySetting({
       {view === "asking" ? (
         <form className="rr-g-form" onSubmit={runExport}>
           <Field
-            help={passwordSource === "desktop" ? <>You can see your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
+            help={passwordSource === "desktop" ? <>You can change your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
             id="recovery-password"
             label="Enter your password to show your recovery code"
           >

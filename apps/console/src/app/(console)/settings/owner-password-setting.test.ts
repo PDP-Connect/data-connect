@@ -29,17 +29,6 @@ function loadSetting(): Promise<Setting> {
       new URL("./owner-password-first-setup-actions.ts", import.meta.url).href,
       { namedExports: { requestOwnerPasswordWindowAction: async () => ({ ok: true }) } }
     )
-    mock.module(
-      new URL("./owner-credential-actions.ts", import.meta.url).href,
-      {
-        namedExports: {
-          revealOwnerCredentialAction: async () => ({
-            ok: true,
-            password: "unused",
-          }),
-        },
-      }
-    )
     return await import("./owner-password-setting.tsx")
   })()
   return loaded
@@ -54,42 +43,45 @@ async function render(
 
 test("a multi-person desktop shows only the per-person password sentence", async () => {
   const html = await render({
-    canReveal: true,
-    credentialRevealPeopleAllowed: false,
+    inDesktopApp: true,
+    severalPeople: true,
     source: "desktop",
   })
   assert.match(html, /Each person signs in with their own password\. To change yours, choose Change password\./)
   assert.doesNotMatch(html, /stores this password on this computer/)
-  assert.doesNotMatch(html, /Show password/)
+  assert.doesNotMatch(html, /Show password|Reveal/)
   assert.match(html, />Change password</)
 })
 
-test("a multi-person desktop says each person has their own password even where reveal is unavailable", async () => {
+test("a multi-person desktop says each person has their own password outside the desktop's window too", async () => {
   const html = await render({
-    canReveal: false,
-    credentialRevealPeopleAllowed: false,
+    inDesktopApp: false,
+    severalPeople: true,
     source: "desktop",
   })
   assert.match(html, /Each person signs in with their own password\. To change yours, choose Change password\./)
   assert.doesNotMatch(html, /stores this password on this computer/)
-  assert.doesNotMatch(html, /Show password/)
+  assert.doesNotMatch(html, /Show password|Reveal/)
   assert.match(html, />Change password</)
 })
 
-test("generated and chosen desktop passwords have distinct states and local actions", async () => {
-  const generated = await render({ canReveal: true, passwordSet: false, source: "desktop" })
-  assert.match(generated, /You haven’t set a password/)
-  assert.match(generated, /Show password/)
-  assert.match(generated, /Set a password/)
-  assert.doesNotMatch(generated, /Change password/)
-  const chosen = await render({ canReveal: true, passwordSet: true, source: "desktop" })
+test("a desktop with no chosen password offers Choose a password and shows no password", async () => {
+  const none = await render({ inDesktopApp: true, passwordSet: false, source: "desktop" })
+  assert.match(none, /You haven’t chosen a password yet/)
+  assert.match(none, />Choose a password</)
+  assert.doesNotMatch(none, /Show password|Reveal|Change password|made/)
+  const chosen = await render({ inDesktopApp: true, passwordSet: true, source: "desktop" })
   assert.match(chosen, /You chose this password/)
   assert.match(chosen, /Change password/)
+  assert.doesNotMatch(chosen, /Show password|Reveal/)
 })
 test("a browser reaching the desktop gets directions without unusable controls", async () => {
-  const html = await render({ canReveal: false, source: "desktop" })
-  assert.match(html, /Change or show the password in the DataConnect app/)
-  assert.doesNotMatch(html, /<button/)
+  const chosen = await render({ inDesktopApp: false, passwordSet: true, source: "desktop" })
+  assert.match(chosen, /You chose a password\. Change it in the DataConnect app on the computer that runs it\./)
+  assert.doesNotMatch(chosen, /<button/)
+  const none = await render({ inDesktopApp: false, passwordSet: false, source: "desktop" })
+  assert.match(none, /You haven’t chosen a password yet\. Choose one in the DataConnect app on the computer that runs it\./)
+  assert.doesNotMatch(none, /<button/)
 })
 test("environment passwords say where to change them without technical names or folds", async () => {
   const html = await render({ source: "env" })
@@ -104,10 +96,10 @@ test("setup passwords keep the current, new and confirmation form", async () => 
   assert.doesNotMatch(words, /other sessions are ended/)
 })
 test("a member's password form carries the same per-person sentence as the admin's closed state", async () => {
-  const several = (await render({ credentialRevealPeopleAllowed: false, source: "app" })).replace(/\s+/g, " ")
+  const several = (await render({ severalPeople: true, source: "app" })).replace(/\s+/g, " ")
   assert.match(several, /Each person signs in with their own password\./)
-  const adminDesktop = (await render({ canReveal: false, credentialRevealPeopleAllowed: false, source: "desktop" })).replace(/\s+/g, " ")
+  const adminDesktop = (await render({ inDesktopApp: false, severalPeople: true, source: "desktop" })).replace(/\s+/g, " ")
   assert.match(adminDesktop, /Each person signs in with their own password\./)
-  const alone = (await render({ credentialRevealPeopleAllowed: true, source: "app" })).replace(/\s+/g, " ")
+  const alone = (await render({ severalPeople: false, source: "app" })).replace(/\s+/g, " ")
   assert.doesNotMatch(alone, /Each person signs in/)
 })
