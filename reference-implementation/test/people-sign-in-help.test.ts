@@ -158,6 +158,7 @@ test("help is off until B turns it on with B's own password; an admin cannot tur
 	const b = await signInB();
 	assert.deepEqual((await call(b, "/owner/sign-in-help")).body, {
 		available: true,
+		hasRecoveryCode: false,
 		notice: null,
 		object: "sign_in_help",
 		on: false,
@@ -261,7 +262,7 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 	}
 });
 
-test("the link alone sets nothing: only the browser where B turned help on can use it, so the admin who made it cannot", async () => {
+test("the link alone sets nothing: only the browser where B turned help on can use it, so the admin who made it cannot use it elsewhere", async () => {
 	const ids = await personIds();
 	const b = await signInB();
 	assert.equal((await setHelp(b, true, bPassword)).status, 204);

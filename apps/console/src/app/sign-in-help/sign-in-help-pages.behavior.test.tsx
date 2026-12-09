@@ -92,18 +92,33 @@ test("the admin-help words, on the real setting and link pages", async (t) => {
     headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: session, Origin: here },
   });
 
+  const settingsText = async () => {
+    cookie = world.people.B.sessionCookie;
+    const { default: Password } = await import("../(console)/settings/password-and-sign-in/page.tsx");
+    const page = await Password({}) as React.ReactElement<{ children?: React.ReactNode }>;
+    const markup = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, page.props.children));
+    return new JSDOM(markup).window.document.body.textContent ?? "";
+  };
+  const ON_WITHOUT_CODE = "On. An admin can make a one-use link that lets you choose a new password. It works only in the browser where you turned this on, for whoever is using it. If the link is used, you see a notice the next time you sign in.";
+  const ON_WITH_CODE = "On. An admin can make a one-use link that lets you choose a new password. It works only in the browser where you turned this on, for whoever is using it. Anywhere else, use your recovery code. If the link is used, you see a notice the next time you sign in.";
+
+  await t.test("before help is on, Settings says what it does and to turn it on only in a browser that is yours alone", async () => {
+    const text = await settingsText();
+    assert.ok(text.includes("If you lose your password, an admin can make a one-use link that lets you choose a new one. The link works only in this browser, for whoever is using it. Turn this on only in a browser that is yours alone."), text.slice(0, 600));
+  });
+
   const turnedOn = await post("/owner/sign-in-help", { on: true, currentPassword: B_PASSWORD }, world.people.B.sessionCookie);
   assert.equal(turnedOn.status, 204);
   const bBrowser = turnedOn.headers.getSetCookie().find((value) => value.startsWith("pdpp_sign_in_help_device_"))?.split(";", 1)[0];
   assert.ok(bBrowser);
 
-  await t.test("Settings shows the person the ruled On text", async () => {
-    cookie = world.people.B.sessionCookie;
-    const { default: Password } = await import("../(console)/settings/password-and-sign-in/page.tsx");
-    const page = await Password({}) as React.ReactElement<{ children?: React.ReactNode }>;
-    const markup = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: { refresh() {} } as never }, page.props.children));
-    assert.ok(markup.includes(words.SETTING_ON), markup.slice(0, 400));
-    assert.equal(words.SETTING_ON, "On. An admin can make a one-use link that lets you choose a new password. It works only in the browser where you turned this on. Anywhere else, use your recovery code. If the link is used, you see a notice the next time you sign in.");
+  await t.test("with help on, Settings shows the ruled On text, and sends to the recovery code only once one exists", async () => {
+    const withoutCode = await settingsText();
+    assert.ok(withoutCode.includes(ON_WITHOUT_CODE), withoutCode.slice(0, 600));
+    assert.ok(!withoutCode.includes("use your recovery code"), "B has no recovery code yet");
+    const made = await post("/owner/recovery-code", { currentPassword: B_PASSWORD }, world.people.B.sessionCookie);
+    assert.ok(made.status < 400, `B makes a recovery code (${made.status})`);
+    assert.ok((await settingsText()).includes(ON_WITH_CODE));
   });
 
   const roster = await (await fetch(new URL("/owner/people?view=management", world.asUrl), {

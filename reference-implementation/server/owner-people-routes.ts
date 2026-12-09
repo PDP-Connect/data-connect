@@ -736,6 +736,8 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			object: "sign_in_help",
 			available: Boolean(person && state?.available && deps.credentialSourceFor(person) === "app"),
 			on: state?.on ?? false,
+			// Whether to send the person to their recovery code: only once they have one.
+			hasRecoveryCode: Boolean(person?.hasRecoveryCode),
 			notice: state?.notice ?? null,
 		});
 	});

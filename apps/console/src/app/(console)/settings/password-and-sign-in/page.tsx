@@ -43,7 +43,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         ) : null}
         {signInHelp?.available ? (
           <RowGroup id="sign-in-help" label="Recovery">
-            <SignInHelpSetting on={signInHelp.on} />
+            <SignInHelpSetting hasRecoveryCode={signInHelp.hasRecoveryCode} on={signInHelp.on} />
           </RowGroup>
         ) : null}
         {ownerSessions.enabled ? (

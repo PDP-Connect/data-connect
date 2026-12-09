@@ -517,10 +517,11 @@ test("admin help is offered on the recovery step, off unless ticked, and turned 
       await reachRecoveryStep(container, password);
       const help = checkbox(container, "Also let Sam help if I lose this code.");
       assert.equal(help.checked, false, "off by default");
-      assert.match(
-        container.textContent ?? "",
-        /Sam could then reset my sign-in\. You’d see a notice the next time you sign in, and so would every device you use\./
-      );
+      // The ruled On text, recovery-code sentence included: this step shows the code, so it exists.
+      assert.ok((container.textContent ?? "").includes("CODE"));
+      assert.ok((container.textContent ?? "").includes(
+        "An admin can make a one-use link that lets you choose a new password. It works only in the browser where you turned this on, for whoever is using it. Anywhere else, use your recovery code. If the link is used, you see a notice the next time you sign in."
+      ));
       await act(async () => checkbox(container, "I saved").click());
       assert.ok(container.querySelector('a[href="/"]'), "without the tick, Continue only moves on");
       assert.equal(calls.some((call) => call.path === "/owner/sign-in-help"), false);
