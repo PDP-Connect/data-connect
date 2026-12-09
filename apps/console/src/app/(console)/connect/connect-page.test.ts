@@ -63,7 +63,7 @@ test("a published server can connect an internet assistant through a forwarded l
 test("Connect shows the ruled pause for its Same Wi-Fi address, with no address or Copy", () => {
   const address = "http://127.0.0.1:18700/mcp";
   const cases = [
-    ["no_network", "This computer is not on a network DataConnect can use for “Same Wi-Fi only” right now. It turns back on by itself when it is."],
+    ["no_network", "DataConnect can’t find a network on this computer that “Same Wi-Fi only” can use right now. It turns back on by itself when there is one."],
     ["public_address", "This network gave this computer a public address, so “Same Wi-Fi only” stays off here. It turns back on by itself when this computer is on your own network again."],
   ] as const;
   for (const [reason, text] of cases) {

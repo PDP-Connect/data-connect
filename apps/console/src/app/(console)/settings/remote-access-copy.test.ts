@@ -532,7 +532,7 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
 });
 
 const pausedWords = [
-  ["no_network", "This computer is not on a network DataConnect can use for “Same Wi-Fi only” right now. It turns back on by itself when it is."],
+  ["no_network", "DataConnect can’t find a network on this computer that “Same Wi-Fi only” can use right now. It turns back on by itself when there is one."],
   ["public_address", "This network gave this computer a public address, so “Same Wi-Fi only” stays off here. It turns back on by itself when this computer is on your own network again."],
 ] as const;
 
@@ -577,7 +577,7 @@ for (const choice of ["Turn off", "Choose another way"]) {
       await settle();
       const off = { url: "/host-settings", body: { expectedRevision: "h1", mode: "off", port: null, acknowledgeDisconnect: true } };
       assert.deepEqual(calls.find((call) => call.url === "/host-settings"), off);
-      assert.doesNotMatch(visibleText(container), /not on a network DataConnect can use/);
+      assert.doesNotMatch(visibleText(container), /can’t find a network on this computer/);
       if (choice === "Choose another way") {
         assert.ok(container.querySelector('[aria-label="Turn on remote access"] input[type="radio"]'));
         assert.deepEqual(calls, [off], "choosing to see ways must not prepare or start any route");
