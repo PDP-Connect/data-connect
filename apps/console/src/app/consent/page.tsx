@@ -19,7 +19,7 @@
 
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getAsInternalUrl, getReferencePublicOrigin, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
+import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
 import { ConsentScreen, ConsentUnavailable, ConsentFinished } from "@/components/consent-screen/consent-screen-client.tsx";
 import { loadGrantConnectorManifests } from "@/app/(console)/apps/load-grant-connector-manifests.ts";
@@ -43,7 +43,7 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 async function loadChallenge(challenge: string): Promise<ConsentScreenModel | null> {
-  const response = await fetch(
+  const response = await referenceFetch(
     `${getAsInternalUrl()}/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}`,
     {
       ...(await withOwnerSessionCookie({ headers: { accept: "application/json" } })),

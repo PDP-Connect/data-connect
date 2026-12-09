@@ -14,6 +14,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright"
 // @ts-expect-error: plain JavaScript module without types.
 import { runOwnedHarness } from "../harness.mjs"
+import { STILL_LOADING_DELAY_MS } from "../../apps/console/src/app/(console)/components/loading-deadline.ts"
 import { personDay } from "../../apps/console/src/app/(console)/history/day-cut.ts"
 import { enrollPracticeCollector } from "./practice-collector.ts"
 import { approvalOrderProblems } from "./approval-order.ts"
@@ -494,12 +495,18 @@ async function capture(
 ): Promise<{ records: ShotRecord[]; failures: SceneFailure[] }> {
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
-  const storageState = await owner.storageState()
   const pages = scene.pages.filter(page => !options.pageFilter || options.pageFilter.test(page.path))
   // Who looks at each page: the admin, a person who joined, or nobody signed in.
   const viewerStates = new Map<string, Awaited<ReturnType<BrowserContext["storageState"]>>>()
   for (const viewer of new Set(pages.flatMap(page => (page.signedInAs && !page.signedOut ? [page.signedInAs] : []))))
     viewerStates.set(viewer, await seeded.personState(viewer))
+  if (pages.some(page => page.captureFault === "loading-after-deadline")) {
+    // Finish the browser's account check before delaying the page's own read.
+    // Login can redirect before the browser has received its account CSRF cookie.
+    const account = await owner.request.get(`${stack.baseUrl}/owner/sessions?view=account`, { headers: { Accept: "application/json" } })
+    if (!account.ok()) throw new SceneError("scene", `The account check before the loading capture returned ${account.status()}`, "Check the scene's owner sign-in")
+  }
+  const storageState = await owner.storageState()
   for (const sizeName of options.sizes) {
     for (const theme of options.themes) {
       const viewport = SIZES[sizeName]
@@ -537,7 +544,7 @@ async function capture(
         // What artifacts say about the address: never an invitation's token (maskCapabilities).
         const shownPath = maskCapabilities(path)
         const pageName = scenePage.name ?? (shownPath.split("#")[0]!.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
-        const prolongedLoading = scenePage.captureFault === "loading-after-eight-seconds"
+        const prolongedLoading = scenePage.captureFault === "loading-after-deadline"
         const serverUnavailable = scenePage.captureFault === "server-unavailable"
         const backendProxies = stack.proxies.slice(0, 2)
         for (const proxy of backendProxies) {
@@ -586,17 +593,18 @@ async function capture(
             }
           } else if (loading) {
             for (const proxy of backendProxies) {
-              proxy.delayMs = prolongedLoading ? 12_000 : 6_000
+              proxy.delayMs = prolongedLoading ? STILL_LOADING_DELAY_MS + 8_000 : 6_000
               proxy.delayRead = delayedRead
             }
             await page.goto(`${stack.baseUrl}${path}`, { waitUntil: "commit" }).catch(() => null)
-            if (prolongedLoading && scenePage.beforeRecovery) {
+            if (prolongedLoading) {
               try {
+                if (!scenePage.beforeRecovery) throw new Error("A prolonged-loading scene needs a pending line")
                 const pending = page.getByText(scenePage.beforeRecovery, { exact: true }).first()
                 await pending.waitFor({ timeout: 4_000 })
                 // Observe both phases in the same region so another pending read can't satisfy this scene.
                 const region = pending.locator("xpath=ancestor::*[@data-loading-deadline][1]")
-                await region.getByRole("link", { name: "Reload", exact: true }).waitFor({ timeout: 9_500 })
+                await region.getByRole("link", { name: "Reload", exact: true }).waitFor({ timeout: STILL_LOADING_DELAY_MS + 3_000 })
                 await region.getByText(scenePage.expect, { exact: true }).waitFor({ timeout: 1_000 })
                 await pending.waitFor({ state: "hidden", timeout: 1_000 })
               } catch (error) {
@@ -605,7 +613,7 @@ async function capture(
                 continue
               }
             } else {
-              await delay(prolongedLoading ? 8_000 : 1500)
+              await delay(1500)
             }
           } else {
             if (scenePage.holdFirstAction) {

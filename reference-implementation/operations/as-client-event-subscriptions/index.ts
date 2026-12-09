@@ -28,6 +28,7 @@ import {
   type DerivedEvent,
   type SubscriptionScope,
 } from "../rs-client-event-derive/index.ts";
+import { isThisDeviceHost } from "../../server/this-device-host.ts";
 
 export class ClientEventSubscriptionError extends Error {
   readonly code: string;
@@ -131,7 +132,6 @@ export interface CreateSubscriptionOutput {
   readonly subscriptionId: string;
 }
 
-const ALLOWED_LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 const CALLBACK_URL_MAX_BYTES = 2048;
 
 function validateCallbackUrl(raw: string): URL {
@@ -148,7 +148,8 @@ function validateCallbackUrl(raw: string): URL {
   if (parsed.protocol === "https:") {
     return parsed;
   }
-  if (parsed.protocol === "http:" && ALLOWED_LOCAL_HOSTS.has(parsed.hostname.toLowerCase())) {
+  // The same rule delivery applies (server/client-event-delivery-worker.ts): plain http only to this device.
+  if (parsed.protocol === "http:" && isThisDeviceHost(parsed.hostname)) {
     return parsed;
   }
   throw new ClientEventSubscriptionError(
