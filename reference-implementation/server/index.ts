@@ -289,6 +289,7 @@ import {
   buildProtectedResourceMetadata,
   buildSemanticRetrievalCapability,
   forwardedPublicOrigin,
+  heldOriginOverConfigured,
   heldRoutePublicOrigin,
   isLocalOrPrivateRequestOrigin,
   isPrivateNetworkHost,
@@ -1812,6 +1813,20 @@ function resolvePublishedOrigins(opts: ServerOpts): () => readonly string[] {
 // Without a request: the configured (or loopback runtime) address. With one: the address of
 // a route this server holds when the request arrived for it and configuration names only
 // loopback, so a desktop's remote route publishes its own address without a restart.
+// The address this server gives apps when no request names one: what Connect offers to paste.
+// The configured address, unless configuration names only loopback and the server holds a route
+// whose proof it accepts: then that route's published origin, from the same list discovery
+// matches requests against. With no such route, the configured (loopback) address.
+function resolveAppResourceBase(opts: ServerOpts): () => string | null {
+  const configured =
+    opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+  const publishedOrigins = resolvePublishedOrigins(opts);
+  return () => {
+    const base = configured();
+    return heldOriginOverConfigured(publishedOrigins()[0] ?? null, base) ?? base;
+  };
+}
+
 function resolveServerTrustedResourceBase(opts: ServerOpts): (req?: unknown) => string | null {
   const configured =
     opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
@@ -5366,6 +5381,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // consentStore.initiateGrant delegation, same createHostedMcpGrantPackage
   // delegation, same auth-code staging and redirect.
   const trustedResourceBase = resolveServerTrustedResourceBase(opts);
+  const appResourceBase = resolveAppResourceBase(opts);
   mountAsAuthorize(app, {
     asPublicUrl: opts.asPublicUrl || null,
     ...(opts.clientLogoFetchDependencies ? { clientLogoFetchOptions: opts.clientLogoFetchDependencies } : {}),
@@ -5830,7 +5846,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deleteCimdDocument,
     getCimdDocument,
     getMcpResource: () => {
-      const base = trustedResourceBase();
+      const base = appResourceBase();
       return base ? trustedMcpResource(base) : null;
     },
     getOwnerSubjectId,
