@@ -425,19 +425,21 @@ test("a start that cannot get the lock in time fails with an error and changes n
 test("a start uses the recorded identity while the mover finishes cleanup", async (t) => {
   const { dataDir, ...where } = await scratch(t);
   const target = await remoteHome(dataDir, where);
-  const removing = Promise.withResolvers<void>();
-  const resumeCleanup = Promise.withResolvers<void>();
+  let signalRemoving!: () => void;
+  let resumeCleanup!: () => void;
+  const removing = new Promise<void>((resolve) => { signalRemoving = resolve; });
+  const cleanupResumed = new Promise<void>((resolve) => { resumeCleanup = resolve; });
   const files = crossDiskFiles(where, { rm: async (path, options) => {
-    if (isCustodyPath(where.legacy, path)) {
-      removing.resolve();
-      await resumeCleanup.promise;
+    if (typeof path === "string" && isCustodyPath(where.legacy, path)) {
+      signalRemoving();
+      await cleanupResumed;
     }
     await rm(path, options);
   } });
   const mover = settleWithConflict(dataDir, { ...where, files });
   let moved: SettledHome;
   try {
-    await Promise.race([removing.promise, mover.then(() => assert.fail("the mover never reached custody removal"))]);
+    await Promise.race([removing, mover.then(() => assert.fail("the mover never reached custody removal"))]);
     const reader = await startMove(dataDir, where.userHome).done;
     assert.equal(reader.code, 0, reader.err);
     const observed = settledHome(reader);
@@ -446,7 +448,7 @@ test("a start uses the recorded identity while the mover finishes cleanup", asyn
     assert.deepEqual(await tree(await custodyFolderOf(where.legacy)), identity);
     assert.equal(await exists(join(target, MARKER_FILE)), true);
   } finally {
-    resumeCleanup.resolve();
+    resumeCleanup();
     moved = await mover;
   }
   assert.deepEqual(moved, { home: target });
