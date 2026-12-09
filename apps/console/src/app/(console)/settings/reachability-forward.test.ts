@@ -38,15 +38,15 @@ test('an allowed draft read stays in the authenticated route family', async () =
 test('a known error code returns its plain message and keeps the server sentence for Details', async () => {
   const { forwardReachability } = await load();
   const fetchMock = mock.method(globalThis, 'fetch', async () =>
-    new Response(JSON.stringify({ error: { code: 'host_path_too_long', message: 'The reachability operation could not complete.' } }), { status: 409 }));
+    new Response(JSON.stringify({ error: { code: 'host_home_unusable', message: 'The reachability operation could not complete.' } }), { status: 409 }));
   try {
     assert.deepEqual(await forwardReachability('/state'), {
       status: 409,
       result: {
         ok: false,
-        code: 'host_path_too_long',
+        code: 'host_home_unusable',
         // RAISE rule 4: mapped failure copy ends with the next step.
-        message: "The folder DataConnect keeps remote access files in has a path that is too long. Copy the details for support to see the folder, the longest path allowed and the setting that moves it.",
+        message: "DataConnect can't use the folder it keeps remote access files in. The rest of DataConnect works. Copy the details for support to see which folder and what to do.",
         serverMessage: 'The reachability operation could not complete.',
       },
     });

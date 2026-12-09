@@ -93,7 +93,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
     title={heading.title}
     sourceHeading={{ under: heading.under }}
     intro={heading.time}
-    trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
+    trail={navTrail("/sync-history")}
   >
     {sections.needsYou.length ? <RowGroup label={NEEDS_YOU}>{sections.needsYou.map(row => <Row key={row.kind ?? "records"} name={row.name} second={[row.reason, row.count > 0 ? runCountPhrase(m.outcome, row.count, language) : null].filter(Boolean).join(" ") || undefined} action={m.retryHref && row.action ? <Link className={buttonClass({ tone: "outlined" })} href={m.retryHref}>{row.action}</Link> : undefined} />)}</RowGroup> : null}
     {sections.brought.length ? <RowGroup label="What it copied">{sections.brought.map(row => <Row href={`/data-sources/${encodeURIComponent(m.connection ?? m.connector)}/${encodeURIComponent(row.kind ?? "")}`} key={row.kind} name={row.name} time={runCountPhrase(m.outcome,row.count,language)} second={row.gap === "automatic_retry" ? m.retryArmed ? "More is still being copied." : "There is more to copy. Sync again to get it." : row.gap === "not_retried" ? (setAsideItemsSentence(row.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true) ?? "Some could not be copied.") : undefined} />)}</RowGroup> : null}

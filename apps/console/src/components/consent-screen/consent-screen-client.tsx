@@ -48,6 +48,8 @@ import {
   approvalSentenceName,
   approvalLabels,
   approvalCheckDates,
+  approvalConfirmFirst,
+  approvalConfirmation,
   approvalPickerNeedsSource,
   approvalBarPinned,
   approvalDurationChoiceLength,
@@ -89,6 +91,9 @@ import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts"
 import { ordinaryListsChosen, technicalListLabel, technicalLists, withBulkChoice } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
+
+/** The review's own form, so the tick (drawn at the end of the page) posts with it. */
+const REVIEW_FORM_ID = "console-approval-review";
 import type {
   ConsentActionResult,
   ConsentDecision,
@@ -767,6 +772,9 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const noEndDate = durationChoice === "never";
   const accessMode = durationChoice === "once" ? "single_use" : "continuous";
   const submitting = useRef(false);
+  // The person's own tick on "This is what I want to share." It starts unticked and nothing else sets it. It holds the
+  // choice the tick was given for, so it stands for that choice only: see `confirmed`, derived after the choice is known.
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -950,6 +958,11 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
    * the whole approval for an empty stream set.
    */
   function buildDecision(): ConsentDecision {
+    return { ...buildChoice(), confirmed };
+  }
+
+  /** What the person has chosen, without the tick. The tick is bound to this exact value. */
+  function buildChoice(): Omit<ConsentDecision, "confirmed"> {
     const sources = chosenSources.map(({ source, streams }) => ({
       sourceId: source.id,
       streamIds: streams.map(stream => stream.id),
@@ -1054,6 +1067,13 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   }
 
   const nothingChosen = chosenSources.length === 0;
+  // The tick counts only for the choice on screen. Any change to the sources, fields, dates or length makes a new
+  // choice, so Allow waits for a fresh tick instead of carrying an old one over.
+  const choiceKey = JSON.stringify(buildChoice());
+  const confirmed = confirmedFor === choiceKey;
+  // A tick left over from a different choice is dropped, so undoing an edit does not bring the old tick back.
+  // React allows this guarded update while rendering; it re-renders at once, before anything is shown.
+  if (confirmedFor !== null && confirmedFor !== choiceKey) setConfirmedFor(null);
   const busy = submitState === "submitting";
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
@@ -1080,7 +1100,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = approvalSourceSearchFrom(reviewing);
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
-  const allowBlocked = nothingChosen || invalidRange || invalidExpiry;
+  const allowBlocked = nothingChosen || invalidRange || invalidExpiry || !confirmed;
   let summary = "";
   if (model.sources.length) {
     const count = chosenSources.length;
@@ -1090,6 +1110,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       summary = approvalChooseEndDate;
     } else if (invalidRange) {
       summary = approvalCheckDates;
+    } else if (!confirmed) {
+      summary = approvalConfirmFirst;
     } else {
       summary = approvalSummaryLine(count, durationSentence);
     }
@@ -1118,8 +1140,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       {summary ? <p data-approval-reason={allowBlocked ? "" : undefined}>{summary}</p> : null}
       <div className="rr-g-buttons">
         {review ? (
-          <form action={review.approveAction}>
-            <input name="approval_confirmation" type="hidden" value="approve" />
+          <form action={review.approveAction} id={REVIEW_FORM_ID}>
             <input name="approval_id" type="hidden" value={review.facts.approvalId} />
             <input name="kind" type="hidden" value="consent" />
             <input name="request_uri" type="hidden" value={review.facts.requestUri} />
@@ -1351,6 +1372,19 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         {identity}
         <fieldset disabled={busy} className={styles.controls}>
           {controls}
+          {model.sources.length > 0 ? (
+            <label className={styles.confirmTick}>
+              <input
+                checked={confirmed}
+                form={review ? REVIEW_FORM_ID : undefined}
+                name="confirm_reviewed_decision"
+                onChange={(event) => setConfirmedFor(event.target.checked ? choiceKey : null)}
+                type="checkbox"
+                value="1"
+              />{" "}
+              {approvalConfirmation}
+            </label>
+          ) : null}
         </fieldset>
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>

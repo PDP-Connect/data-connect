@@ -4,6 +4,7 @@
 import { navTrail } from "../../components/navigation-trail.ts";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput, IcSelect, IcTimestamp } from "@pdpp/brand-react";
+import { approvalConfirmation } from "@pdpp/display";
 import { Callout, MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
 import { Textarea } from "@pdpp/operator-ui/components/ui/textarea";
 import { approvalLabels } from "@pdpp/display";
@@ -322,6 +323,9 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
             <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
+            <label>
+              <input name="confirm_reviewed_decision" required type="checkbox" value="1" /> {approvalConfirmation}
+            </label>
             <PendingButton tone="filled" formAction={approveGrantRequestAction} type="submit" pendingLabel="Working…">
               <span>Allow</span><span className="rr-g-text-small ml-2 text-primary-foreground/70">POST /consent/approve</span>
             </PendingButton>
