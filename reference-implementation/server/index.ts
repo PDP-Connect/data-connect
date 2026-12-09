@@ -10100,6 +10100,8 @@ async function startServerOwned(
   reachability = opts.reachability ?? await startHostReachability({
     dataDir: runtimeDataDir, bindHost, env: process.env, owner: ownerAuthSubjectId,
     passwordConfigured: Boolean(earlyOwnerAuthConfig.password),
+    // The owner gate the routes would expose: open (no sign-in) means a route stays refused.
+    ownerSignInOn: () => recoveryAuthBridge.current?.enabled === true,
     profile: opts.reachabilityProfile,
     ...(opts.reachabilityRecoveryRetry !== undefined ? { recoveryRetry: opts.reachabilityRecoveryRetry } : {}),
     rsPort: requestedRsPort,
