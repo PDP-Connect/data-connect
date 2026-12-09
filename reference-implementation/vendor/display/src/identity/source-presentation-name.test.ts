@@ -60,7 +60,7 @@ test("an archived entry is never named by a date or a number, and never numbers 
     { id: "live-2", service: "mail", displayName: "Personal" },
     { id: "removed-2", service: "mail", displayName: "Personal", archived: true },
   ]);
-  assert.deepEqual(Object.fromEntries(labels), { live: "added Jan 1", removed: "", "live-2": "Personal", "removed-2": "Personal" });
+  assert.deepEqual(Object.fromEntries(labels), { live: "added Jan\u00a01", removed: "", "live-2": "Personal", "removed-2": "Personal" });
   assert.equal(sourceAccountLabels([live, removed]).get("cin_removed"), "");
 });
 

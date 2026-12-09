@@ -529,11 +529,11 @@ withBothBackends("archived entries that would read the same alone carry the word
       : await listConnectorSourcesSummaryPage(null, { limit: 25, scope: scopeOf(OWNER_SUBJECT_ID) });
     const archive = new Map(page.data.map(row => [row.connection_id, (row as { archive?: unknown }).archive]));
     assert.deepEqual(archive.get(DECLARED_ONLY_INSTANCE_ID), {
-      name_detail: "saved until Jun 9, 2025", record_count: 1204, saved_from: "2025-03-03T10:00:00Z", saved_until: "2025-06-09T08:00:00Z",
+      name_detail: "saved until Jun\u00a09,\u00a02025", record_count: 1204, saved_from: "2025-03-03T10:00:00Z", saved_until: "2025-06-09T08:00:00Z",
     }, `${profile ?? "sources"}: the last day tells this one apart`);
     assert.deepEqual(
       [OBSERVED_UNEXPECTED_INSTANCE_ID, PRE_SWEEP_INSTANCE_ID].map(id => (archive.get(id) as { name_detail?: string } | undefined)?.name_detail),
-      ["saved until Jun 10, 2025 · 88 records", "saved until Jun 10, 2025 · 12 records"],
+      ["saved until Jun\u00a010,\u00a02025 · 88 records", "saved until Jun\u00a010,\u00a02025 · 12 records"],
       `${profile ?? "sources"}: the same last day, so the count tells these apart`,
     );
   }

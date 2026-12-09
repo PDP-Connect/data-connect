@@ -58,7 +58,7 @@ test("each rendered source status carries the shared words, status row, and conn
       assert.match(markup, new RegExp(`data-source-id="${summary.connection_id}"`));
       // The time may sit in its own item, so compare the words as text, whole and in order; the dot between them is drawn by the style.
       assert.ok(
-        renderedCopy(markup).replaceAll("\u00a0", " ").includes(status.words.replace(" · ", " ").replaceAll("\u00a0", " ")),
+        renderedCopy(markup).replace(/\s+/g, " ").includes(status.words.replace(" · ", " ").replace(/\s+/g, " ")),
         `status words missing for row ${status.row}`
       );
       if (status.words.includes(" · ")) {
