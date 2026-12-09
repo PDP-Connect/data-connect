@@ -21,16 +21,31 @@ export const HELP_LINK_ADDRESS_GONE =
 export function joinHelpLabel(admin: string): string {
   return `Also let ${admin} help if I lose this code.`;
 }
-export function joinHelpDetail(admin: string): string {
-  return `${admin} could then reset my sign-in. You’d see a notice the next time you sign in, and so would every device you use.`;
-}
 export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it on later in Settings, under Password and sign-in.";
 
 /** Settings › Password and sign-in. */
 export const SETTING_LABEL = "Let an admin help me get back in";
-export const SETTING_ON =
-  "On. An admin can make a one-use link that lets you choose a new password. It works only in the browser where you turned this on. Anywhere else, use your recovery code. If the link is used, you see a notice the next time you sign in.";
+/**
+ * What help does once on (design lead, #1418), in Settings after "On." and on the invite step's recovery-code
+ * page. The link works in that browser for whoever is using it, so nothing here says an admin cannot use it.
+ * "Anywhere else, use your recovery code." only once the person has a recovery code. The notice is left when a
+ * link is used, not when one is made.
+ */
+export function helpOnSentences({ hasRecoveryCode }: { readonly hasRecoveryCode: boolean }): string {
+  return [
+    "An admin can make a one-use link that lets you choose a new password.",
+    "It works only in the browser where you turned this on, for whoever is using it.",
+    ...(hasRecoveryCode ? ["Anywhere else, use your recovery code."] : []),
+    "If the link is used, you see a notice the next time you sign in.",
+  ].join(" ");
+}
+export function settingOn(state: { readonly hasRecoveryCode: boolean }): string {
+  return `On. ${helpOnSentences(state)}`;
+}
 export const SETTING_OFF = "Off. Only your recovery code, or a device that is still signed in, gets you back in.";
+/** Under the switch while it is off. */
+export const SETTING_OFF_DETAIL =
+  "If you lose your password, an admin can make a one-use link that lets you choose a new one. The link works only in this browser, for whoever is using it. Turn this on only in a browser that is yours alone.";
 export const SETTING_PASSWORD_PROMPT = "Enter your password to turn this on.";
 
 /** The notice at the top of Home after a link was used. */
@@ -43,13 +58,13 @@ export function helpActionLabel(name: string): string {
   return `Help ${name} sign in again`;
 }
 export function linkMadeSentence(name: string): string {
-  return `This link works once, for 1 hour, and only in the browser where ${name} turned on admin help. Send it only to ${name}. It lets ${name} choose a new password and signs ${name} out everywhere. You won’t see the password.`;
+  return `This link works only in the browser where ${name} turned on sign-in help. It works once, for 1 hour. Using it sets a new password for ${name} and signs ${name} out everywhere.`;
 }
 
 /** The link page. */
 export const LINK_UNAVAILABLE = "This link can’t be used any more. Ask for a new one.";
 export const LINK_SIGNED_IN = "Sign out first. This link is for someone signing in again.";
-/** The admin holds the link too, so it works only where the person turned help on. */
+/** A link works only in the browser where the person turned help on. */
 export const LINK_OTHER_BROWSER =
   "This link works only in the browser where you turned on sign-in help. Open it there, or use your recovery code.";
 export const LINK_ADDRESS_CHANGED =
@@ -60,6 +75,7 @@ export const LINK_ENDS_SESSIONS = "This signs you out on every device and ends a
 export const signInHelpState = z.object({
   available: z.boolean(),
   on: z.boolean(),
+  hasRecoveryCode: z.boolean(),
   notice: z.object({ helperName: z.string(), usedAt: z.number() }).nullable(),
 });
 export type SignInHelpState = z.infer<typeof signInHelpState>;

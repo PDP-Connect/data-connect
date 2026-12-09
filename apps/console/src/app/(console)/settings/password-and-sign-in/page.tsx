@@ -80,7 +80,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         {practice || !ownerSessions.enabled ? null : <ProviderLinkSetting outcome={typeof query?.link === "string" ? query.link : undefined} />}
         {signInHelp?.available ? (
           <RowGroup id="sign-in-help" label="Recovery">
-            <SignInHelpSetting on={signInHelp.on} />
+            <SignInHelpSetting hasRecoveryCode={signInHelp.hasRecoveryCode} on={signInHelp.on} />
           </RowGroup>
         ) : null}
         {ownerSessions.enabled ? (
