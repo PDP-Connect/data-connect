@@ -8,7 +8,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { settingsPracticeNames } from "./settings-practice.ts";
 
-// Every practice state that showed Remote access or Password and sign-in on Settings shows it on the new page.
+// Every practice state that showed Remote access or My sign-in on Settings shows it on the new page.
 let liveCalls = 0;
 const live = async () => { liveCalls++; throw Error("Practice called a live loader or action"); };
 mock.module("server-only", { namedExports: {} });
@@ -66,13 +66,15 @@ for (const demo of settingsPracticeNames) {
     }
     if (demo === "on-public") assert.doesNotMatch(text, /Copy details for support/);
     if (demo === "off-unconfirmed") { assert.equal((text.match(/couldn.t confirm/g) ?? []).length, 1); assert.doesNotMatch(text, /Works from the internet/); }
-    assert.doesNotMatch(text, /Password and sign-in|Where you.re signed in/);
+    assert.doesNotMatch(text, /My sign-in|Signed-in devices/);
   }));
   test(`/settings/sign-in ${demo}: shows password, sign-ins and nothing else on its own page`, () => mount("/settings/password-and-sign-in", demo, async (container, text) => {
     assert.equal(container.querySelectorAll("main").length, 1);
     assert.ok(container.querySelector('a[href="/settings"]'), "links back to Settings");
     assert.ok(container.querySelector("#owner-password"), "keeps the #owner-password anchor");
-    assert.match(text, /Where you.re signed in/);
+    assert.match(text, /My sign-in/);
+    assert.match(text, /Signed-in devices/);
+    assert.doesNotMatch(text, /Password and sign-in|Where you.re signed in/);
     assert.match(text, /Signed in on \d+ devices/);
     if (demo === "sessions-thirteen") assert.match(text, /Show all 13/);
     if (demo === "desktop-fresh") {

@@ -212,11 +212,11 @@ function loopback(address: string): boolean {
   );
 }
 
-/** Where a password is added: each person adds their own, on their own Password and sign-in page. */
+/** Where a password is added: each person adds their own, on their own My sign-in page. */
 function AddPasswordHint() {
   return (
     <p>
-      A person adds their own password under <a href="/settings/sign-in#owner-password">Password and sign-in</a> in Settings. Or remove them
+      A person adds their own password under <a href="/settings/sign-in#owner-password">My sign-in</a> in Settings. Or remove them
       under <a href="/settings/people">People</a>.
     </p>
   );

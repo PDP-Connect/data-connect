@@ -14,7 +14,7 @@ import { settingsPracticeFor } from "../settings-host.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
 import { settingsTrail } from "../settings-trail.ts"
 
-export const metadata: Metadata = { title: "Password and sign-in" }
+export const metadata: Metadata = { title: "My sign-in" }
 
 export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string; link?: string | string[]; password?: string | string[] }> }) {
   const query = await searchParams
@@ -32,7 +32,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   const passwordOutcome = typeof query?.password === "string" ? query.password : undefined
   return (
     <RecordroomShellWithPalette>
-      <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
+      <ThingPage title="My sign-in" trail={settingsTrail("My sign-in")}>
         {ownerPasswordSource ? (
           <RowGroup id="owner-password" label="Password">
             {ownerPasswordSource === "provider" ? (
@@ -53,7 +53,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
         ) : null}
         {practice ? null : <ProviderLinkSetting outcome={typeof query?.link === "string" ? query.link : undefined} />}
         {ownerSessions.enabled ? (
-          <RowGroup label="Where you’re signed in">
+          <RowGroup label="Signed-in devices">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
           </RowGroup>
         ) : null}

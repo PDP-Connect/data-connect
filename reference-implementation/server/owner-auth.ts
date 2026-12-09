@@ -381,7 +381,7 @@ function renderLoginPage({
     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
     ${providerFailure ? "" : errorBlock}
     ${askSignInName ? "" : `<p class="hosted-ui-muted">${credentialSource === "desktop"
-      ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
+      ? "Open DataConnect on this computer, then go to Settings and choose My sign-in."
       : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>`}
   </div>
   <div class="hosted-ui-actions">

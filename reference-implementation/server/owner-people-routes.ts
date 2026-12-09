@@ -182,16 +182,17 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			req,
 			res,
 			status,
-			"Forgot your password?",
-			"Enter your recovery code and choose a new password. Signing in again will be needed on every device.",
+			"Forgot password?",
+			"If you still have a device signed in, open Settings, then My sign-in, and choose Change password.",
 			`<form class="hosted-ui-surface" method="POST" action="/owner/recover">
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
-  <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
-  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" required /></div>
+  <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" aria-describedby="r-code-help" required /><p id="r-code-help" class="hosted-ui-muted">Enter the code you saved when you joined.</p></div>
+  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="r-pw-help" required /><p id="r-pw-help" class="hosted-ui-muted">This signs you out on every device and ends access for your scripts and tools.</p></div>
   <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
-</form>`,
+</form>
+<details class="hosted-ui-details"><summary>If you can’t get back in</summary><p class="pdpp-body">Your records, connections and app approvals here can’t be reached again. Sources you connect again will bring back what those services still keep. Files you uploaded and history a service no longer keeps are gone.</p></details>`,
 		);
 	}
 

@@ -363,7 +363,7 @@ test("turning the provider off names anyone left with no way in and keeps the bu
       await act(async () => button(container, "Turn off Pocket ID").click());
       assert.match(container.textContent ?? "", dependentPerson);
       assert.match(container.textContent ?? "", /each of these people needs to add a password or be removed/);
-      const where = [...container.querySelectorAll("a")].find((link) => link.textContent === "Password and sign-in");
+      const where = [...container.querySelectorAll("a")].find((link) => link.textContent === "My sign-in");
       assert.equal(where?.getAttribute("href"), "/settings/sign-in#owner-password", "the page says where a password is added");
       assert.equal(container.querySelector("#provider-off-password"), null, "nothing to confirm while it cannot go ahead");
       assert.equal(button(container, "Turn off Pocket ID").disabled, true);
