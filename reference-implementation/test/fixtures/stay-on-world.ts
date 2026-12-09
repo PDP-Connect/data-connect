@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ForwardRoute, OriginAcknowledgmentReply, OriginAcknowledgmentRequest } from "@tnunamak/gozar";
 import { createRouteApi, fakeReadContext, fakeRegistry } from "@tnunamak/gozar/testing";
+import { registerEphemeralOrigin, unregisterEphemeralOrigin } from "../../scripts/hermetic/guard.ts";
 
 const packageDir = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
 const engine = (file: string) => import(pathToFileURL(join(packageDir, "packages", "gozar-node", file)).href);
@@ -43,10 +44,17 @@ export async function stayOnWorld(input: {
       '["process-runtime","open"]': async ({ origin, target }) => {
         const handle = `owned-${process.pid}-${++serial}`;
         transports.set(handle, { url: String(origin), target: String(target) });
+        // The target is a loopback port the library's controller binds in its own process, so the test
+        // runner's network guard has not seen it bound; this transport is the one place that reaches it.
+        registerEphemeralOrigin(`http://${target}`);
         return { handle, origin };
       },
       '["process-runtime","read"]': async ({ handle }) => ({ present: transports.has(String(handle)) }),
       '["process-runtime","close"]': async ({ handle }) => {
+        const transport = transports.get(String(handle));
+        if (transport) {
+          unregisterEphemeralOrigin(`http://${transport.target}`);
+        }
         transports.delete(String(handle));
         return { closed: true };
       },
@@ -129,6 +137,10 @@ export async function stayOnWorld(input: {
       }
       // The library's in-process effect hosts keep this process alive until they are disposed.
       await disposeTestingRouteHosts(dispatchEffect).catch(() => undefined);
+      for (const transport of transports.values()) {
+        unregisterEphemeralOrigin(`http://${transport.target}`);
+      }
+      transports.clear();
       await registry.cleanup().catch(() => undefined);
     },
   };
