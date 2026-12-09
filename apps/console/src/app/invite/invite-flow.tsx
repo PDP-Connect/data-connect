@@ -30,7 +30,7 @@ type Screen =
   | { kind: "loading" }
   | { kind: "method"; invite: Invite }
   | { kind: "password"; invite: Invite }
-  | { kind: "recovery"; code: string; signedIn: boolean; invitedBy: string };
+  | { kind: "recovery"; code: string; signedIn: boolean; invitedBy: string; hasPassword: boolean };
 
 type ProviderChoice =
   | { kind: "loading" }
@@ -241,7 +241,7 @@ export function InviteFlow() {
       setToken("");
       const password = fields.get("password");
       chosenPassword.current = typeof password === "string" ? password : "";
-      setScreen({ kind: "recovery", code: recoveryCode, signedIn, invitedBy });
+      setScreen({ kind: "recovery", code: recoveryCode, signedIn, invitedBy, hasPassword: chosenPassword.current !== "" });
     } catch {
       setProblem("Couldn’t confirm that you joined. Try again, or sign in if you already joined.");
     } finally {
@@ -372,6 +372,7 @@ export function InviteFlow() {
       return (
         <SaveRecoveryCode
           code={screen.code}
+          hasPassword={screen.hasPassword}
           invitedBy={screen.invitedBy}
           passwordRef={chosenPassword}
           signedIn={screen.signedIn}
@@ -382,11 +383,13 @@ export function InviteFlow() {
 
 function SaveRecoveryCode({
   code,
+  hasPassword,
   invitedBy,
   passwordRef,
   signedIn,
 }: {
   code: string;
+  hasPassword: boolean;
   invitedBy: string;
   passwordRef: { current: string };
   signedIn: boolean;
@@ -396,7 +399,7 @@ function SaveRecoveryCode({
   const [help, setHelp] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const offerHelp = signedIn && Boolean(invitedBy) && Boolean(passwordRef.current);
+  const offerHelp = signedIn && Boolean(invitedBy) && hasPassword;
 
   async function continueWithHelp() {
     setBusy(true);
