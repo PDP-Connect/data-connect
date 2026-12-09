@@ -311,6 +311,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   // Lock-order and family-lock authority: the deadlock cannot be shown on a schema cloned from a template.
   "test/access-family-lock.test.ts",
   "test/access-lock-order.test.ts",
+  // Builds a records index against the fence's lock and needs the deadlock on a database no earlier run has touched.
+  "test/people-fence-index-build.test.ts",
   // Verifies dirty-mark behavior on a cold scratch database for both backend call paths.
   "test/search-index-dirty-mark-behavior.postgres.test.ts",
   "test/absent-only-grant-expiry-postgres.test.ts",
