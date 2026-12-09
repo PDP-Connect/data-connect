@@ -788,12 +788,13 @@ export class ReachabilityService {
     }
     return origins;
   }
-  // The cached row still proves its address: owned, usable, verified, its proof not past its
-  // validity (the same rule `state()` applies to the lifecycle), and no failure observed since.
+  // The cached row still proves its address: usable, verified, its proof not past its validity
+  // (the same rule `state()` applies to the lifecycle), and no failure observed since. An
+  // owner-kept address ("Your own address") counts too: the library proved it reaches this
+  // process, and a request is matched to it only when it arrived for exactly that address.
   private vouchesForAddress(route: Route, now: number): boolean {
     const until = route.verification.validUntil;
     return (
-      route.ownership === "gozar-owned" &&
       route.state === "usable" &&
       route.verification.status === "verified" &&
       until.known &&
