@@ -1129,6 +1129,8 @@ export interface ConnectorInstallService {
   peekVerifiedCatalog?: () => ConnectorCatalogView | null;
   /** Whether reconciliation has admitted an automatic restore for this connector. */
   isConnectorRestorePending?: (connectorId: string) => boolean;
+  /** Whether an update or rollback of this connector was begun and not settled (a stop left its record). A launch waits for the start-up settlement. */
+  hasPendingSwap?: (connectorId: string) => Promise<boolean>;
   reconcileMissingInstalls?: (
     connectorIds: readonly string[],
     report: (result: ReconciledInstall) => void,
@@ -1961,11 +1963,14 @@ export function createConnectorInstallService(options: {
             await block("intent without an install");
           } else if (current.digest === intent.toDigest) {
             const inspected = await inspectActiveConnector(store, connectorId);
-            if (inspected.status === "active") {
-              await options.registerManifest(inspected.record.manifest, installedManifestProvenance(inspected.record), {
-                skipIfAlreadyRegistered: true,
-              });
+            // Bytes that do not verify are not an update that was applied: the record stays, launches wait, and the
+            // next settlement looks again (the failure below blocks only unattended swaps, with the intent kept).
+            if (inspected.status !== "active") {
+              throw new Error(`Active install of ${connectorId} cannot be verified: ${inspected.status === "invalid" ? inspected.reason : "none"}`);
             }
+            await options.registerManifest(inspected.record.manifest, installedManifestProvenance(inspected.record), {
+              skipIfAlreadyRegistered: true,
+            });
             if (intent.kind === "auto") {
               await finishUnattendedSwap(intent, current);
             } else {
@@ -2373,6 +2378,10 @@ export function createConnectorInstallService(options: {
       const admission = pendingRestores.get(id);
       return Boolean(admission && !admission.signal?.aborted && !isConnectorLifecycleUninstalled(dataDir, id));
     },
+    // State that cannot be read says "not pending": it would otherwise stop every sync of every source. The updater
+    // itself fails closed on unreadable state, so no swap starts on it.
+    hasPendingSwap: async (connectorId) =>
+      (await autoUpdateState.connector(currentConnectorInstallId(connectorId)).catch((): ConnectorAutoUpdateState => ({}))).intent !== undefined,
     reconcileMissingInstalls,
     resolveManifestFromCatalog,
     listLocalSources: () => localSourceStore.list(),

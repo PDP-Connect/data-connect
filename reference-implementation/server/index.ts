@@ -9561,6 +9561,9 @@ async function startServerOwned(
     ...(connectorInstallService.isConnectorRestorePending
       ? { isConnectorRestorePending: connectorInstallService.isConnectorRestorePending }
       : {}),
+    ...(connectorInstallService.hasPendingSwap
+      ? { hasPendingConnectorSwap: connectorInstallService.hasPendingSwap }
+      : {}),
     ...(connectorInstallService.peekVerifiedCatalog
       ? { peekVerifiedConnectorCatalog: connectorInstallService.peekVerifiedCatalog }
       : {}),

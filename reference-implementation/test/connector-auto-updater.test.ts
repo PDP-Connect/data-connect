@@ -1193,6 +1193,13 @@ test("Update all installs nothing while a sync of the data source is admitted or
     assert.equal((await service.update(ID, { bulk: true, expectDigest: digestOf(2) })).digest, digestOf(2));
   }));
 
+test("the person's own named Update is not held by a running sync (only automatic updates, Update all rows and rollback are)", () =>
+  withWorld(async (w) => {
+    const { service } = await installedV1ThenPublish(w);
+    w.running = true;
+    assert.equal((await service.update(ID, { expectDigest: digestOf(2) })).digest, digestOf(2));
+  }));
+
 test("an update that names no digest is classified too, and a named one is the person's own review", () =>
   withWorld(async (w) => {
     const { service, state } = await installedV1ThenPublish(w, (m) => { m.streams = []; });
@@ -1273,6 +1280,36 @@ test("an interrupted swap whose manifest could not be registered is finished by 
     assert.equal(after.phase?.name, "verifying-first-sync");
     sync(w, "failed");
     assert.deepEqual((await updater.runOnce()).map((r) => r.outcome), ["rolled-back"]);
+  }));
+
+test("an interrupted swap whose active install cannot be verified is not turned into a phase, and launches wait for it", () =>
+  withWorld(async (w) => {
+    const { service, state } = await installedV1ThenPublish(w);
+    const replaced = (await service.status())[0]!;
+    await service.update(ID); // activates v2; the process then stops before the phase is written
+    const activated = (await service.status())[0]!;
+    assert.equal(activated.digest, digestOf(2));
+    const intent: SwapIntent = {
+      fromDigest: digestOf(1), kind: "auto", previousSucceeded: { main: true }, replaced, startedAt: new Date(w.clock).toISOString(),
+      toDigest: digestOf(2), toVersion: "2.0.0",
+    };
+    await state.mutate(ID, (s) => ({ ...s, attempts: { [digestOf(2)]: { awaitingOldSuccess: false, count: 1 } }, intent, phase: undefined, previous: undefined }));
+    // After the restart, before any settlement: the queued sync asks whether it may start.
+    assert.equal(await service.hasPendingSwap?.(ID), true, "a launch waits while the record is unsettled");
+    // The saved bytes no longer verify.
+    rmSync(join(activated.root, "profile", "collection-profile.json"));
+    await service.reconcileAutoUpdate!();
+    const held = await state.connector(ID);
+    assert.ok(held.intent, "the record is kept until the install is verified");
+    assert.equal(held.phase, undefined, "no verification phase is written for an install nobody verified");
+    assert.equal(await service.hasPendingSwap?.(ID), true, "launches still wait");
+    // Once the bytes verify again, the same record settles into the verification phase.
+    writeFileSync(join(activated.root, "profile", "collection-profile.json"), JSON.stringify(w.manifests.get(digestOf(2))));
+    await service.reconcileAutoUpdate!();
+    const settled = await state.connector(ID);
+    assert.equal(settled.intent, undefined);
+    assert.equal(settled.phase?.name, "verifying-first-sync");
+    assert.equal(await service.hasPendingSwap?.(ID), false, "launches go through once settled");
   }));
 
 test("dormant sources stop holding first-sync settlement open at the durable deadline", () =>

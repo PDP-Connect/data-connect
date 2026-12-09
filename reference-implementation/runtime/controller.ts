@@ -606,6 +606,12 @@ export interface ControllerOptions {
   approvedProxyConnectorIds?: readonly string[];
   asPublicUrl?: string;
   isConnectorRestorePending?: (connectorId: string) => boolean;
+  /**
+   * Whether an update or rollback of this connector was begun and not finished (a stop left its record behind). Asked
+   * under the lifecycle lock, right before the spawn: the code on disk is not yet judged as an update, so no run starts
+   * on it until the install service has settled the record.
+   */
+  hasPendingConnectorSwap?: (connectorId: string) => Promise<boolean>;
   peekVerifiedConnectorCatalog?: () => ConnectorCatalogView | null;
   /** Binds a host-provided browser lease to the run before the host is asked to allocate it. */
   beforeBrowserSurfaceLeaseEnsure?: (args: {
@@ -4438,6 +4444,15 @@ export function createController(opts: ControllerOptions = {}): Controller {
             if (current.connectorPath !== admitted.connectorPath || !isDeepStrictEqual(current.manifest, admitted.manifest)) {
               throw new ControllerError(
                 `Connector implementation changed before launch for ${connectorId}`,
+                "connector_install_invalid"
+              );
+            }
+            // An interrupted update is settled at start, after the listeners are up. A run queued before that must not
+            // start on bytes nothing has verified as the update yet. It is refused like any change of the installed
+            // code (not counted as evidence for or against a version), and the next run goes through.
+            if (await opts.hasPendingConnectorSwap?.(lifecycleId)) {
+              throw new ControllerError(
+                `Connector implementation changed before launch for ${connectorId}: an interrupted update is being finished`,
                 "connector_install_invalid"
               );
             }

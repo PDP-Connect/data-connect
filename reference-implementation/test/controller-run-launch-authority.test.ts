@@ -86,7 +86,7 @@ function installedVersion() {
  * connector the way `runConnector` does: through `withLaunchAuthority` when
  * the controller supplies one.
  */
-function controllerWithSetupWindow(installed: ReturnType<typeof installedVersion>) {
+function controllerWithSetupWindow(installed: ReturnType<typeof installedVersion>, hasPendingConnectorSwap?: () => Promise<boolean>) {
   const launched: string[] = [];
   let finishSetup!: () => void;
   const setup = new Promise<void>((resolve) => {
@@ -104,6 +104,7 @@ function controllerWithSetupWindow(installed: ReturnType<typeof installedVersion
         ownerSubjectId: ownerSubjectId ?? "owner_local",
       }),
     connectorPathResolver: () => installed.path(),
+    ...(hasPendingConnectorSwap ? { hasPendingConnectorSwap } : {}),
     logger: { error: () => undefined, warn: () => undefined },
     runConnectorImpl: async (launchOptions: RuntimeRunConnectorOptions) => {
       setupReached();
@@ -164,6 +165,31 @@ test("an update still publishing when the run reaches the spawn is waited for, t
   await update;
   await controller.drainActiveRuns(1000);
   assert.deepEqual(launched, [], "after the update commits, the replaced version is refused");
+});
+
+test("a run queued before an interrupted update is settled does not start, and the next one does", async (t) => {
+  await freshDb(t);
+  const installed = installedVersion();
+  let pending = true;
+  const { controller, finishSetup, launched, reachedSetup } = controllerWithSetupWindow(installed, () => Promise.resolve(pending));
+
+  // The update was saved and the app restarted; the settlement of its record has not run yet.
+  await startRun(controller, "run_before_settlement");
+  await reachedSetup;
+  finishSetup();
+  await controller.drainActiveRuns(1000);
+  assert.deepEqual(launched, [], "no child started while the update record is unsettled");
+  const terminal = await getRunTerminalEvent("run_before_settlement", "owner_local");
+  assert.equal(terminal?.status, "failed");
+  assert.equal(terminal?.data?.reason, "launch_failed");
+
+  pending = false;
+  const second = controllerWithSetupWindow(installed, () => Promise.resolve(pending));
+  await startRun(second.controller, "run_after_settlement");
+  await second.reachedSetup;
+  second.finishSetup();
+  await second.controller.drainActiveRuns(1000);
+  assert.deepEqual(second.launched, ["/installed/v1/connector.mjs"]);
 });
 
 test("with no update the run starts the installed version once", async (t) => {
