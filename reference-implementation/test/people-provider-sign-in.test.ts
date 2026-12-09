@@ -566,7 +566,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		});
 		assert.ok(repeated);
 		assert.ok(await recordOidcTest({
-			...testedBy, revision: repeated, identity: { issuer: fixture.issuer, subject: "household-sam", email: null },
+			...testedBy, revision: repeated, identity: { issuer: fixture.issuer, subject: "household-sam", email: null, name: null, contact: null },
 			testedUntil: Date.now() + 60_000,
 		}));
 		const enableRepeated = { ...testedBy, revision: repeated, passwordBackedInstallOwner: ownerSubject };
