@@ -75,7 +75,7 @@ test("earlier healthy sources collapse and missing kinds remain visible",async()
   const rows=model.history.data.map(row=>({...row,day:"2026-08-13"}));
   rows[0]={...rows[0]!,missing:[{stream:"messages",retryable:false}]};
   const html=renderToStaticMarkup(<SyncHistoryDays language="en-US" rows={rows} sources={model.sources} offset={0} />);
-  assert.match(html,/data sources checked/);assert.match(html,/didn&#x27;t come/);
+  assert.match(html,/data sources checked/);assert.match(html,/ not copied/);assert.doesNotMatch(html,/didn&#x27;t come/);
   assert.match(html,/Failed 3 times:/);
 });
 

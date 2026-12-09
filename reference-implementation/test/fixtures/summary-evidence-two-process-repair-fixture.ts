@@ -31,6 +31,8 @@
 import { createInterface } from "node:readline";
 import { reconcileConnectorSummaryEvidence } from "../../server/connector-summary-evidence-engine.ts";
 import { closeDb, initDb } from "../../server/db.ts";
+import { systemScope } from "../../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const dbPath = process.env.PDPP_TWO_PROCESS_FIXTURE_DB_PATH;
 const connectorInstanceId = process.env.PDPP_TWO_PROCESS_FIXTURE_CONNECTOR_INSTANCE_ID;
@@ -58,7 +60,7 @@ process.stdout.write(`${JSON.stringify({ pid: process.pid, ready: true })}\n`);
 try {
   await waitForGoLine();
   const startedAt = Date.now();
-  const result = await reconcileConnectorSummaryEvidence([connectorInstanceId]);
+  const result = await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [connectorInstanceId]);
   const finishedAt = Date.now();
   process.stdout.write(`${JSON.stringify({ finishedAt, pid: process.pid, result, startedAt })}\n`);
   closeDb();

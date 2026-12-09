@@ -53,6 +53,7 @@
 //         actions" → "Agent inspects available actions" (inspect diagnostics) +
 //         "Agent targets connector type when instance is ambiguous")
 
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 import { foreignConnectionAsUnknown } from "../stores/connector-instance-store.ts";
 import {
   auditActorKind,
@@ -117,7 +118,7 @@ export interface MountOwnerConnectionDiagnosticsContext {
   // Shared connection-scoped diagnostics read. Owner-scoped because the
   // namespace was already resolved owner-side; returns `null` when no
   // configured connection matches the resolved instance id.
-  getOwnerConnectionDiagnostics: (connectorInstanceId: string, ownerSubjectId: string) => Promise<unknown | null>;
+  getOwnerConnectionDiagnostics: (connectorInstanceId: string, scope: PersonScope) => Promise<unknown | null>;
   getOwnerTokenSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   // Lists the owner's active connection bindings for a connector. Used to
@@ -310,7 +311,7 @@ function buildDiagnosticsHandler(
       connectionId = namespace.connectorInstanceId;
       connectorKey = ctx.canonicalConnectorKey(namespace.connectorId) ?? namespace.connectorId;
 
-      const diagnostics = await ctx.getOwnerConnectionDiagnostics(namespace.connectorInstanceId, ownerSubjectId);
+      const diagnostics = await ctx.getOwnerConnectionDiagnostics(namespace.connectorInstanceId, personScopeFromOwnerToken(req));
       if (!diagnostics) {
         // The namespace resolved (owner owns an active binding) but the
         // diagnostics read-model has no summary row for it yet (e.g. a

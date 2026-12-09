@@ -54,6 +54,8 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
 const EVENT_COUNT = 2001;
@@ -169,10 +171,10 @@ test(
   "SQLite: foldConnectorSummaryStreamFacts itself respects an explicit maxEvents budget and reports incomplete without reaching the high-water mark",
   withTempDb(async () => {
     seedSqliteConnection("cin_budget_target");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = seedSqliteTerminalEvents("cin_budget_target", EVENT_COUNT);
 
-    const result = await foldConnectorSummaryStreamFacts(["cin_budget_target"], { maxEvents: 500 });
+    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_budget_target"], { maxEvents: 500 });
 
     assert.equal(result.incomplete, true, "the fold genuinely stopped before reaching the full 2,001-event history");
     assert.equal(result.eventsRead, 500, "the bounded SQL batch reads exactly the configured 500 events, never 2,000");
@@ -182,7 +184,7 @@ test(
       "the resume cursor is a real partial position, not the final high-water mark"
     );
 
-    const evidence = await getConnectorSummaryEvidence("cin_budget_target");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_budget_target");
     assert.ok(evidence, "the evidence row exists after the initial fold");
     assert.equal(
       Number(evidence.stream_facts_event_seq),
@@ -201,12 +203,12 @@ test(
   "SQLite: a follow-up call with the same scope RESUMES from the partial checkpoint rather than restarting or skipping, converging to the unbounded oracle value",
   withTempDb(async () => {
     seedSqliteConnection("cin_budget_resume");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = seedSqliteTerminalEvents("cin_budget_resume", EVENT_COUNT);
 
-    const first = await foldConnectorSummaryStreamFacts(["cin_budget_resume"], { maxEvents: 500 });
+    const first = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_budget_resume"], { maxEvents: 500 });
     assert.equal(first.incomplete, true);
-    const afterFirst = await getConnectorSummaryEvidence("cin_budget_resume");
+    const afterFirst = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_budget_resume");
     assert.ok(afterFirst, "the evidence row exists after the first bounded fold");
     const checkpointAfterFirst = Number(afterFirst.stream_facts_event_seq);
     assert.ok(checkpointAfterFirst > 0 && checkpointAfterFirst < targetSeq);
@@ -214,10 +216,10 @@ test(
     // Repeated bounded calls (never an unbounded one) walk the whole
     // history to completion — proving genuine multi-round resumption.
     const { rounds } = await converge(first, 1, 20, () =>
-      foldConnectorSummaryStreamFacts(["cin_budget_resume"], { maxEvents: 500 })
+      foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_budget_resume"], { maxEvents: 500 })
     );
 
-    const finalEvidence = await getConnectorSummaryEvidence("cin_budget_resume");
+    const finalEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_budget_resume");
     assert.ok(finalEvidence, "the evidence row exists after the final bounded fold");
     assert.equal(
       Number(finalEvidence.stream_facts_event_seq),
@@ -237,7 +239,7 @@ test(
   "SQLite: an unscoped fold carries one absolute duration deadline across instance folds",
   withTempDb(async () => {
     seedSqliteConnection("cin_unscoped_deadline");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedSqliteTerminalEvents("cin_unscoped_deadline", 1);
 
     const originalNow = Date.now;
@@ -248,7 +250,7 @@ test(
       return early ? 0 : 1000;
     };
     try {
-      const result = await foldConnectorSummaryStreamFacts(null, { maxDurationMs: 1 });
+      const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, null, { maxDurationMs: 1 });
       assert.equal(result.incomplete, true, "the outer budget expires before the nested instance fold starts");
       assert.equal(result.eventsRead, 0, "an expired outer budget must not receive a fresh per-instance budget");
     } finally {
@@ -261,13 +263,13 @@ test(
   "SQLite: runBoundedSummaryEvidenceSweep reports the WHOLE sweep incomplete and skips complete pruning when a page's fold does not converge",
   withTempDb(async () => {
     seedSqliteConnection("cin_sweep_budget");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = seedSqliteTerminalEvents("cin_sweep_budget", EVENT_COUNT);
     const observations: ConnectorSummaryReconcileObservation[] = [];
     setConnectorSummaryReconcileObservationSink((observation) => observations.push(observation));
 
     try {
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         maxDurationMs: 60_000,
         maxEventsPerFold: 500,
         pageSize: 25,
@@ -293,7 +295,7 @@ test(
         500,
         "the default bounded sweep reads exactly 500 events"
       );
-      const partial = await getConnectorSummaryEvidence("cin_sweep_budget");
+      const partial = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_sweep_budget");
       assert.ok(partial);
       assert.equal(Number(partial.stream_facts_event_seq), targetSeq - (EVENT_COUNT - 500));
     } finally {
@@ -312,12 +314,12 @@ test(
     for (let i = 0; i < 30; i += 1) {
       seedSqliteConnection(`cin_${String(i).padStart(4, "0")}`);
     }
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = seedSqliteTerminalEvents("cin_0026", 4500);
 
-    const first = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, maxEventsPerFold: 200, pageSize: 25 });
+    const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, maxEventsPerFold: 200, pageSize: 25 });
     const { last, rounds } = await converge(first, 1, 30, (current) =>
-      runBoundedSummaryEvidenceSweep({
+      runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: current.resumeAfterId,
         maxDurationMs: 60_000,
         maxEventsPerFold: 200,
@@ -327,7 +329,7 @@ test(
 
     assert.equal(last.prunedComplete, true, "the final converging round runs complete-set pruning");
 
-    const targetEvidence = await getConnectorSummaryEvidence("cin_0026");
+    const targetEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_0026");
     assert.ok(targetEvidence, "the stuck connection has an evidence row");
     assert.equal(
       Number(targetEvidence.stream_facts_event_seq),
@@ -337,7 +339,7 @@ test(
     // Every OTHER connection (converged in the very first page) is untouched
     // by the later resumed rounds re-processing page 2 — proving resumption
     // targets exactly the incomplete page, not a blanket restart.
-    const untouchedEvidence = await getConnectorSummaryEvidence("cin_0000");
+    const untouchedEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_0000");
     assert.ok(untouchedEvidence, "the untouched connection has an evidence row");
     assert.equal(Number(untouchedEvidence.stream_facts_event_seq), 0);
     assert.ok(rounds > 1, "genuinely required multiple rounds — proves resumption, not a single lucky sweep");
@@ -348,12 +350,12 @@ test(
   "SQLite mutation: a 1ms existing-participant fold reads no more than its finite 500-event slice and resumes 2,001 events",
   withTempDb(async () => {
     seedSqliteConnection("cin_deadline_event_cap");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = seedSqliteTerminalEvents("cin_deadline_event_cap", EVENT_COUNT);
     const observations: ConnectorSummaryReconcileObservation[] = [];
     setConnectorSummaryReconcileObservationSink((observation) => observations.push(observation));
     try {
-      const first = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 1, pageSize: 25 });
+      const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 1, pageSize: 25 });
       assert.equal(first.incomplete, true, "the finite fold slice leaves 2,001 events resumable");
       assert.equal(first.resumeAfterId, null, "the first incomplete page retains its durable page cursor");
       const receipt = observations.at(-1);
@@ -366,7 +368,7 @@ test(
         (receipt?.terminalFoldEventsRead ?? 0) <= 500,
         "the one-millisecond bounded sweep may defer its first batch but never exceeds the finite 500-event cap"
       );
-      const partial = await getConnectorSummaryEvidence("cin_deadline_event_cap");
+      const partial = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_deadline_event_cap");
       assert.ok(partial, "the existing participant remains durable after the bounded attempt");
       assert.ok(
         Number(partial.stream_facts_event_seq) >= 0 && Number(partial.stream_facts_event_seq) <= 500,
@@ -374,14 +376,14 @@ test(
       );
 
       const { last } = await converge(first, 1, 20, (current) =>
-        runBoundedSummaryEvidenceSweep({
+        runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
           afterId: current.resumeAfterId,
           maxDurationMs: 60_000,
           pageSize: 25,
         })
       );
       assert.equal(last.incomplete, false, "later rounds converge the same durable participant");
-      const complete = await getConnectorSummaryEvidence("cin_deadline_event_cap");
+      const complete = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_deadline_event_cap");
       assert.ok(complete);
       assert.equal(
         Number(complete.stream_facts_event_seq),
@@ -465,25 +467,25 @@ test("real PostgreSQL: foldConnectorSummaryStreamFacts respects an explicit maxE
   try {
     await cleanupPostgres();
     await seedPostgresConnection("cin_budget_target_pg");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = await seedPostgresTerminalEvents("cin_budget_target_pg", EVENT_COUNT);
 
-    const first = await foldConnectorSummaryStreamFacts(["cin_budget_target_pg"], { maxEvents: 500 });
+    const first = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_budget_target_pg"], { maxEvents: 500 });
     assert.equal(first.incomplete, true);
     assert.equal(first.eventsRead, 500, "the PostgreSQL bounded SQL batch reads exactly 500 events");
     assert.equal(first.resumeAfterSeq, 500, "the PostgreSQL resume checkpoint is exactly the 500th event");
     assert.ok(first.resumeAfterSeq !== null && first.resumeAfterSeq < targetSeq);
 
-    const afterFirst = await getConnectorSummaryEvidence("cin_budget_target_pg");
+    const afterFirst = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_budget_target_pg");
     assert.ok(afterFirst, "the evidence row exists after the first bounded fold on real PostgreSQL");
     assert.equal(Number(afterFirst.stream_facts_event_seq), 500);
     assert.notEqual(Number(afterFirst.stream_facts_event_seq), targetSeq);
 
     const { rounds } = await converge(first, 1, 20, () =>
-      foldConnectorSummaryStreamFacts(["cin_budget_target_pg"], { maxEvents: 500 })
+      foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_budget_target_pg"], { maxEvents: 500 })
     );
 
-    const finalEvidence = await getConnectorSummaryEvidence("cin_budget_target_pg");
+    const finalEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_budget_target_pg");
     assert.ok(finalEvidence, "the evidence row exists after the final bounded fold on real PostgreSQL");
     assert.equal(
       Number(finalEvidence.stream_facts_event_seq),
@@ -509,7 +511,7 @@ test("real PostgreSQL: an unscoped fold carries one absolute duration deadline a
   try {
     await cleanupPostgres();
     await seedPostgresConnection("cin_unscoped_deadline_pg");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     await seedPostgresTerminalEvents("cin_unscoped_deadline_pg", 1);
 
     const originalNow = Date.now;
@@ -520,7 +522,7 @@ test("real PostgreSQL: an unscoped fold carries one absolute duration deadline a
       return early ? 0 : 1000;
     };
     try {
-      const result = await foldConnectorSummaryStreamFacts(null, { maxDurationMs: 1 });
+      const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, null, { maxDurationMs: 1 });
       assert.equal(result.incomplete, true, "the outer budget expires before the nested instance fold starts");
       assert.equal(result.eventsRead, 0, "an expired outer budget must not receive a fresh per-instance budget");
     } finally {
@@ -539,12 +541,12 @@ test("real PostgreSQL: runBoundedSummaryEvidenceSweep reports incomplete and ski
   try {
     await cleanupPostgres();
     await seedPostgresConnection("cin_sweep_budget_pg");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = await seedPostgresTerminalEvents("cin_sweep_budget_pg", EVENT_COUNT);
     const observations: ConnectorSummaryReconcileObservation[] = [];
     setConnectorSummaryReconcileObservationSink((observation) => observations.push(observation));
 
-    const first = await runBoundedSummaryEvidenceSweep({
+    const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       maxDurationMs: 60_000,
       maxEventsPerFold: 500,
       pageSize: 25,
@@ -561,7 +563,7 @@ test("real PostgreSQL: runBoundedSummaryEvidenceSweep reports incomplete and ski
       500,
       "the PostgreSQL default bounded sweep reads exactly 500 events"
     );
-    const partial = await getConnectorSummaryEvidence("cin_sweep_budget_pg");
+    const partial = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_sweep_budget_pg");
     assert.ok(partial);
     assert.equal(
       Number(partial.stream_facts_event_seq),
@@ -570,7 +572,7 @@ test("real PostgreSQL: runBoundedSummaryEvidenceSweep reports incomplete and ski
     );
 
     const { last, rounds } = await converge(first, 1, 30, (current) =>
-      runBoundedSummaryEvidenceSweep({
+      runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: current.resumeAfterId,
         maxDurationMs: 60_000,
         maxEventsPerFold: 500,
@@ -579,7 +581,7 @@ test("real PostgreSQL: runBoundedSummaryEvidenceSweep reports incomplete and ski
     );
     assert.equal(last.prunedComplete, true);
 
-    const finalEvidence = await getConnectorSummaryEvidence("cin_sweep_budget_pg");
+    const finalEvidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_sweep_budget_pg");
     assert.ok(finalEvidence, "the evidence row exists after the resumed sweep rounds on real PostgreSQL");
     assert.equal(
       Number(finalEvidence.stream_facts_event_seq),
@@ -607,7 +609,7 @@ test("real PostgreSQL: the 25-row first-page starvation shape folds before slow 
       // biome-ignore lint/performance/noAwaitInLoops: test setup advances a shared durable fixture in order.
       await seedPostgresConnection(id);
     }
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = await seedPostgresTerminalEvents(ids[0] as string, 274);
     await postgresQuery("UPDATE connector_summary_evidence SET dirty = 1 WHERE connector_id = $1", ["c1_pg_budget"]);
     await postgresQuery(
@@ -628,7 +630,7 @@ test("real PostgreSQL: the 25-row first-page starvation shape folds before slow 
     // sometimes the fold reached all 25 participants, and sometimes the
     // deadline cut it off before the last few. Five seconds still bounds the
     // round while 25 half-second repairs cannot all fit after the fold.
-    const first = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 5000, pageSize: 25 });
+    const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 5000, pageSize: 25 });
     assert.equal(first.incomplete, true, "slow generic repairs exhaust the remaining bounded round");
     assert.equal(first.resumeAfterId, null, "an incomplete first page retries from its durable NULL cursor");
     const checkpoints = await postgresQuery(
@@ -654,7 +656,7 @@ test("real PostgreSQL: the 25-row first-page starvation shape folds before slow 
 
     await postgresQuery(`DROP TRIGGER IF EXISTS ${triggerName} ON connector_summary_evidence`);
     await postgresQuery(`DROP FUNCTION IF EXISTS ${functionName}()`);
-    const restarted = await runBoundedSummaryEvidenceSweep({
+    const restarted = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: first.resumeAfterId,
       // The first round intentionally uses a tight deadline while the slow
       // writer trigger is installed. Once that trigger is removed, this
@@ -703,7 +705,7 @@ test("real PostgreSQL mutation: a 1ms cold 25-row page starts at most one slow r
     const observations: ConnectorSummaryReconcileObservation[] = [];
     setConnectorSummaryReconcileObservationSink((emitted) => observations.push(emitted));
     const startedAt = Date.now();
-    const first = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 1, pageSize: 25 });
+    const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 1, pageSize: 25 });
     const elapsedMs = Date.now() - startedAt;
     assert.equal(first.incomplete, true);
     assert.equal(first.resumeAfterId, null, "the expired first page retains its durable resume point");
@@ -723,7 +725,7 @@ test("real PostgreSQL mutation: a 1ms cold 25-row page starts at most one slow r
     await postgresQuery(`DROP TRIGGER IF EXISTS ${triggerName} ON connector_summary_evidence`);
     await postgresQuery(`DROP FUNCTION IF EXISTS ${functionName}()`);
     setConnectorSummaryReconcileObservationSink(null);
-    const resumed = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: 25 });
+    const resumed = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: 25 });
     assert.equal(resumed.incomplete, false, "a later round converges all cold evidence");
     const checkpoint = await postgresQuery(
       "SELECT stream_facts_event_seq FROM connector_summary_evidence WHERE connector_instance_id = $1",
@@ -746,11 +748,11 @@ test("real PostgreSQL mutation: a 1ms 2,001-event fold is capped and resumes fro
   try {
     await cleanupPostgres();
     await seedPostgresConnection("cin_deadline_event_cap_pg");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = await seedPostgresTerminalEvents("cin_deadline_event_cap_pg", EVENT_COUNT);
     const observations: ConnectorSummaryReconcileObservation[] = [];
     setConnectorSummaryReconcileObservationSink((emitted) => observations.push(emitted));
-    const first = await runBoundedSummaryEvidenceSweep({ maxDurationMs: 1, pageSize: 25 });
+    const first = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 1, pageSize: 25 });
     assert.equal(first.incomplete, true);
     const receipt = observations.at(-1);
     assert.equal("terminalFoldBudgetMs" in (receipt ?? {}), false);
@@ -758,21 +760,21 @@ test("real PostgreSQL mutation: a 1ms 2,001-event fold is capped and resumes fro
       (receipt?.terminalFoldEventsRead ?? 0) <= 500,
       "a one-millisecond deadline may defer the batch but can never start a 2,000-event read"
     );
-    const partial = await getConnectorSummaryEvidence("cin_deadline_event_cap_pg");
+    const partial = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_deadline_event_cap_pg");
     assert.ok(partial);
     assert.ok(
       Number(partial.stream_facts_event_seq) <= 500,
       "a one-millisecond deadline may defer checkpoint writes but cannot leap beyond the finite batch"
     );
     const { last } = await converge(first, 1, 20, (current) =>
-      runBoundedSummaryEvidenceSweep({
+      runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: current.resumeAfterId,
         maxDurationMs: 60_000,
         pageSize: 25,
       })
     );
     assert.equal(last.incomplete, false);
-    const complete = await getConnectorSummaryEvidence("cin_deadline_event_cap_pg");
+    const complete = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_deadline_event_cap_pg");
     assert.ok(complete);
     assert.equal(Number(complete.stream_facts_event_seq), targetSeq);
   } finally {
@@ -802,7 +804,7 @@ test("real PostgreSQL mutation: an expired fold stops its delayed participant ch
       // biome-ignore lint/performance/noAwaitInLoops: ordered durable fixture setup is intentional.
       await seedPostgresConnection(id);
     }
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const targetSeq = await seedPostgresTerminalEvents(ids[0] as string, 1);
     // The first checkpoint write announces itself with a shared advisory lock
     // (visible in pg_locks) and then holds until the gate opens. The test
@@ -829,7 +831,7 @@ test("real PostgreSQL mutation: an expired fold stops its delayed participant ch
     // scheduling delays cannot expire the deadline early.
     let virtualNow = 0;
     Date.now = () => virtualNow;
-    fold = foldConnectorSummaryStreamFacts(ids, { deadline: 20, maxEvents: 500 });
+    fold = foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ids, { deadline: 20, maxEvents: 500 });
     const pollLimit = originalNow() + 30_000;
     for (;;) {
       const held = await postgresQuery(
@@ -860,7 +862,7 @@ test("real PostgreSQL mutation: an expired fold stops its delayed participant ch
     );
     await postgresQuery(`DROP TRIGGER IF EXISTS ${triggerName} ON connector_summary_evidence`);
     await postgresQuery(`DROP FUNCTION IF EXISTS ${functionName}()`);
-    const resumed = await foldConnectorSummaryStreamFacts(ids, { maxEvents: 500 });
+    const resumed = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ids, { maxEvents: 500 });
     assert.equal(resumed.incomplete, false, "a later fold resumes every unfinished participant");
     const converged = await postgresQuery(
       "SELECT COUNT(*)::int AS count FROM connector_summary_evidence WHERE connector_id = $1 AND stream_facts_event_seq = $2",

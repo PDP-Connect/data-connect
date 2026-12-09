@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -50,6 +51,7 @@ const CONFLICTING_BINDING = /conflicting/i;
 const TEST_KEY = Buffer.from("0123456789abcdef0123456789abcdef");
 const { Pool } = pg;
 const ISSUER = "https://as.example";
+const SETUP_SCOPE = systemScope("test the pairwise identity setup");
 const SECTOR = "https://sector.example/applications.json";
 const OTHER_SECTOR = "https://other.example/sector.json";
 const baseInput: PairwiseHandleInput = {
@@ -934,7 +936,7 @@ test("pairwise identity and binding boundaries reject malformed runtime values",
 			clientSector: SECTOR,
 			issuer: ISSUER,
 		});
-		await completePairwiseIdentityLegacyBackfill(ISSUER);
+		await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
 		for (const value of ["", 17, null]) {
 			await assert.rejects(
 				initializePairwiseIdentityRootKey(value as unknown as string),
@@ -995,10 +997,10 @@ test("pairwise identity and binding boundaries reject malformed runtime values",
 			} as unknown as PairwiseHandleInput),
 		);
 		await assert.rejects(
-			migratePairwiseIdentityIssuer({ fromIssuer: "", toIssuer: ISSUER }),
+			migratePairwiseIdentityIssuer(SETUP_SCOPE, { fromIssuer: "", toIssuer: ISSUER }),
 		);
 		await assert.rejects(
-			migratePairwiseIdentityIssuer({
+			migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 				fromIssuer: "local",
 				toIssuer: 17 as unknown as string,
 			}),
@@ -1071,7 +1073,7 @@ test("prototype local-issuer rows migrate explicitly without changing disclosed 
 			clientSector: SECTOR,
 			issuer: "local",
 		});
-		await completePairwiseIdentityLegacyBackfill("local");
+		await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, "local");
 		const sourceKey = getDb()
 			.prepare(
 				"SELECT root_key_hex FROM pairwise_identity_root_keys WHERE issuer='local'",
@@ -1081,7 +1083,7 @@ test("prototype local-issuer rows migrate explicitly without changing disclosed 
 			initializePairwiseIdentityRootKey(ISSUER),
 			/migration/i,
 		);
-		await migratePairwiseIdentityIssuer({
+		await migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 			fromIssuer: "local",
 			toIssuer: ISSUER,
 		});
@@ -1105,7 +1107,7 @@ test("prototype local-issuer rows migrate explicitly without changing disclosed 
 			clientSector: SECTOR,
 			issuer: ISSUER,
 		});
-		await completePairwiseIdentityLegacyBackfill(ISSUER);
+		await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
 		assert.match(
 			await getPairwiseHandle({ ...baseInput, clientId: "prototype-client" }),
 			HMAC_INSTANCE_HANDLE,
@@ -1120,7 +1122,7 @@ test("prototype local-issuer rows migrate explicitly without changing disclosed 
 			HMAC_SUBJECT_HANDLE,
 		);
 		await assert.rejects(
-			migratePairwiseIdentityIssuer({
+			migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 				fromIssuer: "local",
 				toIssuer: ISSUER,
 			}),
@@ -1161,7 +1163,7 @@ test("issuer migration failure leaves source identifiers and deployment issuer u
 			"inst_target_exists",
 		);
 		await assert.rejects(
-			migratePairwiseIdentityIssuer({
+			migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 				fromIssuer: "local",
 				toIssuer: ISSUER,
 			}),
@@ -1191,7 +1193,7 @@ test("issuer migration rejects an unknown source and mixed legacy namespaces", a
 	initDb(":memory:");
 	try {
 		await assert.rejects(
-			migratePairwiseIdentityIssuer({ fromIssuer: "locale", toIssuer: ISSUER }),
+			migratePairwiseIdentityIssuer(SETUP_SCOPE, { fromIssuer: "locale", toIssuer: ISSUER }),
 		);
 		const insert = getDb().prepare(
 			"INSERT INTO pairwise_identity_handles (issuer,subject_id,client_id,kind,source_id,internal_id,handle) VALUES (?,?,?,?,?,?,?)",
@@ -1206,7 +1208,7 @@ test("issuer migration rejects an unknown source and mixed legacy namespaces", a
 			"inst_proto_random",
 		);
 		await assert.rejects(
-			migratePairwiseIdentityIssuer({ fromIssuer: "locale", toIssuer: ISSUER }),
+			migratePairwiseIdentityIssuer(SETUP_SCOPE, { fromIssuer: "locale", toIssuer: ISSUER }),
 		);
 		assert.equal(
 			getDb()
@@ -1226,7 +1228,7 @@ test("issuer migration rejects an unknown source and mixed legacy namespaces", a
 			"inst_old_random",
 		);
 		await assert.rejects(
-			migratePairwiseIdentityIssuer({
+			migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 				fromIssuer: "https://old-as.example",
 				toIssuer: ISSUER,
 			}),
@@ -1246,7 +1248,7 @@ test("issuer migration rejects an unknown source and mixed legacy namespaces", a
 			)
 			.run(ISSUER);
 		await assert.rejects(initializePairwiseIdentityRootKey(ISSUER));
-		await assert.rejects(completePairwiseIdentityLegacyBackfill(ISSUER));
+		await assert.rejects(completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER));
 		await assert.rejects(
 			getPairwiseHandle({ ...baseInput, clientId: "prototype-client" }),
 		);
@@ -1284,7 +1286,7 @@ test("issuer migration rolls back every namespace change after a mid-transaction
 			`CREATE TRIGGER fail_pairwise_migration BEFORE INSERT ON pairwise_identity_issuer_migrations BEGIN SELECT RAISE(ABORT, 'forced migration failure'); END`,
 		);
 		await assert.rejects(
-			migratePairwiseIdentityIssuer({ fromIssuer: "local", toIssuer: ISSUER }),
+			migratePairwiseIdentityIssuer(SETUP_SCOPE, { fromIssuer: "local", toIssuer: ISSUER }),
 			/forced migration failure/,
 		);
 		assert.equal(
@@ -1353,7 +1355,7 @@ test("HMAC issuance does not require legacy membership backfill", async () => {
 		});
 		assert.match(await getPairwiseHandle(baseInput), HMAC_INSTANCE_HANDLE);
 		await assert.rejects(
-			completePairwiseIdentityLegacyBackfill(ISSUER),
+			completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER),
 			(error: unknown) => error instanceof PairwiseIdentityDeploymentError,
 		);
 		await recordTrustedClientSectorMembership({
@@ -1361,7 +1363,7 @@ test("HMAC issuance does not require legacy membership backfill", async () => {
 			clientSector: SECTOR,
 			issuer: ISSUER,
 		});
-		await completePairwiseIdentityLegacyBackfill(ISSUER);
+		await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
 		assert.match(await getPairwiseHandle(baseInput), VERSIONED_INSTANCE_HANDLE);
 		getDb()
 			.prepare(
@@ -1486,7 +1488,7 @@ test("backfilled conflicting legacy facts do not block HMAC issuance", async () 
 				issuer: ISSUER,
 			});
 		}
-		await completePairwiseIdentityLegacyBackfill(ISSUER);
+		await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
 		assert.match(
 			await getPairwiseHandle({
 				...baseInput,
@@ -1549,7 +1551,7 @@ test("legacy source aliases do not affect HMAC issuance", async () => {
 			clientSector: SECTOR,
 			issuer: ISSUER,
 		});
-		await completePairwiseIdentityLegacyBackfill(ISSUER);
+		await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
 		let issued: string | undefined;
 		for (const clientId of ["alias-client", "alias-sibling"]) {
 			for (const sourceId of ["source-x", "source-y", "source-z"]) {
@@ -1664,7 +1666,7 @@ test("configured issuer changes need migration; another deployment database can 
 			initializePairwiseIdentityRootKey(`${ISSUER}/`),
 			/issuer|migration|configured/i,
 		);
-		await migratePairwiseIdentityIssuer({
+		await migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 			fromIssuer: ISSUER,
 			toIssuer: `${ISSUER}/`,
 		});
@@ -1933,13 +1935,13 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 					clientSector: SECTOR,
 					issuer: "local",
 				});
-				await completePairwiseIdentityLegacyBackfill("local");
+				await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, "local");
 				const sourceKey = (
 					await postgresQuery<{ root_key_hex: string }>(
 						"SELECT root_key_hex FROM pairwise_identity_root_keys WHERE issuer='local'",
 					)
 				).rows[0]?.root_key_hex;
-				await migratePairwiseIdentityIssuer({
+				await migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 					fromIssuer: "local",
 					toIssuer: ISSUER,
 				});
@@ -1976,7 +1978,7 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 					clientSector: SECTOR,
 					issuer: ISSUER,
 				});
-				await completePairwiseIdentityLegacyBackfill(ISSUER);
+				await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
 				assert.match(
 					await getPairwiseHandle({
 						...baseInput,
@@ -2000,7 +2002,7 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 			async (databaseUrl) => {
 				await initPostgresStorage({ backend: "postgres", databaseUrl });
 				await assert.rejects(
-					migratePairwiseIdentityIssuer({
+					migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 						fromIssuer: "locale",
 						toIssuer: ISSUER,
 					}),
@@ -2015,13 +2017,13 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 					);
 				}
 				await assert.rejects(
-					migratePairwiseIdentityIssuer({
+					migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 						fromIssuer: "locale",
 						toIssuer: ISSUER,
 					}),
 				);
 				await assert.rejects(
-					migratePairwiseIdentityIssuer({
+					migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 						fromIssuer: "https://old-as.example",
 						toIssuer: ISSUER,
 					}),
@@ -2048,7 +2050,7 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 					[ISSUER],
 				);
 				await assert.rejects(initializePairwiseIdentityRootKey(ISSUER));
-				await assert.rejects(completePairwiseIdentityLegacyBackfill(ISSUER));
+				await assert.rejects(completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER));
 				await assert.rejects(
 					getPairwiseHandle({ ...baseInput, clientId: "prototype-client" }),
 				);
@@ -2087,7 +2089,7 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 					"INSERT INTO pairwise_identity_handles (issuer,subject_id,client_id,kind,source_id,internal_id,handle) VALUES ('local','person-4','prototype-client','instance','source','cin-proto','inst_proto_random')",
 				);
 				await assert.rejects(
-					migratePairwiseIdentityIssuer({
+					migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 						fromIssuer: "other",
 						toIssuer: ISSUER,
 					}),
@@ -2097,7 +2099,7 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 					[ISSUER],
 				);
 				await assert.rejects(
-					migratePairwiseIdentityIssuer({
+					migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 						fromIssuer: "local",
 						toIssuer: ISSUER,
 					}),
@@ -2113,7 +2115,7 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 					"CREATE TRIGGER fail_pairwise_migration BEFORE INSERT ON pairwise_identity_issuer_migrations FOR EACH ROW EXECUTE FUNCTION fail_pairwise_migration()",
 				);
 				await assert.rejects(
-					migratePairwiseIdentityIssuer({
+					migratePairwiseIdentityIssuer(SETUP_SCOPE, {
 						fromIssuer: "local",
 						toIssuer: ISSUER,
 					}),
@@ -2229,7 +2231,7 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 					).rows[0]?.count,
 					1,
 				);
-				await assert.rejects(completePairwiseIdentityLegacyBackfill(ISSUER));
+				await assert.rejects(completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER));
 				assert.match(await getPairwiseHandle(baseInput), HMAC_INSTANCE_HANDLE);
 				await backfillTrustedClientSectorMembership({
 					clientId: "legacy-b",
@@ -2241,7 +2243,7 @@ test("PostgreSQL default issuance ignores prototype legacy mappings", async () =
 					clientSector: SECTOR,
 					issuer: ISSUER,
 				});
-				await completePairwiseIdentityLegacyBackfill(ISSUER);
+				await completePairwiseIdentityLegacyBackfill(SETUP_SCOPE, ISSUER);
 				const issuedHandle = await getPairwiseHandle(baseInput);
 				assert.equal(
 					(

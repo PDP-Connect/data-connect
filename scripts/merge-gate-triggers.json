@@ -1,0 +1,421 @@
+[
+  {
+    "name": "Browser stack bump",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "client-tests",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "Consumer drift signal",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        "packages/collector-runtime/**",
+        "packages/connector-protocol/**",
+        "packages/local-collector/scripts/generate-collector-definitions-snapshot.ts",
+        "packages/local-collector/src/generated/collector-definitions.generated.ts",
+        "packages/local-collector/src/generated/collection-profile-pins.generated.ts",
+        "packages/polyfill-connectors/connectors/google-messages/**",
+        ".github/workflows/consumer-drift-signal.yml",
+        ".github/consumer-drift-signal-config.json",
+        ".github/scripts/cross-repo-integrity/check-pin-freshness.mjs"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "deploy-tooling",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        ".github/workflows/deploy-tooling.yml",
+        ".railwayignore",
+        "deploy/**",
+        "docker-compose.yml",
+        "docker-compose.dev.yml",
+        "docker-compose.neko.yml",
+        "package.json",
+        "package-lock.json",
+        "scripts/check-railway-deploy-env.ts",
+        "scripts/check-railway-deploy-env.test.ts",
+        "scripts/check-railway-template-artifacts.test.ts",
+        "scripts/check-flyio-deploy-env.ts",
+        "scripts/check-flyio-deploy-env.test.ts",
+        "scripts/check-railway-ghcr-public.ts",
+        "scripts/check-railway-ghcr-public.test.ts",
+        "scripts/railway-mcp-query-smoke.ts",
+        "scripts/railway-mcp-query-smoke.test.ts",
+        "scripts/railway-sqlite-restart-smoke.sh",
+        "scripts/lib/owner-session.ts"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "Automatic desktop release",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "docker-images",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        "reference-implementation/type-shims/**",
+        "reference-implementation/server/connector-install/**",
+        "reference-implementation/server/routes/ref-manual-upload-draft-connection.ts",
+        "reference-implementation/server/index.ts",
+        "reference-implementation/package.json",
+        "scripts/check-polyfill-connector-type-shims.sh",
+        ".dockerignore",
+        ".railwayignore",
+        "apps/console/.dockerignore",
+        "deploy/docker/check-image-secrets*",
+        ".env.docker.example",
+        ".github/workflows/docker-images.yml",
+        "Dockerfile",
+        "apps/console/**",
+        "deploy/railway/**",
+        "docker/neko/**",
+        "docker/chrome-policy/**",
+        "docker-compose*.yml",
+        "package.json",
+        "package-lock.json",
+        "packages/**",
+        "scripts/check-dockerfile-copy-paths.ts",
+        "scripts/core-headed-patchright-runtime-oracle.*",
+        "scripts/docker-core-demo-smoke.sh",
+        "scripts/docker-core-demo-smoke-browser.mjs",
+        "scripts/fixtures/**",
+        "deploy/docker/check-image-identity.sh",
+        "deploy/docker/check-chrome-distrust-policy.sh",
+        "deploy/docker/check-chrome-policy-page.mjs"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "Encrypted SQLite and sqlite-vec matrix",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        ".github/workflows/encrypted-sqlite-matrix.yml",
+        "package-lock.json",
+        "reference-implementation/package.json",
+        "reference-implementation/server/db.ts",
+        "reference-implementation/server/sqlite-encryption.ts",
+        "reference-implementation/test/sqlite-encryption-vector-matrix.test.mjs"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "large-upload-proof",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "lint changed lines",
+    "pullRequest": {},
+    "mergeGroup": {}
+  },
+  {
+    "name": "local-collector pack-install-run",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "local-collector windows",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        "packages/local-collector/**",
+        "packages/collector-runtime/**",
+        "packages/connector-protocol/**",
+        "package-lock.json",
+        ".github/workflows/local-collector-windows.yml"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "managed-connector OCI end-to-end (local registry; NOT GHCR, NOT Sigstore)",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        "packages/local-collector/src/managed/**",
+        "packages/local-collector/test/managed-connectors.test.ts",
+        "packages/local-collector/test/managed-connectors-live-registry.test.ts",
+        "packages/local-collector/test/helpers/live-registry-client.ts",
+        "reference-implementation/test/local-device-coverage-journey.test.ts",
+        "reference-implementation/test/helpers/install-path-fixture.ts",
+        "reference-implementation/test/helpers/build-install-path-releases.ts",
+        "packages/local-collector/bin/pdpp-local-collector.ts",
+        ".github/workflows/managed-connector-oci-e2e.yml",
+        ".github/managed-connector-e2e-pin.json"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "mutation",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "npm-release",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "package-verify",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "People known gaps",
+    "pullRequest": {},
+    "mergeGroup": null
+  },
+  {
+    "name": "personal-server-tests",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        "personal-server/**",
+        ".github/workflows/personal-server-tests.yml"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "prune superseded caches",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "Remote access socket path",
+    "pullRequest": {
+      "paths": [
+        ".github/workflows/reachability-socket-home.yml",
+        "reference-implementation/server/reachability/socket-home.ts",
+        "reference-implementation/server/reachability/desktop-host.ts",
+        "reference-implementation/test/reachability-socket-home.test.ts",
+        "reference-implementation/test/reachability-fresh-start.test.ts",
+        "reference-implementation/test/fixtures/reachability-move-child.ts",
+        "reference-implementation/test/fixtures/reachability-lock-holder.ts",
+        "scripts/fresh-start.sh",
+        "scripts/fresh-start-wipe.mjs"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "Reference affected feedback",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "Warm reference dependency caches",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
+    "name": "reference-implementation postgres",
+    "pullRequest": {
+      "types": [
+        "opened",
+        "synchronize",
+        "reopened"
+      ],
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "reference-implementation",
+    "pullRequest": {
+      "types": [
+        "opened",
+        "synchronize",
+        "reopened"
+      ],
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "reference full run before main",
+    "pullRequest": {
+      "types": [
+        "opened",
+        "synchronize",
+        "reopened",
+        "edited"
+      ],
+      "branches": [
+        "main"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "Release manual-install artifacts",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        ".github/workflows/release.yml",
+        ".github/actions/dependency-download-cache/action.yml",
+        ".github/workflows/desktop-release.yml",
+        "package.json",
+        "package-lock.json",
+        "index.html",
+        "public/**",
+        "tsconfig*.json",
+        "vite.config.ts",
+        "src/**",
+        "src-tauri/**",
+        "playwright-runner/**",
+        "personal-server/**",
+        "pdpp-runtime/**",
+        "scripts/check-staged-console-connectors.mjs",
+        "scripts/check-startup-asset.mjs",
+        "scripts/console-stack-smoke.mjs",
+        "scripts/console-stack-smoke.test.mjs",
+        "scripts/create-macos-dmg.mjs",
+        "scripts/desktop-release.mjs",
+        "scripts/ensure-connectors.js",
+        "scripts/ensure-console-stack.js",
+        "scripts/ensure-pdpp-runtime.js",
+        "scripts/ensure-reference-stack.js",
+        "scripts/fetch-connectors.js",
+        "scripts/finalize-linux-appimage.js",
+        "scripts/generate-platform-registry.js",
+        "scripts/is-main-module.d.ts",
+        "scripts/is-main-module.js",
+        "scripts/lockstep-packages.ts",
+        "scripts/package-macos-node-helper.mjs",
+        "scripts/parent-lifeline.mjs",
+        "scripts/resolve-connectors.js",
+        "scripts/reference-stack-smoke.test.mjs",
+        "scripts/reference-stack-smoke.mjs",
+        "scripts/resolve-node-binary.mjs",
+        "scripts/stage-generations.js",
+        "scripts/stage-pdpp-node.mjs",
+        "scripts/sync-skills.js",
+        "scripts/verify-bundled-personal-server.mjs",
+        "scripts/verify-reference-stack.mjs",
+        "scripts/verify-installed-dependencies.mjs",
+        "scripts/verify-release-ref.mjs",
+        "scripts/mutation-falsification/**"
+      ]
+    },
+    "mergeGroup": null
+  },
+  {
+    "name": "rust-unit-tests",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        "src-tauri/**",
+        "connectors/**",
+        "pdpp-runtime/**",
+        "public/startup.html",
+        "reference-implementation/vendor/**",
+        "reference-implementation/server/**",
+        "reference-implementation/test/fixtures/desktop-recovery-ri-driver.ts",
+        "reference-implementation/test/fixtures/assistance-message-cases.json",
+        "reference-implementation/package.json",
+        "packages/connector-protocol/**",
+        "packages/collector-runtime/**",
+        "scripts/rust-test-path-filter.test.mjs",
+        "scripts/ci/webkitgtk-cookie-probe.sh",
+        "scripts/ci/webkitgtk-cookie-probe-test.sh",
+        "scripts/ensure-pdpp-runtime.js",
+        "scripts/is-main-module.js",
+        "scripts/resolve-connectors.js",
+        "package.json",
+        "package-lock.json",
+        ".github/workflows/rust-unit-tests.yml",
+        ".github/actions/dependency-download-cache/action.yml"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "scene-checks",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "SPDX headers",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ]
+    },
+    "mergeGroup": {}
+  },
+  {
+    "name": "test-scratch-lifecycle",
+    "pullRequest": {
+      "branches-ignore": [
+        "testeng/integration"
+      ],
+      "paths": [
+        ".github/workflows/test-scratch-lifecycle.yml",
+        "scripts/test-scratch/**",
+        "scripts/run-node-tests.mjs",
+        "scripts/run-node-tests.test.mjs",
+        "package-lock.json"
+      ]
+    },
+    "mergeGroup": null
+  }
+]

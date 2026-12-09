@@ -24,6 +24,7 @@
  * spot failures sub-second on long lists. Design direction decision 2.
  */
 
+import { COUNT_LANGUAGE, countWords } from "@pdpp/display/plain-words";
 import { runRowLabel } from "@pdpp/display";
 import Link from "next/link";
 import type { RunSummary } from "../lib/ref-client.ts";
@@ -94,7 +95,7 @@ export function RunRow({
         <code className="break-all font-mono">{run.run_id}</code>
         <span className="text-muted-foreground/50">·</span>
         <span className="tabular-nums">
-          {run.event_count} event{run.event_count === 1 ? "" : "s"}
+          {countWords(run.event_count, { one: "event", other: "events" }, COUNT_LANGUAGE)}
         </span>
         {duration ? (
           <>
