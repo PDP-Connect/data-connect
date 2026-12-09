@@ -356,7 +356,7 @@ test("Explore row titles use the human title rule and keep one context line", as
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
-  assert.match(src, /singleSource:\s*data\.selectedConnectionIds\.length\s*===\s*1/);
+  assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
@@ -502,7 +502,7 @@ test("Explore desktop row opens the record and the full record link is at the to
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
   assert.match(src, FEED_ROW_WITH_COMMITTED_SOURCE_RE);
-  assert.match(src, /singleSource:\s*data\.selectedConnectionIds\.length\s*===\s*1/);
+  assert.match(src, /singleSource:\s*oneChosenSourceShown\(data\.selectedConnectionIds,/);
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
