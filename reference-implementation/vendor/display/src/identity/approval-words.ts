@@ -201,9 +201,36 @@ export function approvalAppName(clientName: string | null | undefined, fallback:
 }
 
 /**
- * The headline of every approval page. The name an app gave is never stated as a fact here: pass no name when it
- * was not given or when who is asking could not be checked, and the headline says "An app". Who the app says it
- * is goes under the headline.
+ * Whether DataConnect itself vouches for who is asking: the request was checked, and the app is either set up on this
+ * server or proved the address of its identity document. Every page that names an app takes this one answer, with the
+ * same inputs it gives {@link approvalIdentity}, so the headline and the identity section cannot disagree.
+ */
+export function approvalNameVouched({ verifiedHost, setUpOnServer, checked = true }: {
+  verifiedHost?: string | null;
+  setUpOnServer?: boolean;
+  checked?: boolean;
+}): boolean {
+  return checked && (setUpOnServer === true || Boolean(verifiedHost));
+}
+
+/**
+ * The name an approval headline may use. A name the app gave about itself is never a headline DataConnect asserts:
+ * it is returned only when {@link approvalNameVouched} holds, so an app that proved nothing (or whose request could not
+ * be checked) is "An app", and its claimed name stays in the identity section as "Says it is <name>."
+ */
+export function approvalHeadlineName(input: {
+  name?: string | null;
+  verifiedHost?: string | null;
+  setUpOnServer?: boolean;
+  checked?: boolean;
+}): string | null {
+  return approvalNameVouched(input) ? input.name ?? null : null;
+}
+
+/**
+ * The headline of every approval page. The name an app gave is never stated as a fact here: pass the result of
+ * {@link approvalHeadlineName}, which is no name unless DataConnect vouches for it, and the headline says "An app".
+ * Who the app says it is goes under the headline.
  */
 export function approvalHeadline(name: string | null | undefined, sources: readonly string[]): string {
   const given = name?.trim();

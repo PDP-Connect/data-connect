@@ -84,13 +84,23 @@ function untilTechnicalDetails(lines: string[]): string[] {
   return at < 0 ? lines : lines.slice(0, at);
 }
 
-async function bothPages(accounts: readonly string[], knownEmpty?: (opts: { connectorInstanceId: string | null }) => Promise<string[]>) {
+/** An app whose identity document this server fetched from its own address: the one kind DataConnect vouches for. */
+const VOUCHED = {
+  client: { client_display: { name: "Scene Assistant" }, client_id: "https://app.example/id.json", registration_mode: "client_id_metadata_document" },
+  query: { ...QUERY, client_id: "https://app.example/id.json", redirect_uri: "https://app.example/callback" },
+};
+
+async function bothPages(
+  accounts: readonly string[],
+  knownEmpty?: (opts: { connectorInstanceId: string | null }) => Promise<string[]>,
+  who: { client: object; query: typeof QUERY } = { client: CLIENT, query: QUERY },
+) {
   const caps = capsFor(accounts, knownEmpty);
-  const hosted = await renderHostedMcpSourceSelection("owner_local", QUERY as never, "csrf", "DataConnect", caps as never, ui as never, {
-    client: CLIENT as never,
-    registeredRedirectUris: [QUERY.redirect_uri],
+  const hosted = await renderHostedMcpSourceSelection("owner_local", who.query as never, "csrf", "DataConnect", caps as never, ui as never, {
+    client: who.client as never,
+    registeredRedirectUris: [who.query.redirect_uri],
   });
-  const model = await buildHostedMcpConsentChallengeModel("c", "owner_local", caps as never, ui as never, CLIENT as never, QUERY.redirect_uri);
+  const model = await buildHostedMcpConsentChallengeModel("c", "owner_local", caps as never, ui as never, who.client as never, who.query.redirect_uri);
   const noop = async () => ({ ok: true as const, redirectUrl: "" });
   const console_ = renderToStaticMarkup(React.createElement(ConsentScreen as never, { acceptAction: noop, model, rejectAction: noop }));
   return {
@@ -161,11 +171,32 @@ test("both approval pages keep the same sections in the same order, with the sam
 test("both approval pages say the same headline and the same Allow button, and neither puts the app's name on Allow", async () => {
   const pages = await bothPages(accountsOf(3));
   const headline = (markup: string) => [...markup.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(match => match[1]!.replace(/<[^>]+>/g, "").trim());
-  assert.deepEqual(headline(pages.markup.hosted), ["Scene Assistant wants to read Steam"]);
+  // This app proved nothing, so the name it gave is not DataConnect's headline.
+  assert.deepEqual(headline(pages.markup.hosted), ["An app wants to read Steam"]);
   assert.deepEqual(headline(pages.markup.console), headline(pages.markup.hosted));
   for (const markup of [pages.markup.hosted, pages.markup.console]) {
     assert.doesNotMatch(markup, /aria-label="Allow /);
     assert.match(markup, new RegExp(`>${approvalLabels.allow}<`));
+  }
+});
+
+// Risk: a name an app gave about itself, with nothing verified, became the headline DataConnect states ("Scene Assistant
+// wants to read Steam") while a smaller section under it warned the name was not verified. Oracle: the headline each page
+// draws, read through the real server page and the real console page, for one app that proved nothing and one that proved
+// the address of its identity document.
+test("both approval pages keep a claimed name out of the headline, and use it in the headline only once DataConnect vouches for it", async () => {
+  const headline = (markup: string) => [...markup.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(match => match[1]!.replace(/<[^>]+>/g, "").trim());
+
+  const named = await bothPages(accountsOf(3));
+  for (const [name, lines] of [["hosted", named.hosted], ["console", named.console]] as const) {
+    assert.deepEqual(headline(named.markup[name]), ["An app wants to read Steam"], `${name} page: an unverified name is not the headline`);
+    assert.ok(lines.some(line => line.startsWith("Says it is Scene Assistant.")), `${name} page keeps the claimed name under Who is asking`);
+    assert.ok(!lines.some(line => /^Scene Assistant wants to read/.test(line)), `${name} page never states the claimed name as a fact`);
+  }
+
+  const vouched = await bothPages(accountsOf(3), undefined, VOUCHED);
+  for (const name of ["hosted", "console"] as const) {
+    assert.deepEqual(headline(vouched.markup[name]), ["Scene Assistant wants to read Steam"], `${name} page: a vouched name is the headline`);
   }
 });
 

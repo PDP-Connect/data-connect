@@ -50,11 +50,11 @@ test("Home puts the app's own words and the caution on separate lines under the 
 });
 
 for (const identity of [
-  { name: "Atlas Mortgage", verified: null, local: false, shown: "Says it is Atlas Mortgage." },
-  { name: "Acme Notes", verified: "acme.example", local: false, shown: "Acme Notes · verified at acme.example" },
-  { name: "Local Journal", verified: null, local: true, shown: "Local Journal · set up on this server" },
+  { name: "Atlas Mortgage", verified: null, local: false, headlined: false, shown: "Says it is Atlas Mortgage." },
+  { name: "Acme Notes", verified: "acme.example", local: false, headlined: true, shown: "Acme Notes · verified at acme.example" },
+  { name: "Local Journal", verified: null, local: true, headlined: true, shown: "Local Journal · set up on this server" },
 ]) {
-  test(`Home names ${identity.name} in the request and Review link`, () => {
+  test(`Home ${identity.headlined ? "names" : "does not name"} ${identity.name} in the request heading and Review link`, () => {
     const inputs = buildDemoInputs("decide", HREFS);
     const [approval] = inputs.approvals;
     assert.ok(approval);
@@ -70,8 +70,9 @@ for (const identity of [
       language: "en-US",
     });
     const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
-    assert.ok(html.includes(`${identity.name} is asking to read your data`));
-    assert.ok(html.includes(`aria-label="Review ${identity.name}"`));
+    // A name the app gave about itself is the heading only when DataConnect vouches for the app.
+    assert.ok(html.includes(identity.headlined ? `${identity.name} is asking to read your data` : "An app is asking to read your data"));
+    assert.ok(html.includes(identity.headlined ? `aria-label="Review ${identity.name}"` : 'aria-label="Review this request"'));
     assert.ok(html.includes(identity.shown));
   });
 }

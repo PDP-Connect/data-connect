@@ -7,7 +7,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity } from "../../apps/app-access-words.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientHeadlineName, pendingClientIdentity } from "../../apps/app-access-words.ts";
 import { requestIdentityUnreadable } from "../../apps/request-identity.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
@@ -309,13 +309,15 @@ function approvalRow(
   const damaged = approval.kind === "consent" && approval.damaged === true;
   const unreadable = requestIdentityUnreadable(approval);
   const identity = pendingClientIdentity(name, approval.client, unreadable);
+  // A name the app gave about itself is a heading only when DataConnect vouches for the app (the same rule the approval pages use).
+  const unnamed = approval.kind === "consent" && pendingClientHeadlineName(name, approval.client, unreadable) === null;
   return {
     actionHref: review,
     actionLabel: "Review",
     detail: damaged
       ? `${DAMAGED_REQUEST_LINE}${when ? ` · ${when}` : ""}`
       : `Asks to read ${asksFor}${when ? ` · ${when}` : ""}`,
-    ...(unreadable ? { heading: UNCHECKED_ASKING_HEADING, reviewLabel: UNCHECKED_REVIEW_LABEL } : {}),
+    ...(unnamed ? { heading: UNCHECKED_ASKING_HEADING, reviewLabel: UNCHECKED_REVIEW_LABEL } : {}),
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
@@ -326,7 +328,7 @@ function approvalRow(
   };
 }
 
-/** The name on the row is the last one an app gave, not a check of who is asking now, so these words name no app. */
+/** Where DataConnect does not vouch for the app (the name is only what it said, or could not be checked), these words name no app. */
 const UNCHECKED_ASKING_HEADING = "An app is asking to read your data";
 const UNCHECKED_REVIEW_LABEL = "Review this request";
 

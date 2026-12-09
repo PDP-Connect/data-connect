@@ -137,7 +137,7 @@ test("single consent review links authority evidence and offers Allow in one ste
 test("the Allow form carries the exact reviewed request uri and revision", () => {
   const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
-  assert.match(html, /Concert Finder wants to read Spotify/);
+  assert.match(html, /An app wants to read Spotify/, "an app that proved nothing is not named in the headline");
   assert.match(html, APPROVAL_CONFIRMATION_RE);
   assert.match(html, APPROVAL_REVISION_RE);
   assert.match(html, REQUEST_URI_RE);
@@ -333,12 +333,26 @@ test("a single-source review whose client could not be read states the name only
   assert.doesNotMatch(html.replace(/Says it is Concert Finder\./g, ""), /Concert Finder/, "the claimed name appears only in 'Says it is'");
   assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the headline names no app");
   const withApp = render(consent(), false, null, false);
-  assert.match(withApp, /<h1[^>]*>Concert Finder wants to read Spotify<\/h1>/, "a checked request names the app in the headline");
+  assert.match(withApp, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "a checked request from an app that proved nothing still names no app in the headline");
+  assert.match(visibleMarkup(withApp), /Says it is Concert Finder\./, "its claimed name stays in Who is asking");
   // The button says Allow in every state; the app's name is never on it.
   for (const markup of [withApp, render(consent(), false, null, true)]) {
     assert.doesNotMatch(markup, /aria-label="Allow /, "Allow carries no label of its own");
     assert.match(markup, />Allow</, "Allow says Allow");
   }
+});
+
+// Risk: a name an app gave about itself became the headline DataConnect states, with a smaller section under it saying the
+// name was not verified. Oracle: the headline of the review page, for an app that proved nothing and one whose identity
+// document DataConnect fetched from its own address.
+test("the review headline names an app only when DataConnect verified its address", () => {
+  const original = artifact();
+  const verified = consent({
+    approval_review: artifact({ client: { ...original.client, client_id: "https://concert.example/id.json", registration_mode: "client_id_metadata_document" } }),
+  });
+  assert.match(render(verified, false, named("Concert Finder", "concert.example")), /<h1[^>]*>Concert Finder wants to read Spotify<\/h1>/);
+  assert.match(render(verified, false, named("Concert Finder")), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "no address was verified");
+  assert.match(render(verified, false, named("Concert Finder", "concert.example"), true), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the request could not be checked");
 });
 
 test("the reason who is asking was not checked, and the name the app gave, go in technical details", () => {

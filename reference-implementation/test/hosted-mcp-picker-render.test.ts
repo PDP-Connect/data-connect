@@ -908,11 +908,13 @@ test("the picker omits an unregistered callback from the rendered page", async (
   assert.equal(html.includes("other.example.test"), false);
 });
 
-test("H1 falls back to the registered name for a client with no distinct origin identity", async () => {
+test("H1 names no app for a client with no distinct origin identity", async () => {
   // Pre-registered/public clients have no verifiable origin distinct from
   // their registered display name — `titleName` IS the client-authored name.
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
-  assert.match(html, /<h1[^>]*><bdi>Demo App<\/bdi> wants to read data from 2 data sources<\/h1>/, "H1 uses the single registered name");
+  // A name the client gave about itself, with nothing verified, is not the headline: it is under Who is asking.
+  assert.match(html, /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "H1 names no unverified app");
+  assert.match(html, /Says it is Demo App\./);
 });
 
 test("the approval surface follows the console wording and order", async () => {
@@ -1544,7 +1546,7 @@ test("N7 HTML isolates connector and account names",async()=>{
  const html=await renderPicker();assert.match(html,/<bdi>Spotify<\/bdi>/);assert.match(html,/<bdi>Personal listening<\/bdi>/);
 });
 test("isolating an app named like a CSS class never changes attributes",async()=>{
- const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...PREREGISTERED_CLIENT,client_display:{name:"pdpp"}}});
+ const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...CIMD_CLIENT_SELF_DESCRIBED,client_display:{name:"pdpp"}}});
  assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read data from 2 data sources<\/h1>/);
 });
 

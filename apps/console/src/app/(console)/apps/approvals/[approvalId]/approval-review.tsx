@@ -28,7 +28,7 @@ import type {
   SingleConsentApprovalArtifact,
   SourceDeclarationArtifact,
 } from "../../../lib/ref-client.ts";
-import { pendingClientIdentity } from "../../app-access-words.ts";
+import { pendingClientHeadlineName, pendingClientIdentity } from "../../app-access-words.ts";
 import { safeHref } from "../../safe-href.ts";
 import type { PersonDateSettings } from "../../../history/person-date-context.tsx";
 
@@ -398,7 +398,7 @@ export function ApprovalReview({
     <TaskPage
       submit={decisionControl}
       technical={artifact ? technicalHref : undefined}
-      title={detail.kind === "consent" ? approvalHeadline(identityUnreadable ? null : givenName, sourceNames) : `${appName} wants control of this device`}
+      title={detail.kind === "consent" ? approvalHeadline(pendingClientHeadlineName(givenName ?? null, client, identityUnreadable), sourceNames) : `${appName} wants control of this device`}
     >
       {error ? (
         <p role="alert">

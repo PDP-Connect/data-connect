@@ -42,6 +42,7 @@ import {
   approvalEndSentence,
   HOSTED_SINGLE_USE_TTL_MS,
   approvalHeadline,
+  approvalHeadlineName,
   approvalLabels,
   approvalCheckDates,
   approvalPickerNeedsSource,
@@ -213,13 +214,17 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
   );
 }
 
+/** What this server vouches for about the app. The headline and the identity section both read this, and only this. */
+function clientTrustFacts(client: ConsentScreenModel["client"]) {
+  return { setUpOnServer: client.trust === "verified", verifiedHost: client.trust === "domain" ? client.domain : null };
+}
+
 /** The app identity and return address backed by this approval request. */
 function WhoIsAsking({ client, purpose, unchecked }: { client: ConsentScreenModel["client"]; purpose?: string; unchecked?: { claimedName: string | null } }) {
   const identity = approvalIdentity({
     // When who is asking was not checked, the only name the page may show is the one the request gave.
     name: unchecked ? unchecked.claimedName : client.nameNotice ? null : client.name,
-    verifiedHost: client.trust === "domain" ? client.domain : null,
-    setUpOnServer: client.trust === "verified",
+    ...clientTrustFacts(client),
     returnHost: client.returnTo,
     checked: !unchecked,
   });
@@ -1282,7 +1287,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         submit={decision}
         technical={review?.technicalHref}
         technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
-        title={approvalHeadline(review?.facts.identityChecked === false || model.client.nameNotice ? null : model.client.name, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
+        title={approvalHeadline(approvalHeadlineName({ name: model.client.nameNotice ? null : model.client.name, ...clientTrustFacts(model.client), checked: review?.facts.identityChecked !== false }), services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
         {failure ? (
           <p role="alert" ref={failureRef}>

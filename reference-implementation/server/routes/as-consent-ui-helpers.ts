@@ -33,6 +33,7 @@ import {
   approvalDurationWords,
   approvalBarPinned,
   approvalHeadline,
+  approvalHeadlineName,
   approvalLabels,
   approvalPickerNeedsSource,
   approvalPickerNote,
@@ -1373,7 +1374,8 @@ function renderConsentPolicyLinks(clientDisplay: ConsentClientDisplay | null, ui
 
 function renderConsentPageIntro(title: string, ui: ConsentUiRenderer, app?: string): string {
   const intro = ui.renderPageIntro({ title });
-  if (!app) {
+  // Only a headline that starts with the app's name has the name to set apart; "An app wants to read …" does not.
+  if (!app || !title.startsWith(app)) {
     return intro;
   }
   return intro.replace(`>${ui.escapeHtml(title)}<`, () => `><bdi>${ui.escapeHtml(app)}</bdi>${ui.escapeHtml(title.slice(app.length))}<`);
@@ -1401,21 +1403,30 @@ export function renderPurposeLines(app: string, requests: ReadonlyArray<{ declar
   return [...lines].map(line => `<p class="pdpp-caption"><bdi>${ui.escapeHtml(line)}</bdi></p>`).join("");
 }
 
-/** The name an approval headline may use: none when the app gave no name, so the headline says "An app". */
-function headlineName(client: Pick<ConsentClientDisplay, "displayName" | "nameNotice">): string | null {
-  return client.nameNotice ? null : client.displayName;
+type ConsentTrustFacts = Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "setUpOnServer">;
+
+/** What this server vouches for about the app. The headline and the identity section both read this, and only this. */
+function consentTrustFacts(client: ConsentTrustFacts) {
+  return {
+    name: client.nameNotice ? null : client.displayName,
+    setUpOnServer: client.setUpOnServer === true || (!client.isUnverified && !client.verifiedDomain),
+    verifiedHost: client.isUnverified ? null : client.verifiedDomain,
+  };
+}
+
+/** The name an approval headline may use: none unless this server vouches for it, so the headline says "An app". */
+function headlineName(client: ConsentTrustFacts): string | null {
+  return approvalHeadlineName(consentTrustFacts(client));
 }
 
 export function renderSingleConsentIdentity(
-  client: Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "setUpOnServer">,
+  client: ConsentTrustFacts,
   ui: ConsentUiRenderer,
   claims: string,
   returnHost?: string | null,
 ): string {
   const identity = approvalIdentity({
-    name: client.nameNotice ? null : client.displayName,
-    verifiedHost: client.isUnverified ? null : client.verifiedDomain,
-    setUpOnServer: client.setUpOnServer === true || (!client.isUnverified && !client.verifiedDomain),
+    ...consentTrustFacts(client),
     returnHost: returnHost ?? null,
   });
   const factsLine = identity.address ? `<p class="hosted-ui-client-trust"><bdi>${ui.escapeHtml(identity.address)}</bdi></p>` : "";

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { APPROVAL_SECTION_ORDER, approvalBreadth, approvalHeadline, approvalIdentity, approvalSections, approvalSelectionLimits, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
+import { APPROVAL_SECTION_ORDER, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalSections, approvalSelectionLimits, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
 
 test("approval section order is identity, duration, after, read, independent of insertion order", () => {
   assert.deepEqual(APPROVAL_SECTION_ORDER, ["identity", "duration", "after", "read"]);
@@ -34,4 +34,23 @@ test("a request that was not checked says only what the app says it is, and that
   assert.ok(!unchecked.summary.includes("evil.example"));
   assert.equal(approvalIdentity({ name: null, checked: false }).title, "An app that gave no name.");
   assert.equal(saysItIs(null), "An app that gave no name.");
+});
+
+// Risk: a name an app gave about itself became the headline DataConnect states, with a smaller identity section under it
+// saying the name was not verified. Oracle: the one rule both pages call, over every combination of what DataConnect knows.
+test("an app is named in the headline only when DataConnect vouches for it, from the same facts the identity section reads", () => {
+  const name = "Concert Finder";
+  assert.equal(approvalHeadlineName({ name }), null, "nothing verified");
+  assert.equal(approvalHeadlineName({ name, verifiedHost: null, setUpOnServer: false }), null);
+  assert.equal(approvalHeadlineName({ name, verifiedHost: "concert.example" }), name, "its address was verified");
+  assert.equal(approvalHeadlineName({ name, setUpOnServer: true }), name, "set up on this server");
+  assert.equal(approvalHeadlineName({ name, verifiedHost: "concert.example", checked: false }), null, "the request could not be checked");
+  assert.equal(approvalHeadlineName({ name: null, verifiedHost: "concert.example" }), null, "no name was given");
+  for (const facts of [{}, { verifiedHost: "concert.example" }, { setUpOnServer: true }, { checked: false, verifiedHost: "concert.example" }]) {
+    const vouched = approvalNameVouched(facts);
+    const identity = approvalIdentity({ name, ...facts });
+    // The identity section asserts the name exactly when the headline does; otherwise it says "Says it is".
+    assert.equal(vouched, !identity.title.startsWith("Says it is"), JSON.stringify(facts));
+    assert.equal(approvalHeadline(approvalHeadlineName({ name, ...facts }), ["Steam"]), vouched ? `${name} wants to read Steam` : "An app wants to read Steam");
+  }
 });

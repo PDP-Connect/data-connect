@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
+import { approvalHeadlineName, approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
@@ -47,14 +47,23 @@ export function appIdentityLine(app: Pick<AppAccess, "connections" | "place" | "
   return connectedAppIdentity(app.verifiedHost, knownAppPlace(app.place), appActiveConnections(app).length);
 }
 
-export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false) {
-  return approvalIdentity({
+/** What this server vouches for about a pending request's app. The headline and the identity both read this. */
+function pendingClientTrust(name: string | null, client: PendingApprovalClient | null | undefined, unreadable: boolean) {
+  return {
     name,
     checked: !unreadable,
     verifiedHost: client?.verified_domain ?? null,
     setUpOnServer: client?.set_up_on_server === true,
-    returnHost: client?.return_host ?? null,
-  });
+  };
+}
+
+export function pendingClientIdentity(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false) {
+  return approvalIdentity({ ...pendingClientTrust(name, client, unreadable), returnHost: client?.return_host ?? null });
+}
+
+/** The name a headline may use for a pending request: none unless DataConnect vouches for the app. */
+export function pendingClientHeadlineName(name: string | null, client: PendingApprovalClient | null | undefined, unreadable = false): string | null {
+  return approvalHeadlineName(pendingClientTrust(name, client, unreadable));
 }
 
 export function appReadableSourceCount(count: number): string {
