@@ -3,6 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react";
+import { Select } from "@/components/ui/select.tsx";
 import { type ReactNode, type SyntheticEvent, useState } from "react";
 import { manualUploadSingleFileMessage } from "../../../../../../../../reference-implementation/server/manual-upload-limits.ts";
 import { FilePicker } from "../../../components/file-picker.tsx";
@@ -589,7 +591,7 @@ export function ManualUploadForm({
             <span>{fileCopy.addTo(existingSources.length === 1 ? firstExisting.display_name : name)}</span>
           </label>
           {addToExisting && existingSources.length > 1 ? (
-            <select
+            <Select
               aria-label={fileCopy.addTo(name)}
               className="rr-g-select"
               name="existing_connection_id"
@@ -599,7 +601,7 @@ export function ManualUploadForm({
                   {source.display_name}
                 </option>
               ))}
-            </select>
+            </Select>
           ) : null}
           {addToExisting && existingSources.length === 1 ? (
             <input name="existing_connection_id" type="hidden" value={firstExisting.connection_id} />
@@ -618,7 +620,7 @@ export function ManualUploadForm({
       ) : null}
       {choosesTarget && !addToExisting ? (
         <Field id="manual-upload-display-name" label={accountCopy.nameLabel}>
-          <input
+          <IcInput
             id="manual-upload-display-name"
             maxLength={200}
             name="display_name"

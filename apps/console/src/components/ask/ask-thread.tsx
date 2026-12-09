@@ -3,6 +3,8 @@
 
 "use client";
 
+import { CHAT_ACCESS_ENDED_NOTICE } from "../../lib/ask/harness/failure-words.ts";
+import { Button } from "../../app/(console)/components/button.tsx";
 import {
 	AssistantRuntimeProvider,
 	AuiIf,
@@ -189,13 +191,13 @@ function ThreadBody({
 				</div>
 				<div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4">
 					{headerAction}
-					<button
+					<Button tone="link"
 						className="rr-g-text-body min-h-11 text-primary"
 						onClick={() => harness.reset()}
 						type="button"
 					>
 						New chat
-					</button>
+					</Button>
 				</div>
 			</header>
 			{panel ? (
@@ -423,26 +425,26 @@ function ExchangeView({
 				</p>
 			) : null}
 			{exchange.status === "cut-off" ? (
-				<button
-					className="rr-g-inline min-h-11"
+				<Button tone="link"
+					className="min-h-11"
 					onClick={onContinue}
 					type="button"
 				>
 					Continue
-				</button>
+				</Button>
 			) : null}
 			{exchange.status === "step-cap" ||
 			(exchange.status === "error" &&
 				exchange.message !== DOWNLOAD_DECLINED_MESSAGE) ? (
 				<>
 					<AnswerRecords records={records} />
-					<button
+					<Button tone="link"
 						className="rr-g-text-body min-h-11 text-primary"
 						onClick={onRetry}
 						type="button"
 					>
 						Try again
-					</button>
+					</Button>
 				</>
 			) : (
 				<AnswerRecords records={records} />
@@ -466,7 +468,7 @@ function ExchangeView({
 function notice(exchange: Exchange, foundRecords: boolean): string | null {
 	switch (exchange.status) {
 		case "access-ended":
-			return exchange.message ?? "Chat's access ended. Sign in again to keep going.";
+			return exchange.message ?? CHAT_ACCESS_ENDED_NOTICE;
 		case "step-cap":
 			return foundRecords
 				? `${exchange.message} Here's what I found:`

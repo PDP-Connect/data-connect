@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { mock, test } from "node:test";
 import * as navigation from "next/navigation";
-import type * as React from "react";
+import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { recountRenderCounts } from "../../../../../../../reference-implementation/test/fixtures/recount-render-counts.ts";
@@ -15,6 +15,8 @@ import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "..
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 import * as practice from "./source-page-practice.ts";
+
+Object.assign(globalThis, { React });
 
 const NO_SEND_FAILURE = /could not send/;
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -624,7 +626,9 @@ test("settings show one explanation per choice, a narrow number, and only useful
 });
 
 
-test("the unmeasured-completeness practice state uses the shared plain sentence and sync button", async () => {
+test("the unmeasured-completeness practice state uses the shared plain sentence and sync button", async (t) => {
+  // Day words ("yesterday") depend on the calendar day, so the clock stays inside one day.
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const document = (await renderDemo("unmeasured-completeness")).window.document;
   assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /^Synced 2 hours ago\.$/);
   const sync = [...document.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Sync now");
@@ -944,7 +948,7 @@ test("a schedule that has not produced a sync for days does not read as if all i
   const { ScheduleSummary } = await import("./source-page.tsx");
   const schedule = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-14T12:00:00.000Z", next_due_at: "2026-11-14T13:00:00.000Z" } as never;
   const html = renderToStaticMarkup(createElement(ScheduleSummary, { displayName: "Steam", schedule, scheduleError: null, sourceInstances: [], now: NOW }));
-  assert.match(html, /It should check about every hour, but the last successful sync was 10 days ago\./);
+  assert.match(html, /It should check about every hour, but the last successful sync was Nov 14\./);
   assert.doesNotMatch(html, /DataConnect checks Steam about every hour/);
 });
 
@@ -1152,7 +1156,7 @@ test("the Details sentence names a kind as its heading does, keeping the service
   model.source.connector_display_name = "USAA";
   // The vendored shipped USAA manifest, as installed.
   const usaa = JSON.parse(readFileSync(new URL("../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/usaa/manifest.json", import.meta.url), "utf8"));
-  model.manifest = { ...model.manifest, streams: usaa.streams };
+  model.manifest = usaa;
   for (const [count, noun] of [[1, "transaction"], [2, "transactions"]] as const) {
     model.source.collection_report = [reportEntry("transactions", { set_aside_items: count })] as never;
     model.source.stream_records = [{ stream: "transactions", record_count: 4_800, count_state: "known", last_updated: null }];

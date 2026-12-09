@@ -12,6 +12,7 @@
  * data source itself.
  */
 
+import { COUNT_LANGUAGE, countWords } from "@pdpp/display/plain-words";
 import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
@@ -45,7 +46,7 @@ export function SearchView({
     <>
       <PageHeader
         breadcrumbs={[{ href: routes.section.explore, label: "Explore" }, { label: "Jump" }]}
-        count={artifactCount === null ? undefined : `${artifactCount} artifact${artifactCount === 1 ? "" : "s"}`}
+        count={artifactCount === null ? undefined : countWords(artifactCount, { one: "artifact", other: "artifacts" }, COUNT_LANGUAGE)}
         description="Paste a trace, grant, or run id to jump directly to it. For record content search, use Explore."
         title="Jump to artifact"
       />

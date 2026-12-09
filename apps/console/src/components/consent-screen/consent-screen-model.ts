@@ -44,6 +44,8 @@ export interface ConsentStreamModel {
   readonly id: string;
   readonly label: string;
   readonly name: string;
+  /** Console-only presentation hint; never changes the granted stream or its fields. */
+  readonly inventoryOnly?: true;
   /** Opaque server encoding; the console echoes it, never parses it. */
   readonly selectionValue: string;
   readonly selected: boolean;

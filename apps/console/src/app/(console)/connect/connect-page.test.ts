@@ -29,6 +29,23 @@ test("chooser puts assistant selection in the URL and does not offer an address"
   assert.doesNotMatch(render({ origin: "bad", apps: [], appId: "invalid" }), /Server address/);
 });
 
+test("the chooser renders each named assistant's owned SVG and keeps the generic row", () => {
+  const html = render({ apps: [], origin: "https://data.example" });
+  const owned = assistants.filter((assistant) => assistant.icon !== null);
+  assert.equal(owned.length, 3);
+  assert.equal(new Set(owned.map((assistant) => assistant.icon?.svg)).size, 3);
+  for (const assistant of owned) {
+    const row = html.match(new RegExp(`<a[^>]+href="/connect-an-app\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
+    assert.ok(row);
+    assert.ok(row.includes("<svg"));
+    const color = assistant.icon?.backgroundColor;
+    assert.ok(color && row.toLowerCase().includes(color.toLowerCase()));
+  }
+  const generic = html.match(/<a[^>]+href="\/connect-an-app\?app=other"[^>]*>[\s\S]+?<\/a>/)?.[0];
+  assert.ok(generic);
+  assert.match(generic, /pdpp-connector-icon/);
+});
+
 test("a published server can connect an internet assistant through a forwarded localhost browser", () => {
   const html = render({
     apps: [],
@@ -384,7 +401,7 @@ const approvedAccessSecondLine = />What it can read<\/span><span[^>]*>([^<]+)<\/
 for (const [count, expected] of [
   [1, "Steam"],
   [2, "Steam and Gmail"],
-  [5, "Steam, Gmail and 3 more data sources"],
+  [5, "Steam, Gmail, and 3 more data sources"],
 ] as const) {
   test(`the approved access row shows "${expected}"`, () => {
     const app = {
@@ -404,7 +421,7 @@ test("listed and recently approved grants show the same capped source summary", 
     sources: ["Steam", "Gmail", "Calendar", "Photos"] };
   const props = { origin: "https://data.example", apps: [app], appId: "chatgpt" };
   for (const html of [render(props), render({ ...props, waited: app.clientIds })]) {
-    assert.ok(html.includes("Steam, Gmail and 2 more data sources"));
+    assert.ok(html.includes("Steam, Gmail, and 2 more data sources"));
     assert.ok(!html.includes("Calendar, Photos"));
     assert.ok(html.includes('href="/apps/grant-summary"'));
   }
@@ -467,14 +484,14 @@ test("an assistant with a relative or schemeless address still renders", () => {
   const originalUrl = assistant.url;
   try {
     for (const url of ["/apps/claude", "claude.ai"]) {
-      assistant.url = url;
+      (assistant as { url: string | null }).url = url;
       const html = render({ origin: "https://data.example", apps: [], appId: assistant.id });
       assert.match(html, /Connect Claude/);
       assert.ok(html.includes(`href="${url}"`));
       assert.doesNotMatch(html, /verified at/);
     }
   } finally {
-    assistant.url = originalUrl;
+    (assistant as { url: string | null }).url = originalUrl;
   }
 });
 

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { SECURE_BROWSER_BUSY } from "../../../../lib/connect-error-words.ts";
 export interface BrowserSessionRunStartResult {
   readonly browser_surface?: {
     readonly browser_surface_status?: string | null;
@@ -40,7 +41,7 @@ function messageForNotStartedRun(result: BrowserSessionRunStartResult): string {
   if (status === "waiting_for_browser_surface" || status === "deferred" || status === "run_browser_surface_queued") {
     return waitReason
       ? `The secure browser is busy (${waitReason}). Try again in a moment.`
-      : "The secure browser is busy. Try again in a moment.";
+      : SECURE_BROWSER_BUSY;
   }
 
   if (status === "surface_failed" || status === "browser_surface_probe_failed" || status === "browser_surface_lost") {

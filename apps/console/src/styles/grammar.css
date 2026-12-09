@@ -819,7 +819,8 @@ button.rr-g-row {
 }
 
 /* ─── State mark: a dot, then the words ─────────────────────────────── */
-.rr-g-state {
+.rr-g-state,
+.rr-g-state.pdpp-eyebrow {
   display: inline-flex;
   align-items: baseline;
   gap: var(--gap-tight);
@@ -833,6 +834,13 @@ button.rr-g-row {
   border-radius: 50%;
   background: currentColor;
   transform: translateY(calc(-1 * var(--hairline)));
+}
+.rr-g-state.rr-g-state--inline {
+  display: inline;
+}
+.rr-g-state--inline .rr-g-state__dot {
+  display: inline-block;
+  margin-inline-end: var(--gap-tight);
 }
 .rr-g-state[data-tone="attention"] {
   font-weight: var(--weight-emphasis);

@@ -1,6 +1,6 @@
 {
   "pending-actions.ts": "1f606be9ce8b87e911280804862ef7cef5146e3beec0e7dc032c0fc35f5e5759",
-  "[grantId]/revoke-action.ts": "d0a2ea38e057df47d63178c6fa89e357cc8a1ca835c060a8459f9736036d3071",
+  "[grantId]/revoke-action.ts": "a50005cebe76255edfbd8113a833e880bc876aa9488262f39ae1122dc9be478e",
   "packages/[packageId]/revoke-action.ts": "01136bcbd8cc6c035089d4b8266a1ba256031920aebeff757e97c8477bff1b18",
   "../../consent/actions.ts": "8fd5340578b5cc43b973923a9711c496f7384c8305540fddcd58192d35c636ce"
 }

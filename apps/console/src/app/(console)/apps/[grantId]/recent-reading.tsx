@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { AppReadRecordRows, AppReadRecordsUnavailable } from "../../components/app-read-records.tsx";
 import type { AppAccess } from "../app-access.ts";
@@ -59,7 +60,7 @@ export function RecentReading({
         <Row
           href={appDayHref(row, demo)}
           key={row.day}
-          name={`${dayLabel(row.day, offset, language)} · read your data ${row.reads === 1 ? "once" : `${row.reads.toLocaleString("en-US")} times`}`}
+          name={`${dayLabel(row.day, offset, language)} · read your data ${row.reads === 1 ? "once" : countWords(row.reads, { one: "time", other: "times" }, language)}`}
           second={(
             <ReadDayLines
               row={row}

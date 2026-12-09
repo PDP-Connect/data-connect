@@ -57,6 +57,7 @@ after(() => {
 // Loaded after the fake browser exists: react-dom and assistant-ui look at `window` when they load.
 async function load() {
 	const React = await import("react");
+	Object.assign(globalThis, { React });
 	const { createRoot } = await import("react-dom/client");
 	const { AskSurface } = await import("./ask-surface.tsx");
 	const { handleConsoleMcp } = await import(

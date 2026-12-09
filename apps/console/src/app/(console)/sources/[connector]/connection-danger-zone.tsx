@@ -3,6 +3,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { recordsKept } from "@pdpp/display/standing-words";
+import { usePersonDate } from "../../history/person-date-context.tsx";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
@@ -47,11 +49,11 @@ export const REMOVE_KEEP_CHOICE = "Keep its saved records";
 export const REMOVE_ERASE_LABEL = "Also delete its saved records";
 
 export const sourceRemovalCopy = {
-	remove: (name: string) => `Stops syncing ${name}. You choose whether its saved records stay.`,
+	remove: (name: string) => `Stops syncing ${name}. You choose whether to keep its saved records.`,
 	reset: (name: string, credentialKind?: string | null) =>
 		`Starts over and copies all of ${name} again. Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
-	disconnect: (name: string) =>
-		`Stops syncing and signs DataConnect out of ${name}. Your records stay, and apps that can read them still can.`,
+	disconnect: (name: string, language = "en-US") =>
+		`Stops syncing and signs DataConnect out of ${name}. ${recordsKept(language)} Apps that can read them still can.`,
 	delete: (name: string, home: DataHome) =>
 		`Deletes DataConnect’s saved copy for ${name} ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)}. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account.`,
 };
@@ -275,6 +277,7 @@ function RemoveForm({
 		setRemovalError((await removeConnectionInPlaceAction(formData)) ?? null);
 	}
 	const keepOffered = canKeep && !neverConnected;
+	const { language } = usePersonDate();
 	const [picked, setPicked] = useState<RemoveChoice>(keepOffered ? initialChoice : "erase");
 	const choice = keepOffered ? picked : "erase";
 	const erasing = choice === "erase";
@@ -299,7 +302,7 @@ function RemoveForm({
 				<span>
 					{REMOVE_KEEP_CHOICE}
 					<br />
-					<span className="rr-g-second">{sourceRemovalCopy.disconnect(serviceName)}</span>
+					<span className="rr-g-second">{sourceRemovalCopy.disconnect(serviceName, language)}</span>
 				</span>
 			</label>
 			<label className="rr-g-check">

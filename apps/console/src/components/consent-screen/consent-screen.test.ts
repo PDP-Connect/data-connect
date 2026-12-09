@@ -24,6 +24,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { connectionAccountLabels } from "@pdpp/display";
+import { withConsentStreamPresentation } from "./consent-stream-presentation.ts";
+import { buildConsentDemoModel } from "./consent-screen-demo.ts";
 import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
 
 const COMPONENT_DIR = fileURLToPath(new URL(".", import.meta.url));
@@ -454,4 +456,23 @@ test("the plain-words pass keeps an app's own name, even when it holds a word it
   );
   assert.equal(plainCopy("Walk test client did not say"), "Walk test app did not say", "without the name guard the word is rewritten");
   assert.equal(plainCopyKeepingName("The client may keep it.", name), "The app may keep it.", "other uses of the words are still rewritten");
+});
+
+test("only an exact declaration folds a consent kind without changing its opaque selection", () => {
+  const base = buildConsentDemoModel("normal");
+  const source = base.sources[0]!;
+  const sample = source.streams[0]!;
+  const claude = JSON.parse(readFileSync(join(REPO_ROOT, "reference-implementation/test/fixtures/shipped-manifests/connectors/claude_code/manifest.json"), "utf8"));
+  const input = { ...base, sources: [{ ...source, connectorId: claude.source.id, streams: [
+    { ...sample, name: "file_history", label: "File history fallback", selectionValue: "opaque-history" },
+    { ...sample, name: "usage", label: "Usage fallback", selectionValue: "opaque-usage" },
+  ] }] };
+  const [history, usage] = withConsentStreamPresentation(input, [claude]).sources[0]!.streams;
+  assert.equal(history?.inventoryOnly, true);
+  assert.equal(history?.label, "File history fallback");
+  assert.equal(usage?.inventoryOnly, undefined);
+  assert.equal(usage?.label, "Usage fallback");
+  assert.deepEqual([history?.selectionValue, usage?.selectionValue], ["opaque-history", "opaque-usage"]);
+  assert.deepEqual(withConsentStreamPresentation(input, []).sources, input.sources);
+  assert.deepEqual(withConsentStreamPresentation(input, [claude, claude]).sources, input.sources);
 });

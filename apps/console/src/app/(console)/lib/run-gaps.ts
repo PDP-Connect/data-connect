@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isGapEligibleRunStatus } from "@pdpp/display/run-status";
+
 import type { RefCollectionReportEntry, RefCoverageAxis, SpineEvent } from "./ref-client.ts";
 
 export interface KnownGap {
@@ -52,8 +54,6 @@ export function classifyKnownGaps(gaps: readonly KnownGap[]): GapClassification 
   };
 }
 
-const COMPLETED_RUN_STATUSES: ReadonlySet<string> = new Set(["succeeded", "success", "completed", "finished"]);
-
 /**
  * The one place that says a run which finished but left something behind is
  * "succeeded with gaps". The run page, sync history and the source page all
@@ -61,7 +61,7 @@ const COMPLETED_RUN_STATUSES: ReadonlySet<string> = new Set(["succeeded", "succe
  * "at least one gap that is not informational".
  */
 export function runStatusWithGaps(status: string, hasGaps: boolean): string {
-  return hasGaps && COMPLETED_RUN_STATUSES.has(status) ? "succeeded_with_gaps" : status;
+  return hasGaps && isGapEligibleRunStatus(status) ? "succeeded_with_gaps" : status;
 }
 
 /** The reason code the runtime records for a set-aside item. */
