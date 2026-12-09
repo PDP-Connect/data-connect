@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { readStoredTime } from "@pdpp/display/date-words";
 import { personDate, personDay, type PersonZone } from "../history/day-cut.ts";
 import type { WebPushSubscriptionSummary } from "../lib/ref-client.ts";
 
@@ -17,10 +18,10 @@ export function webPushDeviceDates(
 ): string {
   const today = personDay(now, zone);
   const render = (value: string | null | undefined) => {
-    const timestamp = value ? Date.parse(value) : Number.NaN;
-    if (!Number.isFinite(timestamp) || timestamp > now) return null;
-    const day = personDay(timestamp, zone);
-    return { date: personDate(timestamp, zone, language, now), today: day === today };
+    if (!value) return null;
+    const read = readStoredTime(value);
+    if (read.kind === "unreadable" || (read.kind === "instant" && read.ms > now)) return null;
+    return { date: personDate(value, zone, language, now), today: personDay(value, zone) === today };
   };
   const created = render(device.created_at);
   const used = render(device.last_used_at);

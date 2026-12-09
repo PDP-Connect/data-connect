@@ -25,8 +25,8 @@ const expectedCopy7 = /name is taken/;
 const previewPath = "/owner/invite/preview";
 const acceptPath = "/owner/invite/accept";
 const accountPath = "/owner/sessions?view=account";
-/** What the signed-in account read answers; null is a failed read. */
-const account: { name: string | null } = { name: "Sam" };
+/** What the signed-in account read answers; null is a failed read. `hang`: it answers only when the request is ended. */
+const account: { name: string | null; hang?: boolean } = { name: "Sam" };
 
 async function withInvite(
   respond: (path: string, body: unknown, signal: AbortSignal | null | undefined) => Response | Promise<Response>,
@@ -54,6 +54,11 @@ async function withInvite(
     fetch: (input: string, init: RequestInit) => {
       if (init.method === "GET" && input === accountPath) {
         assert.equal(init.credentials, "same-origin");
+        if (account.hang) {
+          const { signal } = init;
+          assert.ok(signal, "the account read can be ended");
+          return new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+        }
         return Promise.resolve(account.name === null ? new Response(null, { status: 401 }) : Response.json({ name: account.name }));
       }
       if (init.method === "GET") {
@@ -743,6 +748,76 @@ test("a link opened while the invite page is open replaces what it shows, as on 
       assert.deepEqual(asked, [{ token }, { token: "made-up-token" }, { token }]);
     }
   );
+});
+
+for (const [late, lateAnswer] of [
+  ["the old invite", () => Response.json(preview)],
+  ["an ended invite", () => Response.json({ error: { code: "invite_unavailable" } }, { status: 404 })],
+] as const) {
+  test(`a Try again still waiting when a new link opens never shows ${late} over the new one, or changes the saved invite`, async () => {
+    const newToken = "a-newer-invitation-token";
+    const asked: string[] = [];
+    let landOld: (() => void) | undefined;
+    await withInvite(
+      (path, body) => {
+        assert.equal(path, previewPath);
+        const { token: asking } = body as { token: string };
+        asked.push(asking);
+        if (asking === newToken) return Response.json({ ...preview, invitedBy: "Rae" });
+        // The first check fails, so the page offers Try again. The retry's answer is held, and lands last even if the
+        // page has stopped waiting for it, as an answer already on its way does.
+        if (asked.length === 1) return Response.json({ error: { code: "server_error" } }, { status: 500 });
+        return new Promise<Response>((resolve) => {
+          landOld = () => resolve(lateAnswer());
+        });
+      },
+      async (container, dom) => {
+        assert.match(container.textContent ?? "", expectedCopy6);
+        await act(async () => button(container, "Try again").click());
+        assert.ok(landOld, "the retry is waiting for its answer");
+        await act(async () => {
+          dom.window.location.hash = `#token=${newToken}`;
+          await new Promise((settle) => dom.window.setTimeout(settle, 0));
+        });
+        assert.match(container.textContent ?? "", /Rae invited you/);
+        assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), newToken);
+        await act(async () => {
+          landOld?.();
+          await new Promise((settle) => dom.window.setTimeout(settle, 0));
+        });
+        assert.deepEqual(asked, [token, token, newToken]);
+        assert.match(container.textContent ?? "", /Rae invited you/, "the new link's invite stays on the page");
+        assert.doesNotMatch(container.textContent ?? "", expectedCopy4);
+        assert.doesNotMatch(container.textContent ?? "", /Sam invited you/);
+        assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), newToken, "the tab still keeps the new invite");
+      }
+    );
+  });
+}
+
+test("a signed-in check whose name lookup never answers ends at the check's deadline, without the name", async (t) => {
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, STILL_LOADING_DELAY_MS);
+    return deadline.signal;
+  });
+  account.hang = true;
+  try {
+    await withInvite(
+      (path) => {
+        assert.equal(path, previewPath);
+        return Response.json({ error: { code: "already_signed_in", invite: "ended" } }, { status: 409 });
+      },
+      async (container) => {
+        assert.match(container.textContent ?? "", /Checking your invitation/, "the name lookup is still waiting");
+        await act(async () => deadline.abort());
+        assert.match(container.textContent ?? "", /This invite can’t be used any more\./);
+        assert.doesNotMatch(container.textContent ?? "", /Checking your invitation/);
+      }
+    );
+  } finally {
+    account.hang = false;
+  }
 });
 
 test("opening a link that can't be used ends the saved invite, so a refresh never shows the earlier one", async () => {

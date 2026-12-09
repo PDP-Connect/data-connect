@@ -10,6 +10,7 @@ import {
 } from "./owner-password-verifier-store.ts";
 import type { OwnerBearerSummary, OwnerSessionRecord, OwnerSessionStore } from "../owner-session.ts";
 import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_KEY_LABEL } from "../reference-local-defaults.ts";
+import { zoneStoredUtcTimestamp } from "../utc-timestamp.ts";
 
 interface SessionRow {
   created_at: number | string;
@@ -62,13 +63,6 @@ function publicBearerId(token: string): string {
   return `tok_${createHash("sha256").update(token).digest("base64url")}`;
 }
 
-function toUtcTimestamp(value: string | null): string | null {
-  if (value === null) return null;
-  const normalized = /(?:Z|[+-]\d{2}(?::?\d{2})?)$/u.test(value) ? value : `${value.replace(" ", "T")}Z`;
-  const timestamp = Date.parse(normalized);
-  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : value;
-}
-
 function effectiveBearerExpiry(row: OwnerBearerRow): number {
   const tokenExpiry = row.expires_at === null ? Infinity : Date.parse(row.expires_at);
   return row.owner_session_expires_at === null
@@ -83,8 +77,8 @@ function projectBearer(row: OwnerBearerRow): OwnerBearerSummary {
     label: row.client_id === LEGACY_POLYFILL_OWNER_CLIENT_ID
       ? LEGACY_POLYFILL_OWNER_KEY_LABEL
       : row.client_name || row.client_id || "Command line app",
-    createdAt: toUtcTimestamp(row.created_at) ?? row.created_at,
-    expiresAt: row.owner_session_expires_at === null ? toUtcTimestamp(row.expires_at) : new Date(expiry).toISOString(),
+    createdAt: zoneStoredUtcTimestamp(row.created_at),
+    expiresAt: row.owner_session_expires_at === null ? zoneStoredUtcTimestamp(row.expires_at) : new Date(expiry).toISOString(),
   };
 }
 
@@ -108,7 +102,7 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
          ${sessionJoin}
         WHERE t.subject_id = $1 AND t.token_kind = 'owner' AND t.revoked = FALSE AND ${hasSession}
           ${consoleBindingFilter} ${sessionFilter}
-        ORDER BY t.created_at DESC`
+        ORDER BY t.created_at::timestamp DESC`
     : `SELECT t.token_id, t.client_id, t.created_at, t.expires_at, s.expires_at AS owner_session_expires_at,
               COALESCE(NULLIF(json_extract(o.metadata_json, '$.client_name'), ''), NULLIF(json_extract(o.metadata_json, '$.name'), '')) AS client_name
          FROM tokens AS t
@@ -116,7 +110,7 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
          ${sessionJoin}
         WHERE t.subject_id = ? AND t.token_kind = 'owner' AND t.revoked = 0 AND ${hasSession}
           ${consoleBindingFilter} ${sessionFilter}
-        ORDER BY t.created_at DESC`;
+        ORDER BY julianday(t.created_at) DESC`;
 }
 
 /**

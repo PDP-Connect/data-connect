@@ -3,7 +3,6 @@
 
 "use client";
 
-import { personDate } from "@pdpp/display/date-words";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
@@ -13,6 +12,9 @@ import { Field } from "../(console)/components/field.tsx";
 import { Disclosure } from "../(console)/components/disclosure.tsx";
 import { HouseholdDetail, HouseholdPrivacy, type KitScope } from "../(console)/components/household-privacy.tsx";
 import { TaskPage } from "../(console)/components/page-kinds.tsx";
+import { useViewerTimeZone } from "../(console)/explore/use-viewer-time-zone.ts";
+import { personDateWithYear, personDay } from "../(console)/history/day-cut.ts";
+import { usePersonDate } from "../(console)/history/person-date-context.tsx";
 import { type CopyOutcome, copyFailureLine, copyText } from "../(console)/settings/copy-text.ts";
 
 const isKitScope = (value: unknown): value is KitScope =>
@@ -163,12 +165,15 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
   if (!token) {
     return { kind: "unavailable" };
   }
+  // One deadline for the whole check, the name lookup after the preview included: the page never waits past it.
   const deadline = AbortSignal.timeout(STILL_LOADING_DELAY_MS);
-  const response = await postOwner("/owner/invite/preview", { token }, signal ? AbortSignal.any([signal, deadline]) : deadline);
+  const bounded = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  const response = await postOwner("/owner/invite/preview", { token }, bounded);
   if (response.status !== 200) {
     const { error } = await response.json();
     if (error?.code === "already_signed_in") {
-      return { kind: "signed-in", name: await signedInName(signal), inviteEnded: error.invite === "ended" };
+      // Without a name in time, the page shows the signed-in screen without it.
+      return { kind: "signed-in", name: await signedInName(bounded), inviteEnded: error.invite === "ended" };
     }
     if (error?.code === "invite_unavailable" || error?.code === "owner_auth_disabled") {
       return { kind: "unavailable" };
@@ -191,23 +196,20 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
  * says to a signed-in browser that it is no longer open (someone joined with it). A signed-in person
  * whose invite is still open keeps it, to sign out and use it; nothing the tab did itself ends it.
  */
-async function previewAndRemember(token: string, signal?: AbortSignal): Promise<{ screen: PreviewScreen; keepToken: boolean }> {
+async function previewAndRemember(token: string, signal: AbortSignal): Promise<{ screen: PreviewScreen; keepToken: boolean }> {
   const screen = await previewInvite(token, signal);
   const keepToken = Boolean(token) && screen.kind !== "unavailable"
     && !(screen.kind === "signed-in" && screen.inviteEnded === true);
-  if (token && !signal?.aborted) {
+  if (token && !signal.aborted) {
     if (keepToken) rememberToken(token);
     else forgetToken(token);
   }
   return { screen, keepToken };
 }
 
-function inviteExpiryDate(expiresAt: number): string {
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return personDate(expiresAt * 1000, timeZone, navigator.language, Date.now());
-}
-
 export function InviteFlow() {
+  const zone = useViewerTimeZone(0);
+  const { language } = usePersonDate();
   // The invite token is state: the hidden field of the provider form renders from it. The ref only holds
   // the first address or tab-storage value, because React may replay the effect after the address is cleared.
   const [token, setToken] = useState("");
@@ -217,9 +219,37 @@ export function InviteFlow() {
   const [problem, setProblem] = useState("");
   const [provider, setProvider] = useState<ProviderChoice>({ kind: "unavailable" });
   const providerRequest = useRef<AbortController | null>(null);
+  /** The one current check of an invite. Starting a check ends the one before, and only the current one may change the page or the tab's saved invite. */
+  const previewRequest = useRef<AbortController | null>(null);
+  /** The token the page is about now, for a check started by a handler from an earlier render (Try again, sign-out). */
+  const currentToken = useRef("");
+
+  /** Ask the server about an invite token: on first load, for a newly opened link, on Try again and after sign-out. */
+  function preview(inviteToken: string) {
+    previewRequest.current?.abort();
+    const current = new AbortController();
+    previewRequest.current = current;
+    currentToken.current = inviteToken;
+    setToken(inviteToken);
+    // The preview has its own deadline, so this wait needs no Reload of its own.
+    setScreen({ kind: "previewing" });
+    return previewAndRemember(inviteToken, current.signal).then(
+      (next) => {
+        if (current.signal.aborted) return;
+        if (!next.keepToken) {
+          tokenFromAddress.current = "";
+          currentToken.current = "";
+          setToken("");
+        }
+        setScreen(next.screen);
+      },
+      () => {
+        if (!current.signal.aborted) setScreen({ kind: "preview-failed" });
+      }
+    );
+  }
 
   useEffect(() => {
-    let request = new AbortController();
     /** The token of a link opened in this tab, taken out of the address; null when the address has none. */
     function openedLink(): string | null {
       const { hash, pathname, search } = window.location;
@@ -230,32 +260,8 @@ export function InviteFlow() {
       if (rememberedToken() !== opened) forgetToken();
       return opened;
     }
-    function show(inviteToken: string) {
-      request.abort();
-      const current = new AbortController();
-      request = current;
-      setToken(inviteToken);
-      // The preview has its own deadline, so this wait needs no Reload of its own.
-      setScreen({ kind: "previewing" });
-      previewAndRemember(inviteToken, current.signal).then(
-        (next) => {
-          if (!current.signal.aborted) {
-            if (!next.keepToken) {
-              tokenFromAddress.current = "";
-              setToken("");
-            }
-            setScreen(next.screen);
-          }
-        },
-        () => {
-          if (!current.signal.aborted) {
-            setScreen({ kind: "preview-failed" });
-          }
-        }
-      );
-    }
     if (tokenFromAddress.current === null) tokenFromAddress.current = openedLink() ?? rememberedToken();
-    show(tokenFromAddress.current);
+    void preview(tokenFromAddress.current);
     // A link opened while this page is open changes only the address fragment, so the page is not loaded again:
     // the link that was opened replaces whatever the page showed, as on a first load.
     function onLinkOpened() {
@@ -265,12 +271,12 @@ export function InviteFlow() {
       providerRequest.current?.abort();
       setProvider({ kind: "unavailable" });
       setProblem("");
-      show(opened);
+      void preview(opened);
     }
     window.addEventListener("hashchange", onLinkOpened);
     return () => {
       window.removeEventListener("hashchange", onLinkOpened);
-      request.abort();
+      previewRequest.current?.abort();
       providerRequest.current?.abort();
     };
   }, []);
@@ -319,18 +325,12 @@ export function InviteFlow() {
   function clearInviteToken() {
     forgetToken(token);
     tokenFromAddress.current = "";
+    currentToken.current = "";
     setToken("");
   }
 
-  async function retryPreview() {
-    setScreen({ kind: "previewing" });
-    try {
-      const next = await previewAndRemember(token);
-      if (!next.keepToken) clearInviteToken();
-      setScreen(next.screen);
-    } catch {
-      setScreen({ kind: "preview-failed" });
-    }
+  function retryPreview() {
+    return preview(currentToken.current);
   }
 
   async function signOut() {
@@ -467,7 +467,7 @@ export function InviteFlow() {
           }
         >
           {screen.invite.expiresAt === null ? null : (
-            <p>This invite expires on {inviteExpiryDate(screen.invite.expiresAt)}.</p>
+            <p>This invite expires on {personDateWithYear(personDay(screen.invite.expiresAt * 1000, zone), language, true)}.</p>
           )}
           <HouseholdPrivacy admin={screen.invite.invitedBy ?? undefined}>
             <Disclosure label="What that means">
