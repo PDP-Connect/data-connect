@@ -102,16 +102,16 @@ test("every People action reports a member's 404 as a refusal and returns no lin
   assert.deepEqual(await changePerson("person_1", "pause"), refusal);
 });
 
-test("a passed check hands the page the admin's counts", async () => {
+test("a failed check hands the page what is not the admin's", async () => {
   const { checkFirstInvite } = await import("./people-actions.ts");
   answerEvery(200, {
     displayName: "Sam Rivera",
-    invitingAllowed: true,
+    invitingAllowed: false,
     object: "first_invite_check",
-    ownership: { counts: { sources: 2, apps: 1, tokens: 3 }, passed: true, summary: "Everything here is yours: 2 sources.", unowned: {} },
+    ownership: { counts: { sources: 2 }, passed: false, summary: "Some things here have no owner: 1 apps.", unowned: { apps: 1 } },
     signInName: "sam",
   });
   const result = await checkFirstInvite("sam", "Sam Rivera");
   assert.ok(result.ok);
-  assert.deepEqual(result.ownership?.counts, { sources: 2, apps: 1, tokens: 3 });
+  assert.deepEqual(result.ownership?.unowned, { apps: 1 });
 });

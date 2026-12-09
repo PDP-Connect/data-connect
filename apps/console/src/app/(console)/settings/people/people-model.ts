@@ -91,64 +91,61 @@ export const firstInviteOutcome = z.object({
   /** The admin's name as the server stored it when it answered: what the page shows, never what was typed. */
   displayName: z.string(),
   invitingAllowed: z.boolean(),
-  /** The server offers "Make them mine": the caller is the admin and the only person here. */
+  /**
+   * "Make them mine" is offered: the server has only ever had this admin, so what is left can only be theirs
+   * (things saved before their sign-in was set up).
+   */
   claimOffered: z.boolean().default(false),
   signInName: z.string().nullable(),
   ownership: z
     .object({
+      /** The server's own sentence, naming every kind it checked: the page shows it under Technical details. */
       summary: z.string(),
-      counts: z.record(z.string(), z.number()).default({}),
-      /** Rows that have no owner at all, the ones "Make them mine" assigns. */
-      claimable: z.number().int().nonnegative().default(0),
-      /** Everything with no owner, by kind. `records` counts sources, not rows; a claim cannot take those. */
+      /** What is not the admin's, by the server's kind. `records` counts data sources, not rows. */
       unowned: z.record(z.string(), z.number()).default({}),
     })
     .nullable(),
 });
 
-function countOf(counts: Readonly<Record<string, number>>, noun: string) {
-  const value = counts[noun];
-  return typeof value === "number" && value > 0 ? value : 0;
-}
+/** The kinds a person knows, and the server's kinds each one covers. Anything else is an "other item". */
+const PERSON_KINDS: ReadonlyArray<readonly [forms: { one: string; other: string }, nouns: readonly string[]]> = [
+  // `records` counts the data sources the records came from, not the records.
+  [{ one: "data source", other: "data sources" }, ["sources", "source settings", "source credentials", "records"]],
+  [{ one: "app", other: "apps" }, ["apps", "app registrations", "app packages", "client metadata documents", "refresh tokens"]],
+  [{ one: "script or tool", other: "scripts or tools" }, ["tokens"]],
+  [{ one: "device", other: "devices" }, ["device approvals", "collectors", "collector enrollments", "sign-ins", "alerts"]],
+  [{ one: "schedule", other: "schedules" }, ["schedules"]],
+];
 
 /**
- * What a passed check says is the admin's: data sources, apps and tokens, as the approved screen
- * counts them. The server's own sentence lists every root it checked, which is more than a person reads.
+ * What the check found that is not the admin's, counted in kinds a person knows: "2 apps and 1 other item".
+ * One thing can be several of the server's kinds (a data source and its settings), so a kind counts its
+ * largest part, not their sum. The server's exact kinds go under Technical details.
  */
-export function passedSummary(counts: Readonly<Record<string, number>>): string {
-  const parts = (
-    [
-      [countOf(counts, "sources"), { one: "data source", other: "data sources" }],
-      [countOf(counts, "apps"), { one: "app", other: "apps" }],
-      [countOf(counts, "tokens"), { one: "token", other: "tokens" }],
-    ] as const
-  ).flatMap(([n, forms]) => (n ? [countWords(n, forms, COUNT_LANGUAGE)] : []));
-  return parts.length ? `Everything here is yours. ${joinList(parts, COUNT_LANGUAGE)}.` : "Everything here is yours.";
+export function countedList(unowned: Readonly<Record<string, number>>): string {
+  const known = new Set(PERSON_KINDS.flatMap(([, nouns]) => nouns));
+  const parts = PERSON_KINDS.flatMap(([forms, nouns]) => {
+    const n = Math.max(0, ...nouns.map((noun) => unowned[noun] ?? 0));
+    return n > 0 ? [countWords(n, forms, COUNT_LANGUAGE)] : [];
+  });
+  const others = Object.entries(unowned)
+    .filter(([noun]) => !known.has(noun))
+    .reduce((sum, [, n]) => sum + Math.max(0, n), 0);
+  if (others > 0) {
+    parts.push(countWords(others, { one: "other item", other: "other items" }, COUNT_LANGUAGE));
+  }
+  return joinList(parts, COUNT_LANGUAGE);
 }
 
-/**
- * True when something with no owner is left after "Make them mine" has taken what it can: records from
- * sources that are not the admin's, or more ownerless things than rows the claim can assign.
- */
-export function blockedBeyondClaim(ownership: { claimable: number; unowned: Readonly<Record<string, number>> }): boolean {
-  const { records = 0, ...rest } = ownership.unowned;
-  const others = Object.values(rest).reduce((sum, n) => sum + n, 0);
-  return records > 0 || others > ownership.claimable;
+/** Over "Make them mine": on a server that has only ever had this admin, what is left can only be theirs. */
+export function savedBeforeSignInSentence(unowned: Readonly<Record<string, number>>): string {
+  return `This server holds some things saved before your sign-in was set up: ${countedList(unowned)}. Only you have ever had an account here, so they are yours.`;
 }
 
-/** The sentence over "Make them mine", or over the refusal when two or more people are here. */
-export function unassignedWords(count: number, offered: boolean, alsoBlocked = false): string {
-  const one = count === 1;
-  const what = `${count} ${one ? "record isn’t" : "records aren’t"} assigned to anyone. ${
-    one ? "It was" : "They were"
-  } copied before this server had people.`;
-  if (!offered) {
-    return `${what} Inviting is off until ${one ? "it is" : "these are"} assigned.`;
-  }
-  if (alsoBlocked) {
-    return `${what} Make ${one ? "it yours" : "them yours"}, then deal with what is left.`;
-  }
-  return `${what} Make ${one ? "it yours" : "them yours"} to turn on inviting.`;
+/** When nothing here can make what is left the admin's. */
+export function notYoursSentence(unowned: Readonly<Record<string, number>>): string {
+  const list = countedList(unowned);
+  return list ? `Some things here are not yours: ${list}. Inviting is off until they are.` : "Inviting is off until everything here is yours.";
 }
 
 /** Said when an attempt may have made an invitation whose link never reached the admin. */

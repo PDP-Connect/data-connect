@@ -8,14 +8,14 @@ import * as React from "react";
 
 /**
  * The account menu beside the before-invite page, as the shell mounts them: the same provider, the same
- * header, and the page's own Check button. Risk: the page saves "Casey Lee" but the menu keeps showing the
+ * header, and the page's own Continue button. Risk: the page saves "Casey Lee" but the menu keeps showing the
  * old name until a reload. Oracle: what the menu's summary says before and after the check. The fake
  * session read answers with the name the fake check saved, as `GET /owner/sessions?view=account` reads
  * `people.name` (proven on both stores in people-first-invite-account-menu.test.ts).
  */
 let savedName = "Admin";
 const sessionReads: string[] = [];
-mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
+mock.module("next/navigation", { exports: { usePathname: () => "/settings/people/before-invite", useRouter: () => ({ push: () => undefined, refresh: () => undefined }) } });
 mock.module("./people-actions.ts", {
   exports: {
     checkFirstInvite: async (signInName: string, displayName: string) => {
@@ -26,7 +26,7 @@ mock.module("./people-actions.ts", {
         displayName: savedName,
         invitingAllowed: false,
         signInName: signInName.trim().toLowerCase(),
-        ownership: { claimable: 0, counts: {}, summary: "Some things here have no owner: 1 apps.", unowned: { apps: 1 } },
+        ownership: { summary: "Some things here have no owner: 1 apps.", unowned: { apps: 1 } },
       };
     },
     claimUnassigned: async () => ({ ok: false, message: "unused" }),
@@ -72,6 +72,8 @@ test("after a successful check the account menu shows the saved name without a r
             <BeforeInviteCheck
               passwordSet
               state={{ displayName: "Admin", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+              title="Before you invite someone"
+              trail={[]}
             />
           </OwnerAccountProvider>
         </OwnerAccountScopeBoundary>
@@ -89,8 +91,8 @@ test("after a successful check the account menu shows the saved name without a r
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(nameInput, "Casey Lee");
       nameInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
-    const check = [...container.querySelectorAll("button")].find((b) => b.textContent === "Check");
-    assert.ok(check, "a button named Check");
+    const check = [...container.querySelectorAll("button")].find((b) => b.textContent === "Continue");
+    assert.ok(check, "a button named Continue");
     await React.act(async () => check.click());
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -107,7 +109,7 @@ test("after a successful check the account menu shows the saved name without a r
   }
 });
 
-test("a Check that answers while the menu's earlier read is still out gets a fresh read once that read finishes", async () => {
+test("a Continue that answers while the menu's earlier read is still out gets a fresh read once that read finishes", async () => {
   savedName = "Admin";
   sessionReads.length = 0;
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: "http://localhost/settings/people/before-invite" });
@@ -144,6 +146,8 @@ test("a Check that answers while the menu's earlier read is still out gets a fre
             <BeforeInviteCheck
               passwordSet
               state={{ displayName: "Admin", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+              title="Before you invite someone"
+              trail={[]}
             />
           </OwnerAccountProvider>
         </OwnerAccountScopeBoundary>
@@ -157,8 +161,8 @@ test("a Check that answers while the menu's earlier read is still out gets a fre
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(nameInput, "Casey Lee");
       nameInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
-    const check = [...container.querySelectorAll("button")].find((b) => b.textContent === "Check");
-    assert.ok(check, "a button named Check");
+    const check = [...container.querySelectorAll("button")].find((b) => b.textContent === "Continue");
+    assert.ok(check, "a button named Continue");
     await React.act(async () => check.click());
     await React.act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));

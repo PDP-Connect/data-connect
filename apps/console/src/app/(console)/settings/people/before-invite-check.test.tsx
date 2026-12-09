@@ -10,7 +10,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 // The shared Input (operator-ui) is compiled for a global React, as the console provides one.
 Object.assign(globalThis, { React });
 
-mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
+mock.module("next/navigation", { exports: { usePathname: () => "/settings/people/before-invite", useRouter: () => ({ refresh: () => undefined }) } });
 const claimCalls: string[] = [];
 mock.module("./people-actions.ts", {
   exports: {
@@ -40,34 +40,24 @@ async function render(props: {
           hasOutsideAddress: false,
           signInName: props.signInName,
         }}
+        title="Before you invite someone"
+        trail={[{ href: "/settings", label: "Settings" }]}
       />
     )
   ).window;
   return document;
 }
 
-test("before the check passes the admin picks a sign-in name and can only check", async () => {
+test("the sign-in name is its own small step with one act, Continue", async () => {
   const document = await render({ invitingAllowed: false, passwordSet: true, signInName: null });
-  assert.ok(document.body.textContent?.includes("Check what is already here"));
-  assert.ok(document.body.textContent?.includes("Before someone else joins, everything already here needs to belong to you."));
+  assert.equal(document.querySelector("h2")?.textContent, "Choose your sign-in name");
+  assert.ok(document.body.textContent?.includes("You type it when you sign in."));
+  assert.doesNotMatch(document.body.textContent ?? "", /Everything here is yours|must belong to you|Check what is already here/);
   assert.equal(document.querySelector<HTMLInputElement>("input[name='display-name']")?.required, true);
   assert.equal(document.querySelector<HTMLInputElement>("input[name='sign-in-name']")?.readOnly, false);
-  assert.equal(document.querySelector("button[type='submit']")?.textContent, "Check");
-  assert.equal(document.querySelector("a"), null);
-});
-
-test("once the check has passed the two names are text, not boxes, and Invite someone follows", async () => {
-  const document = await render({ displayName: "Sam Rivera", invitingAllowed: true, passwordSet: true, signInName: "sam" });
-  assert.equal(document.querySelectorAll("input").length, 0, "no textbox after a pass");
-  assert.deepEqual(
-    [...document.querySelectorAll("dt, dd")].map((el) => el.textContent),
-    ["Your name", "Sam Rivera", "Your sign-in name", "sam"]
-  );
-  assert.equal(document.querySelector("button[type='submit']"), null);
-  const link = document.querySelector("a");
-  assert.equal(link?.textContent, "Invite someone");
-  assert.equal(link?.getAttribute("href"), "/settings/people?invite=1");
-  assert.ok(document.body.textContent?.includes("Everything here is yours."));
+  assert.deepEqual([...document.querySelectorAll("button")].map((b) => b.textContent), ["Continue"]);
+  assert.equal(document.querySelector("button[type='submit']")?.textContent, "Continue");
+  assert.equal(claimCalls.length, 0, "nothing is made the admin's by showing the page");
 });
 
 test("without a password the admin is asked for one before the check", async () => {

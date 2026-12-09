@@ -8,19 +8,8 @@
   color: var(--foreground);
 }
 
-/* The admin's two names after the check has passed: a label and its value, as plain text. */
-.names {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0.25rem 1.5rem;
-  margin: 0;
-}
-
-.names dt {
-  color: var(--muted-foreground);
-}
-
-.names dd {
-  margin: 0;
-  overflow-wrap: anywhere;
+/* One text size in the panel: its heading and its sentence match the page's heading, not the dialog's two sizes. */
+.panel h2,
+.panel p {
+  font-size: var(--text-row);
 }
