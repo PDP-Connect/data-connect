@@ -126,7 +126,7 @@ export const importantViewScenes = [
     pages: [{
       path: "/explore",
       beforeRecovery: "Loading records.",
-      captureFault: "loading-after-eight-seconds",
+      captureFault: "loading-after-deadline",
       delayRead: "^/_ref/connector-manifests(?:[?]|$)",
       expect: "This page didn’t finish loading.",
       also: ["Reload"],
@@ -228,6 +228,16 @@ export const importantViewScenes = [
       path: "/settings/people",
       heading: "People",
       expect: "Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.",
+    }],
+  }),
+  defineScene({
+    id: "people-storage",
+    title: "See the space the server and each person use",
+    steps: [],
+    pages: [{
+      path: "/settings/storage",
+      heading: "Storage",
+      expect: "Space used by each person",
     }],
   }),
 ] as const

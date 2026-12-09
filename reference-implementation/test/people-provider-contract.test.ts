@@ -621,8 +621,10 @@ peopleTest("a-person-can-unlink-the-provider-only-while-they-keep-a-password", (
 	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [fixture.issuer, "household-maya-other", kit.personId, fixture.clientId]);
 	const state = async (cookie: string) => (await (await world.get("/owner/provider", cookie)).json()) as { linked?: boolean; hasPassword?: boolean };
 
-	// The owner signed in with the install's password: the Connect page keeps its usual words for them.
-	assert.deepEqual({ linked: (await state(world.admin)).linked, hasPassword: (await state(world.admin)).hasPassword }, { linked: false, hasPassword: true });
+	// The owner signed in with the install's password: the Connect page keeps its usual words for them, because it
+	// names the button only for someone with no password. Turning the service on linked the owner's test sign-in, so
+	// the owner is linked too.
+	assert.deepEqual({ linked: (await state(world.admin)).linked, hasPassword: (await state(world.admin)).hasPassword }, { linked: true, hasPassword: true });
 
 	// Maya has only the provider: it tells the page so, and the server refuses to take it away.
 	const mayaSession = cookieOf(await world.providerSignIn("maya"), SESSION_COOKIE);
