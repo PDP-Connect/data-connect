@@ -97,7 +97,7 @@ export function StartFailed({
 export function NewServiceNote({ name, tier }: { name: string; tier: string | null | undefined }) {
   if (!isNewService(tier)) return null;
   return (
-    <p className="pdpp-caption text-muted-foreground" data-testid="new-service-note">
+    <p className="rr-g-second" data-testid="new-service-note">
       {newServiceNote(name)}
     </p>
   );
