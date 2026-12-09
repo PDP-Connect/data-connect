@@ -177,9 +177,9 @@ export function kindLabeler(connections: readonly Pick<ExplorerConnectionFacet, 
  * The number beside the chosen kind in the sidebar: the same exact total the heading prints. Without one it
  * says the count is only what has loaded so far, never a bare number that could pass for the total.
  */
-export function exploreKindFacetCount(args: { loaded: number; total: number | null }): string | null {
-  if (args.total !== null) return args.total.toLocaleString();
-  return args.loaded > 0 ? `${args.loaded.toLocaleString()} so far` : null;
+export function exploreKindFacetCount(args: { loaded: number; total: number | null; language: string }): string | null {
+  if (args.total !== null) return formatCount(args.total, args.language);
+  return args.loaded > 0 ? `${formatCount(args.loaded, args.language)} so far` : null;
 }
 
 export interface ExploreDataSourceRow {

@@ -39,6 +39,7 @@
  */
 "use client";
 
+import { countWords } from "@pdpp/display/plain-words";
 import { zoneName } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
@@ -1120,8 +1121,9 @@ function LoadMoreSkeleton({ label }: { label: string }) {
 // count sits beside it when one is known. Nothing is drawn (no empty band) when there is neither.
 /** The kind's record total once it has arrived; nothing while it is on its way or when there is none. */
 function KindTotalCount({ total }: { total: Promise<number | null> }) {
+  const { language } = usePersonDate();
   const count = use(total);
-  return count === null ? null : <>{`${count.toLocaleString()} ${count === 1 ? "record" : "records"}`}</>;
+  return count === null ? null : <>{countWords(count, { one: "record", other: "records" }, language)}</>;
 }
 
 export function ExploreScopeLine({
@@ -1621,7 +1623,8 @@ function StreamSeeAllLink({
  * so the two can never differ), a dot-dot-dot while it is on its way, and "N so far" when it is not known.
  */
 export function KindFacetCount({ loaded, total }: { loaded: number; total: Promise<number | null> }) {
-  const text = exploreKindFacetCount({ loaded, total: use(total) });
+  const { language } = usePersonDate();
+  const text = exploreKindFacetCount({ loaded, total: use(total), language });
   return text === null ? null : <span className="rr-x-facet__n">{text}</span>;
 }
 

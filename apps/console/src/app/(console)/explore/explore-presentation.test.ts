@@ -214,7 +214,8 @@ test("the chosen-kind heading and the filter chips use the same declared label, 
 });
 
 test("the chosen kind's sidebar number is the heading's exact total; a total that is not known says so", () => {
-  assert.equal(exploreKindFacetCount({ loaded: 32, total: 1500 }), "1,500");
-  assert.equal(exploreKindFacetCount({ loaded: 32, total: null }), "32 so far");
-  assert.equal(exploreKindFacetCount({ loaded: 0, total: null }), null);
+  assert.equal(exploreKindFacetCount({ loaded: 32, total: 1500, language: "en-US" }), "1,500");
+  assert.equal(exploreKindFacetCount({ loaded: 32, total: 1500, language: "de-DE" }), "1.500");
+  assert.equal(exploreKindFacetCount({ loaded: 32, total: null, language: "en-US" }), "32 so far");
+  assert.equal(exploreKindFacetCount({ loaded: 0, total: null, language: "en-US" }), null);
 });
