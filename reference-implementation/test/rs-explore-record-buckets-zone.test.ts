@@ -26,6 +26,10 @@ import { personScopeFromOwnerToken } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
+
+// These fixtures place records by the dates they pass as emitted_at, so each is first copied at its emitted_at.
+__setFirstCopyClockForTest((emittedAt) => emittedAt);
 
 const LOS_ANGELES = "America/Los_Angeles";
 const iso = (ms: number) => new Date(ms).toISOString();

@@ -48,11 +48,10 @@ import {
   approvalDurationChoiceLength,
   approvalDurationChoiceLabels,
   approvalPickerNote,
-  approvalReturnTo,
+  approvalIdentity,
   approvalReviewNote,
   approvalSummaryLine,
   recordIdentifierDisclosure,
-  unverifiedAppWarning,
 } from "@pdpp/display";
 import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { IcInput, Monogram } from "@pdpp/brand-react";
@@ -214,23 +213,20 @@ function ClientMark({ client }: { client: ConsentScreenModel["client"] }) {
   );
 }
 
-/** Who is asking (GRAMMAR.md 7): the app, where it sends you back, and whether DataConnect could confirm who runs it. */
+/** The app identity and return address backed by this approval request. */
 function WhoIsAsking({ client, purpose, note }: { client: ConsentScreenModel["client"]; note?: string; purpose?: string }) {
-  const verified = client.trust === "domain" || client.trust === "verified";
-  const trustLabel = client.trust === "verified" ? "Verified by this server" : client.trust === "domain" ? "Verified domain" : null;
-  // An unverified app already has the orange sentence below, so its grey line never says "not verified" a
-  // second time: only its website (so a name that does not match it stands out) and when it registered.
-  const standing = [
-    client.trust !== "verified" && client.domain ? <bdi key="domain">{client.domain}</bdi> : null,
-    trustLabel ? `${trustLabel}${note ? ` · ${note}` : ""}` : note ? note.replace(/^./u, letter => letter.toUpperCase()) : null,
-  ].filter(Boolean);
+  const identity = approvalIdentity({
+    name: client.nameNotice ? null : client.name,
+    verifiedHost: client.trust === "domain" ? client.domain : null,
+    setUpOnServer: client.trust === "verified",
+    returnHost: client.returnTo,
+  });
   return (
     <RowGroup label={approvalLabels.identity}>
       <div className={styles.identity}>
-        <Row name={client.name} second={client.returnTo ? <bdi>{approvalReturnTo(client.returnTo)}</bdi> : undefined} />
-        {client.nameNotice ? <p className="rr-g-second"><bdi>{client.nameNotice}</bdi></p> : null}
-        {standing.length ? <p className="rr-g-second">{standing.flatMap((part, index) => (index ? [" · ", part] : [part]))}</p> : null}
-        {verified ? null : <p><StateMark tone="attention" className="rr-g-state--sentence">{unverifiedAppWarning}</StateMark></p>}
+        <Row name={<bdi>{identity.title}</bdi>} second={identity.address ? <bdi>{identity.address}</bdi> : undefined} />
+        {note ? <p className="rr-g-second">{note}</p> : null}
+        {identity.warning ? <p><StateMark tone="attention" className="rr-g-state--sentence">{identity.warning}</StateMark></p> : null}
         {purpose ? <p className="rr-g-second"><bdi>{purpose}</bdi></p> : null}
       </div>
     </RowGroup>

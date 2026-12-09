@@ -41,8 +41,8 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: client-tests-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('client-tests-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('client-tests-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -71,6 +71,9 @@ jobs:
       - name: Install dependencies
         id: dependencies
         uses: ./.github/actions/reference-dependencies
+
+      - name: Prove reference job selection
+        run: npx --no-install vitest run scripts/reference-classifier.test.ts --reporter=verbose
 
       - name: Build workspace packages
         if: steps.dependencies.outputs.cache-hit == 'true'

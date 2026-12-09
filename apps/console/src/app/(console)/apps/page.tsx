@@ -114,7 +114,6 @@ export default async function AppsPage({
                     approval={approval}
                     denyAction={demo ? denyPracticeAction : denyPendingGroupAction}
                     key={key}
-                    place={app?.place}
                     requests={requests}
                     sourceName={app?.sources[0]}
                     reviewHref={demo ? "/consent?demo=one" : undefined}

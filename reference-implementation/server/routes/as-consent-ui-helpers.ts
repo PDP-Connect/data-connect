@@ -15,6 +15,7 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import { knownRedirectHost } from "../../lib/app-access.ts";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
   connectionAccountLabels,
@@ -35,7 +36,7 @@ import {
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,
-  approvalReturnTo,
+  approvalIdentity,
   approvalReviewNote,
   approvalSelectionLimits,
   approvalSummaryLine,
@@ -43,7 +44,6 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalTypeLabel,
   recordIdentifierDisclosure,
-  unverifiedAppWarning,
 } from "@pdpp/display";
 import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
 import { createHash } from "node:crypto";
@@ -915,14 +915,14 @@ export async function buildHostedMcpConsentChallengeModel(
     client: {
       // Null, not the app's own name: see the field's doc comment. A client
       // that proved no domain gets no domain line at all.
-      domain: clientDisplay?.domainLabel ?? null,
+      domain: clientDisplay?.verifiedDomain ?? null,
       id: client?.client_id ?? "",
       logo,
       monogram: clientDisplay?.monogram ?? "AP",
       nameNotice: clientDisplay?.nameNotice ?? null,
       name: clientName,
       policyLinks: clientDisplay?.policyLinks ?? [],
-      returnTo: hostLabelFromClientId(redirectUri) ?? null,
+      returnTo: knownRedirectHost([redirectUri]),
       // Three tiers, each naming what the server actually checked
       // (`resolveClientTrust`'s `basis`). Untrusted is the DEFAULT, so a
       // client that proved nothing can never fall through into a badge that
@@ -935,7 +935,7 @@ export async function buildHostedMcpConsentChallengeModel(
       //   verified   — `operator_registered`: an operator of this server
       //                explicitly registered the client. Trusted with no
       //                verified domain is exactly that basis.
-      trust: clientDisplay?.isUnverified !== false ? "unverified" : clientDisplay.verifiedDomain ? "domain" : "verified",
+      trust: clientDisplay?.isUnverified !== false ? "unverified" : clientDisplay.setUpOnServer || !clientDisplay.verifiedDomain ? "verified" : "domain",
     },
     grantExpiry: {
       defaultId: HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
@@ -1429,19 +1429,20 @@ export function renderPurposeLines(app: string, requests: ReadonlyArray<{ declar
 }
 
 export function renderSingleConsentIdentity(
-  client: Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "domainLabel">,
+  client: Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "setUpOnServer">,
   ui: ConsentUiRenderer,
   claims: string,
-  returnTo = "",
+  returnHost?: string | null,
 ): string {
-  const trust = client.isUnverified
-    ? [client.domainLabel]
-    : client.verifiedDomain
-      ? [client.verifiedDomain, "Verified domain"]
-      : ["Verified by this server"];
-  const facts = [returnTo, ...trust].filter(Boolean).join(" · ");
-  const factsLine = facts ? `<p class="hosted-ui-client-trust"><bdi>${ui.escapeHtml(facts)}</bdi></p>` : "";
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><p><bdi>${ui.escapeHtml(client.displayName)}</bdi></p>${factsLine}${renderClientNameNotice(client, ui)}${client.isUnverified ? `<p class="hosted-ui-approval-attention">${unverifiedAppWarning}</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
+  const identity = approvalIdentity({
+    name: client.nameNotice ? null : client.displayName,
+    verifiedHost: client.isUnverified ? null : client.verifiedDomain,
+    setUpOnServer: client.setUpOnServer === true || (!client.isUnverified && !client.verifiedDomain),
+    returnHost: returnHost ?? null,
+  });
+  const factsLine = identity.address ? `<p class="hosted-ui-client-trust"><bdi>${ui.escapeHtml(identity.address)}</bdi></p>` : "";
+  const warning = identity.warning ? `<p class="hosted-ui-approval-attention">${identity.warning}</p>` : "";
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><p><bdi>${ui.escapeHtml(identity.title)}</bdi></p>${factsLine}${warning}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
 }
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
@@ -1579,6 +1580,7 @@ export interface PendingGrantRequest {
     client_display?: PendingGrantRequestClientDisplay | null;
     client_id?: string | null;
     registration_mode?: string | null;
+    set_up_on_server?: boolean | undefined;
   } | null;
   selection?: {
     client_claims?: PendingClientClaims | null;
@@ -1713,7 +1715,6 @@ export interface PendingGrant {
   userCode?: string | null;
   resolvedStreams?: StreamItem[] | null;
   returnHost?: string | null | undefined;
-  returnHostUnreadable?: boolean;
 }
 
 export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; iconSvg?: string } | null;
@@ -1832,7 +1833,7 @@ interface PendingConsentCumulativeRisk {
 type ConsentAuthorship = "protocol" | "manifest" | "client";
 
 const AUTHORSHIP_EYEBROW: Record<ConsentAuthorship, string> = {
-  client: "They claim — not verified by your server",
+  client: "The app says",
   manifest: "Your server describes",
   protocol: "Your server enforces",
 };
@@ -1870,6 +1871,7 @@ export interface ConsentClientDisplay {
   // that the application is trustworthy, and the copy must not imply more
   // than was proven.
   verifiedDomain: string | null;
+  setUpOnServer?: boolean;
   // A short text/CSS monogram placeholder for client identity — the spec
   // (client-display:676) prohibits fetching/rendering a remote client-supplied
   // logo for an unverified client; this is the safe fallback, never a URL.
@@ -2037,7 +2039,18 @@ export function buildConsentClientDisplay(
     selfDescribedName,
     titleName: identity,
     verifiedDomain: trust.verifiedDomain,
+    setUpOnServer: trust.isTrusted && client.set_up_on_server === true,
   };
+}
+
+/** The review artifact owns the client identity. Server-setup evidence stays on the matching request. */
+function buildReviewedClientDisplay(
+  reviewed: NonNullable<PendingGrantRequest["client"]>,
+  submitted: PendingGrantRequest["client"],
+  ui: ConsentUiRenderer,
+): ConsentClientDisplay {
+  const setUpOnServer = submitted?.client_id === reviewed.client_id && submitted?.set_up_on_server === true;
+  return buildConsentClientDisplay({ ...reviewed, set_up_on_server: setUpOnServer }, ui);
 }
 
 /**
@@ -2645,7 +2658,7 @@ function renderReviewedBatchConsentHtml(
       })
     )
     .join("\n");
-  const clientDisplay = buildConsentClientDisplay(review.client, ui);
+  const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const sources = batchSummarySources(cards, sourceNames);
   const title = approvalHeadline(clientDisplay.displayName, sources.map(source => source.service || source.name));
   const actions = [
@@ -2655,7 +2668,7 @@ function renderReviewedBatchConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     ...approvalSections({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
       duration: renderBatchDuration(cards, review.expires_at, sources, ui),
       after: renderAfterYouAllow(renderBatchCopies(clientDisplay.displayName, cards, sources, ui), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
       read: renderConsentKinds(sources, ui),
@@ -2808,7 +2821,7 @@ function renderBatchConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     ...approvalSections({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
       duration,
       after: renderAfterYouAllow(copies),
       read: [sourceSelection, renderConsentKinds(sources, ui, Boolean(sourceFormId))].join("\n"),
@@ -2915,7 +2928,7 @@ export function renderHostedMcpDecisionReview(
     body: [
       renderConsentIntro(client, title, ui),
       ...approvalSections({
-        identity: renderSingleConsentIdentity(client, ui, "", approvalReturnTo(hostLabelFromClientId(returnTo))),
+        identity: renderSingleConsentIdentity(client, ui, "", knownRedirectHost([returnTo])),
         duration: renderApprovalDuration(duration, ui),
         after: renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)], keep)),
         read: renderConsentKinds(sources, ui),
@@ -2990,7 +3003,7 @@ function renderReviewedSingleConsentHtml(
   sourceNames?: ConsentSourceName[],
   technical = false
 ): string {
-  const clientDisplay = buildConsentClientDisplay(review.client, ui);
+  const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
   const title = approvalHeadline(clientDisplay.displayName, [service]);
   const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);
@@ -3006,7 +3019,7 @@ function renderReviewedSingleConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     ...approvalSections({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)), renderConsentCode(pending, clientDisplay.displayName, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
       after: renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
       read: renderConsentKinds(groups, ui),
@@ -3170,7 +3183,7 @@ export function renderPendingGrantConsentHtml(
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
     ...approvalSections({
-      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...selection, declared: true }], ui) + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
       after: renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)])),
       read: renderConsentKinds(groups, ui),
@@ -3331,29 +3344,6 @@ function renderHostedMcpClientIdentityBlock(
   ui: ConsentUiRenderer,
   includePolicyLinks = true
 ): string {
-  // Trust status as a neutral fact, not a warning badge. spec-core.md:675 has
-  // two limbs — render a positive signal distinctly when one exists, and
-  // treat a client with none as unverified. Both are now reachable: a client
-  // that published a valid metadata document at its own https client_id has
-  // proven control of that domain, which is what makes the unverified state
-  // meaningful for everyone else. A badge that cannot vary carries no
-  // information and reads as an accusation against an app that has done
-  // nothing wrong.
-  //
-  // The verified line names the DOMAIN, not the app. Domain control proves who
-  // published the metadata; it says nothing about whether the application is
-  // honest or safe. "Verified app" would be the more flattering phrasing and
-  // the more dangerous one, because an owner would act on it.
-  const unverifiedDomain = clientDisplay.domainLabel || "Website";
-  const trustLine = clientDisplay.isUnverified
-    ? `<p class="hosted-ui-client-trust" data-trust="unverified" role="status"><bdi>${ui.escapeHtml(
-        unverifiedDomain === "Website" ? "Website not verified" : `${unverifiedDomain} (not verified)`
-      )}</bdi></p>`
-    : clientDisplay.verifiedDomain
-      ? `<p class="hosted-ui-client-trust" data-trust="domain-verified" role="status"><span class="hosted-ui-trust-verified">Verified domain</span> · <bdi>${ui.escapeHtml(
-          clientDisplay.verifiedDomain
-        )}</bdi></p>`
-      : `<p class="hosted-ui-client-trust" data-trust="registered" role="status"><span class="hosted-ui-trust-verified">Verified by this server</span></p>`;
   const domainLine = clientDisplay.domainLabel
     ? `<span class="hosted-ui-client-identity-domain"><bdi>${ui.escapeHtml(clientDisplay.domainLabel)}</bdi></span>`
     : "";
@@ -3365,7 +3355,7 @@ function renderHostedMcpClientIdentityBlock(
     clientDisplay.monogram
   )}</bdi></span><span class="hosted-ui-client-identity-body"><span class="hosted-ui-client-identity-name"><bdi>${ui.escapeHtml(
     clientDisplay.displayName
-  )}</bdi></span>${domainLine}</span></div>${trustLine}`;
+  )}</bdi></span>${domainLine}</span></div>`;
   const policyLinksHtml =
     clientDisplay.policyLinks.length > 0
       ? `<p class="hosted-ui-client-policy-links">${clientDisplay.policyLinks
@@ -4380,10 +4370,10 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const introduction = [
     clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui),
     renderSingleConsentIdentity(
-      clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, domainLabel: null },
+      clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, nameNotice: "This app did not provide a name." },
       ui,
       "",
-      approvalReturnTo(hostLabelFromClientId(redirectUri))
+      knownRedirectHost([redirectUri])
     ),
   ].join("\n");
 
