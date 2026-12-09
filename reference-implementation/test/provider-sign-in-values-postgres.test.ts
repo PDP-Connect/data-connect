@@ -27,10 +27,10 @@ const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
 const KEYS = ["sign-in-pg-first", "sign-in-pg-second"] as const;
 const GROUP = "sign-in-pg-app";
 
-function definition(key: string, host: string): Record<string, any> {
+function definition(key: string, host: string): { capabilities: { auth: Record<string, unknown> }; connector_id?: string; connector_key?: string; manifest_uri?: string } {
   const entry = readShippedManifests().find((candidate) => candidate.file === "google_calendar.json");
   assert.ok(entry);
-  const manifest = structuredClone(entry.manifest) as Record<string, any>;
+  const manifest = structuredClone(entry.manifest) as { capabilities: { auth: Record<string, unknown> }; connector_id?: string; connector_key?: string; manifest_uri?: string };
   manifest.connector_id = key;
   manifest.connector_key = key;
   manifest.manifest_uri = undefined;

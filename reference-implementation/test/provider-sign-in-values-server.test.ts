@@ -27,6 +27,23 @@ const SAVED_APP_ID_VALUE = "sign-in-values-saved-app-id-value";
 const GOOGLE_GROUP = "shared-google-oauth-app";
 const STORED_KEY = "stored-example";
 
+/** The parts of a manifest these tests read and change. */
+interface TestManifest {
+  capabilities: { auth: Record<string, unknown> & { deployment_config?: { env_alias?: string }[] } };
+  connector_id?: string;
+  connector_key?: string;
+  manifest_uri?: string;
+  version?: string;
+  [key: string]: unknown;
+}
+
+/** The parts of a response body these tests read. */
+interface TestBody {
+  error: { code: string; message: string };
+  next_step: { authorization_url: string };
+  version: string;
+}
+
 type TestServer = Awaited<ReturnType<typeof startServerUntyped>> & {
   asServer: { close: (cb: (err?: Error) => void) => void; closeAllConnections: () => void };
   rsServer: { close: (cb: (err?: Error) => void) => void; closeAllConnections: () => void };
@@ -81,7 +98,7 @@ async function startFreshServer(): Promise<TestServer> {
   })) as TestServer;
 }
 
-async function call(url: string, init: RequestInit = {}): Promise<{ body: any; status: number; text: string }> {
+async function call(url: string, init: RequestInit = {}): Promise<{ body: TestBody; status: number; text: string }> {
   const response = await fetch(url, init);
   const text = await response.text();
   return { body: text ? JSON.parse(text) : null, status: response.status, text };
@@ -91,14 +108,14 @@ function postJson(url: string, body: unknown) {
   return call(url, { body: JSON.stringify(body), headers: { "Content-Type": "application/json" }, method: "POST" });
 }
 
-function shippedManifest(file: string): Record<string, any> {
+function shippedManifest(file: string): TestManifest {
   const entry = readShippedManifests().find((candidate) => candidate.file === file);
   assert.ok(entry, `shipped manifest ${file}`);
-  return structuredClone(entry.manifest) as Record<string, any>;
+  return structuredClone(entry.manifest) as TestManifest;
 }
 
 /** A definition an owner could add: the shipped calendar one under another key, with its own sign-in section. */
-function storedDefinition(auth: Record<string, unknown>, version = "0.1.0"): Record<string, any> {
+function storedDefinition(auth: Record<string, unknown>, version = "0.1.0"): TestManifest {
   const manifest = shippedManifest("google_calendar.json");
   manifest.connector_id = STORED_KEY;
   manifest.connector_key = STORED_KEY;
@@ -127,7 +144,7 @@ function signInSection(
 }
 
 /** Puts a definition into storage the way an older server would have: with no check at all. */
-function storeWithoutCheck(manifest: Record<string, any>): void {
+function storeWithoutCheck(manifest: TestManifest): void {
   const json = JSON.stringify(manifest);
   getDb()
     .prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?) ON CONFLICT(connector_id) DO UPDATE SET manifest = excluded.manifest")
@@ -247,7 +264,7 @@ test("Connect on a definition stored earlier that names a value outside its own 
 
 test("every shipped definition with a generic sign-in still builds its sign-in link from its own values", async (t) => {
   const withSignIn = readShippedManifests()
-    .map((entry) => entry.manifest as Record<string, any>)
+    .map((entry) => entry.manifest as TestManifest)
     .filter((manifest) => Array.isArray(manifest.capabilities?.auth?.deployment_config));
   assert.ok(withSignIn.length > 0);
   const names = withSignIn.flatMap((manifest) =>
