@@ -281,7 +281,13 @@ test("the Tailscale public way names only this computer as its reader only while
 
 // Design lead ruling on #1513: "Only this computer" is a claim, never a name. It is shown only as the answer to
 // "Can read what passes through", and only where the way's own traffic facts back it; elsewhere the way is named.
-test("only this computer is named as the reader only with its question, and only where the way's traffic facts back it", () => {
+// Design lead ruling 12-09 on the Tailscale ways: the answer is "this computer", without "only", and the line that
+// said Tailscale can't read what passes through says instead that Tailscale carries it encrypted and the key that
+// opens it stays on this computer. Tailscale's HTTPS page: "Your certificate's private key and your Let's Encrypt
+// (ACME) account's private key are generated and stored locally" and "Tailscale never sees them"
+// (https://tailscale.com/kb/1153/enabling-https). Its Funnel page: "Funnel relay servers do not decrypt the traffic
+// between public devices and your device" (https://tailscale.com/docs/features/tailscale-funnel).
+test("this computer is named as the reader only with its question, and only where the way's traffic facts back it", () => {
   const library = dirname(createRequire(import.meta.url).resolve("@tnunamak/gozar/package.json"));
   const traffic = (providerId: string) =>
     JSON.parse(readFileSync(join(library, "adapters", "providers", providerId, "definition.json"), "utf8")).adapter.capabilities.traffic;
@@ -292,18 +298,18 @@ test("only this computer is named as the reader only with its question, and only
     return formatDisclosures(candidate, words).lines;
   };
   const texts = (lines: ReturnType<typeof review>) => lines.map((line) => line.text);
-  const answer = "Can read what passes through: only this computer";
+  const answer =
+    "Can read what passes through: this computer. Tailscale carries it encrypted. The key that opens it stays on this computer.";
 
   // The public way: the secure connection ends on this computer and the relay can't read it.
   const funnelLines = review("tailscale-funnel", traffic("tailscale-funnel"));
   const funnel = texts(funnelLines);
-  assert.ok(funnel.includes("Tailscale can't read what passes through."), funnel.join("\n"));
   assert.ok(funnel.includes(answer), funnel.join("\n"));
-  // The short list above the button names the way; the claim stays with its question below.
+  assert.ok(!funnel.includes("Tailscale can't read what passes through."), funnel.join("\n"));
+  // The short list above the button shows the answer whole, so "it" always follows what passes through.
   const short = shortFactLines(funnelLines);
   assert.ok(short);
-  assert.equal(short.shown.find((line) => line.kind === "traffic")?.text, "Tailscale can't read what passes through.");
-  assert.ok(short.rest.some((line) => line.text === answer));
+  assert.equal(short.shown.find((line) => line.kind === "traffic")?.text, answer);
 
   // The private way says the same reader, but its facts make no claim about who can read: no line about it at all.
   const tailnet = texts(review("tailscale-private", traffic("tailscale-private")));
@@ -318,9 +324,12 @@ test("only this computer is named as the reader only with its question, and only
     {},
   ]) assert.ok(!texts(review("tailscale-funnel", facts)).includes(answer), JSON.stringify(facts));
 
-  // Anywhere, the claim never stands alone or starts a sentence.
+  // Anywhere, the claim never stands alone or starts a sentence, and no line says "only this computer".
   for (const lines of [funnel, tailnet]) {
-    for (const text of lines) assert.ok(!text.startsWith(ONLY_THIS_COMPUTER), text);
+    for (const text of lines) {
+      assert.ok(!text.startsWith(ONLY_THIS_COMPUTER), text);
+      assert.ok(!/only this computer/iu.test(text), text);
+    }
   }
   assert.equal(readerName(wayWords(libraryWayFacts("tailscale-funnel"))), "Tailscale");
   assert.equal(readerName(wayWords(libraryWayFacts("ngrok-https-edge"))), "ngrok");
@@ -352,7 +361,7 @@ test("the review says who can read only where the way claims it, names the servi
 
   // A claim: the service is the subject, and its readers are listed; an "unknown" entry is not.
   const funnel = traffic("tailscale-funnel");
-  assert.ok(funnel.includes("Tailscale can't read what passes through."), funnel.join("\n"));
+  assert.ok(funnel.some((text) => text.includes("Tailscale carries it encrypted.")), funnel.join("\n"));
   assert.ok(funnel.includes("These can read your traffic: this device (local tailscaled)."), funnel.join("\n"));
   const cloudflare = traffic("cloudflare-named");
   assert.ok(cloudflare.includes("Cloudflare can see what passes through."), cloudflare.join("\n"));

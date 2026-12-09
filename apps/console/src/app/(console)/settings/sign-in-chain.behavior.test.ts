@@ -323,9 +323,15 @@ test("new facts mid-chain stop the chain, show the facts, and nothing is approve
   }
 })
 
-for (const [id, line, detail] of [
-  ["tailscale-magicdns", "Set up your Tailscale network address.", "Turn on MagicDNS for your tailnet."],
-  ["tailscale-https", "Turn on HTTPS certificates for your Tailscale network address.", "Turn on HTTPS certificates for your tailnet."],
+// Design lead ruling 12-09: the step that has the person turn on HTTPS for Tailscale says once that the computer's
+// Tailscale name goes on a public list of certificates. Tailscale's HTTPS page: "the machine names are still
+// published" in the Certificate Transparency ledger (https://tailscale.com/kb/1153/enabling-https).
+const CERTIFICATE_LIST_NOTE =
+  "Turning on HTTPS adds this computer's Tailscale name to a public list of certificates. Only the name becomes public, not your data."
+
+for (const [id, line, detail, note] of [
+  ["tailscale-magicdns", "Set up your Tailscale network address.", "Turn on MagicDNS for your tailnet.", null],
+  ["tailscale-https", "Turn on HTTPS certificates for your Tailscale network address.", "Turn on HTTPS certificates for your tailnet.", CERTIFICATE_LIST_NOTE],
 ] as const) {
   test(`administrator step ${id} says what to do in plain words`, async () => {
     opened.length = 0
@@ -353,6 +359,10 @@ for (const [id, line, detail] of [
       folded.remove()
       // Remote access repair 3: plain wording stays outside; provider terms stay folded.
       assert.doesNotMatch(outsideDetails.textContent ?? "", /MagicDNS|tailnet/)
+      // The certificate-list note is said once, outside the folded details, and only on the HTTPS step.
+      const outside = outsideDetails.textContent ?? ""
+      assert.equal(outside.split("public list of certificates").length - 1, note ? 1 : 0)
+      if (note) assert.ok(outside.includes(note), outside)
       assert.ok((await copySupport(details)).includes(detail))
       assert.deepEqual(bannedIn(text), [])
       assert.doesNotMatch(text, /daemon|refresh setup|administrator can/i)
