@@ -550,7 +550,8 @@ export const reviewExpired = (review: Review, now: number): boolean => {
 
 // ---------- how a finished operation reads ----------
 
-// Codes the host reports only when it refused before it did anything.
+// Codes the host reports only when it refused before it did anything, or (operation_superseded) when a
+// newer change replaced the start; with a handle, only a settled record with confirmed cleanup counts.
 const beforeAnyEffect = new Set([
   "host_policy_denied",
   "artifact_integrity_failed",
@@ -565,6 +566,7 @@ const beforeAnyEffect = new Set([
   "unsupported",
   "provider_unavailable",
   "operation_conflict",
+  "operation_superseded",
 ]);
 
 /**

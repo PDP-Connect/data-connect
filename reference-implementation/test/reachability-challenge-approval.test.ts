@@ -12,6 +12,7 @@ import { createTestingGozar, type TestingEffect } from "@tnunamak/gozar/testing"
 import { mountServiceChallenge, SERVICE_CHALLENGE_PATH } from "../server/reachability/service-challenge.ts"
 import { ReachabilityService } from "../server/reachability/service.ts"
 import { FixtureSecretBackend } from "./fixtures/reachability/secret-backend.ts"
+import { stubbedStart } from "./helpers/reachability-stubbed-start.ts"
 import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts"
 
 // The ownership challenge answers only for an origin the owner approved. These
@@ -48,7 +49,7 @@ type Fixture = {
   // Resolves when the library's proof fetch has reached the gate; `release` lets it go on.
   gate: { reached: Promise<void>; release: () => void }
   home: string
-  newService: (bootId: string) => Promise<ReachabilityService>
+  newService: (bootId: string, options?: { desktop?: boolean }) => Promise<ReachabilityService>
   proofFetches: () => number
   acknowledgment: () => import("@tnunamak/gozar").OriginAcknowledgmentRequest | undefined
   use: (service: ReachabilityService) => void
@@ -116,7 +117,9 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
     })
 
   // A new service over the same library home is what a restart leaves behind.
-  const newService = async (bootId: string) => {
+  // `desktop`: the desktop host's shape, whose query names no target and whose real listener is
+  // read with currentTarget.
+  const newService = async (bootId: string, options: { desktop?: boolean } = {}) => {
     const identity = { bootId, instanceId: "fixture-instance" }
     let service: ReachabilityService
     const harness = await createTestingGozar({ acknowledgeOrigin: async (request) => {
@@ -143,8 +146,9 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
           transport: "https",
         },
         schemaVersion: 1,
-        target,
+        target: options.desktop ? "" : target,
       },
+      ...(options.desktop ? { currentTarget: async () => target } : {}),
     })
     services.push(service)
     return service
@@ -163,7 +167,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
 
 // Draft, run every setup action the provider asks for, commit, then review: the
 // state an owner is in right before consenting.
-async function review(service: ReachabilityService, providerId = PROVIDER) {
+async function review(service: ReachabilityService, providerId = PROVIDER, usage: { kind: "attached" } | { kind: "durable"; routeId: string } = { kind: "durable", routeId: "owner-route" }) {
   const provider = (await service.inventory()).providers.find((item) => item.providerId === providerId)
   assert.ok(provider)
   assert.ok(provider.configuration.known !== false)
@@ -185,7 +189,7 @@ async function review(service: ReachabilityService, providerId = PROVIDER) {
     revision = configuration.revision
   }
   await service.commit(draft.draftId, revision)
-  return service.review(draft.draftId, { kind: "durable", routeId: "owner-route" })
+  return service.review(draft.draftId, usage)
 }
 
 const consent = (shown: Awaited<ReturnType<typeof review>>) => ({
@@ -273,6 +277,27 @@ test("a provider-chosen address: the challenge refuses unacknowledged Hosts whil
   })
 })
 
+test("a desktop's first Turn on, with no check yet, is offered by discovery and shown Verified at once", realLibrary, async () => {
+  await withFixture(async (fixture) => {
+    const service = await fixture.newService("boot-1", { desktop: true })
+    fixture.use(service)
+    // Tailscale Funnel offers session and durable routes, not attached ones: asking for attached is
+    // refused as setup_required before any provider runs. The durable recipe is the one this
+    // fixture runs elsewhere; the test needs only a usage the provider advertises.
+    // Read with the refresh review itself uses: an unrefreshed list has not probed availability yet.
+    const provider = (await service.inventory(true)).providers.find((item) => item.providerId === "tailscale-funnel")
+    assert.equal(provider?.availability.durable?.state, "available", "the provider advertises the usage the test asks for")
+    const shown = await review(service, "tailscale-funnel", { kind: "durable", routeId: "owner-route" })
+    const applying = service.apply("operation-1", shown.id, consent(shown))
+    await fixture.gate.reached
+    fixture.gate.release()
+    const started = await applying
+    assert.equal(started.verification.status, "verified")
+    assert.deepEqual(service.publishedOrigins(), [ORIGIN], "discovery names the address the start just proved")
+    assert.equal(service.presentation(started).label, "Verified", "Settings agrees without waiting for a re-check")
+  })
+})
+
 test("a review being shown approves its origin and no other", realLibrary, async () => {
   await withFixture(async (fixture) => {
     const service = await fixture.newService("boot-1")
@@ -327,20 +352,52 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
   const scenario = fakeRouteScenarios().find(route =>
     route.handle.kind === "session" && route.verification.status === "verified" && route.cleanup.state === "none")!
   const validUntil = new Date(Date.now() + validForMs).toISOString()
-  const fresh: FakeRoute = { ...scenario, verification: { ...scenario.verification, validUntil: { known: true, value: validUntil } } }
-  const library = { current: fresh, statusError: null as Error | null, failWatch: (() => {}) as (error: Error) => void }
+  const fresh: FakeRoute = {
+    ...scenario,
+    expiresAt: { known: true, value: validUntil },
+    verification: { ...scenario.verification, validUntil: { known: true, value: validUntil } },
+  }
+  const library = {
+    current: fresh,
+    statusError: null as Error | null,
+    // When set, a check that has already read the route's status waits on it while it observes
+    // the served target: a result read before anything the test does next stays in flight.
+    targetGate: null as Promise<void> | null,
+    statusReads: 0,
+    // Answers for the next status reads, in order; then `current`.
+    statusQueue: [] as FakeRoute[],
+    failWatch: (() => {}) as (error: Error) => void,
+    endWatch: () => {},
+    // Delivers a regular state notification on the live watch, as the library does on a change.
+    notify: (() => {}) as (route: FakeRoute) => void,
+  }
   const api = {
     routeStatus: async () => {
+      library.statusReads++
+      const queued = library.statusQueue.shift()
+      if (queued) return queued
       if (library.statusError) throw library.statusError
       return library.current
     },
+    // Yields only what the test notifies; otherwise the watch fails (failWatch), ends cleanly
+    // (endWatch) or is aborted.
     watchRoutes: ({ signal }: { signal: AbortSignal }) => (async function* () {
-      await new Promise<never>((_, reject) => {
-        library.failWatch = reject
-        signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
-      })
-      yield undefined as never
+      let sequence = 0
+      while (true) {
+        const next = await new Promise<FakeRoute | null>((resolve, reject) => {
+          library.notify = resolve
+          library.failWatch = reject
+          library.endWatch = () => resolve(null)
+          signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true })
+        })
+        if (!next) return
+        yield { schemaVersion: 1, sequence: sequence++, type: "changed" as const, route: next }
+      }
     })(),
+    // The owner's re-review learns that this route's proof can no longer be refreshed.
+    reviewRouteConsent: async () => {
+      throw Object.assign(new Error("proof refresh unsupported"), { code: "proof_refresh_unsupported" })
+    },
   }
   const service = new ReachabilityService(api as never, {
     identity: { instanceId: "fixture-instance", bootId: "fixture-boot" },
@@ -349,10 +406,16 @@ async function heldRouteService(t: import("node:test").TestContext, validForMs =
       reach: "internet", transport: "https", address: "any", payloadAccess: "allow-provider", setup: "allow", protocols: [],
     } },
     prepare: async () => {}, acknowledgeDisconnect: async () => {},
+    currentTarget: async () => {
+      if (library.targetGate) await library.targetGate
+      return "127.0.0.1:18765"
+    },
   })
   t.after(() => service.closeObservers())
   await service.reconcileKnownHandle(fresh.handle, false)
-  return { fresh, library, origin: new URL(fresh.published!).origin, service, validUntil }
+  // What the owner's reachability view shows for the cached row, as the owner route projects it.
+  const ownerLabel = () => service.presentation(service.state().routes.find(route => route.handle.id === fresh.handle.id)!).label
+  return { fresh, library, origin: new URL(fresh.published!).origin, ownerLabel, service, validUntil }
 }
 
 test("a held route's origin is published while its proof is current and withdrawn once it is lost", async (t) => {
@@ -379,6 +442,432 @@ test("when the change watch fails, the route's address is withdrawn until a fres
   assert.deepEqual(service.publishedOrigins(), [], "an unobservable route no longer vouches for its address")
   await service.check(fresh.handle.id, fresh.handle.generation)
   assert.deepEqual(service.publishedOrigins(), [origin], "a fresh verified observation restores it")
+})
+
+test("when the change watch ends without a stop, the route's address is withdrawn", async (t) => {
+  const { fresh, origin, library, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  library.endWatch()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(service.publishedOrigins(), [], "a route no one is watching no longer vouches for its address")
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a fresh verified observation restores it")
+})
+
+test("a check in flight when the watch is lost cannot republish the address it observed before the loss", async (t) => {
+  const { fresh, library, origin, ownerLabel, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  assert.equal(ownerLabel(), "Verified")
+  let release = () => {}
+  library.targetGate = new Promise<void>(resolve => { release = resolve })
+  const reads = library.statusReads
+  const inFlight = service.check(fresh.handle.id, fresh.handle.generation)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(library.statusReads, reads + 1, "the check has its verified result in hand before the loss")
+  library.endWatch()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(service.publishedOrigins(), [])
+  release()
+  const answer = await inFlight
+  assert.equal(answer.verification.status, "verified", "the answer still carries the verified row")
+  assert.deepEqual(service.publishedOrigins(), [], "a verified answer read before the loss does not restore the address")
+  assert.notEqual(ownerLabel(), "Verified", "the owner is not told the address works while discovery hides it")
+  assert.equal(service.presentation(answer).label, "Unpublished", "the check's own answer is not a success")
+  assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable")
+  library.targetGate = null
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a check started after the loss restores it")
+  assert.equal(ownerLabel(), "Verified")
+  assert.equal(service.state().reasons[fresh.handle.id], undefined, "the outage reason clears with that recovery")
+})
+
+test("the owner's view stops showing Verified once the route's address is withdrawn", async (t) => {
+  const { fresh, library, ownerLabel, service } = await heldRouteService(t)
+  assert.equal(ownerLabel(), "Verified")
+  library.failWatch(new Error("watch lost"))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(service.publishedOrigins(), [])
+  assert.equal(ownerLabel(), "Unpublished")
+  assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable")
+  library.statusError = Object.assign(new Error("provider unavailable"), { code: "provider_unavailable" })
+  await assert.rejects(service.check(fresh.handle.id, fresh.handle.generation))
+  assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable", "a failed check is no recovery")
+  assert.equal(ownerLabel(), "Unpublished")
+})
+
+test("after a failed check, a watch notification of the cached verified row does not restore the address", async (t) => {
+  const { fresh, library, origin, ownerLabel, service } = await heldRouteService(t)
+  library.statusError = Object.assign(new Error("provider unavailable"), { code: "provider_unavailable" })
+  await assert.rejects(service.check(fresh.handle.id, fresh.handle.generation))
+  assert.deepEqual(service.publishedOrigins(), [])
+  library.notify(fresh)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(service.state().routes.find(route => route.handle.id === fresh.handle.id), fresh, "the watcher delivered the row")
+  assert.deepEqual(service.publishedOrigins(), [], "a notification is not a new proof")
+  assert.equal(ownerLabel(), "Unpublished")
+  library.statusError = null
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a passing check after the failure restores it")
+  assert.equal(ownerLabel(), "Verified")
+})
+
+test("after a check returns a failed proof, a watch notification of the older verified row does not restore the address", async (t) => {
+  const { fresh, library, origin, ownerLabel, service } = await heldRouteService(t)
+  library.current = { ...fresh, published: null, verification: { ...fresh.verification, status: "unverified" } }
+  const answer = await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.equal(service.presentation(answer).label, "Unpublished")
+  assert.deepEqual(service.publishedOrigins(), [])
+  library.notify(fresh)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(service.state().routes.find(route => route.handle.id === fresh.handle.id), fresh, "the watcher delivered the row")
+  assert.deepEqual(service.publishedOrigins(), [], "a notification is not a new proof")
+  assert.equal(ownerLabel(), "Unpublished")
+  library.current = fresh
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [origin], "a passing check after the failure restores it")
+  assert.equal(ownerLabel(), "Verified")
+})
+
+test("a re-review that finds proof refresh unsupported withdraws the address from discovery too", async (t) => {
+  const { fresh, origin, ownerLabel, service } = await heldRouteService(t)
+  assert.deepEqual(service.publishedOrigins(), [origin])
+  await assert.rejects(service.reviewRuntime(fresh.handle.id, fresh.handle.generation), { code: "proof_refresh_unsupported" })
+  assert.deepEqual(service.publishedOrigins(), [], "discovery stops naming an address the owner is told is stop-only")
+  assert.notEqual(ownerLabel(), "Verified")
+})
+
+test("a background refresh and an owner recheck that overlap end with the later observation: a pass then a failure is not proven", async (t) => {
+  const { fresh, library, ownerLabel, service } = await heldRouteService(t)
+  const failed: FakeRoute = { ...fresh, published: null, verification: { ...fresh.verification, status: "unverified" } }
+  library.statusQueue = [fresh, failed]
+  let release = () => {}
+  library.targetGate = new Promise<void>(resolve => { release = resolve })
+  // Both start together, as the refresh loop and the owner's Check now button can.
+  const refresh = service.check(fresh.handle.id, fresh.handle.generation)
+  const recheck = service.check(fresh.handle.id, fresh.handle.generation)
+  await new Promise(resolve => setImmediate(resolve))
+  release()
+  await refresh
+  const answer = await recheck
+  assert.deepEqual(service.publishedOrigins(), [], "the failure observed last stands")
+  assert.notEqual(ownerLabel(), "Verified")
+  assert.equal(service.presentation(answer).label, "Unpublished", "the recheck's own answer is the failure")
+})
+
+// The desktop host's query names no target. A first Turn on whose start returns a passing proof of
+// the live listener is live at once, before any check, because the start is the proof.
+test("a desktop's first Turn on is offered by discovery and shown Verified at once, with no check yet", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  start.answer()
+  const record = await start.recorded()
+  assert.equal(record.stage, "settled")
+  assert.equal(record.failureCode, null)
+  assert.equal(start.statusReads(), 0, "no check has run")
+  assert.deepEqual(start.service.publishedOrigins(), [start.origin], "discovery names the address the start proved")
+  assert.equal(start.notVerified(), false, "Settings agrees without waiting for a re-check")
+})
+
+// Saving a new port in one tab while Turn on waits on its provider in another: the provider then
+// answers with a passing proof of the old listener.
+test("a port saved while a Turn on waits on its provider supersedes that start, which closes its route and reads as not turned on", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  await start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "route", port: 18766 }, true)
+  start.answer()
+  const record = await start.recorded()
+  assert.equal(start.closes.length, 1, "the start closes its own route, once")
+  assert.equal(record.stage, "settled", "a supersession whose close confirmed is settled, not possibly live")
+  assert.equal(record.cleanupConfirmed, true)
+  assert.equal(record.failureCode, "operation_superseded")
+  assert.deepEqual(start.service.publishedOrigins(), [], "discovery never names the old listener's address")
+  assert.ok(start.notVerified(), "Settings never shows it working")
+})
+
+// Remote access turned Off while the start, its provider already answered, reads the live listener.
+test("an Off saved while a finished start reads its listener: the start alone closes its route, once", async (t) => {
+  let readDone = () => {}
+  const reading = new Promise<void>(resolve => { readDone = resolve })
+  let readStarted = () => {}
+  const readCalled = new Promise<void>(resolve => { readStarted = resolve })
+  const start = await stubbedStart(t, { targetRead: async () => { readStarted(); await reading; return "127.0.0.1:18765" } })
+  await start.exposeCalled
+  start.answer()
+  await readCalled
+  await start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "off", port: null }, true)
+  assert.deepEqual(start.settingsApplied, ["off"])
+  assert.equal(start.closes.length, 0, "Off has nothing installed to close while the start still owns its allocation")
+  readDone()
+  const record = await start.recorded()
+  assert.equal(start.closes.length, 1, "one close, by the start")
+  assert.equal(record.stage, "settled")
+  assert.equal(record.cleanupConfirmed, true)
+  assert.deepEqual(start.service.publishedOrigins(), [])
+  assert.ok(start.notVerified())
+})
+
+// A start that a port save replaced is closing its own route, and remote access is turned Off
+// meanwhile. Off's stop of the same route waits on the disconnect acknowledgment while the start's
+// close confirms: it must keep that confirmation and not close the route again.
+test("an Off that arrives while a replaced start's close is running keeps that close's confirmation and closes nothing more", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  await start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "route", port: 18766 }, true)
+  let releaseClose = () => {}
+  start.controls.closeGate = new Promise<void>(resolve => { releaseClose = resolve })
+  start.answer()
+  await start.closeStarted
+  // Off: its own acknowledgment passes; the one its stop of the route awaits is held.
+  let acknowledgments = 0
+  let releaseAck = () => {}
+  let stopWaiting = () => {}
+  const stopAcknowledging = new Promise<void>(resolve => { stopWaiting = resolve })
+  start.controls.onAcknowledge = async () => {
+    acknowledgments += 1
+    if (acknowledgments === 2) {
+      stopWaiting()
+      await new Promise<void>(resolve => { releaseAck = resolve })
+    }
+  }
+  const off = start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "off", port: null }, true)
+  await stopAcknowledging
+  releaseClose()
+  const record = await start.recorded()
+  releaseAck()
+  await off
+  assert.equal(start.closes.length, 1, "the route is closed once, by the start")
+  assert.equal(record.stage, "settled")
+  assert.equal(record.cleanupConfirmed, true)
+  assert.equal(record.failureCode, "operation_superseded")
+  const route = start.service.state().routes[0]
+  assert.equal(route?.cleanup.state, "confirmed", "Off kept the confirmed cleanup")
+  assert.deepEqual(start.service.publishedOrigins(), [])
+})
+
+// Shutdown begins while a replaced start is closing its own route. Shutdown shares that close and
+// records the confirmation before the start's failure is recorded.
+test("a shutdown that records a replaced start's confirmed close first still leaves the start reading as not turned on", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  await start.service.applyHostSettings({ expectedRevision: "settings-1", mode: "route", port: 18766 }, true)
+  let releaseClose = () => {}
+  start.controls.closeGate = new Promise<void>(resolve => { releaseClose = resolve })
+  start.answer()
+  await start.closeStarted
+  const shutdown = start.service.shutdown(5_000, start.journal)
+  releaseClose()
+  await shutdown
+  const record = await start.recorded()
+  assert.equal(start.closes.length, 1, "shutdown shared the start's close")
+  assert.equal(record.stage, "settled")
+  assert.equal(record.cleanupConfirmed, true)
+  assert.equal(record.failureCode, "operation_superseded", "the start's failure survives the earlier confirmation")
+})
+
+// The deadline passed while the start's close was still running, so shutdown wrote the route as
+// owed; the close then confirmed. The start's own failure reaches the journal last and must still
+// say the start was replaced, whether its own close confirmed or not.
+test("a replaced start that shutdown first wrote as owed keeps its own failure code", async (t) => {
+  const { ReachabilityOperations } = await import("../server/reachability/operations.ts")
+  const root = mkdtempSync(join(tmpdir(), "reachability-owed-then-replaced-"))
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const journal = new ReachabilityOperations(root, true)
+  for (const [n, laterConfirmed, ownClose] of [[1, true, "confirmed"], [2, false, "unknown"]] as const) {
+    let fail: (error: unknown) => void = () => {}
+    const { operationId } = await journal.start("start", null, () => new Promise((_resolve, reject) => { fail = reject }))
+    const handle = { id: `route-${n}`, generation: 1, kind: "attached" } as const
+    await journal.recordCleanupUnconfirmed(operationId, handle)
+    if (laterConfirmed) await journal.recordRecovered(operationId, { cleanup: { nextAction: null, state: "confirmed" }, handle } as never)
+    fail(Object.assign(new Error("replaced"), { code: "operation_superseded", route: { cleanup: { state: ownClose }, handle } }))
+    await journal.idle()
+    const record = await journal.read(operationId)
+    assert.equal(record.failureCode, "operation_superseded", `case ${n}: the owed-route default gives way to the start's own code`)
+    assert.equal(record.cleanupConfirmed, laterConfirmed, `case ${n}: the cleanup evidence stays as recorded`)
+  }
+})
+
+// A stale Settings page still names an earlier route (A) the app has closed, while the current
+// route (B) is verified. A's check failing at its provider is about A alone: B stays offered and
+// Verified, and the lifecycle that follows B does not move. A failed or empty listener read is
+// different: it is evidence about every route, so it withdraws B too.
+test("a check of an earlier, closed route that fails at its provider leaves the current route offered and Verified", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  start.answer()
+  assert.equal((await start.recorded()).failureCode, null)
+  const { service } = start
+  const current = service.state().routes[0]!
+  const offered = () => assert.deepEqual(service.publishedOrigins(), [start.origin], "discovery still offers the current route")
+  const verified = () => assert.equal(service.presentation(service.state().routes.find(route => route.handle.id === current.handle.id)!).label, "Verified")
+  offered()
+  const inner = service as unknown as { routes: Map<string, FakeRoute> }
+  const held = inner.routes.get(current.handle.id)!
+  const earlier = { ...held, cleanup: { nextAction: null, state: "confirmed" }, handle: { ...held.handle, id: "earlier-route" }, published: null } as FakeRoute
+  inner.routes.set("earlier-route", earlier)
+  const phase = service.state().lifecycle.phase
+  // Alone: A's provider call is refused.
+  const gone = () => Object.assign(new Error("gone"), { code: "route_not_found" })
+  start.controls.routeStatus = async (handle) => { if (handle.id === "earlier-route") throw gone(); return held }
+  await assert.rejects(service.check("earlier-route", earlier.handle.generation), { code: "route_not_found" })
+  offered()
+  verified()
+  assert.equal(service.state().lifecycle.phase, phase, "the lifecycle of the current route does not move")
+  // Synchronized: A's provider call is held while B's check runs and passes, then refused.
+  let asked = () => {}
+  const askedA = new Promise<void>(resolve => { asked = resolve })
+  let refuse = () => {}
+  const refused = new Promise<void>(resolve => { refuse = resolve })
+  start.controls.routeStatus = async (handle) => {
+    if (handle.id !== "earlier-route") return held
+    asked()
+    await refused
+    throw gone()
+  }
+  const stale = service.check("earlier-route", earlier.handle.generation)
+  await askedA
+  await service.check(current.handle.id, current.handle.generation)
+  refuse()
+  await assert.rejects(stale, { code: "route_not_found" })
+  offered()
+  verified()
+  assert.equal(service.state().lifecycle.phase, "verified")
+  // A's provider answers, but the live listener read returns nothing: no proof can count.
+  start.controls.routeStatus = async (handle) => (handle.id === "earlier-route" ? earlier : held)
+  start.controls.targetRead = async () => null as unknown as string
+  await service.check("earlier-route", earlier.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [], "an empty listener read withdraws every route")
+})
+
+// A Turn on whose route (B) is verified and followed, plus an earlier route (A) the service still
+// holds and a stale Settings page still names. `intact` asserts B is untouched: offered, Verified,
+// and its lifecycle (the Settings card, and what keeps its checks renewing) still verified on B.
+async function currentAndEarlier(t: import("node:test").TestContext, earlierClosed: boolean) {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  start.answer()
+  assert.equal((await start.recorded()).failureCode, null)
+  const { service } = start
+  const inner = service as unknown as { routes: Map<string, FakeRoute>; watch(handle: FakeRoute["handle"]): void }
+  const held = inner.routes.get(service.state().routes[0]!.handle.id)!
+  const earlier = {
+    ...held,
+    handle: { ...held.handle, id: "earlier-route" },
+    ...(earlierClosed ? { cleanup: { nextAction: null, state: "confirmed" }, published: null } : {}),
+  } as FakeRoute
+  inner.routes.set("earlier-route", earlier)
+  const intact = (when: string) => {
+    assert.deepEqual(service.publishedOrigins(), [start.origin], `${when}: discovery still offers the current route`)
+    const shown = service.state().routes.find(route => route.handle.id === held.handle.id)!
+    assert.equal(service.presentation(shown).label, "Verified", `${when}: Settings still shows it Verified`)
+    assert.equal(service.state().lifecycle.phase, "verified", `${when}: its lifecycle does not move`)
+    assert.equal(service.state().lifecycle.handle?.id, held.handle.id, `${when}: the lifecycle still follows it`)
+  }
+  intact("before")
+  return { earlier, held, inner, intact, service, start }
+}
+
+// A's check starts while A is the route the lifecycle follows. A is then replaced by B, whose own
+// check starts before A's provider call fails. A's failure is about A: B's check still passes,
+// so B is offered, Verified, and its lifecycle verified (which keeps its checks renewing).
+test("a check that began on a route since replaced cannot interrupt the new route's check when it fails", async (t) => {
+  const start = await stubbedStart(t)
+  await start.exposeCalled
+  start.answer()
+  assert.equal((await start.recorded()).failureCode, null)
+  const { service } = start
+  const inner = service as unknown as { routes: Map<string, FakeRoute>; lifecycle: { epoch: number; handle: unknown; phase: string } }
+  const replaced = inner.routes.get(service.state().routes[0]!.handle.id)!
+  const next = { ...replaced, handle: { ...replaced.handle, id: "next-route" } } as FakeRoute
+  const held = (id: string) => {
+    let asked = () => {}
+    const reached = new Promise<void>(resolve => { asked = resolve })
+    let settle: (ok: boolean) => void = () => {}
+    const outcome = new Promise<boolean>(resolve => { settle = resolve })
+    return { asked, outcome, reached, settle, id }
+  }
+  const calls = [held(replaced.handle.id), held(next.handle.id)]
+  start.controls.routeStatus = async (handle) => {
+    const call = calls.find(item => item.id === handle.id)!
+    call.asked()
+    if (!(await call.outcome)) throw Object.assign(new Error("gone"), { code: "route_not_found" })
+    return handle.id === next.handle.id ? next : replaced
+  }
+  const [stale, fresh] = calls as [typeof calls[0], typeof calls[0]]
+  const staleCheck = service.check(replaced.handle.id, replaced.handle.generation)
+  await stale.reached
+  // The replacement, as a stop and a new start leave it: B held and followed, two epochs on.
+  inner.routes.set(next.handle.id, next)
+  inner.lifecycle = { ...inner.lifecycle, epoch: inner.lifecycle.epoch + 2, handle: next.handle, phase: "verified" }
+  const freshCheck = service.check(next.handle.id, next.handle.generation)
+  await fresh.reached
+  stale.settle(false)
+  await assert.rejects(staleCheck, { code: "route_not_found" })
+  fresh.settle(true)
+  await freshCheck
+  assert.deepEqual(service.publishedOrigins(), [start.origin], "discovery offers the new route")
+  assert.equal(service.presentation(next).label, "Verified")
+  assert.equal(service.state().lifecycle.phase, "verified", "the new route's lifecycle reads verified, so its checks keep renewing")
+  assert.equal(service.state().lifecycle.handle?.id, next.handle.id)
+})
+
+// A's change feed reports A no longer published, then ends. Both are about A only.
+test("an earlier route's watch reporting it unpublished, then ending, leaves the current route untouched", async (t) => {
+  const { earlier, inner, intact, start } = await currentAndEarlier(t, false)
+  let ended = () => {}
+  const feedEnded = new Promise<void>(resolve => { ended = resolve })
+  start.controls.watch = (handle) => handle.id !== earlier.handle.id ? null : (async function* () {
+    yield { route: { ...earlier, published: null, verification: { ...earlier.verification, status: "unverified" } }, type: "changed" }
+    ended()
+  })()
+  inner.watch(earlier.handle)
+  await feedEnded
+  await new Promise(resolve => setImmediate(resolve))
+  intact("after the earlier route's watch")
+})
+
+// A stale page stops A, which is still owed. Only A is closed.
+test("a stale page's Stop of an earlier route closes that route only", async (t) => {
+  const { earlier, intact, service, start } = await currentAndEarlier(t, false)
+  const closed = await service.stop(earlier.handle.id, earlier.handle.generation, true)
+  assert.equal(closed.cleanup.state, "confirmed")
+  assert.deepEqual(start.closes, [earlier.handle], "one close, of the earlier route")
+  intact("after the earlier route's Stop")
+})
+
+// A stale page opens the runtime review of A and the provider says A cannot be re-proven.
+test("a stale page's runtime review of an earlier route that cannot be re-proven leaves the current route untouched", async (t) => {
+  const { earlier, intact, service } = await currentAndEarlier(t, true)
+  await assert.rejects(service.reviewRuntime(earlier.handle.id, earlier.handle.generation), { code: "proof_refresh_unsupported" })
+  intact("after the earlier route's runtime review")
+})
+
+// After an earlier settings save the host's query names the old listener. If the live read then
+// fails or returns nothing, the start's proof is judged against no target, not that cached one.
+for (const [what, targetRead] of [
+  ["fails", async () => { throw new Error("listener gone") }],
+  ["returns nothing", async () => null as unknown as string],
+] as const) {
+  test(`when the live listener read ${what} after the provider answers, the start's proof is not counted`, async (t) => {
+    const start = await stubbedStart(t, { queryTarget: "127.0.0.1:18765", targetRead })
+    await start.exposeCalled
+    start.answer()
+    const record = await start.recorded()
+    assert.equal(record.stage, "settled", "the route started; only its proof is not counted")
+    assert.deepEqual(start.service.publishedOrigins(), [])
+    assert.ok(start.notVerified())
+  })
+}
+
+test("a check that returns an expired proof after the watch was lost keeps the address withdrawn and the reason", async (t) => {
+  const { fresh, library, ownerLabel, service } = await heldRouteService(t)
+  library.endWatch()
+  await new Promise(resolve => setImmediate(resolve))
+  const expired = new Date(Date.now() - 1_000).toISOString()
+  library.current = { ...fresh, verification: { ...fresh.verification, validUntil: { known: true, value: expired } } }
+  await service.check(fresh.handle.id, fresh.handle.generation)
+  assert.deepEqual(service.publishedOrigins(), [])
+  assert.equal(ownerLabel(), "Unpublished")
+  assert.equal(service.state().reasons[fresh.handle.id], "route_observation_unavailable", "an expired proof is no recovery")
 })
 
 test("a failed check withdraws the route's address", async (t) => {

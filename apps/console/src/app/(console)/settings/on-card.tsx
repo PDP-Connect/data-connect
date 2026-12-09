@@ -9,7 +9,7 @@ import type { Inventory } from "./prepare-remote-access.ts";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { plain } from "./plain-text.ts";
-import { expiryLine, expiryTime, proofLine, routePortNote, type RouteDisplayInput } from "./route-display.ts";
+import { expiryLine, expiryTime, givenToAppsFromInternet, proofLine, routePortNote, type RouteDisplayInput } from "./route-display.ts";
 
 /** Copies text and says so, including when it cannot. */
 export function CopyButton({
@@ -90,7 +90,7 @@ function accessStatuses(
   reach: OnWay["reach"] | undefined
 ): { chatgpt: AccessStatus; phone: AccessStatus } {
   if (reach === "internet") {
-    if (route.verification.status === "verified" && route.verification.vantage === "public") {
+    if (givenToAppsFromInternet(route)) {
       return {
         chatgpt: { status: "Available", sentence: "This address works from the internet; connect ChatGPT below.", tone: "available" },
         phone: { status: "Available", sentence: "Open this address on your phone.", tone: "available" },

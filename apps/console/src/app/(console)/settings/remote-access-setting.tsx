@@ -21,7 +21,7 @@ import { serviceName, stableAddressNeeded, wayTitle as ourWayTitle } from "./way
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
-import { CHECKING_LINE, hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, needsActionSentence, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
+import { CHECKING_LINE, hasCurrentRouteProof, routeCheckPassed, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, needsActionSentence, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
 import {
   type DisplayError,
   Diagnostics,
@@ -1077,7 +1077,7 @@ export function RemoteAccessSetting({
       if (!result.ok) return { ok: false, code: result.code };
       const checked = result.data as Route;
       await readStateFenced();
-      if (checked.verification.status !== "verified" || !checked.published) {
+      if (!routeCheckPassed(checked)) {
         return { ok: false, code: publicError("verification_failed").code };
       }
       return { ok: true };

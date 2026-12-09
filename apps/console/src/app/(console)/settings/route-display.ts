@@ -27,11 +27,36 @@ export type RouteDisplayInput = {
   properties?: { address?: { portInAddress?: boolean | null; portNote?: string | null } };
 };
 
+/**
+ * Whether a check of this route passed. The server's label is its proof outcome when it gives one:
+ * a route it does not call Verified (lost, failed, or a check that finished after the route was
+ * withdrawn) can still carry an older verified row. Without a label, the row's own verified and
+ * published state. How long the proof stays valid is a separate question (`hasCurrentRouteProof`).
+ */
+export function routeCheckPassed(route: Pick<RouteDisplayInput, "verification" | "presentation"> & { published: string | null }): boolean {
+  if (route.presentation) return route.presentation.label === "Verified";
+  return route.verification.status === "verified" && Boolean(route.published);
+}
+
 /** A route can be offered only while published and verified. */
-export function hasCurrentRouteProof(route: Pick<RouteDisplayInput, "verification"> & { published: string | null }, now = Date.now()): boolean {
+export function hasCurrentRouteProof(route: Pick<RouteDisplayInput, "verification" | "presentation"> & { published: string | null }, now = Date.now()): boolean {
+  if (!routeCheckPassed(route)) return false;
   const until = route.verification.validUntil;
   return route.verification.status === "verified" && Boolean(route.published) &&
     until?.known === true && Date.parse(until.value) > now;
+}
+
+/**
+ * Whether the server gives apps this route's address from the internet: what discovery names, what
+ * the MCP challenge names, and what Connect offers to paste. The server decides that from one proof
+ * record and labels the route Verified exactly while it does; a public vantage says the proof was
+ * taken from the internet. "Works from the internet" and "Available" are written only from this, so
+ * neither can show while apps are still given this computer's address. A row without the server's
+ * label (an older server) falls back to its own verified status.
+ */
+export function givenToAppsFromInternet(route: Pick<RouteDisplayInput, "verification" | "presentation">): boolean {
+  const verified = route.presentation ? route.presentation.label === "Verified" : route.verification.status === "verified";
+  return verified && route.verification.vantage === "public";
 }
 
 /** Why a route needs the owner, when the server's state alone would show On or Off. */
@@ -169,9 +194,9 @@ export function proofLine(
   const { status, vantage, observedAt } = route.verification;
   const age = relativeAge(observedAt, now);
   const when = age ? `checked ${age}` : "check time unknown";
-  const where = vantage === "public" ? "Works from the internet" : "Works on your devices";
   const verified = route.presentation ? route.presentation.label === "Verified" : status === "verified";
-  const base = verified ? `${where} · ${when}` : `Not confirmed yet · ${when}`;
+  const where = givenToAppsFromInternet(route) ? "Works from the internet" : vantage === "public" ? null : "Works on your devices";
+  const base = verified && where ? `${where} · ${when}` : `Not confirmed yet · ${when}`;
   return `${options.synthetic ? "Test data: " : ""}${base}`;
 }
 

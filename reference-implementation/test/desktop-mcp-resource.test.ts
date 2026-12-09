@@ -167,8 +167,12 @@ function publishedAddresses([resource, mcpResource, authorization, mcp]: Discove
 }
 
 // A desktop-shaped server whose reachability service holds routes at `held`
-// (mutable: clearing it is the route stopping).
-async function withRemoteAccessDesktop(held: string[], run: () => Promise<void>): Promise<void> {
+// (mutable: clearing it is the route stopping), or whose published origins are
+// read from a real reachability service.
+async function withRemoteAccessDesktop(
+  held: string[] | (() => readonly string[]),
+  run: (server: { asUrl: string }) => Promise<void>
+): Promise<void> {
   const names = ["CONSOLE_PUBLIC_URL", "PDPP_REFERENCE_ORIGIN", "PDPP_TRUSTED_HOSTS", "AS_PUBLIC_URL", "PDPP_AS_URL", "PDPP_RS_URL"];
   const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
   // What the desktop app starts the server with: the console's loopback
@@ -176,7 +180,7 @@ async function withRemoteAccessDesktop(held: string[], run: () => Promise<void>)
   process.env.CONSOLE_PUBLIC_URL = "http://127.0.0.1:7664";
   for (const name of ["PDPP_REFERENCE_ORIGIN", "PDPP_TRUSTED_HOSTS", "AS_PUBLIC_URL"]) delete process.env[name];
   const service = {
-    publishedOrigins: () => held,
+    publishedOrigins: typeof held === "function" ? held : () => held,
     reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
   };
   const server = await startServer({
@@ -187,7 +191,7 @@ async function withRemoteAccessDesktop(held: string[], run: () => Promise<void>)
   try {
     process.env.PDPP_AS_URL = `http://127.0.0.1:${server.asPort}`;
     process.env.PDPP_RS_URL = `http://127.0.0.1:${server.rsPort}`;
-    await run();
+    await run({ asUrl: `http://127.0.0.1:${server.asPort}` });
   } finally {
     await closeTestServer(server);
     for (const name of names) {
@@ -197,7 +201,14 @@ async function withRemoteAccessDesktop(held: string[], run: () => Promise<void>)
   }
 }
 
-for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
+// A client or proxy may name https's default port; it is the same address.
+const LOCALHOST_RUN_EXPLICIT_PORT: RelayShape = {
+  ...LOCALHOST_RUN,
+  name: "localhost.run with an explicit :443",
+  consoleBase: "http://fixture.app.lhr.life:443",
+};
+
+for (const shape of [LOCALHOST_RUN, LOCALHOST_RUN_EXPLICIT_PORT, TAILSCALE_FUNNEL]) {
   test(`with remote access on through ${shape.name}, discovery and the MCP challenge name the active address`, async () => {
     await withRemoteAccessDesktop([shape.origin], async () => {
       const results = await readDiscoveryThroughConsole(shape.consoleBase, shape.headers);
@@ -210,6 +221,42 @@ for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
     });
   });
 }
+
+// "Temporary address" through the reachability service itself (a fake provider in place of
+// localhost.run): the route's address is a provider-chosen https host. Until the service accepts
+// the start's proof, the server gives apps this computer's address; once it does, discovery, the MCP
+// challenge and the address Connect offers to paste (`/_ref/server-address`) all name that host.
+test("a Temporary address whose proof is accepted is what discovery, the MCP challenge and Connect's address to paste name", async (t) => {
+  const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
+  const origin = LOCALHOST_RUN.origin;
+  const start = await stubbedStart(t, {
+    route: (base) => ({
+      ...base,
+      handle: { ...base.handle, id: "temporary-address", kind: "session" },
+      hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
+      origin,
+      published: origin,
+      verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
+    }),
+  });
+  await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async ({ asUrl }) => {
+    const toPaste = async () => {
+      const response = await fetch(`${asUrl}/_ref/server-address`, { headers: { Accept: "application/json" } });
+      assert.equal(response.status, 200);
+      return ((await response.json()) as { mcp_resource: string | null }).mcp_resource;
+    };
+    await start.exposeCalled;
+    assert.deepEqual(start.service.publishedOrigins(), [], "no proof yet");
+    assert.equal(await toPaste(), "http://127.0.0.1:7664/mcp", "until then, Connect is given this computer's address");
+    start.answer();
+    assert.equal((await start.recorded()).failureCode, null);
+    assert.deepEqual(start.service.publishedOrigins(), [origin], "the service accepted the start's proof");
+    assert.equal(await toPaste(), `${origin}/mcp`, "Connect offers the public address to paste");
+    for (const url of publishedAddresses(await readDiscoveryThroughConsole(LOCALHOST_RUN.consoleBase, LOCALHOST_RUN.headers))) {
+      assert.equal(new URL(url).origin, origin, `${url} is not the Temporary address`);
+    }
+  });
+});
 
 test("with remote access on, this computer's own apps still see the loopback address", async () => {
   await withRemoteAccessDesktop([LOCALHOST_RUN.origin], async () => {
@@ -226,6 +273,7 @@ test("with remote access on, a host that is not the active address gets 421 and 
       // The active host on another port, and the Funnel host without its port, are other addresses.
       ["http://fixture.app.lhr.life:8080", "fixture.app.lhr.life:8080"],
       ["http://fixture.tail0000.ts.net", "fixture.tail0000.ts.net"],
+      ["http://fixture.tail0000.ts.net:443", "fixture.tail0000.ts.net"],
     ] as const) {
       for (const result of await readDiscoveryThroughConsole(consoleBase)) {
         assert.equal(result.status, 421, `${result.label} for ${host}: ${result.body}`);

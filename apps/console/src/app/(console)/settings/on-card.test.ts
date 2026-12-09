@@ -315,6 +315,21 @@ test("a public address without a public check stays unconfirmed", async (t) => {
   }, t);
 });
 
+// The tunnel is up and its row reads verified from the internet, but the server does not give apps
+// this address (it labels the route anything but Verified, so discovery and Connect still name this
+// computer). Neither "Available" nor "Works from the internet" may show: both are written only from
+// what the server gives apps (`givenToAppsFromInternet`).
+test("a tunnel that is up while apps are still given this computer's address never reads Available or Works from the internet", async (t) => {
+  for (const label of ["Unpublished", "Not verified"]) {
+    const route = { ...routeAt({ providerId: "localhost-run" }), presentation: { label } };
+    await withScreen(host({ "/state": onState(route) }), async ({ text }) => {
+      const visible = text();
+      assert.doesNotMatch(visible, /Available · ChatGPT|Available · Your phone/, `${label}: ${visible}`);
+      assert.doesNotMatch(visible, /Works from the internet/, `${label}: ${visible}`);
+    }, t);
+  }
+});
+
 test("the end time is the server's, not a fixed length: a 7-minute route shows 7 minutes from now", async (t) => {
   const route = routeAt({ expiresAt: T0 + 7 * 60_000 });
   await withScreen(host({ "/state": onState(route) }), async ({ text }) => {

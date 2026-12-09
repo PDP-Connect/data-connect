@@ -5,6 +5,8 @@ import { test } from "node:test";
 import {
   attentionSentence,
   expiryLine,
+  hasCurrentRouteProof,
+  routeCheckPassed,
   journalUnreadableWarning,
   listedRoutes,
   proofLine,
@@ -40,6 +42,25 @@ const releasedRoute: RouteDisplayInput = {
   verification: { status: "unverified", vantage: "this-device", observedAt: "2026-11-18T07:11:04.000Z" },
 };
 const utc = { language: "en-US", zone: "UTC", now: Date.parse("2026-11-18T12:00:00Z") };
+
+test("a check answer the server does not call Verified is not a proof, even with a verified row", () => {
+  // The answer of a check that finished after the route was withdrawn: the row it carries is the
+  // last one seen, still verified and published, but the server's proof outcome is Unpublished.
+  const now = Date.parse("2026-11-18T07:08:20.000Z");
+  const checked = { ...staleRoute, published: "https://fixture.app.lhr.life" };
+  assert.equal(hasCurrentRouteProof({ ...checked, presentation: { label: "Unpublished", actions: [], reason: null } }, now), false);
+  assert.equal(hasCurrentRouteProof({ ...checked, presentation: { label: "Verified", actions: [], reason: null } }, now), true);
+  assert.equal(hasCurrentRouteProof(checked, now), true, "a route with no server label falls back to its own proof");
+  // What the re-check loop counts as a pass: the server's label, else the row's verified and
+  // published state. A check that answered with an old proof window still passed; whether the
+  // card shows On is the separate validity question above.
+  assert.equal(routeCheckPassed({ ...checked, presentation: { label: "Unpublished", actions: [], reason: null } }), false);
+  assert.equal(routeCheckPassed({ ...checked, presentation: { label: "Verified", actions: [], reason: null } }), true);
+  const pastWindow = Date.parse("2026-11-18T07:09:00.000Z");
+  assert.equal(hasCurrentRouteProof(checked, pastWindow), false);
+  assert.equal(routeCheckPassed(checked), true, "an unlabeled verified, published answer passed even after its window");
+  assert.equal(routeCheckPassed({ ...checked, published: null }), false);
+})
 
 test("the proof line says how long ago it was checked and never shows an expiry notice", () => {
   const line = proofLine(staleRoute, Date.parse("2026-11-18T07:08:43.857Z"));

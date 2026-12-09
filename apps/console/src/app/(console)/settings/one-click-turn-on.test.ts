@@ -381,6 +381,11 @@ test("a finished operation reads as Off only when it failed before any effect", 
   // A refusal the host settled with its cleanup confirmed left nothing live.
   assert.equal(operationOutcome({ stage: "settled", failureCode: "consent_mismatch", handle: { id: "r" }, cleanupConfirmed: true }), "did-not-turn-on");
   assert.equal(operationOutcome({ stage: "settled", failureCode: "route_conflict", handle: { id: "r" }, cleanupConfirmed: true }), "needs-action");
+  // A start a newer change replaced (a port save, Off, shutdown) closed its own route: settled with
+  // that cleanup confirmed, nothing is live; possibly live, or settled without confirmation, is not.
+  assert.equal(operationOutcome({ stage: "settled", failureCode: "operation_superseded", handle: { id: "r" }, cleanupConfirmed: true }), "did-not-turn-on");
+  assert.equal(operationOutcome({ stage: "settled", failureCode: "operation_superseded", handle: { id: "r" }, cleanupConfirmed: false }), "needs-action");
+  assert.equal(operationOutcome({ stage: "unknown-possibly-live", failureCode: "operation_superseded", handle: { id: "r" } }), "needs-action");
   assert.equal(operationOutcome({ stage: "settled", failureCode: "verification_failed", handle: null }), "needs-action");
   assert.equal(operationOutcome({ stage: "settled", failureCode: "reachability_unavailable", handle: null }), "needs-action");
   assert.equal(operationOutcome({ stage: "unknown-possibly-live" }), "needs-action");

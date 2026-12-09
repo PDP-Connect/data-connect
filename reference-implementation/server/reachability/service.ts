@@ -148,10 +148,16 @@ export class ReachabilityService {
   private readonly drafts = new Map<string, SavedDraft>();
   private readonly reviews = new Map<string, Review>();
   private readonly routes = new Map<string, Route>();
-  // Routes (by exact handle) whose latest observation or proof check failed. The cached row
-  // no longer vouches for its address, so `publishedOrigins` skips it until a fresh
-  // observation of the same handle arrives.
-  private readonly proofLost = new Set<string>();
+  // The one record, per exact handle, of whether a route is proven at its address. Discovery
+  // (`publishedOrigins`), the owner's label and so a check's answer read only this.
+  // - "proven" is written only by a proof the service asked for (a check, or a start that waited
+  //   for verification) whose result passes `accepts` and that began at the current generation.
+  // - Every loss and every other outcome (thrown, failed, expired, fenced, stopped) writes
+  //   "not proven" and bumps the generation, so a proof still in flight from before cannot land.
+  // - Watcher events and cached rows never make a route proven.
+  private readonly proofs = new Map<string, { generation: number; proven: Route | null }>();
+  // The check running for each exact handle, settled either way; see `check`.
+  private readonly checks = new Map<string, Promise<void>>();
   private recoveryPending: boolean;
   private recoveryTimedOut = false;
   private recoveryRun: Promise<{ closed: number; reproved: number; failed: number }> | null = null;
@@ -257,6 +263,11 @@ export class ReachabilityService {
     }
     return draft;
   }
+  // The lifecycle follows one route. An event about another held handle never moves it; with no
+  // route followed yet, the event is the lifecycle's to accept or refuse.
+  private follows(handle: Handle): boolean {
+    return this.lifecycle.handle === null || sameHandle(this.lifecycle.handle, handle);
+  }
   private route(id: string, generation: number): Route {
     const route = this.routes.get(id);
     if (!route || route.handle.generation !== generation) {
@@ -274,6 +285,7 @@ export class ReachabilityService {
   private dropRoute(handle: Handle): void {
     const held = this.routes.get(handle.id);
     if (held && sameHandle(held.handle, handle)) this.routes.delete(handle.id);
+    this.withdrawProof(handle);
   }
   state() {
     if (this.lifecycle.phase === "verified") {
@@ -348,6 +360,9 @@ export class ReachabilityService {
     if (before.revision !== input.expectedRevision) {
       throw new ReachabilityError("configuration_stale");
     }
+    // A host change supersedes a start still waiting on its provider, as shutdown does: that
+    // start's route served the listener being replaced, so it closes instead of turning on.
+    ++this.epoch;
     this.reviews.clear();
     // Confining Off is useful even if owned resource cleanup remains uncertain.
     if (input.mode !== "off") {
@@ -782,25 +797,61 @@ export class ReachabilityService {
   publishedOrigins(now = Date.now()): string[] {
     const origins: string[] = [];
     for (const route of this.routes.values()) {
-      if (!this.vouchesForAddress(route, now)) continue;
-      const origin = route.published ? URL.parse(route.published) : null;
+      // An owner-kept address ("Your own address") counts under the same proof rule as a library
+      // route: a request is matched to it only when it arrived for exactly that address.
+      const proven = this.provenRoute(route.handle, now);
+      if (!proven) continue;
+      const origin = proven.published ? URL.parse(proven.published) : null;
       if (origin?.protocol === "https:") origins.push(origin.origin);
     }
     return origins;
   }
-  // The cached row still proves its address: usable, verified, its proof not past its validity
-  // (the same rule `state()` applies to the lifecycle), and no failure observed since. An
-  // owner-kept address ("Your own address") counts too: the library proved it reaches this
-  // process, and a request is matched to it only when it arrived for exactly that address.
-  private vouchesForAddress(route: Route, now: number): boolean {
-    const until = route.verification.validUntil;
-    return (
-      route.state === "usable" &&
-      route.verification.status === "verified" &&
-      until.known &&
-      Date.parse(until.value) > now &&
-      !this.proofLost.has(handleKey(route.handle))
-    );
+  // The one acceptance test for a proof: the full Verified rule (usable, published, verified with
+  // every required check passed, not past its validity or the route's deadline) for this boot,
+  // this instance, the target this process serves and the route's exact origin.
+  private accepts(route: Route, now: number): boolean {
+    return routePresentation(route, this.proofSubject(route), now).label === "Verified";
+  }
+  // What a current proof of this route must name. A host that observes its live listener
+  // (currentTarget) is judged only against that observation: none yet, a read that failed or
+  // one that returned nothing names no target, so no proof matches. The static query target is
+  // used only by a host with no live observer.
+  private proofSubject(route: Route) {
+    const target = this.host.currentTarget ? this.servedTarget : this.host.query.target;
+    return route.origin && target
+      ? {
+          bootId: this.host.identity.bootId,
+          handleGeneration: route.handle.generation,
+          instanceId: this.host.identity.instanceId,
+          origin: route.origin,
+          target,
+        }
+      : null;
+  }
+  // The route as its latest accepted proof showed it, while that proof still passes acceptance.
+  // Discovery and the owner's label both read only this.
+  private provenRoute(handle: Handle, now: number): Route | null {
+    const proven = this.proofs.get(handleKey(handle))?.proven ?? null;
+    return proven && this.accepts(proven, now) ? proven : null;
+  }
+  private proofGeneration(handle: Handle): number {
+    return this.proofs.get(handleKey(handle))?.generation ?? 0;
+  }
+  // The route can no longer be shown to be at its address: stop trusting it now and fence off
+  // any proof still in flight that observed it earlier.
+  private withdrawProof(handle: Handle): void {
+    this.proofs.set(handleKey(handle), { generation: this.proofGeneration(handle) + 1, proven: null });
+  }
+  // The outcome of a proof the service asked for, begun at `generation`. Only an accepted result begun
+  // after the last loss proves the route and ends an observation outage; anything else withdraws it.
+  private recordProof(route: Route, generation: number): boolean {
+    if (this.proofGeneration(route.handle) !== generation || !this.accepts(route, Date.now())) {
+      this.withdrawProof(route.handle);
+      return false;
+    }
+    this.proofs.set(handleKey(route.handle), { generation, proven: route });
+    if (this.reasons.get(route.handle.id) === "route_observation_unavailable") this.reasons.delete(route.handle.id);
+    return true;
   }
   approvesChallengeAuthority(authority: string): boolean {
     const origins = [
@@ -853,6 +904,10 @@ export class ReachabilityService {
     // it: the outcome is unknown, exactly as for a close that throws. No caller installs it.
     const closing = this.api.closeRoute({ handle, home: this.host.query.home, mode: "remove" }).then((reply) => {
       if (!closeReplyNames(reply, handle)) throw new ReachabilityError("close_reply_mismatch");
+      // The outcome replaces the held row before this close leaves the in-flight map, so a later
+      // stop of the same handle reads it instead of the row from before the close.
+      const held = this.routes.get(handle.id);
+      if (held && sameHandle(held.handle, handle)) this.routes.set(handle.id, reply);
       return reply;
     });
     this.closing.set(key, closing);
@@ -867,8 +922,7 @@ export class ReachabilityService {
     if (stopTombstone) {
       // The lifecycle follows one route. A retry for another retained handle closes that handle
       // without rebinding, stopping or settling the route the lifecycle tracks.
-      const tracked = this.lifecycle.handle;
-      const own = tracked === null || sameHandle(tracked, handle);
+      const own = this.follows(handle);
       if (own) {
         // A retry arrives from any phase (an open review, or a stop that did not confirm).
         // Restore the intent where the lifecycle takes it; otherwise just bind the handle.
@@ -999,7 +1053,8 @@ export class ReachabilityService {
   }
   // The target this process serves now, as the host reports it. The desktop host builds its query with an
   // empty target and moves it only on a settings apply, so a proof taken against the real target never equals
-  // query.target. A host with no currentTarget, or a read that failed, falls back to query.target (fail closed).
+  // query.target. Null until observed, and after a read that failed or returned nothing: `proofSubject` then
+  // names no target for a host with a live observer. Only a host with no currentTarget uses query.target.
   private servedTarget: string | null = null;
   private async observeServedTarget(): Promise<void> {
     try {
@@ -1009,16 +1064,13 @@ export class ReachabilityService {
     }
   }
   presentation(route: Route) {
-    const current = route.origin
-      ? {
-          bootId: this.host.identity.bootId,
-          handleGeneration: route.handle.generation,
-          instanceId: this.host.identity.instanceId,
-          origin: route.origin,
-          target: this.servedTarget ?? this.host.query.target,
-        }
-      : null;
-    return routePresentation(route, current, Date.now(), this.reasons.get(route.handle.id));
+    const now = Date.now();
+    const shown = routePresentation(route, this.proofSubject(route), now, this.reasons.get(route.handle.id));
+    // Verified is the proof record's verdict, the same one discovery uses; the row only supplies
+    // the other labels, the actions and the reason.
+    const proven = this.provenRoute(route.handle, now) !== null;
+    const label: typeof shown.label = proven ? "Verified" : shown.label === "Verified" ? "Unpublished" : shown.label;
+    return { ...shown, label };
   }
   observeHostConfinement(confinement: import("@tnunamak/gozar").Observation<boolean>): void {
     this.transition({ confinement, type: "host-confinement" });
@@ -1213,6 +1265,11 @@ export class ReachabilityService {
               usage,
               wait: "verified",
             });
+      // Observe the listener this process serves now, before the allocation is installed. Until
+      // it is installed no Off save or shutdown can see it, so this start stays its only close
+      // owner; the epoch check right after installing (no await between) then also covers a
+      // host change during this read, and the start's proof is judged against this observation.
+      await this.observeServedTarget();
       this.routes.set(route.handle.id, route);
       // Policy: a start superseded while in flight (shutdown, a stop, a recovery) owns the route it
       // just created and closes it, whatever its kind, because the owner is told this Turn on
@@ -1220,12 +1277,12 @@ export class ReachabilityService {
       if (epoch !== this.epoch) {
         // A close that does not confirm, or that throws, leaves the route owed. The failure
         // carries it, so the start's journal record keeps the exact handle for the next restart.
-        // A confirmed close owes nothing, and the journal's merge never lets this record replace
-        // confirmed evidence.
-        let owed: Route | undefined;
+        // A confirmed close owes nothing: the failure carries the exact closed view, so the
+        // journal settles the start with its cleanup confirmed instead of possibly live.
+        let outcome: Route;
         try {
           const closed = await this.stop(route.handle.id, route.handle.generation, true);
-          if (closed.cleanup.state !== "confirmed") owed = owedRoute(route, [closed]);
+          outcome = closed.cleanup.state === "confirmed" && sameHandle(closed.handle, route.handle) ? closed : owedRoute(route, [closed]);
         } catch (closeError) {
           // The close outcome is unknown. Wrap the cause; never mutate it.
           throw new ReachabilityError(
@@ -1234,10 +1291,11 @@ export class ReachabilityService {
             closeError
           );
         }
-        throw new ReachabilityError("operation_superseded", owed);
+        throw new ReachabilityError("operation_superseded", outcome);
       }
       this.transition({ handle: route.handle, type: "allocated" });
-      if (route.verification.status === "verified" && route.published) {
+      // A start that waited for verification is a proof the service asked for.
+      if (this.recordProof(route, this.proofGeneration(route.handle))) {
         this.transition({ epoch: this.lifecycle.epoch, type: "proof-passed" });
       }
       if (applyingOrigin) this.ownerOrigins.set(handleKey(route.handle), applyingOrigin);
@@ -1277,6 +1335,7 @@ export class ReachabilityService {
     void this.refreshProof(handle, abort.signal);
   }
   private noteProof(route: Route): void {
+    if (!this.follows(route.handle)) return;
     if (this.lifecycle.phase === "verified" && (!route.published || route.verification.status !== "verified")) {
       this.transition({ type: "proof-expired" });
     }
@@ -1290,29 +1349,35 @@ export class ReachabilityService {
           event.route.handle.generation === handle.generation
         ) {
           this.routes.set(handle.id, event.route);
-          this.proofLost.delete(handleKey(handle));
+          // A notification can only take proof away: a route reported ended or no longer fresh
+          // is withdrawn, and one reported healthy waits for a check like any other.
+          if (event.type === "terminal" || !this.accepts(event.route, Date.now())) this.withdrawProof(handle);
           if (event.route.cleanup.state === "confirmed") this.ownerOrigins.delete(handleKey(handle));
           if (event.type === "terminal") {
             this.unsettled.delete(handle.id);
             this.watchers.get(handle.id)?.abort();
             this.watchers.delete(handle.id);
           }
+          // A watch of a route the lifecycle does not follow changes only that route.
           if (event.route.state === "lost") {
-            this.transition({ type: "agent-exit" });
+            if (this.follows(handle)) this.transition({ type: "agent-exit" });
             await this.stop(handle.id, handle.generation, true);
           } else if (event.type === "consent_changed") {
-            this.transition({ type: "approval-changed" });
+            if (this.follows(handle)) this.transition({ type: "approval-changed" });
           } else {
             this.noteProof(event.route);
           }
         }
       }
     } catch {
-      if (!signal.aborted) {
-        this.proofLost.add(handleKey(handle));
-        this.reasons.set(handle.id, "route_observation_unavailable");
-        if (this.lifecycle.phase === "verified") this.transition({ type: "proof-expired" });
-      }
+      // Handled below with a watch that ended: either way the route is no longer observed.
+    }
+    // Only a stop, a terminal event or shutdown aborts the watch on purpose. A watch that
+    // failed or simply ended leaves the route unobserved, so its address stops counting.
+    if (!signal.aborted) {
+      this.withdrawProof(handle);
+      this.reasons.set(handle.id, "route_observation_unavailable");
+      if (this.follows(handle) && this.lifecycle.phase === "verified") this.transition({ type: "proof-expired" });
     }
   }
   // The library's watcher reports changes, not polls, and a proof timestamp is
@@ -1335,38 +1400,72 @@ export class ReachabilityService {
       }
     }
   }
-  async check(id: string, generation: number): Promise<Route> {
+  // One check at a time per route. A background refresh and an owner's recheck never overlap: a
+  // caller that arrives while a check runs waits for it, then runs its own, so every answer is a
+  // fresh observation, recorded in the order the observations were taken.
+  check(id: string, generation: number): Promise<Route> {
+    let key: string;
+    try {
+      key = handleKey(this.route(id, generation).handle);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const running = this.checks.get(key);
+    const next = running ? running.then(() => this.checkOnce(id, generation)) : this.checkOnce(id, generation);
+    const settled = next.then(() => undefined, () => undefined);
+    this.checks.set(key, settled);
+    void settled.then(() => {
+      if (this.checks.get(key) === settled) this.checks.delete(key);
+    });
+    return next;
+  }
+  private async checkOnce(id: string, generation: number): Promise<Route> {
     const route = this.route(id, generation);
-    this.transition({ type: "check" });
+    // A check of another held route (a retained or replaced handle a stale page still names)
+    // records only that route's own proof. With no route followed, the transition refuses.
+    const tracked = this.follows(route.handle);
+    if (tracked) this.transition({ type: "check" });
     const epoch = this.lifecycle.epoch;
+    // Read again after every await: the route followed at entry may have been stopped or replaced
+    // (and another route's check begun) while this one waited. Only a check whose route is still
+    // followed, under the same lifecycle epoch, may move the lifecycle.
+    const stillFollowed = () => tracked && this.follows(route.handle) && epoch === this.lifecycle.epoch;
     const proofCall = { handle: route.handle };
     this.proofCalls.set(handleKey(route.handle), proofCall);
+    const proofGeneration = this.proofGeneration(route.handle);
     try {
       const current = await this.api.routeStatus({ handle: route.handle, home: this.host.query.home });
       await this.observeServedTarget();
-      // A stop, a consent change or another check that settled while this one
-      // waited has moved the lifecycle on, so this proof no longer applies.
-      if (epoch !== this.lifecycle.epoch || this.lifecycle.stopTombstone || this.lifecycle.phase !== "checking") {
+      // The outcome goes into the proof record before any answer is composed. A stop or a consent
+      // change that moved the lifecycle on while this check waited means a passing result no
+      // longer applies; a failing one still withdraws the route.
+      const moved = tracked && (!stillFollowed() || this.lifecycle.stopTombstone || this.lifecycle.phase !== "checking");
+      if (moved) {
+        if (!this.accepts(current, Date.now())) this.withdrawProof(route.handle);
         return this.route(id, generation);
       }
-      this.routes.set(id, current);
-      this.proofLost.delete(handleKey(current.handle));
-      this.unsettled.delete(id);
-      this.transition({
-        epoch: this.lifecycle.epoch,
-        type: current.verification.status === "verified" && current.published ? "proof-passed" : "proof-failed",
-      });
-      return current;
+      // If the route was withdrawn while this check waited, what it saw predates the loss: it is
+      // recorded as a failure and the cached row is left as it was.
+      const fenced = this.proofGeneration(route.handle) !== proofGeneration;
+      const proven = this.recordProof(current, proofGeneration);
+      if (!fenced) {
+        this.routes.set(id, current);
+        this.unsettled.delete(id);
+      }
+      if (tracked) this.transition({ epoch: this.lifecycle.epoch, type: proven ? "proof-passed" : "proof-failed" });
+      return fenced ? this.route(id, generation) : current;
     } catch (error) {
-      // A check that failed could not re-observe the target, so the last one no longer vouches for
-      // the label, and the cached row no longer vouches for the address.
-      this.servedTarget = null;
-      this.proofLost.add(handleKey(route.handle));
-      if ((error as { code?: string }).code === "route_not_found") this.unsettled.delete(id);
-      if ((error as { code?: string }).code === "proof_refresh_unsupported") {
-        this.reasons.set(id, "proof_refresh_unsupported");
+      // A failed provider call is evidence about this route only: its own proof is withdrawn. It
+      // says nothing about the live listener, so the served target (which every route's proof is
+      // judged against) is left as the last read set it; a failed read clears it on its own.
+      this.withdrawProof(route.handle);
+      const code = (error as { code?: string }).code;
+      if (code === "route_not_found") this.unsettled.delete(id);
+      if (code === "proof_refresh_unsupported") this.reasons.set(id, "proof_refresh_unsupported");
+      // Only the route the lifecycle still follows moves it.
+      if (stillFollowed() && code === "proof_refresh_unsupported") {
         this.transition({ type: "proof-refresh-unsupported" });
-      } else {
+      } else if (stillFollowed()) {
         const failed = reduceLifecycle(this.lifecycle, { type: "proof-failed" });
         if (failed.accepted) {
           this.lifecycle = failed.state;
@@ -1384,8 +1483,18 @@ export class ReachabilityService {
     await this.host.acknowledgeDisconnect(acknowledged);
   }
   async stop(id: string, generation: number, acknowledged: boolean): Promise<Route> {
-    const route = this.route(id, generation);
+    const seen = this.route(id, generation);
     await this.host.acknowledgeDisconnect(acknowledged);
+    // Another close of this exact handle (a start closing its own route, shutdown) may have
+    // finished while the acknowledgment was awaited. Read the route again: a cleanup that was
+    // confirmed meanwhile stands, and nothing closes it a second time.
+    const route = this.route(id, generation);
+    this.withdrawProof(route.handle);
+    if (seen.cleanup.state !== "confirmed" && route.cleanup.state === "confirmed") {
+      this.watchers.get(id)?.abort();
+      this.watchers.delete(id);
+      return route;
+    }
     if (route.cleanup.state === "confirmed") {
       this.watchers.get(id)?.abort();
       this.watchers.delete(id);
@@ -1393,9 +1502,14 @@ export class ReachabilityService {
       this.routes.set(id, closed);
       return closed;
     }
-    this.transition({ type: "stop" });
-    ++this.epoch;
-    this.reviews.clear();
+    // Stopping a route the lifecycle does not follow (one a stale page still names) closes that
+    // route only: the followed route's lifecycle, the start epoch and open reviews stay as they are.
+    const followed = this.follows(route.handle);
+    if (followed) {
+      this.transition({ type: "stop" });
+      ++this.epoch;
+      this.reviews.clear();
+    }
     this.runtimeReviews.delete(id);
     this.watchers.get(id)?.abort();
     this.routes.set(id, { ...route, published: null });
@@ -1405,7 +1519,10 @@ export class ReachabilityService {
       this.unreconciled.delete(handleKey(route.handle));
       this.unsettled.delete(id);
     }
-    this.transition({ type: closed.cleanup.state === "confirmed" ? "cleanup-confirmed" : "cleanup-unconfirmed" });
+    // Read again after the close: the lifecycle settles this stop only if it still follows the route.
+    if (followed && this.follows(route.handle)) {
+      this.transition({ type: closed.cleanup.state === "confirmed" ? "cleanup-confirmed" : "cleanup-unconfirmed" });
+    }
     return closed;
   }
   async reviewRuntime(id: string, generation: number): Promise<RuntimeConsentReview> {
@@ -1417,7 +1534,8 @@ export class ReachabilityService {
     } catch (error) {
       if ((error as { code?: string }).code === "proof_refresh_unsupported") {
         this.reasons.set(id, "proof_refresh_unsupported");
-        this.transition({ type: "proof-refresh-unsupported" });
+        if (this.follows(route.handle)) this.transition({ type: "proof-refresh-unsupported" });
+        this.withdrawProof(route.handle);
         this.routes.set(id, { ...route, actions: ["stop"], published: null });
       }
       throw error;
@@ -1491,6 +1609,7 @@ export class ReachabilityService {
         // lands, the record still has no cleanup evidence, so the next boot closes the handle.
         if (route.operationId) void journal.requestStop(route.operationId).catch(ignore);
         advance(handle, "stop");
+        this.withdrawProof(handle);
         if (route.cleanup.state !== "confirmed") {
           this.routes.set(handle.id, { ...route, published: null });
           const closed = await this.closeShared(handle);
