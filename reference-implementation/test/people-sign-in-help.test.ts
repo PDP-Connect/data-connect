@@ -14,6 +14,7 @@ import { after, before, test } from "node:test";
 
 import { issueOwnerToken } from "../server/auth.ts";
 import { OWNER_SESSION_COOKIE_NAME } from "../server/owner-session.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { beginStorageEpochAfterRestore } from "../server/stores/collection-revision-store.ts";
 import { issueSignInHelpLink } from "../server/people-sign-in-help.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
@@ -118,7 +119,15 @@ function nextPassword(): string {
 	return `a new password for bea, turn ${passwordTurn}`;
 }
 
-async function useLink(token: string, cookie = ""): Promise<Answer> {
+/** The device cookie each person's browser got when they last turned help on: a link works only there. */
+const device: Partial<Record<"A" | "B", string>> = {};
+
+async function preview(token: string, cookie = device.B ?? ""): Promise<Answer> {
+	return await call(cookie, "/owner/sign-in-help/preview", { token });
+}
+
+/** By default from B's own browser, signed out. */
+async function spendLink(token: string, cookie = device.B ?? ""): Promise<Answer> {
 	const newPassword = nextPassword();
 	const used = await call(cookie, "/owner/sign-in-help/use", { newPassword, token });
 	if (used.status === 200) bPassword = newPassword;
@@ -126,7 +135,14 @@ async function useLink(token: string, cookie = ""): Promise<Answer> {
 }
 
 async function setHelp(cookie: string, on: boolean, currentPassword?: string): Promise<Answer> {
-	return await call(cookie, "/owner/sign-in-help", { on, ...(currentPassword === undefined ? {} : { currentPassword }) });
+	const answer = await call(cookie, "/owner/sign-in-help", { on, ...(currentPassword === undefined ? {} : { currentPassword }) });
+	const set = answer.cookies.find((value) => value.startsWith("pdpp_sign_in_help_device="));
+	if (answer.status === 204 && on) {
+		assert.match(set ?? "", /HttpOnly/, "turning help on leaves a secret in this browser");
+		assert.match(set ?? "", /Path=\/owner\/sign-in-help/);
+		device[cookie === a ? "A" : "B"] = (set ?? "").split(";", 1)[0] ?? "";
+	}
+	return answer;
 }
 
 async function activity(cookie: string) {
@@ -188,17 +204,17 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 	assert.ok(stored.some((row) => row.token_hash === createHash("sha256").update(token).digest("hex")));
 
 	assert.equal((await call(a, "/owner/sign-in-help/preview", { token })).status, 409, "the admin's signed-in browser cannot open it");
-	const adminUse = await useLink(token, a);
+	const adminUse = await spendLink(token, a);
 	assert.equal(adminUse.status, 409, "nor set B's password with it");
-	assert.equal((await call("", "/owner/sign-in-help/preview", { token })).body?.signInName, SIGN_IN_NAMES.B);
+	assert.equal((await preview(token)).body?.signInName, SIGN_IN_NAMES.B);
 
 	const oldPassword = bPassword;
-	const used = await useLink(token);
+	const used = await spendLink(token);
 	assert.equal(used.status, 200);
 	assert.equal(used.body?.signInName, SIGN_IN_NAMES.B);
 	assert.deepEqual(used.cookies.filter((cookie) => cookie.startsWith(`${OWNER_SESSION_COOKIE_NAME}=`)), [], "using the link signs nobody in");
 
-	const again = await useLink(token);
+	const again = await spendLink(token);
 	assert.equal(again.status, 404, "a used link is refused");
 
 	assert.equal((await call(b1, "/owner/sessions")).status, 401, "B's sessions ended");
@@ -243,13 +259,37 @@ test("a link sets B's new password once, ends B's sessions and tokens, and gives
 	}
 });
 
+test("the link alone sets nothing: only the browser where B turned help on can use it, so the admin who made it cannot", async () => {
+	const ids = await personIds();
+	const b = await signInB();
+	assert.equal((await setHelp(b, true, bPassword)).status, 204);
+	const token = tokenOf((await issueFor(a, ids.B)).body?.link);
+	const before = bPassword;
+	// The admin, signed out, holding the link; with A's own help cookie; with a made-up one.
+	for (const cookie of ["", device.A ?? "pdpp_sign_in_help_device=", `pdpp_sign_in_help_device=${"x".repeat(43)}`]) {
+		const looked = await preview(token, cookie);
+		assert.equal(looked.status, 403);
+		assert.equal((looked.body?.error as { code?: string } | undefined)?.code, "sign_in_help_other_browser");
+		assert.ok(!looked.text.includes(SIGN_IN_NAMES.B), "it does not say whose link it is");
+		const tried = await spendLink(token, cookie);
+		assert.equal(tried.status, 403, "and cannot set B's password");
+	}
+	assert.equal(bPassword, before);
+	assert.ok(await signInB(), "B's password is unchanged");
+	const [link] = await sqlAll<{ used_at: unknown }>("SELECT used_at FROM people_sign_in_help_links WHERE token_hash = ?", [
+		createHash("sha256").update(token).digest("hex"),
+	]);
+	assert.equal(link?.used_at, null, "the link is not spent");
+	assert.equal((await spendLink(token)).status, 200, "B's own browser still can");
+});
+
 test("turning help off ends an unused link at once, and both people see why", async () => {
 	const ids = await personIds();
 	const b = await signInB();
 	const token = tokenOf((await issueFor(a, ids.B)).body?.link);
 	assert.equal((await setHelp(b, false)).status, 204, "turning help off needs only B's session");
 	assert.equal((await call("", "/owner/sign-in-help/preview", { token })).status, 404);
-	assert.equal((await useLink(token)).status, 404, "a link is refused after B turned help off");
+	assert.equal((await spendLink(token)).status, 404, "a link is refused after B turned help off");
 	assert.equal(await canHelp(a, SIGN_IN_NAMES.B), false);
 	assert.equal((await issueFor(a, ids.B)).status, 404, "and no new one can be made");
 	for (const events of [await activity(b), await activity(a)]) {
@@ -265,7 +305,7 @@ test("pausing B ends the link, and letting B back in does not bring it back", as
 	assert.equal((await call(a, `/owner/people/${ids.B}/access`, { action: "pause" })).status, 204);
 	assert.equal((await issueFor(a, ids.B)).status, 404, "no link for a paused person");
 	assert.equal((await call(a, `/owner/people/${ids.B}/access`, { action: "restore" })).status, 204);
-	assert.equal((await useLink(token)).status, 404, "the link made before the pause stays dead");
+	assert.equal((await spendLink(token)).status, 404, "the link made before the pause stays dead");
 	assert.ok((await activity(a)).some((event) => event.kind === "cancelled" && event.reason === "access_ended"));
 });
 
@@ -307,12 +347,12 @@ test("an expired link is refused, and a backup restore cancels an unused one", a
 		Math.floor(Date.now() / 1000) - 1,
 		hash,
 	]);
-	assert.equal((await useLink(expired)).status, 404, "an expired link is refused");
+	assert.equal((await spendLink(expired)).status, 404, "an expired link is refused");
 	assert.ok((await activity(b)).some((event) => event.kind === "expired"), "B sees it expired");
 
 	const restored = tokenOf((await issueFor(a, ids.B)).body?.link);
-	await beginStorageEpochAfterRestore();
-	assert.equal((await useLink(restored)).status, 404, "a link from before a restore cannot be used after it");
+	await beginStorageEpochAfterRestore(systemScope("test"));
+	assert.equal((await spendLink(restored)).status, 404, "a link from before a restore cannot be used after it");
 	assert.ok((await activity(a)).some((event) => event.kind === "cancelled" && event.reason === "restored"));
 });
 

@@ -75,6 +75,7 @@ import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
 import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import { attachPeopleRoutes, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
+import { signInHelpDeviceCookie } from "./people-sign-in-help.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
 import { openInstanceSession, readOpenPersonRole as readOpenPersonRoleOf, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
@@ -2189,6 +2190,8 @@ export function createOwnerAuthPlaceholder({
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
       resolvePublicOrigin,
+      setSignInHelpDevice: (req, res, secret) =>
+        appendSetCookie(res, signInHelpDeviceCookie(secret, { secure: forceSecureCookies || isSecureRequest(req) })),
       signInNameRequired,
     });
 

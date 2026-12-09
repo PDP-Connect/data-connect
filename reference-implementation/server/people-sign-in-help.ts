@@ -19,9 +19,13 @@
  *
  * Only for a person with their own password. A person who signs in only through a sign-in service gets back in
  * through that service; a link here would add a password the admin could set, so the server refuses it.
+ *
+ * The link alone is not enough. The admin who made it holds it too, so a link works only in the browser where the
+ * person turned help on: turning it on leaves a secret there (an HttpOnly cookie scoped to these routes) and keeps
+ * only its SHA-256. Opened anywhere else, including the admin's own browser, a link sets nothing.
  */
 
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { OwnerPasswordVerifier, } from "./owner-password-verifier.ts";
 import { parseOwnerPasswordVerifier } from "./owner-password-verifier.ts";
 import type {
@@ -52,6 +56,34 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 function hashToken(token: string): string {
 	return createHash("sha256").update(token).digest("hex");
+}
+
+/** The cookie that marks the browser where the person turned help on. Sent only to the help routes. */
+export const SIGN_IN_HELP_DEVICE_COOKIE = "pdpp_sign_in_help_device";
+const DEVICE_COOKIE_SECONDS = 400 * 24 * 60 * 60;
+
+/** A new secret for the browser that turns help on. */
+export function newSignInHelpDeviceSecret(): string {
+	return randomBytes(32).toString("base64url");
+}
+
+/** Set (a secret) or clear (null) the device cookie. HttpOnly, sent only to `/owner/sign-in-help` routes, same site only. */
+export function signInHelpDeviceCookie(secret: string | null, { secure }: { readonly secure: boolean }): string {
+	return [
+		`${SIGN_IN_HELP_DEVICE_COOKIE}=${secret ?? ""}`,
+		"HttpOnly",
+		"SameSite=Strict",
+		"Path=/owner/sign-in-help",
+		...(secure ? ["Secure"] : []),
+		`Max-Age=${secret ? DEVICE_COOKIE_SECONDS : 0}`,
+	].join("; ");
+}
+
+function isTheDevice(storedHash: string | null, secret: string | undefined): boolean {
+	if (!storedHash || !secret || !TOKEN_PATTERN.test(secret)) { return false; }
+	const presented = Buffer.from(hashToken(secret), "hex");
+	const stored = Buffer.from(storedHash, "hex");
+	return presented.length === stored.length && timingSafeEqual(presented, stored);
 }
 
 function fence<T>(body: (tx: FenceTransaction) => Promise<T>): Promise<T> {
@@ -96,9 +128,12 @@ export type SetSignInHelpResult = "changed" | "unchanged" | "unavailable";
 
 /**
  * Turn the person's own help on or off. Turning it off ends any unused link at once; either change moves the
- * revision on, so a link made before cannot be used after.
+ * revision on, so a link made before cannot be used after. Turning it on binds links to the browser holding
+ * `deviceSecret` (turning it on again moves them to the new browser); turning it off forgets the browser.
  */
-export async function setSignInHelp(person: PersonRecord, on: boolean): Promise<SetSignInHelpResult> {
+export async function setSignInHelp(person: PersonRecord, choice: { readonly on: true; readonly deviceSecret: string } | { readonly on: false }): Promise<SetSignInHelpResult> {
+	const { on } = choice;
+	const deviceHash = choice.on ? hashToken(choice.deviceSecret) : null;
 	return await fence(async (tx) => {
 		const [row] = await tx.query<{ person_id: string; on: number | string; available: number | boolean }>(
 			`SELECT person_id, sign_in_help_on AS "on",
@@ -108,11 +143,14 @@ export async function setSignInHelp(person: PersonRecord, on: boolean): Promise<
 		);
 		if (!row) { return "unavailable"; }
 		if (on && !row.available) { return "unavailable"; }
-		if ((Number(row.on) === 1) === on) { return "unchanged"; }
+		if ((Number(row.on) === 1) === on) {
+			await tx.exec("UPDATE people SET sign_in_help_device_hash = ? WHERE person_id = ?", [deviceHash, row.person_id]);
+			return "unchanged";
+		}
 		const now = nowSeconds();
 		await tx.exec(
-			"UPDATE people SET sign_in_help_on = ?, sign_in_help_revision = sign_in_help_revision + 1 WHERE person_id = ?",
-			[on ? 1 : 0, row.person_id],
+			"UPDATE people SET sign_in_help_on = ?, sign_in_help_revision = sign_in_help_revision + 1, sign_in_help_device_hash = ? WHERE person_id = ?",
+			[on ? 1 : 0, deviceHash, row.person_id],
 		);
 		if (!on) {
 			await tx.exec(
@@ -170,7 +208,7 @@ export async function issueSignInHelpLink(admin: PersonRecord, target: PersonRec
 }
 
 /** The link's row, only while every condition for using it holds. */
-const USABLE_LINK = `SELECT l.link_id, p.person_id, p.subject_id, p.sign_in_name, h.name AS helper_name
+const USABLE_LINK = `SELECT l.link_id, p.person_id, p.subject_id, p.sign_in_name, p.sign_in_help_device_hash AS device_hash, h.name AS helper_name
 	FROM people_sign_in_help_links l
 	JOIN people p ON p.person_id = l.person_id
 	JOIN people h ON h.person_id = l.helper_id
@@ -182,33 +220,48 @@ interface UsableRow {
 	person_id: string;
 	subject_id: string;
 	sign_in_name: string | null;
+	device_hash: string | null;
 	helper_name: string;
 }
 
-/** Whether a link can be used now, who it is for and who made it. Changes nothing. */
+/** A link that works, opened in a browser other than the one where the person turned help on. */
+export const OTHER_BROWSER = "other_browser";
+
+/**
+ * Whether a link can be used now in this browser (`device` is its device cookie), who it is for and who made
+ * it. Changes nothing.
+ */
 export async function previewSignInHelpLink(
 	token: string,
-): Promise<{ readonly subjectId: string; readonly signInName: string | null; readonly helperName: string } | null> {
+	device: string | undefined,
+): Promise<{ readonly subjectId: string; readonly signInName: string | null; readonly helperName: string } | typeof OTHER_BROWSER | null> {
 	if (!TOKEN_PATTERN.test(token)) { return null; }
 	const [row] = await sqlAll<UsableRow>(USABLE_LINK, [hashToken(token), nowSeconds()]);
-	return row ? { subjectId: row.subject_id, signInName: row.sign_in_name, helperName: row.helper_name } : null;
+	if (!row) { return null; }
+	if (!isTheDevice(row.device_hash, device)) { return OTHER_BROWSER; }
+	return { subjectId: row.subject_id, signInName: row.sign_in_name, helperName: row.helper_name };
 }
 
 /**
  * Spend the link and set the new password in one fenced write: the password is set, every session and token
  * for scripts and tools of the person ends, and the notice is left. No session is made for anyone. Returns
- * null when the link cannot be used (unknown, used, expired, cancelled, or help taken away since it was made).
+ * null when the link cannot be used (unknown, used, expired, cancelled, or help taken away since it was made),
+ * and `OTHER_BROWSER` when it is opened anywhere but the browser where the person turned help on.
  */
 export async function useSignInHelpLink(input: {
 	readonly token: string;
+	/** The device cookie of the browser using the link; only the person's own browser has the right one. */
+	readonly device: string | undefined;
 	readonly newVerifier: OwnerPasswordVerifier;
-}): Promise<{ readonly signInName: string | null } | null> {
+}): Promise<{ readonly signInName: string | null } | typeof OTHER_BROWSER | null> {
 	if (!TOKEN_PATTERN.test(input.token)) { return null; }
 	const verifierJson = JSON.stringify(parseOwnerPasswordVerifier(input.newVerifier));
 	return await fence(async (tx) => {
 		const now = nowSeconds();
 		const [link] = await tx.query<UsableRow>(USABLE_LINK, [hashToken(input.token), now]);
 		if (!link) { return null; }
+		// The link stays unused: the person can still open it in their own browser.
+		if (!isTheDevice(link.device_hash, input.device)) { return OTHER_BROWSER; }
 		await tx.exec("UPDATE people_sign_in_help_links SET used_at = ? WHERE link_id = ? AND used_at IS NULL", [now, link.link_id]);
 		await tx.exec(
 			"UPDATE people SET verifier_json = ?, sign_in_help_notice_link_id = ? WHERE person_id = ?",

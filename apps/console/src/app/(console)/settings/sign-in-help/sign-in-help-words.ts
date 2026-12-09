@@ -26,7 +26,7 @@ export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it 
 /** Settings › Password and sign-in. */
 export const SETTING_LABEL = "Let an admin help me get back in";
 export const SETTING_ON =
-  "On. An admin can make a one-use link that lets you choose a new password. You’d see a notice the next time you sign in.";
+  "On. An admin can make a one-use link that lets you choose a new password. It works only in the browser where you turned this on. You’d see a notice the next time you sign in.";
 export const SETTING_OFF = "Off. Only your recovery code, or a device that is still signed in, gets you back in.";
 export const SETTING_PASSWORD_PROMPT = "Enter your password to turn this on.";
 
@@ -40,12 +40,15 @@ export function helpActionLabel(name: string): string {
   return `Help ${name} sign in again`;
 }
 export function linkMadeSentence(name: string): string {
-  return `This link works once, for 1 hour. Send it only to ${name}. It lets ${name} choose a new password and signs ${name} out everywhere. You won’t see the password.`;
+  return `This link works once, for 1 hour, and only in the browser where ${name} turned on admin help. Send it only to ${name}. It lets ${name} choose a new password and signs ${name} out everywhere. You won’t see the password.`;
 }
 
 /** The link page. */
 export const LINK_UNAVAILABLE = "This link can’t be used any more. Ask for a new one.";
 export const LINK_SIGNED_IN = "Sign out first. This link is for someone signing in again.";
+/** The admin holds the link too, so it works only where the person turned help on. */
+export const LINK_OTHER_BROWSER = "Open this link in the browser where you turned on admin help.";
+export const LINK_OTHER_BROWSER_DETAIL = "The person who sent it can’t use it for you.";
 export const LINK_ENDS_SESSIONS = "This signs you out on every device and ends access for your scripts and tools.";
 
 export const signInHelpState = z.object({
