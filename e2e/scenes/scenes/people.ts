@@ -112,7 +112,7 @@ export const peopleScenes = [
     pages: [{
       path: people,
       actions: [{ role: "button", name: "Invite someone" }],
-      expect: "Other people can only reach this DataConnect on your home network.",
+      expect: "Other people can only reach this DataConnect from the same network.",
     }],
   }),
   defineScene({
@@ -122,7 +122,7 @@ export const peopleScenes = [
     pages: [{
       path: people,
       actions: [{ role: "button", name: "Invite someone" }],
-      expect: "Set up an address other devices can open before you make a link.",
+      expect: "Other people cannot reach this DataConnect yet. Turn on remote access first.",
       expectedConsole: [missingBackgroundReachability],
     }],
   }),
@@ -186,7 +186,7 @@ export const peopleScenes = [
     id: "accept-intro",
     title: "Joining: the invitation's first page, opened signed out",
     steps: [admin, invite("maya", "Maya Rivera")],
-    pages: [{ name: "intro", path: inviteLink("maya"), signedOut: true, expect: "invited you to DataConnect.", also: ["Who can see your data"] }],
+    pages: [{ name: "intro", path: inviteLink("maya"), signedOut: true, expect: "Your own private copy of your data from the services you use.", also: ["Who can see your data"] }],
   }),
   defineScene({
     id: "accept-intro-open",
