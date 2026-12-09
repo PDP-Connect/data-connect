@@ -19,6 +19,7 @@ import {
   type PeopleActionResult,
   type PeopleChange,
   signInHelpLink,
+  UNCONFIRMED_INVITE_WORDS,
 } from "./people-model.ts";
 
 const personIdPattern = /^[A-Za-z0-9_-]{1,80}$/;
@@ -77,14 +78,17 @@ export async function cancelInvite(id: string): Promise<PeopleActionResult> {
   return { ok: true };
 }
 
-export async function checkFirstInvite(signInName: string): Promise<CheckFirstInviteResult> {
+export async function checkFirstInvite(signInName: string, displayName: string): Promise<CheckFirstInviteResult> {
+  if (typeof displayName !== "string" || !displayName.trim() || displayName.trim().length > 100) {
+    return { ok: false, message: "Enter a name between 1 and 100 characters." };
+  }
   if (typeof signInName !== "string" || !signInNamePattern.test(signInName.trim())) {
     return {
       ok: false,
       message: "Use 2 to 32 letters, numbers, dots, dashes or underscores, starting with a letter or number.",
     };
   }
-  const response = await postPeople("/owner/people/first-invite", { signInName });
+  const response = await postPeople("/owner/people/first-invite", { name: displayName.trim(), signInName });
   if (!response.ok) {
     return failure(response, "Couldn't turn on invitations. Try again.");
   }
@@ -92,9 +96,8 @@ export async function checkFirstInvite(signInName: string): Promise<CheckFirstIn
   if (!outcome.success) {
     return { ok: false, message: "Could not check who owns the data. Try again." };
   }
-  if (outcome.data.invitingAllowed) {
-    revalidatePath(PEOPLE_PATH);
-  }
+  // No revalidation here: it would re-render this page under the result the admin has not read yet.
+  // The roster is dynamic and reads the pass afresh when "Invite someone" opens it.
   return { ok: true, ...outcome.data };
 }
 
@@ -132,7 +135,7 @@ export async function helpSignIn(id: string): Promise<HelpSignInResult> {
   return { ok: true, link: await shareableLink(target, made.data.link), expiresAt: made.data.expiresAt };
 }
 
-export async function createInvite(name: string): Promise<CreateInvitationResult> {
+export async function createInvite(name: string, idempotencyKey: string): Promise<CreateInvitationResult> {
   if (typeof name !== "string" || !name.trim() || name.trim().length > 100) {
     return { ok: false, message: "Enter a name between 1 and 100 characters." };
   }
@@ -144,17 +147,52 @@ export async function createInvite(name: string): Promise<CreateInvitationResult
       message: "Set up an address another device can open in Remote access before making an invitation.",
     };
   }
-  const response = await postPeople("/owner/people/invites", { name });
+  const response = await postPeople("/owner/people/invites", { idempotencyKey, name });
+  if (response.status >= 500) {
+    // A lost connection (requestPeople answers 503 for it) or a server error says nothing about whether the
+    // invitation was saved. The page keeps this attempt's key, so the same press again returns that invitation.
+    return { ok: false, message: UNCONFIRMED_INVITE_WORDS, ambiguous: true };
+  }
   if (response.status !== 201) {
     return failure(response, "Could not create an invitation. Try again.");
   }
   const invite = createdInvitation.safeParse(await response.json().catch(() => null));
   if (!invite.success) {
-    return { ok: false, message: "Could not show the invitation. Try again." };
+    // The server answered 201: the invitation exists, but its one-time link did not reach us.
+    return { ok: false, message: UNCONFIRMED_INVITE_WORDS, ambiguous: true };
   }
   const link = await shareableLink(target, invite.data.link);
   if (target.kind === "desktop") {
     return { ok: true, link, hasOutsideAddress: target.outside };
   }
   return { ok: true, ...invite.data, link };
+}
+
+/**
+ * "Make them mine": give the only person here the records that have no owner, then check again.
+ * The server refuses anyone who is not the admin and any install with two or more people.
+ */
+export async function claimUnassigned(checked: { displayName: string; signInName: string }): Promise<CheckFirstInviteResult> {
+  // The names this page last had checked ride along: the server assigns nothing if it holds others now.
+  const response = await postPeople("/owner/people/claim-unowned", { name: checked.displayName, signInName: checked.signInName });
+  if (!response.ok) {
+    const changed = (await response.clone().json().catch(() => null)) as {
+      error?: { code?: unknown; message?: unknown };
+      displayName?: unknown;
+      signInName?: unknown;
+    } | null;
+    if (changed?.error?.code === "names_changed" && typeof changed.displayName === "string" && typeof changed.signInName === "string") {
+      return {
+        ok: false,
+        message: typeof changed.error.message === "string" ? changed.error.message : "Your names changed. Check again.",
+        changed: { displayName: changed.displayName, signInName: changed.signInName },
+      };
+    }
+    return failure(response, "Could not assign these records. Try again.");
+  }
+  const outcome = firstInviteOutcome.safeParse(await response.json().catch(() => null));
+  if (!outcome.success) {
+    return { ok: false, message: "Could not check who owns the data. Try again." };
+  }
+  return { ok: true, ...outcome.data };
 }

@@ -7,6 +7,9 @@ import { createMemoryOwnerSessionStore } from "../server/owner-session.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
+import { createEphemeralInstanceIdentity } from "../server/instance-identity.ts";
+
+const ephemeralIdentity = createEphemeralInstanceIdentity();
 
 type App = Parameters<OwnerAuthPlaceholder["attachRoutes"]>[0];
 type Handler = Parameters<App["get"]>[1];
@@ -18,6 +21,7 @@ for (const source of ["desktop", "env", "app"] as const) test(`login recovery hi
   await peopleStore.adoptInstallOwner("owner_local");
   try {
   const auth = createOwnerAuthPlaceholder({
+    instanceIdentity: () => ephemeralIdentity,
     peopleStore,
     ...(source === "app" ? { passwordVerifier: await createOwnerPasswordVerifier("test-only-not-a-real-password") } : { password: "test-only-not-a-real-password", passwordManagedByDesktop: source === "desktop" }),
     sessionStore: createMemoryOwnerSessionStore(),

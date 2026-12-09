@@ -98,10 +98,10 @@ ENV NODE_ENV=production \
     PDPP_DATA_DIR=/var/lib/pdpp \
     PDPP_REFERENCE_REVISION=${PDPP_REFERENCE_REVISION}
 
-# The server's identity file (invitation links, the key a paired desktop trusts)
-# lives in PDPP_DATA_DIR. Without a volume here it sits in the container's own
-# layer and is new after every redeploy, and every invitation link made before it stops
-# working. Keep the folder on a volume.
+# The server's identity file (the key a paired desktop trusts) lives in
+# PDPP_DATA_DIR. Without a volume here it sits in the container's own layer and is
+# lost on every redeploy, and the server then refuses to start, because the database
+# remembers the identity (deploy/server-identity.md). Keep the folder on a volume.
 RUN mkdir -p /var/lib/pdpp
 
 # The source stage's node_modules already resolves collector-runtime and
@@ -192,10 +192,10 @@ ENV NODE_ENV=production \
     PDPP_DATA_DIR=/var/lib/pdpp \
     PDPP_REFERENCE_REVISION=${PDPP_REFERENCE_REVISION}
 
-# The server's identity file (invitation links, the key a paired desktop trusts)
-# lives in PDPP_DATA_DIR. Without a volume here it sits in the container's own
-# layer and is new after every redeploy, and every invitation link made before it stops
-# working. Keep the folder on a volume.
+# The server's identity file (the key a paired desktop trusts) lives in
+# PDPP_DATA_DIR. Without a volume here it sits in the container's own layer and is
+# lost on every redeploy, and the server then refuses to start, because the database
+# remembers the identity (deploy/server-identity.md). Keep the folder on a volume.
 RUN mkdir -p /var/lib/pdpp
 
 COPY --from=source /app /app

@@ -9,7 +9,9 @@ import { type PeopleRosterModel, peopleRoster } from "./people-model.ts";
 
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 
-test("people roster renders identity, sign-in method, space and separate invitation expiry", async () => {
+const base = { canRestore: false, canHelpSignIn: false, current: false, role: "person" as const, signInContact: null, state: "active" as const };
+
+async function renderRoster(roster: PeopleRosterModel) {
   const { PeopleRoster } = await import("./people-roster.tsx");
   const roster: PeopleRosterModel = {
     now: 1_000_000,
@@ -62,26 +64,111 @@ test("people roster renders identity, sign-in method, space and separate invitat
         cancelInvite={async () => ({ ok: true })}
         changePerson={async () => ({ ok: true })}
         helpSignIn={async () => ({ ok: false, message: "unused" })}
+        inviteOffered
         inviteAction={<button type="button">Invite someone</button>}
         roster={roster}
       />
     )
   ).window;
+  return document;
+}
+
+test("people roster shows names, 'You', space in words and separate invitation expiry, and no sign-in column", async () => {
+  const document = await renderRoster({
+    now: 1_000_000,
+    people: [
+      { ...base, id: "removed", canRestore: true, name: "Jo Rivera", signInName: "jo", signInMethod: "Password", state: "being removed", storageBytes: 512 },
+      { ...base, id: "member", name: "Maya Rivera", signInName: "maya", signInMethod: "Pocket ID", storageBytes: 1_200_000_000 },
+      { ...base, id: "owner", current: true, role: "admin", name: "Sam Rivera", signInName: "sam", signInMethod: "Password", storageBytes: 6_400_000_000 },
+      { ...base, id: "new", name: "Kit Rivera", signInName: null, signInMethod: "Password", storageBytes: 0 },
+    ],
+    invites: [{ id: "invite", name: "Alex Rivera", expiresAt: 1_000_000 + 7 * 86_400 }],
+  });
+  const text = document.body.textContent ?? "";
   assert.equal(document.querySelector("h1")?.textContent, "People");
-  assert.ok(document.body.textContent?.includes("6.40 GB"));
-  assert.ok(document.body.textContent?.includes("Pocket ID"));
-  const jo = [...document.querySelectorAll("li")].find((item) => item.textContent?.includes("Jo Rivera"))?.textContent ?? "";
-  assert.ok(jo.includes("jo") && !jo.includes(" · "), "a contact equal to the sign-in name shows once");
+  assert.equal(document.querySelectorAll("h1").length, 1);
+  assert.ok(text.includes("6.40 GB") && text.includes("1.20 GB"));
+  assert.ok(text.includes("No data yet"));
+  assert.ok(text.includes("Under 1 MB"));
+  assert.ok(!/\b\d+ B\b/.test(text), "no figure is shown in bytes");
+  assert.ok(!text.includes("How they sign in") && !text.includes("Pocket ID") && !text.includes("Password"));
+  assert.ok(!text.includes("—"), "no row shows a dash");
+  assert.equal(document.querySelector("h2")?.textContent, "Invitations");
+  assert.ok(text.includes("expires in 7 days"));
+  assert.ok(text.includes("Bring back"));
+  assert.equal(document.querySelector('button[aria-label="More actions for Sam Rivera"]'), null);
+  const youRows = [...document.querySelectorAll("li")].filter((row) => row.textContent?.includes("You"));
+  assert.equal(youRows.length, 1);
+  assert.ok(youRows[0]?.textContent?.includes("Sam Rivera"));
+});
+
+test("a person who signs in through a service shows its contact under the name, once", async () => {
+  const document = await renderRoster({
+    now: 1,
+    people: [
+      { ...base, id: "m", name: "Maya Rivera", signInContact: "maya@household.invalid", signInName: null, signInMethod: "Pocket ID", storageBytes: 0 },
+      { ...base, id: "j", name: "Jo Rivera", signInContact: "jo", signInName: "jo", signInMethod: "Password", storageBytes: 0 },
+    ],
+    invites: [],
+  });
   const lines = [...document.querySelectorAll("li")].map((item) => item.textContent ?? "");
   assert.ok(lines.some((line) => line.includes("Maya Rivera") && line.includes("maya@household.invalid")), "the service's email is under the name");
-  assert.ok(lines.some((line) => line.includes("Sam Rivera") && line.includes("sam") && !line.includes("@")), "a password person still shows the sign-in name");
-  assert.ok(document.body.textContent?.includes("1.20 GB"));
-  assert.equal(document.querySelector("h2")?.textContent, "Invitations");
-  assert.ok(document.body.textContent?.includes("expires in 7 days"));
-  assert.equal(document.querySelectorAll("h1").length, 1);
-  assert.ok(document.body.textContent?.includes("512 B"));
-  assert.ok(document.body.textContent?.includes("Bring back"));
-  assert.equal(document.querySelector('button[aria-label="More actions for Sam Rivera"]'), null);
+  const jo = lines.find((line) => line.includes("Jo Rivera")) ?? "";
+  assert.ok(jo.includes("jo") && !jo.includes(" · "), "a contact equal to the sign-in name shows once");
+});
+
+test("the space figure carries its label for a phone", async () => {
+  const document = await renderRoster({
+    now: 1,
+    people: [{ ...base, id: "a", current: true, role: "admin", name: "Sam Rivera", signInName: "sam", signInMethod: "Password", storageBytes: 1_200_000_000 }],
+    invites: [],
+  });
+  assert.ok(document.body.textContent?.includes("Space used: 1.20 GB"));
+});
+
+test("people are listed as the admin, then active people, then paused people, then people being removed", async () => {
+  const document = await renderRoster({
+    now: 1,
+    people: [
+      { ...base, id: "p1", name: "Paused One", signInName: "p1", signInMethod: "Password", state: "paused", canRestore: true, storageBytes: 0 },
+      { ...base, id: "a1", name: "Active One", signInName: "a1", signInMethod: "Password", storageBytes: 0 },
+      { ...base, id: "r1", name: "Leaving One", signInName: "r1", signInMethod: "Password", state: "being removed", canRestore: true, storageBytes: 0 },
+      { ...base, id: "ad", current: true, role: "admin", name: "Ada Lead", signInName: "ad", signInMethod: "Password", storageBytes: 0 },
+      { ...base, id: "a2", name: "Active Two", signInName: "a2", signInMethod: "Password", storageBytes: 0 },
+    ],
+    invites: [],
+  });
+  const known = ["Ada Lead", "Active One", "Active Two", "Paused One", "Leaving One"];
+  const names = [...document.querySelectorAll("li")].map((li) => known.find((name) => li.textContent?.includes(name)));
+  assert.deepEqual(names, ["Ada Lead", "Active One", "Active Two", "Paused One", "Leaving One"]);
+});
+
+test("a paused person has one visible action, Let back in, and Remove only in the menu", async () => {
+  const document = await renderRoster({
+    now: 1,
+    people: [
+      { ...base, id: "ad", current: true, role: "admin", name: "Sam Rivera", signInName: "sam", signInMethod: "Password", storageBytes: 0 },
+      { ...base, id: "p", name: "Pat Lee", signInName: "pat", signInMethod: "Password", state: "paused", canRestore: true, storageBytes: 0 },
+    ],
+    invites: [],
+  });
+  const row = [...document.querySelectorAll("li")].find((li) => li.textContent?.includes("Pat Lee"));
+  const labels = [...(row?.querySelectorAll("button") ?? [])].map((button) => button.getAttribute("aria-label") ?? button.textContent);
+  assert.deepEqual(labels, ["Let back in", "More actions for Pat Lee"]);
+});
+
+test("with only the admin here the page makes the promise and offers one Invite someone", async () => {
+  const document = await renderRoster({
+    now: 1,
+    people: [{ ...base, id: "ad", current: true, role: "admin", name: "Sam Rivera", signInName: "sam", signInMethod: "Password", storageBytes: 0 }],
+    invites: [],
+  });
+  assert.ok(
+    document.body.textContent?.includes(
+      "Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect."
+    )
+  );
+  assert.equal([...document.querySelectorAll("button")].filter((b) => b.textContent === "Invite someone").length, 1);
 });
 
 test("the Remove step says what stops now and that the data is kept for 7 days", async () => {
@@ -128,6 +215,7 @@ test("a person who joined through the service by the rule says so, and says when
         cancelInvite={async () => ({ ok: true })}
         changePerson={async () => ({ ok: true })}
         helpSignIn={async () => ({ ok: false, message: "unused" })}
+        inviteOffered
         inviteAction={<button type="button">Invite someone</button>}
         roster={roster}
       />
@@ -168,6 +256,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
         cancelInvite={async () => ({ ok: true })}
         changePerson={async () => ({ ok: true })}
         helpSignIn={async () => ({ ok: false, message: "unused" })}
+        inviteOffered
         inviteAction={<button type="button">Invite someone</button>}
         roster={{ ...parsed, now: 1_000_000 }}
       />

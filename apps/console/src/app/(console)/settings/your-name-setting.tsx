@@ -6,7 +6,7 @@
 import { useState, type FormEvent } from "react"
 import { Button } from "../components/button.tsx"
 import { Field } from "../components/field.tsx"
-import { recheckOwnerAccount } from "../components/owner-account-context.ts"
+import { requestOwnerAccountRecheck } from "../components/owner-account-recheck.ts"
 import type { SaveYourNameResult } from "./your-name-actions.ts"
 
 /**
@@ -34,7 +34,7 @@ export function YourNameSetting({
       if (result.ok) {
         setValue(value.trim())
         setMessage({ text: "Saved.", role: "status" })
-        recheckOwnerAccount()
+        requestOwnerAccountRecheck()
       } else {
         setMessage({ text: result.message, role: "alert" })
       }

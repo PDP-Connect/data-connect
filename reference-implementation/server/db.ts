@@ -1240,7 +1240,9 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE TABLE IF NOT EXISTS people_install_state (
   singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),
   adopted_subject_id  TEXT,
-  inviting_allowed_at INTEGER
+  inviting_allowed_at INTEGER,
+  -- Public fingerprint of the server's identity file (instance-identity-pin.ts), written once.
+  instance_identity_fingerprint TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_config (
@@ -1276,7 +1278,8 @@ CREATE TABLE IF NOT EXISTS people_invites (
   token_hash TEXT NOT NULL UNIQUE,
   inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
   name       TEXT NOT NULL,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  idempotency_key_hash TEXT
 );
 
 -- Who can join through the sign-in service without an invitation (R26). One row; with none, only people invited join.
@@ -7172,6 +7175,11 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "people", "sign_in_help_on", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "people", "sign_in_help_revision", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "people", "sign_in_help_notice_link_id", "TEXT");
+  addColumnIfMissing(raw, "people_install_state", "instance_identity_fingerprint", "TEXT");
+  addColumnIfMissing(raw, "people_invites", "idempotency_key_hash", "TEXT");
+  raw.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL"
+  );
   // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
   // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
   // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is

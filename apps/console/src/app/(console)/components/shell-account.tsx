@@ -7,11 +7,11 @@ import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
-import { OWNER_ACCOUNT_RECHECK_EVENT, OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
+import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
+import { OWNER_ACCOUNT_RECHECK_EVENT, requestOwnerAccountRecheck } from "./owner-account-recheck.ts";
 import styles from "./shell-account.module.css";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
-
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
 type AccountStatus = { checking: boolean; unavailable: boolean; signedOut: boolean; rememberedView: boolean };
 const OwnerAccountScopeContext = createContext<AccountScope | null>(null);
@@ -115,8 +115,9 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     let confirmedSignOut = false;
     // A tab that was hidden (not unloaded or frozen) keeps its page. It is rechecked in the background on return.
     let recheckOnReturn = false;
-    // A recheck asked for while a read was on its way runs once that read ends.
-    let recheckAfterRead = false;
+    // A page asked for a fresh read (it changed what the account shows) while a read that left earlier was
+    // still out. That read may carry the old answer, so one more read follows it.
+    let recheckAfterCurrent = false;
     let sessionChangeDetected = false;
 
     function handleSessionChange() {
@@ -162,6 +163,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       if (sessionChangeDetected) return;
       if (background && (checking || !accountVisible)) return;
       if (!background) clearAccount();
+      // A read that leaves now answers every request made before it.
+      recheckAfterCurrent = false;
       const nextController = new AbortController();
       controller = nextController;
       // Time out the visible check even if a transport ignores abort and never settles.
@@ -176,6 +179,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
         setAccount(null);
         setUnavailable(true);
         setChecking(false);
+        // A recheck asked for while this read was out (a name was saved meanwhile) still gets its own read.
+        if (recheckAfterCurrent && document.visibilityState !== "hidden") refreshAccount();
       }, SESSION_CHECK_DEADLINE_MS);
       const stopDeadline = () => clearTimeout(deadline);
       nextController.signal.addEventListener("abort", stopDeadline, { once: true });
@@ -255,10 +260,7 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
             checking = false;
             setChecking(false);
             if (recheckOnReturn && document.visibilityState !== "hidden") resumeIfVisible();
-            if (recheckAfterRead && !checking) {
-              recheckAfterRead = false;
-              onRecheckRequested();
-            }
+            else if (recheckAfterCurrent && document.visibilityState !== "hidden") refreshAccount(accountVisible);
           }
         });
     }
@@ -304,12 +306,14 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       }
     }
 
-    // A page that just changed the account (a new name) asks for a fresh read. One already on its way may have
-    // started before the change, so the request waits for it and reads again after it.
     function onRecheckRequested() {
-      if (document.visibilityState === "hidden") return;
+      if (document.visibilityState === "hidden") {
+        // A kept page is read again when it is shown; a suspended one starts from a fresh read anyway.
+        if (!suspended && accountVisible) recheckOnReturn = true;
+        return;
+      }
       if (checking) {
-        recheckAfterRead = true;
+        recheckAfterCurrent = true;
         return;
       }
       refreshAccount(accountVisible);
@@ -476,7 +480,7 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
         window.location.reload();
       } else {
         // Sign out only on a new click made against the newly confirmed view.
-        window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+        requestOwnerAccountRecheck();
         stop("refreshed");
       }
       return;

@@ -10,14 +10,6 @@ export type OwnerAccount = SignedInOwnerAccount | { name: string | null; csrfTok
 
 export const OwnerAccountContext = createContext<OwnerAccount | null>(null);
 
-/** The event the account menu listens for to read the account again now. */
-export const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
-
-/** Ask the account menu to read the account again now, for example after the person changed their own name. */
-export function recheckOwnerAccount(): void {
-  window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
-}
-
 export function useOwnerPreferencesScope(): string | null {
   const account = useContext(OwnerAccountContext);
   if (!account?.preferencesScope) return null;

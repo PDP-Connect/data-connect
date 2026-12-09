@@ -89,7 +89,7 @@ test("a client ID URL does not stand in for an unknown callback", () => {
   const client = { ...operatorClient, client_id: "https://unverified.example/client" };
   const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } } };
   const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui);
-  assert.match(html, /class="hosted-ui-client-trust"><bdi>No address given<\/bdi>/);
+  assert.match(html, /class="hosted-ui-client-trust"><bdi>No address given.<\/bdi>/);
   assert.doesNotMatch(html, /verified at|set up on this server|unverified\.example/);
 });
 

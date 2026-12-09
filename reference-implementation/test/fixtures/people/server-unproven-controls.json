@@ -76,6 +76,7 @@
     "AS POST /owner/desktop-pairings": "Creates a fresh pairing code for A. No existing pairing is selected.",
     "AS POST /owner/desktop-pairings/identity": "Identity proof requires the desktop's request material. The fixture does not model a desktop pairing client.",
     "AS POST /owner/desktop-pairings/redeem": "Redeeming requires a pending pairing code and desktop key proof. Neither is sent by an ordinary session.",
+    "AS POST /owner/people/claim-unowned": "The route answers 409 once a second person exists, so A's control cannot succeed here. Its one-person behaviour, and that a member is refused, are covered by people-claim-unowned*.test.ts and the people-admin-only console test.",
     "AS POST /owner/invite/accept": "Accepting an invitation requires its token and new credentials, which this fixture does not supply.",
     "AS POST /owner/invite/preview": "Previewing an invitation requires its token, which this fixture does not supply.",
     "AS POST /owner/login": "The request supplies no candidate password or sign-in name. Both people already authenticate through the real route during fixture setup.",

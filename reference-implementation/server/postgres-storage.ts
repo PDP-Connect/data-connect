@@ -3122,8 +3122,10 @@ async function bootstrapPostgresSchemaOnce({
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         adopted_subject_id TEXT,
-        inviting_allowed_at BIGINT
+        inviting_allowed_at BIGINT,
+        instance_identity_fingerprint TEXT
       );
+      ALTER TABLE people_install_state ADD COLUMN IF NOT EXISTS instance_identity_fingerprint TEXT;
 
 
       CREATE TABLE IF NOT EXISTS people_invites (
@@ -3131,8 +3133,12 @@ async function bootstrapPostgresSchemaOnce({
         token_hash TEXT NOT NULL UNIQUE,
         inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
         name       TEXT NOT NULL,
-        expires_at BIGINT NOT NULL
+        expires_at BIGINT NOT NULL,
+        idempotency_key_hash TEXT
       );
+      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS idempotency_key_hash TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash
+        ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS people_sign_in_help_links (
         link_id TEXT PRIMARY KEY,
