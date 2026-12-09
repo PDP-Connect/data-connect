@@ -212,11 +212,19 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   async function register(key: string) {
     if (registered.has(key)) return
     const manifest = manifestFor(stack, key)
-    const response = await fetch(`${stack.asUrl}/connectors`, {
+    let response = await fetch(`${stack.asUrl}/connectors`, {
       body: JSON.stringify(manifest),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     })
+    // Once the server has an outside address or more than one person, registering takes the admin's session.
+    if (response.status === 401) {
+      const answer = await adminContext.request.post(`${stack.asUrl}/connectors`, {
+        data: manifest,
+        headers: { "x-pdpp-csrf": await csrfToken(adminContext, stack) },
+      })
+      response = new Response(await answer.text(), { status: answer.status() })
+    }
     if (![200, 201, 409].includes(response.status))
       throw new SceneError("scene", `Registering ${key} failed (${response.status}): ${await response.text()}`, "Check the manifest key")
     registered.add(key)

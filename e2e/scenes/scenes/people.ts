@@ -88,7 +88,7 @@ export const peopleScenes = [
     notReached:
       "Integration has no 'Space used by each person' section and no server total; only the People list's Space used column, shown here.",
     steps: household,
-    pages: [{ path: people, heading: "People", expect: "Space used" }],
+    pages: [{ path: people, heading: "People", expect: "Maya Rivera" }],
   }),
 
   // Inviting
@@ -133,6 +133,8 @@ export const peopleScenes = [
     title: "Before inviting: the check finds everything belongs to the admin",
     notReached:
       "Integration runs the check inside the Invite dialog (shown here); the separate before-invite page is only in data-connect #1153.",
+    // On a computer with no outside address the dialog asks for Remote access before it offers the check.
+    advertisedOrigin: "https://home.example.net",
     steps: [steam("a", steamRun(2))],
     pages: [{
       path: people,
@@ -146,12 +148,16 @@ export const peopleScenes = [
     title: "Before inviting: the check finds a data source with no owner",
     notReached:
       "Integration runs the check inside the Invite dialog (shown here); the separate before-invite page and its 'Make them mine' step are only in data-connect #1153.",
+    advertisedOrigin: "https://home.example.net",
     steps: [
       steam("a", steamRun(2)),
       {
-        store: "a data source with no owner",
-        why: "Data from before a server had people has no owner; nothing the app does today writes one.",
-        sql: ["UPDATE connector_instances SET owner_subject_id = NULL WHERE connector_instance_id = '{conn:a}'"],
+        store: "records with no owner",
+        why: "A server set up before it had people can hold records copied in with no owner; nothing the app does today writes one.",
+        sql: [
+          "INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('doc_scene_unowned_1', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+          "INSERT INTO cimd_client_documents (document_id, owner_subject_id, created_at, updated_at) VALUES ('doc_scene_unowned_2', NULL, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+        ],
       },
     ],
     pages: [{
