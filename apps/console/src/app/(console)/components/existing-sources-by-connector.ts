@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** Exact existing sources from the owner-scoped retained-count feed. */
+import { countsAsConnectedSource } from "@pdpp/display";
 import {
   CONNECTOR_SUMMARY_PAGE_LIMIT_MAX,
   listConnectorSummaries,
@@ -34,8 +35,9 @@ function toExistingSourceSetupLink(row: RefConnectorRetainedCountSummary): Exist
   };
 }
 
+/** A connected account: not disconnected, and not an archived entry of records from a removed data source. */
 function isLive(row: RefConnectorRetainedCountSummary): boolean {
-  return row.status !== "revoked" && !row.revoked_at;
+  return row.status !== "revoked" && !row.revoked_at && countsAsConnectedSource(row);
 }
 
 /**

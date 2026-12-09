@@ -3,19 +3,28 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { usePersonDate } from "../../history/person-date-context.tsx";
 import { PendingButton } from "../../components/pending-button.tsx";
 import { IcInput } from "@pdpp/brand-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useState, useTransition, type ReactNode } from "react";
+import { Suspense, use, useId, useState, useTransition, type ReactNode } from "react";
 import { WentWrong } from "../add/connect-parts.tsx";
 import { keptSecretWord } from "../../lib/saved-secret-words.ts";
 import {
 	resetAndSyncConnectionAction,
 	removeConnectionInPlaceAction,
 } from "./actions.ts";
-import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+import {
+	ACTION_ERROR_COPY,
+	REMOVE_ERASE_LABEL,
+	REMOVE_ERASE_SUBMIT_LABEL,
+	REMOVE_KEEP_CHOICE,
+	removeSourceConsequence,
+	removeSourceLabel,
+} from "./source-detail-copy.ts";
 import { Field } from "../../components/field.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
@@ -25,6 +34,7 @@ import { preserveRemovalConfirmation } from "../preserve-removal-confirmation.ts
 import { REMOVE_KEEP_LABEL } from "../sources-copy.ts";
 
 interface Props {
+	appNames?: Promise<readonly string[] | null>;
 	/** Which part to draw: the reset row (in Manage), the Remove group, or both (default). */
 	section?: "manage" | "remove" | "both";
 	dataHome?: DataHome;
@@ -44,21 +54,22 @@ interface Props {
 	initialDialog?: "reset" | "disconnect" | "delete";
 }
 
-/** The radio for the safe default; the button that follows it keeps `REMOVE_KEEP_LABEL`. */
-export const REMOVE_KEEP_CHOICE = "Keep its saved records";
-export const REMOVE_ERASE_LABEL = "Also delete its saved records";
-
 export const sourceRemovalCopy = {
-	remove: (name: string) => `Stops syncing ${name}. You choose whether to keep its saved records.`,
 	reset: (name: string, credentialKind?: string | null) =>
 		`Starts over and copies all of ${name} again. Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
-	disconnect: (name: string, language = "en-US") =>
-		`Stops syncing and signs DataConnect out of ${name}. ${recordsKept(language)} Apps that can read them still can.`,
+	disconnect: (name: string, appNames: readonly string[] | null, language = "en-US") => {
+		const kept = `Stops syncing and signs DataConnect out of ${name}. ${recordsKept(language)} `;
+		if (appNames === null) return `${kept}Apps that can read them still can.`;
+		if (appNames.length === 0) return `${kept}No app can read them.`;
+		const readers = appNames.length <= 2 ? appNames.join(" and ") : `${formatCount(appNames.length, language)} apps`;
+		return <>{kept}{readers} can still read them. You can end that under <Link className="text-primary hover:underline" href="/apps">Apps</Link>.</>;
+	},
 	delete: (name: string, home: DataHome) =>
 		`Deletes DataConnect’s saved copy for ${name} ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)}. This cannot be undone. Apps keep any copies they already took, but stop receiving future records from this account.`,
 };
 
 export function ConnectionDangerZone({
+	appNames,
 	section = "both",
 	dataHome = "server",
 	activeRunId = null,
@@ -100,6 +111,7 @@ export function ConnectionDangerZone({
 			{error ? <ActionFeedback message={error} tone="error" /> : null}
 			{message ? <ActionFeedback message={message} tone="success" /> : null}
 			<RemoveForm
+				appNames={appNames}
 				canKeep={!(setupFailed || inactive)}
 				dataHome={dataHome}
 				neverConnected={neverConnected}
@@ -247,8 +259,13 @@ function ResetSourceForm({
 
 type RemoveChoice = "keep" | "erase";
 
+function KeepRecordsConsequence({ appNames, language, name }: { appNames: Promise<readonly string[] | null>; language: string; name: string }) {
+	return sourceRemovalCopy.disconnect(name, use(appNames), language);
+}
+
 /** One Remove step with a choice (keep the saved records by default); both ways use the server's own revoke and delete. */
 function RemoveForm({
+	appNames,
 	canKeep,
 	dataHome,
 	neverConnected,
@@ -259,6 +276,7 @@ function RemoveForm({
 	initialOpen,
 	initialChoice,
 }: {
+	appNames?: Promise<readonly string[] | null>;
 	canKeep: boolean;
 	dataHome: DataHome;
 	neverConnected: boolean;
@@ -278,33 +296,38 @@ function RemoveForm({
 	}
 	const keepOffered = canKeep && !neverConnected;
 	const { language } = usePersonDate();
+	const keepId = useId();
+	const keepDescriptionId = `${keepId}-consequence`;
 	const [picked, setPicked] = useState<RemoveChoice>(keepOffered ? initialChoice : "erase");
 	const choice = keepOffered ? picked : "erase";
 	const erasing = choice === "erase";
 	const confirmed = !erasing || neverConnected || typed === displayName;
-	const label = neverConnected ? "Delete it" : keepOffered ? `Remove ${displayName}` : "Delete and erase the records";
+	const label = neverConnected ? "Delete it" : keepOffered ? removeSourceLabel(displayName) : "Delete and erase the records";
 	const sentence = neverConnected
 		? `Takes ${serviceName} off your list. There is nothing to erase.`
 		: keepOffered
-			? sourceRemovalCopy.remove(serviceName)
+			? removeSourceConsequence(serviceName)
 			: sourceRemovalCopy.delete(displayName, dataHome);
-	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? "Delete the records and remove" : label) : REMOVE_KEEP_LABEL;
+	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? REMOVE_ERASE_SUBMIT_LABEL : label) : REMOVE_KEEP_LABEL;
 	const close = () => {
 		setOpen(false);
 		setRemovalError(null);
 		setTyped("");
 		setPicked(initialChoice);
 	};
+	const fallback = sourceRemovalCopy.disconnect(serviceName, null, language);
 	const choices = keepOffered ? (
 		<fieldset className="rr-g-stack">
-			<label className="rr-g-check">
-				<input checked={!erasing} name="remove_choice" onChange={() => setPicked("keep")} type="radio" value="keep" />
+			<div className="rr-g-check">
+				<input aria-describedby={keepDescriptionId} checked={!erasing} id={keepId} name="remove_choice" onChange={() => setPicked("keep")} type="radio" value="keep" />
 				<span>
-					{REMOVE_KEEP_CHOICE}
+					<label htmlFor={keepId}>{REMOVE_KEEP_CHOICE}</label>
 					<br />
-					<span className="rr-g-second">{sourceRemovalCopy.disconnect(serviceName, language)}</span>
+					<span className="rr-g-second" id={keepDescriptionId}>
+						{appNames ? <Suspense fallback={fallback}><KeepRecordsConsequence appNames={appNames} language={language} name={serviceName} /></Suspense> : fallback}
+					</span>
 				</span>
-			</label>
+			</div>
 			<label className="rr-g-check">
 				<input checked={erasing} name="remove_choice" onChange={() => setPicked("erase")} type="radio" value="erase" />
 				<span>

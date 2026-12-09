@@ -125,6 +125,11 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_run_active: 409,
   // A person who is not an admin asked to install a catalog version other than the current one.
   connector_version_not_current: 403,
+  // A person who is not an admin asked to install over an active version of that connector.
+  connector_replace_needs_admin: 403,
+  // An update named a data source that was removed after the offer or the batch was made.
+  connector_update_not_installed: 409,
+  connector_update_sync_running: 409,
   connection_tombstoned: 409,
   connector_instance_busy: 503,
   // A write held the gate past its hold limit and has not finished; waiting does not end on its own.
@@ -141,6 +146,8 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   // `interaction_id_mismatch`, `static_secret_identity_conflict`). The caller
   // must rebase against the returned current revision and retry — the store
   // never merges and never last-write-wins.
+  // A recovered fragment (server/recovered-fragment.ts) never collects again: resume, reactivate and run refuse it.
+  connector_instance_archived: 409,
   connector_instance_config_stale_write: 409,
   connector_instance_connector_mismatch: 400,
   connector_instance_inactive: 400,
@@ -198,6 +205,14 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   not_found: 404,
   owner_subject_required: 400,
   person_cannot_approve: 403,
+  // A provider sign-in connected some of its accounts and could not save the others (ref-provider-auth.ts).
+  provider_auth_accounts_incomplete: 500,
+  // A provider sign-in whose release or app settings changed before the provider returned (ref-provider-auth.ts).
+  provider_auth_release_changed: 409,
+  // A provider sign-in needs the connector's release (index.ts `resolveProviderSignInRelease`).
+  provider_auth_release_required: 409,
+  // A provider sign-in could not read its release or app settings when the provider returned (ref-provider-auth.ts).
+  provider_auth_release_unreadable: 503,
   // Provider-pressure cooldown is active; the run was not started. The client
   // may retry after `next_eligible_at`. 425 Too Early is the closest standard
   // status for "this request is valid but the server is not ready to act yet."

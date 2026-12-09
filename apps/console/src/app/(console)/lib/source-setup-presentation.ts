@@ -28,7 +28,6 @@ import { type ConnectorCatalogEntry, isExperimentalEntry, isOwnerActionableEntry
 import {
   type ConnectorInstallActivationState,
   type ConnectorInstallLifecycle,
-  type ConnectorInstallRowModel,
   connectorInstallRowModel,
 } from "./connector-install-presentation.ts";
 
@@ -574,35 +573,30 @@ export function sourceSetupCardAction(
   packageState: ConnectorInstallActivationState | null,
   packageAvailabilityUnknown: boolean
 ): SourceSetupAction | null {
-  if (sourceSetupRowIsUnavailable(entry) || packageAvailabilityUnknown || packageState === "not_installed") {
-    return null;
-  }
-  // `packageState` is non-null only when the install catalog has facts for this
-  // connector. Such an entry gets its setup routes once the reference has
-  // registered it: right after install it is not registered yet and its setup
-  // page answers 404. An entry with no package facts (`packageState === null`)
-  // is not gated: manifest-only entries carry no `registrationStatus`, and
-  // their setup routes are judged by disposition alone.
-  if (packageState !== null && entry.registrationStatus !== "registered") {
-    return null;
-  }
-  return sourceSetupAction(entry);
+  return packageAvailabilityUnknown ? null : setupActionWithPackageState(entry, sourceSetupAction(entry), packageState);
 }
 
-export interface SourceSetupCardModel {
-  installModel: ConnectorInstallRowModel | null;
-  /** The disposition/tier offers no account-setup path, so no package action is offered either. */
-  noSetupPath: boolean;
-  packageAvailabilityUnknown: boolean;
-  packageNeedsInstall: boolean;
-  /** Package installed, setup path exists, but the reference has not registered the connector yet. */
-  registrationPending: boolean;
-  setupAction: SourceSetupAction | null;
-  setupAwaitsPackage: boolean;
-  unavailable: boolean;
+function setupActionWithPackageState(
+  entry: ConnectorCatalogEntry,
+  setupAction: SourceSetupAction | null,
+  packageState: ConnectorInstallActivationState | null
+): SourceSetupAction | null {
+  if (packageState === "not_installed") return null;
+  // When package facts exist, wait for the reference to register the setup route.
+  if (packageState !== null && entry.registrationStatus !== "registered") return null;
+  return setupAction;
 }
 
-/** One card decision shared by the package column and the catalog grouping. */
+export type SourceSetupCardModel = {
+  /** Whether a setup route is declared now, depends on a package, or is absent. */
+  readonly setupPath: "declared" | "after_package" | "absent";
+} & (
+  | { readonly state: "no_setup_path" | "status_unknown" | "installed_unregistered" | "update_available" | "blocked" }
+  | { readonly state: "needs_install"; readonly install: { readonly connectorId: string; readonly digest: string } }
+  | { readonly state: "ready"; readonly setupAction: SourceSetupAction }
+);
+
+/** One card decision shared by the detail route and the catalog grouping. */
 export function sourceSetupCardModel(
   entry: ConnectorCatalogEntry,
   lifecycle: ConnectorInstallLifecycle | null,
@@ -628,37 +622,44 @@ export function sourceSetupCardModel(
   const declaredFileSetup = entry.disposition === "manual_upload_pending" && target?.setup_modality === "manual_or_upload";
   const declaredKeySetup = entry.disposition === "api_network_unsupported" && target?.setup_modality === "static_secret";
   const tier = target?.tier ?? lifecycle?.installed?.tier ?? entry.publicTier;
+  const declaredAction = sourceSetupAction(entry);
+  const browserAwaitsPackage = browserSetupAwaitsPackage(entry);
   const setupAwaitsPackage =
     Boolean(target || lifecycle?.installed) &&
     isAddInstallTier(entry.publicTier) &&
     isAddInstallTier(tier) &&
-    (browserSetupAwaitsPackage(entry) ||
+    (browserAwaitsPackage ||
       (entry.registrationStatus !== "registered" &&
         (entry.disposition === "local_collector_unproven" || declaredFileSetup || declaredKeySetup)));
-  const noSetupPath = sourceSetupRowIsUnavailable(entry) && !setupAwaitsPackage;
-  const packageModel = lifecycle && !noSetupPath ? connectorInstallRowModel(entry, lifecycle) : null;
-  const installModel = packageModel?.action?.kind === "install" && !isAddInstallTarget(target)
-    ? { ...packageModel, action: null }
-    : packageModel;
-  const packageAvailabilityUnknown = catalogTransientlyUnavailable && !lifecycle?.installed && !noSetupPath;
-  const setupAction = sourceSetupCardAction(entry, installModel?.activationState ?? null, packageAvailabilityUnknown);
-  const packageActionAvailable = !packageAvailabilityUnknown && Boolean(installModel?.action);
-  const packageInstalled =
-    installModel?.activationState === "active" || installModel?.activationState === "update_available";
-  const registrationPending =
-    !(packageAvailabilityUnknown || setupAction) &&
-    packageInstalled &&
-    entry.registrationStatus !== "registered";
-  return {
-    installModel,
-    noSetupPath,
-    packageAvailabilityUnknown,
-    packageNeedsInstall: packageActionAvailable && installModel?.activationState === "not_installed",
-    registrationPending,
-    setupAction,
-    setupAwaitsPackage,
-    unavailable: !(setupAction || packageActionAvailable || packageAvailabilityUnknown || registrationPending),
-  };
+  const setupPath = declaredAction ? "declared" : setupAwaitsPackage ? "after_package" : "absent";
+  if (!declaredAction && !browserAwaitsPackage && !setupAwaitsPackage) {
+    return { state: "no_setup_path", setupPath };
+  }
+  if (lifecycle?.installedStateUnknown) {
+    // A registered route or a manifest-only route is backed by its own evidence.
+    // A failed package read never manufactures a package action.
+    return declaredAction && (entry.registrationStatus === "registered" || !target)
+      ? { state: "ready", setupPath, setupAction: declaredAction }
+      : { state: "status_unknown", setupPath };
+  }
+  if (catalogTransientlyUnavailable && !lifecycle?.installed) {
+    return { state: "status_unknown", setupPath };
+  }
+
+  // Package rows are shared with the install/update UI. The Add data card uses
+  // their package facts here but sends callers only the action for its state.
+  const packageRow = lifecycle ? connectorInstallRowModel(entry, lifecycle) : null;
+  const setupAction = setupActionWithPackageState(entry, declaredAction, packageRow?.activationState ?? null);
+  if (setupAction) return { state: "ready", setupPath, setupAction };
+  const packageAction = packageRow?.action;
+  if (packageAction?.kind === "install" && packageRow && isAddInstallTarget(target)) {
+    return { state: "needs_install", setupPath, install: { connectorId: packageRow.connectorId, digest: packageAction.digest } };
+  }
+  const packageInstalled = packageRow?.activationState === "active" || packageRow?.activationState === "update_available";
+  if (packageInstalled && entry.registrationStatus !== "registered") {
+    return { state: "installed_unregistered", setupPath };
+  }
+  return { state: packageAction?.kind === "update" ? "update_available" : "blocked", setupPath };
 }
 
 export function sourceSetupSecondaryAction(_entry: ConnectorCatalogEntry): SourceSetupAction | null {

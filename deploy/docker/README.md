@@ -178,8 +178,8 @@ headed: when configured, the runtime attaches to its remote CDP browser.
 `reference` and `reference-browser` remain split-runtime compatibility images.
 
 **The `reference` and `reference-browser` images keep the server's identity on a volume.** The server's identity file,
-`instance-identity.json`, lives in `PDPP_DATA_DIR` (`/var/lib/pdpp`). Invitation links and attached
-desktops depend on it, so it must sit on a volume: in the container's own folder it is new for every
+`instance-identity.json`, lives in `PDPP_DATA_DIR` (`/var/lib/pdpp`). Attached desktops depend on
+it, so it must sit on a volume: in the container's own folder it is new for every
 new container. The image's `VOLUME` line alone makes an anonymous volume, which is gone when the
 container is recreated. Mount a named one:
 
@@ -193,7 +193,7 @@ belongs on a kept volume too: `PDPP_DB_PATH=/var/lib/pdpp/pdpp.sqlite`, or the c
 
 **Upgrading a container that already exists.** Before this image the identity file was in the
 container's own folder, `/app/data/instance-identity.json`, and a new container made a new one. To
-keep the invitation links you have already sent, copy the file onto the volume before you remove the
+keep attached desktops trusting the server, copy the file onto the volume before you remove the
 old container. It holds the server's private key: keep it private. Removing a container also removes
 anything it kept in its own writable layer, so check the database first.
 
@@ -348,8 +348,8 @@ The old container and the `backup` and `backup-scan` folders stay until you remo
    ```
 
    The server also refuses to start on a different identity, so a running container that prints
-   "same identity" is the one you meant. Open the app and check that your data, and an invitation link
-   you sent before, still work. Only after that, switch over:
+   "same identity" is the one you meant. Open the app and check that your data is there. Only after
+   that, switch over:
 
    - A container you started with `docker run`: remove the stopped original and take its name.
 

@@ -1984,7 +1984,7 @@ function buildRemoveLastChipAction(
       streams: s.streams.filter((v) => v !== lastChip.value),
       until: s.until,
     });
-    title = `Remove kind filter: ${lastChip.value}`;
+    title = `Remove type filter: ${lastChip.value}`;
   } else if (lastChip.property === "date") {
     href = buildHref(explorePath, {
       connectionIds: s.connectionIds,
@@ -2061,7 +2061,7 @@ function buildZeroEscapeActions(
   if (s.streams.length > 0) {
     actions.push({
       count: "all streams",
-      description: "Remove kind filter — search across all data types",
+      description: "Remove type filter — search across all types of data",
       href: buildHref(explorePath, {
         connectionIds: s.connectionIds,
         excludeConnectionIds: s.excludeConnectionIds,
@@ -2072,7 +2072,7 @@ function buildZeroEscapeActions(
         until: s.until,
       }),
       key: "all-streams",
-      title: "Search all kinds",
+      title: "Search all types of data",
     });
   }
   if (hasFilters) {
@@ -3390,7 +3390,7 @@ export function ExploreCanvas({
         )
       : null;
   const fullListScopeNote = unsupportedFullStreamState
-    ? "The full list opens the whole kind; text search, date range, and local filters stay in Explore."
+    ? "The full list opens every record of this type; text search, date range, and local filters stay in Explore."
     : null;
   const recordIdJumpFeedback = useMemo(() => {
     const needle = lastRecordIdSearch?.trim();

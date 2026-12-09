@@ -15,6 +15,7 @@ function loadRefClient(): Promise<typeof import("./ref-client.ts")> {
     });
     mock.module(new URL("./owner-token.ts", import.meta.url).href, {
       exports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getAsInternalUrl: () => "http://as.example.test",
         withOwnerSessionCookie: async (init: RequestInit = {}) => init,
         ReferenceServerUnreachableError: class extends Error {},
@@ -212,6 +213,7 @@ test("approvePendingApproval posts only the reviewed revision and request URI", 
   assert.equal(init?.method, "POST");
   assert.deepEqual(JSON.parse(String(init?.body)), {
     approval_review_revision: "review-revision-2",
+    confirm_reviewed_decision: true,
     request_uri: "urn:request:9",
   });
 });
@@ -260,6 +262,7 @@ test("approveConsentRequest uses the signed-in owner for staged consent review",
   });
   assert.deepEqual(JSON.parse(requests[1]?.body ?? "{}"), {
     approval_review_revision: "revision-staged",
+    confirm_reviewed_decision: true,
     request_uri: "urn:request:staged",
   });
 });

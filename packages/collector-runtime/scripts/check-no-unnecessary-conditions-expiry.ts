@@ -74,7 +74,7 @@ function main(): void {
   if (!BIOME_BIN) {
     console.error(
       "[check-noUnnecessaryConditions-expiry] Could not locate a biome binary in this package's " +
-        "node_modules or any ancestor's. Run `npm install` at the monorepo root before verifying."
+        "node_modules or any ancestor's. Run `pnpm install` at the monorepo root before verifying."
     );
     process.exit(1);
   }

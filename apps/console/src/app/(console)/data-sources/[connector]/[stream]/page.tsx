@@ -79,10 +79,8 @@ const TH = "pdpp-eyebrow border-border/70 border-b px-3 py-2 text-left text-mute
 const TD = "pdpp-caption border-border/70 border-b px-3 py-2";
 
 const FILTER_PARAM_RE = /^filter\[(.+)\]$/;
-const DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}(?:$|[T ])/;
-
 function isDateValue(value: unknown): value is string {
-  return typeof value === "string" && DATE_PREFIX_RE.test(value) && parseTimestampValue(value) !== null;
+  return typeof value === "string" && parseTimestampValue(value) !== null;
 }
 
 function exactCountFromPage(page: RecordsPage): number | null {
@@ -260,7 +258,7 @@ export default async function StreamPage({
           <ThingPage title={streamLabel} trail={navTrail("/data-sources", { href: `/data-sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: streamLabel })}>
           <div className="border-border/70 border-y py-4">
             <p className="pdpp-caption text-foreground">
-              This kind of record is not available for {sourceLabel}.
+              This type of data is not available for {sourceLabel}.
             </p>
             <p className="pdpp-caption mt-2 text-muted-foreground">
               The data source no longer provides {humanizeFieldLabel(streamName)}. Open{" "}

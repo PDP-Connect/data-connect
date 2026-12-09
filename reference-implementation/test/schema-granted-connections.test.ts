@@ -480,7 +480,7 @@ async function approveGrant(
   const { body: approved } = await fetchJson(`${asUrl}/consent/approve`, {
     body: JSON.stringify({
       approval_review_revision: reviewRevision,
-      request_uri: initiate.request_uri,
+      confirm_reviewed_decision: "1", request_uri: initiate.request_uri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",

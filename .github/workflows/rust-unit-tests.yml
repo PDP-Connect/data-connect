@@ -5,28 +5,6 @@ on:
     # PRs into the test-engineering integration branch are gated by a local
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
-    paths:
-      - "src-tauri/**"
-      - "connectors/**"
-      - "pdpp-runtime/**"
-      - "public/startup.html"
-      - "reference-implementation/vendor/**"
-      - "reference-implementation/server/**"
-      - "reference-implementation/test/fixtures/desktop-recovery-ri-driver.ts"
-      - "reference-implementation/test/fixtures/assistance-message-cases.json"
-      - "reference-implementation/package.json"
-      - "packages/connector-protocol/**"
-      - "packages/collector-runtime/**"
-      - "scripts/rust-test-path-filter.test.mjs"
-      - "scripts/ci/webkitgtk-cookie-probe.sh"
-      - "scripts/ci/webkitgtk-cookie-probe-test.sh"
-      - "scripts/ensure-pdpp-runtime.js"
-      - "scripts/is-main-module.js"
-      - "scripts/resolve-connectors.js"
-      - "package.json"
-      - "package-lock.json"
-      - ".github/workflows/rust-unit-tests.yml"
-      - ".github/actions/dependency-download-cache/action.yml"
   push:
     branches: [integration]
     paths:
@@ -48,8 +26,61 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # GitHub starts this workflow on every pull request and merge group, so its
+  # required check always reports. This job decides whether the jobs below run:
+  # only when a file the pull request or merge group changes matches these paths.
+  # Pushes keep their own trigger paths, and a manual run runs everything.
+  changes:
+    name: decide whether the jobs run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history to find the merge base. A sparse checkout fetches no
+          # file contents beyond the two paths below.
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/changed-paths
+            scripts/ci/changed-paths.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide from the changed files
+        id: changes
+        uses: ./.github/actions/changed-paths
+        with:
+          paths: |
+            src-tauri/**
+            connectors/**
+            pdpp-runtime/**
+            public/startup.html
+            reference-implementation/vendor/**
+            reference-implementation/server/**
+            reference-implementation/test/fixtures/desktop-recovery-ri-driver.ts
+            reference-implementation/test/fixtures/assistance-message-cases.json
+            reference-implementation/package.json
+            packages/connector-protocol/**
+            packages/collector-runtime/**
+            scripts/rust-test-path-filter.test.mjs
+            scripts/ci/webkitgtk-cookie-probe.sh
+            scripts/ci/webkitgtk-cookie-probe-test.sh
+            scripts/ensure-pdpp-runtime.js
+            scripts/is-main-module.js
+            scripts/resolve-connectors.js
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            .github/workflows/rust-unit-tests.yml
+            .github/actions/dependency-download-cache/action.yml
+
   test-rust-lib:
     name: test Rust library
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
@@ -67,11 +98,11 @@ jobs:
       - name: Check Rust test path filter
         run: node --test scripts/rust-test-path-filter.test.mjs
 
-      - name: Restore npm downloads and connector release archives
+      - name: Restore pnpm store downloads and connector release archives
         uses: ./.github/actions/dependency-download-cache
 
       - name: Install connector tooling
-        run: npm ci --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Build workspace packages
         # The real-RI test in src-tauri/src/unified.rs boots
@@ -80,15 +111,15 @@ jobs:
         # build as reference-implementation.yml, plus read-core, whose dist/
         # that workflow gets from the `prepare` script this job skips.
         run: |
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Resolve locked connector fixtures
         run: node scripts/fetch-connectors.js
 
-      - name: Save missing npm downloads and connector release archives
+      - name: Save missing pnpm store downloads and connector release archives
         if: github.event_name == 'push'
         uses: ./.github/actions/dependency-download-cache
         with:
@@ -235,3 +266,22 @@ jobs:
               "$test_bin" --ignored --exact "unified::tests::$test" | tee "$test_tmp/startup-window-test.log"
             grep -Fq "test unified::tests::$test ... ok" "$test_tmp/startup-window-test.log"
           done
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: rust-unit-tests passed
+    needs:
+      - changes
+      - test-rust-lib
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

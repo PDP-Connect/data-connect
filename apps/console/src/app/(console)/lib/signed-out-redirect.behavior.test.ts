@@ -24,6 +24,7 @@ function load() {
     });
     mock.module(new URL("./owner-token.ts", import.meta.url).href, {
       namedExports: {
+        referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
         getAsInternalUrl: () => "http://as.example.test",
         withOwnerSessionCookie: async (init: RequestInit = {}) => init,
         readDashboardOwnerSession: async () => sessionValid,

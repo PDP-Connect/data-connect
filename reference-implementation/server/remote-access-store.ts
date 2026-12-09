@@ -18,8 +18,10 @@
  * restart the process.
  */
 
+import { statSync } from "node:fs"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import type { DesktopLanPauseReason } from "./reachability/lan-pause.ts"
 import {
   offRemoteAccessConfig,
   parseOriginVerification,
@@ -29,8 +31,10 @@ import {
 
 const REMOTE_ACCESS_CONFIG_FILE = "remote-access.json"
 
+type LoadedRemoteAccessConfig = RemoteAccessConfig & { lan_paused?: DesktopLanPauseReason }
+
 export interface RemoteAccessConfigStore {
-  load: () => Promise<RemoteAccessConfig>
+  load: () => Promise<LoadedRemoteAccessConfig>
   save: (config: RemoteAccessConfig) => Promise<RemoteAccessConfig>
 }
 
@@ -41,11 +45,13 @@ export function remoteAccessConfigPath(dataDir: string): string {
 // `onWrite` runs after every save; the server passes the live channel's `bump`.
 export function createRemoteAccessConfigStore(
   dataDir: string,
-  onWrite: () => void = () => undefined
+  onWrite: () => void = () => undefined,
+  // The supervised process's own boot observation. Never take this from disk or a request.
+  observed: { lanPaused?: DesktopLanPauseReason } = {}
 ): RemoteAccessConfigStore {
   const path = remoteAccessConfigPath(dataDir)
 
-  async function load(): Promise<RemoteAccessConfig> {
+  async function load(): Promise<LoadedRemoteAccessConfig> {
     let content: string
     try {
       content = await readFile(path, "utf8")
@@ -61,7 +67,20 @@ export function createRemoteAccessConfigStore(
     } catch (error) {
       throw new Error(`Failed to parse remote-access configuration: ${(error as Error).message}`)
     }
-    const validated = validateRemoteAccessConfig(parsed as RemoteAccessConfig)
+    const stored = parsed as RemoteAccessConfig
+    if (observed.lanPaused && stored?.posture === "my_devices_only") {
+      const port = stored.console_port ?? null
+      if (port !== null && (!Number.isInteger(port) || port < 1 || port > 65_535)) {
+        throw new Error("Stored remote-access configuration is invalid: Pinned console port must be an integer between 1 and 65535.")
+      }
+      return {
+        ...offRemoteAccessConfig(),
+        posture: "my_devices_only",
+        console_port: port,
+        lan_paused: observed.lanPaused,
+      }
+    }
+    const validated = validateRemoteAccessConfig(stored)
     if (!validated.ok) {
       throw new Error(`Stored remote-access configuration is invalid: ${validated.message}`)
     }
@@ -90,4 +109,54 @@ export function createRemoteAccessConfigStore(
   }
 
   return { load, save }
+}
+
+/**
+ * Whether the saved remote-access posture is anything but "off", for a check that runs on every request.
+ * `isOn()` reads only the file's size, inode and modification time; when they change it loads the file again
+ * through the store's own validated `load()` and answers "on" until that load settles. A missing file is "off";
+ * a file that cannot be read, parsed or validated counts as on. `ready` settles once the first load has.
+ */
+export function remoteAccessPostureOnReader(dataDir: string): { isOn: () => boolean; ready: Promise<void> } {
+  const path = remoteAccessConfigPath(dataDir)
+  const store = createRemoteAccessConfigStore(dataDir)
+  let loadedStamp: string | null = null
+  let loadingStamp: string | null = null
+  let on = true
+  let ready: Promise<void> = Promise.resolve()
+  const isOn = (): boolean => {
+    let current: string
+    try {
+      const stat = statSync(path, { bigint: true })
+      current = `${stat.ino}:${stat.size}:${stat.mtimeNs}`
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return false
+      }
+      return true
+    }
+    if (current === loadedStamp) {
+      return on
+    }
+    if (current !== loadingStamp) {
+      loadingStamp = current
+      ready = store.load().then(
+        (config) => {
+          if (loadingStamp === current) {
+            on = config.posture !== "off"
+            loadedStamp = current
+          }
+        },
+        () => {
+          if (loadingStamp === current) {
+            on = true
+            loadedStamp = current
+          }
+        }
+      )
+    }
+    return true
+  }
+  isOn()
+  return { isOn, ready }
 }

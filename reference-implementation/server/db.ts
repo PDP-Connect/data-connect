@@ -538,7 +538,7 @@ const SCHEMA = `
 CREATE TABLE IF NOT EXISTS connectors (
   connector_id TEXT PRIMARY KEY,
   manifest     TEXT NOT NULL,
-  created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 -- Content digest of the manifest first accepted under each (connector, version),
@@ -554,6 +554,13 @@ CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
 CREATE TABLE IF NOT EXISTS connector_installs (
   connector_id TEXT PRIMARY KEY,
   record_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS connector_auto_update_state (
+  state_key TEXT PRIMARY KEY,
+  state_json TEXT NOT NULL,
+  version INTEGER NOT NULL,
   updated_at TEXT NOT NULL
 );
 
@@ -623,7 +630,7 @@ CREATE TABLE IF NOT EXISTS record_rejection_quota (
   owner_subject_id      TEXT PRIMARY KEY,
   pending_payload_bytes INTEGER NOT NULL DEFAULT 0 CHECK (pending_payload_bytes >= 0),
   pending_receipt_count INTEGER NOT NULL DEFAULT 0 CHECK (pending_receipt_count >= 0),
-  updated_at            TEXT NOT NULL DEFAULT (datetime('now'))
+  updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS record_rejections (
@@ -1047,7 +1054,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   token_kind    TEXT NOT NULL,
   expires_at    TEXT,
   revoked       INTEGER NOT NULL DEFAULT 0,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 CREATE TABLE IF NOT EXISTS consent_exchange_codes (
@@ -1234,7 +1241,9 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE TABLE IF NOT EXISTS people_install_state (
   singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),
   adopted_subject_id  TEXT,
-  inviting_allowed_at INTEGER
+  inviting_allowed_at INTEGER,
+  -- Public fingerprint of the server's identity file (instance-identity-pin.ts), written once.
+  instance_identity_fingerprint TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_config (
@@ -1267,7 +1276,9 @@ CREATE TABLE IF NOT EXISTS people_invites (
   token_hash TEXT NOT NULL UNIQUE,
   inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
   name       TEXT NOT NULL,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  idempotency_key_hash TEXT,
+  closed_at  INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
@@ -2075,7 +2086,7 @@ CREATE TABLE IF NOT EXISTS connector_state (
   connector_instance_id TEXT NOT NULL,
   stream        TEXT NOT NULL,
   state_json    TEXT NOT NULL,
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   manifest_generation INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(connector_instance_id, stream)
 );
@@ -2086,7 +2097,7 @@ CREATE TABLE IF NOT EXISTS grant_connector_state (
   connector_instance_id TEXT NOT NULL,
   stream        TEXT NOT NULL,
   state_json    TEXT NOT NULL,
-  updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   manifest_generation INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY(grant_id, connector_instance_id, stream)
 );
@@ -2131,8 +2142,8 @@ CREATE TABLE IF NOT EXISTS connector_detail_gaps (
   lease_expires_at    TEXT,
   -- 1 = retryable, 0 = permanent source loss, NULL = legacy / unclassified.
   retryable           INTEGER,
-  created_at          TEXT NOT NULL DEFAULT (datetime('now')),
-  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   CHECK (status IN ('pending', 'in_progress', 'recovered', 'terminal'))
 );
 
@@ -2171,7 +2182,7 @@ CREATE TABLE IF NOT EXISTS connector_coverage_horizons (
   note                   TEXT,
   superseded_at          TEXT,
   superseded_by_horizon_id TEXT,
-  created_at             TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at             TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   FOREIGN KEY(connector_instance_id) REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE
 );
 
@@ -2244,7 +2255,7 @@ CREATE TABLE IF NOT EXISTS stream_evidence_run_registry (
   replay_identity_json  TEXT,
   payload_digest        TEXT,
   event_id              TEXT,
-  created_at            TEXT NOT NULL DEFAULT (datetime('now')),
+  created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (run_id, stream)
 );
 
@@ -2388,7 +2399,7 @@ CREATE TABLE IF NOT EXISTS lexical_search_snapshots (
   query_digest  TEXT NOT NULL,
   plan_hash     TEXT NOT NULL,
   results_json  TEXT NOT NULL,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 -- Per-(connector instance, stream) fingerprint of the last-rebuilt declared
@@ -2402,7 +2413,7 @@ CREATE TABLE IF NOT EXISTS lexical_search_meta (
   connector_instance_id TEXT NOT NULL,
   stream              TEXT NOT NULL,
   fields_fingerprint  TEXT NOT NULL,
-  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   -- The stream's records.version the lexical index is complete through
   -- (records.version is the stream-wide change sequence; deletes are
   -- tombstones). Saved in the same transaction as each page's index write so
@@ -2429,7 +2440,7 @@ CREATE TABLE IF NOT EXISTS semantic_search_meta (
   model_id            TEXT NOT NULL,
   dimensions          INTEGER NOT NULL,
   distance_metric     TEXT NOT NULL,
-  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -2444,7 +2455,7 @@ CREATE TABLE IF NOT EXISTS semantic_search_backfill_progress (
   model_id            TEXT NOT NULL,
   dimensions          INTEGER NOT NULL,
   distance_metric     TEXT NOT NULL,
-  updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -2492,7 +2503,7 @@ CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
   query_digest  TEXT NOT NULL,
   plan_hash     TEXT NOT NULL,
   results_json  TEXT NOT NULL,
-  created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
 -- Retained-size read model (reference-only, owner-facing).
@@ -4141,7 +4152,7 @@ function migrateConnectorSyncStateInstanceColumns(scope: SystemScope, raw: Sqlit
         connector_instance_id TEXT NOT NULL,
         stream        TEXT NOT NULL,
         state_json    TEXT NOT NULL,
-        updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -4152,7 +4163,7 @@ function migrateConnectorSyncStateInstanceColumns(scope: SystemScope, raw: Sqlit
         connector_instance_id TEXT NOT NULL,
         stream        TEXT NOT NULL,
         state_json    TEXT NOT NULL,
-        updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(grant_id, connector_instance_id, stream)
       );
     `);
@@ -4225,9 +4236,37 @@ interface LocalDeviceMigrationContext {
   upsertInstance: SqliteStatement;
 }
 
-interface LocalDeviceMigrationIdentity {
+interface LocalDeviceMigrationBinding {
   bindingKey: string;
   connectorKey: string;
+  representative: LocalDeviceSourceRow;
+  updatedAt: string;
+}
+
+function groupLocalDeviceMigrationRows(rows: LocalDeviceSourceRow[]) {
+  const groups = new Map<string, LocalDeviceMigrationBinding>();
+  return rows.map((row) => {
+    const bindingKey = canonicalSourceBindingKey({ kind: "local_device", local_binding_name: row.local_binding_id });
+    const connectorKey = canonicalConnectorKey(row.connector_id) ?? row.connector_id;
+    const key = JSON.stringify([row.owner_subject_id, connectorKey, bindingKey]);
+    const updatedAt = row.updated_at || row.created_at || "";
+    const existing = groups.get(key);
+    if (existing) {
+      // Keep the same last row the ordered sweep used to leave behind, but
+      // only project that row's binding onto the shared connection.
+      existing.representative = row;
+      if (updatedAt > existing.updatedAt) {
+        existing.updatedAt = updatedAt;
+      }
+      return { binding: existing, row };
+    }
+    const binding = { bindingKey, connectorKey, representative: row, updatedAt };
+    groups.set(key, binding);
+    return { binding, row };
+  });
+}
+
+interface LocalDeviceMigrationIdentity {
   currentInstanceId: string | null;
   existingBindingInstanceId: string | null;
   legacyInstanceId: string | null;
@@ -4236,10 +4275,9 @@ interface LocalDeviceMigrationIdentity {
 
 function resolveLocalDeviceMigrationIdentity(
   context: LocalDeviceMigrationContext,
-  row: LocalDeviceSourceRow
+  row: LocalDeviceSourceRow,
+  { bindingKey, connectorKey }: LocalDeviceMigrationBinding
 ): LocalDeviceMigrationIdentity | null {
-  const bindingKey = canonicalSourceBindingKey({ kind: "local_device", local_binding_name: row.local_binding_id });
-  const connectorKey: string = canonicalConnectorKey(row.connector_id) ?? row.connector_id;
   const oldConnectorId = legacyLocalDeviceConnectorId(row.connector_id, row.source_instance_id);
   const legacyRows = context.legacyInstanceRows.all<ConnectorInstanceIdRow>(
     oldConnectorId,
@@ -4301,17 +4339,22 @@ function resolveLocalDeviceMigrationIdentity(
     }
   }
 
-  return { bindingKey, connectorKey, currentInstanceId, existingBindingInstanceId, legacyInstanceId, oldConnectorId };
+  return { currentInstanceId, existingBindingInstanceId, legacyInstanceId, oldConnectorId };
 }
 
-function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, row: LocalDeviceSourceRow): number {
+function migrateLocalDeviceConnectorRow(
+  context: LocalDeviceMigrationContext,
+  row: LocalDeviceSourceRow,
+  binding: LocalDeviceMigrationBinding
+): number {
+  const { bindingKey, connectorKey, representative } = binding;
   const sourceBinding = {
-    device_id: row.device_id,
+    device_id: representative.device_id,
     kind: "local_device",
-    local_binding_name: row.local_binding_id,
-    source_instance_id: row.source_instance_id,
+    local_binding_name: representative.local_binding_id,
+    source_instance_id: representative.source_instance_id,
   };
-  const identity = resolveLocalDeviceMigrationIdentity(context, row);
+  const identity = resolveLocalDeviceMigrationIdentity(context, row, binding);
   if (!identity) {
     return 0;
   }
@@ -4320,35 +4363,39 @@ function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, ro
     identity.currentInstanceId ||
     identity.existingBindingInstanceId ||
     identity.legacyInstanceId ||
-    canonicalConnectorInstanceId(row.owner_subject_id, identity.connectorKey, "local_device", identity.bindingKey);
+    canonicalConnectorInstanceId(row.owner_subject_id, connectorKey, "local_device", bindingKey);
   const createdAt = row.created_at || context.now;
-  const updatedAt = row.updated_at || context.now;
+  const updatedAt = row.updated_at || row.created_at || binding.updatedAt || context.now;
   const displayName = row.display_name || row.local_binding_id || row.connector_id;
+  const needsSourceBackfill = identity.currentInstanceId !== resolvedInstanceId || row.connector_id !== connectorKey;
+  // A bound, undated legacy row does not create a newer timestamp simply by booting.
+  const projectedUpdatedAt =
+    binding.updatedAt || (needsSourceBackfill || !identity.existingBindingInstanceId ? updatedAt : "");
   const status = row.status === "revoked" ? "revoked" : "active";
   const manifest = stableJson({
-    connector_id: identity.connectorKey,
+    connector_id: connectorKey,
     display_name: displayName,
     streams: [],
   });
 
-  context.upsertConnector.run(identity.connectorKey, manifest, createdAt);
+  context.upsertConnector.run(connectorKey, manifest, createdAt);
   context.upsertInstance.run(
     resolvedInstanceId,
     row.owner_subject_id,
-    identity.connectorKey,
-    displayName,
+    connectorKey,
+    representative.display_name || representative.local_binding_id || representative.connector_id,
     status,
-    identity.bindingKey,
+    bindingKey,
     stableJson(sourceBinding),
     createdAt,
-    updatedAt,
+    projectedUpdatedAt,
     status === "revoked" ? (row.revoked_at ?? updatedAt) : null
   );
   let backfilledRows = 0;
-  if (identity.currentInstanceId !== resolvedInstanceId || row.connector_id !== identity.connectorKey) {
+  if (needsSourceBackfill) {
     context.updateSourceInstance.run(
       resolvedInstanceId,
-      identity.connectorKey,
+      connectorKey,
       updatedAt,
       row.device_id,
       row.source_instance_id
@@ -4360,7 +4407,7 @@ function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, ro
       context.raw,
       table,
       identity.oldConnectorId,
-      identity.connectorKey,
+      connectorKey,
       resolvedInstanceId
     );
   }
@@ -4541,8 +4588,8 @@ function migrateLocalDeviceConnectorInstances(scope: SystemScope, raw: SqliteDat
       upsertInstance,
     };
     let backfilledRows = 0;
-    for (const row of rows) {
-      backfilledRows += migrateLocalDeviceConnectorRow(context, row);
+    for (const { binding, row } of groupLocalDeviceMigrationRows(rows)) {
+      backfilledRows += migrateLocalDeviceConnectorRow(context, row, binding);
     }
     return { backfilledRows, rebuilt: false };
   });
@@ -4863,7 +4910,7 @@ function migrateLexicalSearchInstanceColumns(scope: SystemScope, raw: SqliteData
         connector_instance_id TEXT NOT NULL,
         stream              TEXT NOT NULL,
         fields_fingerprint  TEXT NOT NULL,
-        updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(connector_instance_id, stream)
       );
     `);
@@ -6678,7 +6725,7 @@ function migrateSemanticSearchInstanceColumns(scope: SystemScope, raw: SqliteDat
         model_id            TEXT NOT NULL,
         dimensions          INTEGER NOT NULL,
         distance_metric     TEXT NOT NULL,
-        updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -6690,7 +6737,7 @@ function migrateSemanticSearchInstanceColumns(scope: SystemScope, raw: SqliteDat
         model_id            TEXT NOT NULL,
         dimensions          INTEGER NOT NULL,
         distance_metric     TEXT NOT NULL,
-        updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at          TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
         PRIMARY KEY(connector_instance_id, stream)
       );
 
@@ -7112,6 +7159,13 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  addColumnIfMissing(raw, "people_install_state", "instance_identity_fingerprint", "TEXT");
+  addColumnIfMissing(raw, "people_invites", "idempotency_key_hash", "TEXT");
+  // Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
+  addColumnIfMissing(raw, "people_invites", "closed_at", "INTEGER");
+  raw.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL"
+  );
   // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
   // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
   // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is

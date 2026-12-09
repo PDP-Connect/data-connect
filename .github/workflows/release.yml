@@ -14,75 +14,33 @@ on:
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
     # The installer matrix takes 20 to 50 minutes per platform, so a pull
-    # request builds it only when it changes a file the build itself uses. For
-    # scripts/ that is the exact set the build job runs: its commands, the npm
-    # scripts and install hooks they call, the files tsc type-checks, and
-    # whatever those files import or name. Every merge to main still builds all
-    # four installers through the automatic desktop release, and
-    # workflow_dispatch builds any branch.
+    # request or merge group builds it only when it changes a file the build
+    # itself uses: the path list in the `changes` job below. For scripts/ that
+    # is the exact set the build job runs: its commands, the npm scripts and
+    # install hooks they call, the files tsc type-checks, and whatever those
+    # files import or name. Every merge to main still builds all four
+    # installers through the automatic desktop release, and workflow_dispatch
+    # builds any branch.
     # scripts/release-workflow.test.ts computes that set from this file and the
-    # package and tsconfig files, and fails if a scripts/ entry here is not in
-    # it or a file in it is missing here.
+    # package and tsconfig files, and fails if a scripts/ entry in that list is
+    # not in it or a file in it is missing from the list.
     # A helper reached in a way that scan cannot see is caught after the merge:
     # the push trigger below builds the full matrix on integration.
-    paths:
-      - .github/workflows/release.yml
-      - .github/actions/dependency-download-cache/action.yml
-      - .github/workflows/desktop-release.yml
-      - package.json
-      - package-lock.json
-      - index.html
-      - public/**
-      - tsconfig*.json
-      - vite.config.ts
-      - src/**
-      - src-tauri/**
-      - playwright-runner/**
-      - personal-server/**
-      - pdpp-runtime/**
-      - scripts/check-staged-console-connectors.mjs
-      - scripts/check-startup-asset.mjs
-      - scripts/console-stack-smoke.mjs
-      - scripts/console-stack-smoke.test.mjs
-      - scripts/create-macos-dmg.mjs
-      - scripts/desktop-release.mjs
-      - scripts/ensure-connectors.js
-      - scripts/ensure-console-stack.js
-      - scripts/ensure-pdpp-runtime.js
-      - scripts/ensure-reference-stack.js
-      - scripts/fetch-connectors.js
-      - scripts/finalize-linux-appimage.js
-      - scripts/generate-platform-registry.js
-      - scripts/is-main-module.d.ts
-      - scripts/is-main-module.js
-      - scripts/lockstep-packages.ts
-      - scripts/package-macos-node-helper.mjs
-      - scripts/parent-lifeline.mjs
-      - scripts/resolve-connectors.js
-      - scripts/reference-stack-smoke.test.mjs
-      - scripts/reference-stack-smoke.mjs
-      - scripts/resolve-node-binary.mjs
-      - scripts/stage-generations.js
-      - scripts/stage-pdpp-node.mjs
-      - scripts/sync-skills.js
-      - scripts/verify-bundled-personal-server.mjs
-      - scripts/verify-reference-stack.mjs
-      - scripts/verify-installed-dependencies.mjs
-      - scripts/verify-release-ref.mjs
-      # tsc -b in the frontend build type-checks all of these (tsconfig.node.json).
-      - scripts/mutation-falsification/**
+  merge_group: {}
   # The merge candidate: the same four-platform build after a merge into
-  # integration, with all of scripts/ counted, since the pull-request list
-  # above cannot see a helper reached only through a child process. A failure
-  # here lands on integration, before anything reaches main.
+  # integration, with all of scripts/ counted, since the pull-request list in
+  # the `changes` job cannot see a helper reached only through a child
+  # process. A failure here lands on integration, before anything reaches main.
   push:
     branches: [integration]
     paths:
       - .github/workflows/release.yml
       - .github/actions/dependency-download-cache/action.yml
+      - .github/actions/setup-pnpm/action.yml
       - .github/workflows/desktop-release.yml
       - package.json
-      - package-lock.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - index.html
       - public/**
       - tsconfig*.json
@@ -129,19 +87,98 @@ env:
   CARGO_TERM_COLOR: always
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
   # from nuget.org on linux/x64 even on CPU-only runners; that download is the
-  # ETIMEDOUT flake that fails `npm ci`. No job here requests the CUDA execution
+  # ETIMEDOUT flake that fails `pnpm install`. No job here requests the CUDA execution
   # provider and the CPU binding ships in the package tarball, so skip it.
   # scripts/ci-onnxruntime-install.test.ts guards this setting.
   ONNXRUNTIME_NODE_INSTALL: "skip"
 
 jobs:
+  # GitHub starts this workflow on every pull request and merge group, so its
+  # required check always reports. This job decides whether the jobs below run:
+  # only when a file the pull request or merge group changes matches these paths.
+  # Pushes keep their own trigger paths, and a manual run runs everything.
+  changes:
+    name: decide whether the jobs run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history to find the merge base. A sparse checkout fetches no
+          # file contents beyond the two paths below.
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/changed-paths
+            scripts/ci/changed-paths.mjs
+          sparse-checkout-cone-mode: false
+
+      - name: Decide from the changed files
+        id: changes
+        uses: ./.github/actions/changed-paths
+        with:
+          paths: |
+            .github/workflows/release.yml
+            .github/actions/dependency-download-cache/action.yml
+            .github/actions/setup-pnpm/action.yml
+            .github/workflows/desktop-release.yml
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            index.html
+            public/**
+            tsconfig*.json
+            vite.config.ts
+            src/**
+            src-tauri/**
+            playwright-runner/**
+            personal-server/**
+            pdpp-runtime/**
+            scripts/check-staged-console-connectors.mjs
+            scripts/check-startup-asset.mjs
+            scripts/console-stack-smoke.mjs
+            scripts/console-stack-smoke.test.mjs
+            scripts/create-macos-dmg.mjs
+            scripts/desktop-release.mjs
+            scripts/ensure-connectors.js
+            scripts/ensure-console-stack.js
+            scripts/ensure-pdpp-runtime.js
+            scripts/ensure-reference-stack.js
+            scripts/fetch-connectors.js
+            scripts/finalize-linux-appimage.js
+            scripts/generate-platform-registry.js
+            scripts/is-main-module.d.ts
+            scripts/is-main-module.js
+            scripts/lockstep-packages.ts
+            scripts/package-macos-node-helper.mjs
+            scripts/parent-lifeline.mjs
+            scripts/pnpm-command.js
+            scripts/resolve-connectors.js
+            scripts/reference-stack-smoke.test.mjs
+            scripts/reference-stack-smoke.mjs
+            scripts/resolve-node-binary.mjs
+            scripts/stage-generations.js
+            scripts/stage-pdpp-node.mjs
+            scripts/sync-skills.js
+            scripts/verify-bundled-personal-server.mjs
+            scripts/verify-reference-stack.mjs
+            scripts/verify-installed-dependencies.mjs
+            scripts/verify-release-ref.mjs
+            # tsc -b in the frontend build type-checks all of these (tsconfig.node.json).
+            scripts/mutation-falsification/**
+
   build:
     # A dispatch with release_tag only runs clean-install against that release.
-    if: inputs.publish_tag != '' || github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'release' && startsWith(github.ref_name, 'v')) || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '')
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && (inputs.publish_tag != '' || github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' || (github.event_name == 'release' && startsWith(github.ref_name, 'v')) || (github.event_name == 'workflow_dispatch' && inputs.release_tag == ''))
     strategy:
       fail-fast: false
       matrix:
-        # Pull requests skip the Intel macOS leg (artifact_key macos-x64): it is
+        # Pull requests and merge groups (the same check on the queued merge)
+        # skip the Intel macOS leg (artifact_key macos-x64): it is
         # the slowest runner (about 40 minutes) and shares its code paths with
         # the Apple silicon leg. The merge-candidate build after a merge into
         # integration, and every release, still build it, so an Intel-only
@@ -149,7 +186,7 @@ jobs:
         # artifact_key is not listed here as a new leg, so on pull requests the
         # Intel entry below collapses to the Apple silicon key, which adds
         # nothing.
-        artifact_key: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-arm64","linux-x64","windows-x64"]' || '["macos-arm64","macos-x64","linux-x64","windows-x64"]') }}
+        artifact_key: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["macos-arm64","linux-x64","windows-x64"]' || '["macos-arm64","macos-x64","linux-x64","windows-x64"]') }}
         include:
           - platform: macos-15
             os_family: macos
@@ -164,7 +201,7 @@ jobs:
             ps_binary_name: personal-server
           # onnxruntime-node@1.30.0 ships only a Darwin arm64 binding. Keep
           # this leg on its current x64 runner until the package provides x64.
-          - ${{ github.event_name == 'pull_request' && fromJSON('{"artifact_key":"macos-arm64"}') || fromJSON('{"platform":"macos-15-intel","os_family":"macos","target":"x86_64-apple-darwin","verify_reference_stacks":false,"artifact_key":"macos-x64","expected_arch":"x86_64","node_platform":"darwin","node_arch":"x64","pkg_target":"node22-macos-x64","binary_name":"playwright-runner","ps_binary_name":"personal-server"}') }}
+          - ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && fromJSON('{"artifact_key":"macos-arm64"}') || fromJSON('{"platform":"macos-15-intel","os_family":"macos","target":"x86_64-apple-darwin","verify_reference_stacks":false,"artifact_key":"macos-x64","expected_arch":"x86_64","node_platform":"darwin","node_arch":"x64","pkg_target":"node22-macos-x64","binary_name":"playwright-runner","ps_binary_name":"personal-server"}') }}
           - platform: ubuntu-22.04
             os_family: linux
             target: x86_64-unknown-linux-gnu
@@ -180,7 +217,7 @@ jobs:
           # bundled-with-npm version can't parse ("unknown version \"undefined\"" when
           # building better-sqlite3). npm_config_node_gyp does not work around this: npm's
           # run-script hardcodes its own bundled node-gyp for automatic native rebuilds
-          # during `npm ci`, ignoring that config (npm/cli#2839).
+          # during `pnpm install`, ignoring that config (npm/cli#2839).
           #
           # That blocker is gone. This workflow runs Node 24.22.1, which bundles npm
           # 11.19.1 and node-gyp 12.4.0 — past the node-gyp 12.1.0 that added VS2026
@@ -189,7 +226,9 @@ jobs:
           # npm bump mid-life and npm 11 shipped with Node 24.) The runner is therefore
           # windows-latest, and the build job compiles better-sqlite3 natively there.
           # Not yet exercised on this runner: a signed-installer run and publication —
-          # see PDP-Connect/data-connect#47.
+          # see PDP-Connect/data-connect#47. The install now runs through pnpm, which
+          # picks its own node-gyp for the better-sqlite3 build; the first Windows run
+          # after the npm-to-pnpm move has to show that it finds Visual Studio too.
           - platform: windows-latest
             os_family: windows
             target: x86_64-pc-windows-msvc
@@ -242,7 +281,6 @@ jobs:
             CARGO_HOME,{{ DEV_DRIVE }}\cargo
             CARGO_TARGET_DIR,{{ DEV_DRIVE }}\target
             CARGO_BUILD_BUILD_DIR,{{ DEV_DRIVE }}\t
-            NPM_CONFIG_CACHE,{{ DEV_DRIVE }}\npm-cache
 
       - name: Link Windows Cargo target to Dev Drive
         if: matrix.os_family == 'windows'
@@ -260,15 +298,19 @@ jobs:
         with:
           node-version: "24.22.1"
           architecture: ${{ matrix.node_arch }}
+          package-manager-cache: false
+
+      - name: Set up pnpm
+        uses: ./.github/actions/setup-pnpm
 
       # Installed dependency trees, restored on pull requests and integration
       # pushes only and saved by integration pushes only (see "Save installed
       # dependencies"). The key names every input the trees depend on. A miss,
-      # or a restore the next step cannot confirm, runs the same `npm ci`
+      # or a restore the next step cannot confirm, runs the same `pnpm install`
       # commands as before. Releases and manual runs always install.
       - name: Name the installed dependency cache
         id: installed-inputs
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
         continue-on-error: true
         shell: bash
         run: |
@@ -277,15 +319,19 @@ jobs:
 
       # A restore that errors (for example a tar failure on Windows links) must
       # not fail the job: it leaves cache-hit unset, the verify step is skipped
-      # and the full `npm ci` path runs, which starts from a clean tree.
+      # and the full `pnpm install` path runs, which starts from a clean tree.
+      # Not on Windows: the cache tar does not keep pnpm's linked node_modules
+      # there, so a restored tree passes the file-list check yet misses linked
+      # packages (undici-types for @types/node, sigstore for the installer),
+      # and prepare then fails. Windows installs from the pnpm store instead.
       - name: Restore installed dependencies
         id: installed-dependencies
-        if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''
+        if: runner.os != 'Windows' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.installed-inputs.outputs.paths }}
-          key: installer-dependencies-v2-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'package-lock.json', 'playwright-runner/package.json', 'playwright-runner/package-lock.json', 'personal-server/package.json', 'personal-server/package-lock.json', 'pdpp-runtime/package.json', 'pdpp-runtime/package-lock.json', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
+          key: installer-dependencies-v3-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'playwright-runner/package.json', 'playwright-runner/pnpm-lock.yaml', 'personal-server/package.json', 'personal-server/pnpm-lock.yaml', 'pdpp-runtime/package.json', 'pdpp-runtime/pnpm-lock.yaml', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
 
       # A restore that errored part-way can leave files behind without a hit.
       # Remove them, so no install step (ensure-pdpp-runtime.js trusts its
@@ -302,10 +348,10 @@ jobs:
         shell: bash
         run: node scripts/verify-installed-dependencies.mjs
 
-      # A restored tree skips `npm ci`, so do what `npm ci` does besides
+      # A restored tree skips `pnpm install`, so do what `pnpm install` does besides
       # unpacking: build the workspace packages and run the root postinstall
       # (connector check and platform registry). It runs before anything else
-      # uses the tree. If it fails, `ready` stays unset and every `npm ci`
+      # uses the tree. If it fails, `ready` stays unset and every `pnpm install`
       # below runs, as on a miss, which replaces the restored tree.
       - name: Finish restored frontend dependencies
         id: installed-dependencies-ready
@@ -313,14 +359,14 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          npm run prepare --workspaces --if-present
-          npm run postinstall
+          pnpm --recursive --if-present run prepare
+          pnpm run postinstall
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Restore dependency download caches
         uses: ./.github/actions/dependency-download-cache
         with:
-          npm-downloads: ${{ steps.installed-dependencies-ready.outputs.ready != 'true' }}
+          store-downloads: ${{ steps.installed-dependencies-ready.outputs.ready != 'true' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -370,17 +416,17 @@ jobs:
 
       - name: Install frontend dependencies
         if: steps.installed-dependencies-ready.outputs.ready != 'true'
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install playwright-runner dependencies
         if: steps.installed-dependencies-ready.outputs.ready != 'true'
         working-directory: playwright-runner
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install personal-server dependencies
         if: steps.installed-dependencies-ready.outputs.ready != 'true'
         working-directory: personal-server
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Install PDPP runtime dependencies
         run: node scripts/ensure-pdpp-runtime.js
@@ -393,7 +439,7 @@ jobs:
       - name: List installed files
         id: installed-files
         # Pull requests never build Intel macOS, so nothing would restore its tree.
-        if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true' && steps.installed-inputs.outputs.paths != ''
+        if: runner.os != 'Windows' && github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true' && steps.installed-inputs.outputs.paths != ''
         continue-on-error: true
         shell: bash
         run: node scripts/verify-installed-dependencies.mjs --write-installed-files
@@ -407,13 +453,13 @@ jobs:
 
       - name: Build playwright-runner
         working-directory: playwright-runner
-        run: npm run build -- --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
+        run: pnpm run build --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
 
       - name: Test and build personal-server
         working-directory: personal-server
         run: |
-          npm run test:security
-          npm run build
+          pnpm run test:security
+          pnpm run build
 
       # Boot the artifact where it has never been. Building it and running it in
       # place proves nothing about the sidecar we ship: in its own tree it can
@@ -434,12 +480,12 @@ jobs:
       # the other caches.
       - name: Restore rebuilt native packages
         id: native-rebuild
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push'
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/native-rebuild
-          key: native-rebuild-v1-${{ matrix.artifact_key }}-${{ hashFiles('package-lock.json', 'scripts/stage-pdpp-node.mjs') }}
+          key: native-rebuild-v2-${{ matrix.artifact_key }}-${{ hashFiles('pnpm-lock.yaml', 'scripts/stage-pdpp-node.mjs') }}
           restore-keys: native-rebuild-v1-${{ matrix.artifact_key }}-
 
       - name: Stage reference-stack roots
@@ -487,11 +533,11 @@ jobs:
         uses: ./.github/actions/dependency-download-cache
         with:
           save: 'true'
-          # The installed tree replaces the npm downloads on macOS and Windows.
+          # The installed tree replaces the pnpm store downloads on macOS and Windows.
           # On Linux they stay: the reference test lanes share that cache key.
           # A run that restored the tree installed nothing, so it has no
           # downloads to save.
-          npm-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-ready.outputs.ready != 'true' }}
+          store-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-ready.outputs.ready != 'true' }}
 
       - name: Verify staged reference implementation
         shell: bash
@@ -540,19 +586,20 @@ jobs:
           # and verified is the root that ships.
           PDPP_REUSE_STAGED_STACKS: "1"
         with:
-          # Pull requests only need to prove that the app builds with every
+          # Pull requests (and merge groups, which repeat the pull request's
+          # check) only need to prove that the app builds with every
           # resource in place, so they skip packaging work nobody consumes:
           # Windows builds no installer (packing it takes 5 to 7 minutes; the
           # verifier checks the unpacked app instead), and Linux builds the
           # AppImage only, not the deb.
           # Releases and the merge-candidate build keep all of it.
-          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}
+          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'linux' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && ' --bundles appimage' || '' }}${{ matrix.os_family == 'windows' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && ' --no-bundle' || '' }}
 
       - name: Finalize platform bundles
         shell: bash
         run: |
           set -euo pipefail
-          PR_BUILD="${{ github.event_name == 'pull_request' }}"
+          PR_BUILD="${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}"
           bundle_root="src-tauri/target/${{ matrix.target }}/release/bundle"
           if [ "${{ matrix.verify_reference_stacks }}" = "true" ]; then
             stack_verification_enabled=true
@@ -665,6 +712,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Download branch-built Windows installer
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1019,7 +1067,8 @@ jobs:
   # installed app with no human, and checks it. Verification only: it never
   # builds or publishes, and it runs only on a dispatch that names a release.
   clean-install:
-    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    needs: changes
+    if: needs.changes.outputs.run == 'true' && (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     permissions:
       contents: read
     strategy:
@@ -1049,6 +1098,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
+          package-manager-cache: false
 
       - name: Download release installer
         shell: bash
@@ -1159,3 +1209,27 @@ jobs:
           path: clean-install-evidence
           if-no-files-found: warn
           retention-days: 14
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: Release manual-install artifacts passed
+    needs:
+      - changes
+      - build
+      - clean-install-built-windows
+      - publish
+      - publish-core-image
+      - promote-core-latest
+      - clean-install
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

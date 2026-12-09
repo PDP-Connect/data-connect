@@ -232,6 +232,16 @@ test("rejects terminator=exec_one without RETURNING clause", () => {
   });
 });
 
+test("rejects terminator=exec_many without a bound on the mutation", () => {
+  withTempQueryDir((dir: string) => {
+    writeAllRequiredArtifacts(dir);
+    writeFileSync(join(dir, "unbounded-delete.sql"), "-- @terminator: exec\n-- @returning: bounded_many\nDELETE FROM records RETURNING record_id\n");
+
+    // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
+    assert.throws(() => loadReferenceQueries(dir), /requires a DELETE with a LIMIT/);
+  });
+});
+
 test("rejects unsupported @bounded_by values", () => {
   withTempQueryDir((dir: string) => {
     writeAllRequiredArtifacts(dir);

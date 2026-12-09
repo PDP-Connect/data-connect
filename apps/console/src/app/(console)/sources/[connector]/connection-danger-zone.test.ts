@@ -92,6 +92,9 @@ test("the danger zone is rendered on the resolved connection detail page", async
   assert.equal(sections.length, 2);
   assert.match(sections.find((section) => section[1] === "manage")?.[0] ?? "", /connectionId=\{connectorInstanceId \?\? connectionId\}/);
   assert.match(sections.find((section) => section[1] === "remove")?.[0] ?? "", /connectionId=\{connectionId\}/);
+  for (const [section] of sections) assert.match(section, /appNames=\{removalAppNames\}/);
+  assert.match(page, /removalAppNames=\{sourceApps\.then\(sourceRemovalAppNames\)\}/);
+  assert.match(page, /<SourceApps .* rows=\{sourceApps\}/);
 });
 
 test("a connector with no addressable connection renders disabled guidance, not destructive forms", async () => {
@@ -103,7 +106,8 @@ test("a connector with no addressable connection renders disabled guidance, not 
 test("revoke copy retains records, stops future collection, and says it signs out the browser session", async () => {
   const src = await read(DANGER_ZONE_FILE);
   assert.match(src, /Stops syncing and signs DataConnect out of/);
-  assert.match(src, /recordsKept\(language\).*Apps that can read them still can/);
+  assert.match(src, /recordsKept\(language\)/);
+  assert.match(src, /if \(appNames === null\) return .*Apps that can read them still can/);
 });
 
 test("the danger zone submits the exact connection without referring to sibling sessions", async () => {
@@ -158,8 +162,8 @@ test("revoke uses a confirm checkbox and the shared revoke action", async () => 
   // The confirm offers a choice, and keeping the records is the default.
   assert.match(src, /import \{ REMOVE_KEEP_LABEL \} from "\.\.\/sources-copy\.ts"/);
   assert.match(await read(new URL("../sources-copy.ts", import.meta.url).pathname), /REMOVE_KEEP_LABEL = "Remove and keep records"/);
-  assert.match(src, /REMOVE_ERASE_LABEL = "Also delete its saved records"/);
-  assert.match(src, /REMOVE_KEEP_CHOICE = "Keep its saved records"/);
+  assert.match(src, /\{REMOVE_ERASE_LABEL\}/);
+  assert.match(src, /\{REMOVE_KEEP_CHOICE\}/);
   assert.match(src, /initialChoice: RemoveChoice/);
 });
 
