@@ -59,7 +59,7 @@ test("the list page, in every state, uses none of the banned words, badges or fo
 test("a row shows the name once and the account count only when known", async () => {
   const { AddSourceList } = await listModule;
   const html = renderToStaticMarkup(createElement(AddSourceList, { model, query: "" }));
-  assert.equal((html.match(/>1 connected</g) ?? []).length, 1);
+  assert.equal((html.match(/>1 account connected</g) ?? []).length, 1);
   assert.equal((html.match(/>Amazon</g) ?? []).length, 1);
   assert.doesNotMatch(html, />WHOOP</);
   assert.doesNotMatch(html, /<button/);
@@ -135,7 +135,7 @@ test("the sign-in page shows each design sentence for its state, and the account
   const optional = { checkboxName: "remember_sign_in_details", fields: signInFields, required: false };
   const fresh = render({ canConnect: true, capture: optional, service: service({ tier: "development" }) });
   assert.match(fresh, /If Amazon asks you to sign in or enter a code, do it in the browser\./);
-  assert.match(fresh, /Amazon is new here\. It works in our tests, but it has not been tried with many accounts yet\./);
+  assert.match(fresh, /Amazon is new in DataConnect\. It has not been tried with many accounts yet\./);
   assert.match(fresh, /Save my sign-in so DataConnect can sign in again without me/);
   assert.doesNotMatch(fresh, /Name for this account|Amazon password/);
   const second = render({ canConnect: true, capture: optional, service: service({ accounts: workAccount }) });
@@ -144,7 +144,7 @@ test("the sign-in page shows each design sentence for its state, and the account
   const required = render({ canConnect: true, capture: { ...optional, required: true }, service: service() });
   assert.match(required, /Amazon email or phone/);
   assert.match(required, /DataConnect saves your password encrypted on (the computer running DataConnect|your server) so it can sign in to Amazon again\./);
-  assert.doesNotMatch(required, /is new here/);
+  assert.doesNotMatch(required, /is new in DataConnect/);
 });
 
 test("the key page, in every state, uses none of the banned words, badges or folds", async () => {
@@ -245,7 +245,7 @@ test("the file page, in every state, uses none of the banned words, badges or fo
     // Design "File services": one sentence per line; the "new here" sentence sits just above the buttons.
     const lines = [...html.matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1]);
     assert.deepEqual(lines.slice(0, 4), ["Open the Health app.", "Tap your picture.", "Scroll down and tap Export All Health Data.", "Wait for the file to be made."], label);
-    const newHere = text.indexOf("is new here");
+    const newHere = text.indexOf("is new in DataConnect");
     assert.equal(newHere >= 0, svc.tier === "development", label);
     if (newHere >= 0) {
       assert.ok(newHere > text.indexOf("Accepted:"), "after the file control");
@@ -295,7 +295,7 @@ test("a service that cannot be connected shows its sentence, an acted-on reason,
   assertClean(plain, "cannot be added here");
   const text = visibleText(plain).replace(/\s+/g, " ");
   assert.match(text, /This version of DataConnect can't add WHOOP\./);
-  assert.match(plain, /href="\/data-sources\/add"[^>]*>Choose another service</);
+  assert.match(plain, /href="\/data-sources\/add"[^>]*>Choose another data source</);
   const withReason = renderToStaticMarkup(createElement(CannotBeAddedHere, { block: addSourceBlockCopy("WHOOP", "host"), name: "WHOOP" }));
   assertClean(withReason, "cannot be added here with reason");
 });

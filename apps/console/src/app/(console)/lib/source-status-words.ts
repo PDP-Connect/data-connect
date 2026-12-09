@@ -110,7 +110,7 @@ export interface SourceStatusOptions {
 }
 
 export function connectedAccountCountWords(count: number): string {
-  return `${formatCount(count, DEFAULT_LANGUAGE)} connected`;
+  return `${formatCount(count, DEFAULT_LANGUAGE)} ${count === 1 ? "account" : "accounts"} connected`;
 }
 
 /** The label of the step that leads to the sync where a security code is entered. */

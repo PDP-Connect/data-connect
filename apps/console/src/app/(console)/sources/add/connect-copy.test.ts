@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { type ConnectorReadinessReason, READINESS_REASONS } from "../../lib/connector-readiness-contract.ts";
-import { addSourceBlockCopy, browserSetupBlock, fileRejectionCopy } from "./connect-copy.ts";
+import { acceptedFilesLine, accountCopy, addSourceBlockCopy, browserSetupBlock, fileRejectionCopy, newServiceNote } from "./connect-copy.ts";
 
 test("browser setup describes a pending catalog as a check in progress", () => {
   const block = browserSetupBlock("Example", "catalog_loading");
@@ -32,7 +32,7 @@ test("each browser readiness reason gives a recovery action or a new check", () 
 });
 
 test("storage recovery explains the missing setting and links to a guide", () => {
-  const block = addSourceBlockCopy("Example", "key-storage", ["EXAMPLE_STORAGE_SETTING"]);
+  const block = addSourceBlockCopy("Example", "key-storage", ["EXAMPLE_STORAGE_SETTING"], true);
   assert.deepEqual(block.settings, ["EXAMPLE_STORAGE_SETTING"]);
   assert.equal(block.links[0]?.label, "Open setup guide");
   assert.equal(block.checkAgain, true);
@@ -49,4 +49,32 @@ test("a recognized export error takes precedence over the run-start fallback", (
   const fallback = "Couldn’t start reading the export";
   assert.equal(fileRejectionCopy("unexpected_run_error", "Example", fallback), fallback);
   assert.match(fileRejectionCopy("manual_upload_artifact_not_found", "Example", fallback), /Choose it again/);
+});
+
+test("missing storage gives the person who runs the server the setup link and everyone else the person to ask", () => {
+  for (const kind of ["key-storage", "sign-in-storage"] as const) {
+    const admin = addSourceBlockCopy("Example", kind, ["SETTING"], true);
+    assert.deepEqual(admin.links.map((link) => link.label), ["Open setup guide"]);
+    assert.doesNotMatch(admin.message, /Ask the person/);
+    // Not confirmed (a member, or an answer that could not be read) is never treated as the person who runs it.
+    for (const viewer of [false, undefined] as const) {
+      const other = addSourceBlockCopy("Example", kind, ["SETTING"], viewer);
+      assert.deepEqual(other.links, []);
+      assert.equal(other.settings, undefined);
+      assert.match(other.message, /^This server is not set up to store sign-in (keys|details) yet\. Ask the person who runs this server\.$/);
+    }
+  }
+  assert.equal(
+    addSourceBlockCopy("Example", "sign-in-storage", [], false).message,
+    "This server is not set up to store sign-in details yet. Ask the person who runs this server.",
+  );
+});
+
+test("a data source is called a data source, and the new-source note and name example read as plain words", () => {
+  assert.equal(acceptedFilesLine([], [], null), "Accepted: the file the data source exports.");
+  assert.equal(newServiceNote("Steam"), "Steam is new in DataConnect. It has not been tried with many accounts yet.");
+  assert.equal(accountCopy.namePlaceholder("Steam"), "For example: Steam, work");
+  for (const kind of ["host", "testing", "unsupported-browser", "unsupported-import", "unsupported", "browser-host"] as const) {
+    assert.equal(addSourceBlockCopy("Example", kind).links[0]?.label, "Choose another data source");
+  }
 });
