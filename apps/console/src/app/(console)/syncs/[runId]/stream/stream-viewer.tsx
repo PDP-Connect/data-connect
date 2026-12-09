@@ -3764,8 +3764,9 @@ function readNekoStatusSnapshot(payload: unknown): NekoStatusSnapshot {
 
 export async function fetchNekoStatus(statusPath: string): Promise<NekoStatusSnapshot> {
   const response = await fetch(statusPath, { credentials: "same-origin" });
-  const body = await response.json().catch(() => null);
   if (!response.ok) {
+    // Release the connection without waiting on a body that may never finish: the caller's fallback must not depend on it.
+    void response.body?.cancel().catch(() => undefined);
     return {
       page: null,
       pageCdpAvailable: null,
@@ -3775,7 +3776,7 @@ export async function fetchNekoStatus(statusPath: string): Promise<NekoStatusSna
       screen: null,
     };
   }
-  return readNekoStatusSnapshot(body);
+  return readNekoStatusSnapshot(await response.json());
 }
 
 async function fetchNekoStatusBestEffort(statusPath: string): Promise<NekoStatusSnapshot> {

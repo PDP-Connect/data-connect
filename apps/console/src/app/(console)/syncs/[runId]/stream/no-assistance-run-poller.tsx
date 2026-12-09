@@ -23,10 +23,12 @@ export async function browserSurfaceAssistanceIsReady(runId: string, signal: Abo
     credentials: "same-origin",
     signal,
   });
-  const body = await response.json().catch(() => null);
   if (!response.ok) {
+    // Release the connection without waiting on a body that may never finish: the caller's retry must not depend on it.
+    void response.body?.cancel().catch(() => undefined);
     return false;
   }
+  const body = await response.json().catch(() => null);
   return getCurrentBrowserSurfaceAssistance(timelineEventsFrom(body)) !== null;
 }
 
