@@ -2082,14 +2082,14 @@ export function createOwnerAuthPlaceholder({
       ...(onPersonAdminAccessLost ? { onPersonAdminAccessLost } : {}),
       people,
       providerName,
-      // The two roster-page reads can use the sole local owner. Writes and
-      // invite acceptance still use the signed-in session reader.
-      readPageSession: !enabled && allowUnauthenticatedWhenDisabled
-        ? async () => {
+      // Only the two roster-page reads may use the open administrator.
+      // Writes and invite acceptance still use the signed-in session reader.
+      ...(!enabled && allowUnauthenticatedWhenDisabled ? {
+        readOpenAdministrator: async () => {
           const { person, isAdmin } = await readOpenPersonRole();
           return person && isAdmin ? { sub: person.subjectId } : null;
-        }
-        : session.readSession,
+        },
+      } : {}),
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
       resolvePublicOrigin,

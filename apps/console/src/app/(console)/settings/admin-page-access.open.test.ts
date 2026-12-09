@@ -239,6 +239,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const text = document.body.textContent ?? "";
       assert.match(text, /137 B/);
       assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
+      assert.doesNotMatch(text, /space used by everyone|\b(?:two|three) people\b/i);
     } finally {
       view.window.close();
     }
@@ -328,10 +329,13 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   await t.test("the signed-in administrator sees all three people and their sign-in details", async () => {
     const signInName = "maya-open-test";
     await sqlAll("UPDATE people SET is_admin = 1, paused_at = NULL, sign_in_name = ? WHERE person_id = ? RETURNING person_id", [signInName, owner.person_id]);
+    // The console reads its server origins once, so keep them across the sign-in restart.
+    const asPort = Number(new URL(reference.asUrl).port);
+    const rsPort = Number(new URL(reference.rsUrl).port);
     await reference.stop();
     referenceIsOpen = false;
     const password = "a fixture password for the local administrator";
-    reference = await startReference({ ...referenceOptions, ownerAuthPassword: password });
+    reference = await startReference({ ...referenceOptions, asPort, rsPort, ownerAuthPassword: password });
     referenceIsOpen = true;
     try {
       const cookie = await issueSessionCookie(reference.asUrl, password, signInName);

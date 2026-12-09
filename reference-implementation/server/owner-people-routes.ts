@@ -37,7 +37,7 @@ import {
 } from "./owner-recovery-code.ts";
 import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
-import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, readAuthorityMiddleware } from "./read-authority.ts";
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
 import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
@@ -103,7 +103,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
 	readonly people: PeopleStore;
 	readonly providerName: string;
-	readonly readPageSession: (req: R) => Promise<{ readonly sub: string } | null>;
+	readonly readOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -344,16 +344,25 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		showNewCode(req, res, code);
 	});
 
-	const adminGuard = (readSession: PeopleRouteDeps<R, S>["readPageSession"]) =>
+	const adminGuard = (
+		readSession: (req: R) => Promise<{ readonly sub: string } | null>,
+		recheckOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>,
+	) =>
 		readAuthorityMiddleware<R, S>(
-			{ people: deps.people, readSession: (req) => readSession(req as R) },
+			{
+				people: deps.people,
+				readSession: (req) => readSession(req as R),
+				...(recheckOpenAdministrator ? { recheckOpenAdministrator } : {}),
+			},
 			{ purpose: "server_page", refuse: (res, refusal) => {
 				if (refusal.code === "not_admin") res.sendNotFound();
 				else error(res, refusal.status, refusal.code, refusal.message);
 			} },
 		);
 	const requireAdmin = adminGuard(deps.readSession);
-	const requirePageAdmin = adminGuard(deps.readPageSession);
+	const requirePageAdmin = deps.readOpenAdministrator
+		? adminGuard(deps.readOpenAdministrator, deps.readOpenAdministrator)
+		: requireAdmin;
 	function adminSubject(req: R): string {
 		if (req.readAuthority?.access !== "server_pages_only") {
 			throw new Error("People route requires server page authority.");
