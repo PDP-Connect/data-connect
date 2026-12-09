@@ -14,6 +14,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { dedicatedPostgresTestUrl } from "../dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "../postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "../postgres-test-urls.ts";
 
 const file = process.argv[2];
 if (!file) throw new Error("usage: run-focused-proof.ts <test file>");
@@ -30,7 +31,7 @@ function runFile(databaseUrl: string | null): Promise<number> {
 	});
 }
 
-const base = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const base = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 let status: number;
 if (base) {
 	status = (await withTemporaryPostgresDatabase(
