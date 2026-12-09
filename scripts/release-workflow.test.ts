@@ -653,7 +653,7 @@ describe("release workflow", () => {
       /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-deb\)\n\s+fi/
     )
     expect(finalize).toMatch(
-      /if \[ "\$PR_BUILD" = "true" \]; then\n\s+verification_args\+=\(--skip-installer\)\n\s+fi/
+      /verification_args\+=\(--skip-installer --unpacked-root "\$unpacked_root"\)/
     )
     // Both verifier shortcuts run the verifier on the produced bundle.
     expect(finalize).toContain(

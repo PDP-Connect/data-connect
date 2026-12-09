@@ -605,7 +605,9 @@ jobs:
               verification_args+=(--verify-reference-stacks)
             fi
             if [ "$PR_BUILD" = "true" ]; then
-              verification_args+=(--skip-installer)
+              # tauri-build copies the resources under Cargo's build directory.
+              unpacked_root="${CARGO_BUILD_BUILD_DIR:-src-tauri/target}/${{ matrix.target }}/release"
+              verification_args+=(--skip-installer --unpacked-root "$unpacked_root")
             fi
             node scripts/verify-bundled-personal-server.mjs "${verification_args[@]}"
           fi

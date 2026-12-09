@@ -584,9 +584,13 @@ describe("bundled personal-server verifier", () => {
   it("accepts --skip-installer only for Windows", () => {
     const windows = ["--platform", "windows", "--bundle-root", "bundle"]
     expect(parseArgs(windows).skipInstaller).toBe(false)
-    expect(parseArgs([...windows, "--skip-installer"]).skipInstaller).toBe(true)
+    const unpacked = [...windows, "--skip-installer", "--unpacked-root", "t"]
+    expect(parseArgs(unpacked).unpackedRoot).toBe("t")
+    expect(() => parseArgs([...windows, "--skip-installer"])).toThrow(
+      "--unpacked-root"
+    )
     const linux = ["--platform", "linux", "--bundle-root", "bundle"]
-    expect(() => parseArgs([...linux, "--skip-installer"])).toThrow(
+    expect(() => parseArgs([...linux, "--skip-installer", "--unpacked-root", "t"])).toThrow(
       "--skip-installer"
     )
   })
@@ -599,7 +603,6 @@ describe("bundled personal-server verifier", () => {
         writeFileSync(join(releaseDir, path), "")
       }
       for (const entry of windowsRuntimeEntries) write(entry)
-      write("dataconnect.exe")
       write("pdpp-node.exe")
       write("playwright-runner/dist/browsers/chromium-1200/chrome-win/chrome.exe")
       write("deps/noise.rlib")
@@ -616,6 +619,24 @@ describe("bundled personal-server verifier", () => {
       assertPackagedRuntime(entries, "DataConnect.exe")
       assertPackagedNode(entries, "DataConnect.exe", "windows")
       assertPackagedBrowser(entries, "DataConnect.exe", "windows")
+      const cli = args =>
+        spawnSync(
+          process.execPath,
+          [
+            "scripts/verify-bundled-personal-server.mjs",
+            "--platform",
+            "windows",
+            "--bundle-root",
+            join(releaseDir, "bundle"),
+            "--skip-installer",
+            ...args,
+          ],
+          { encoding: "utf8" }
+        )
+      expect(cli(["--unpacked-root", releaseDir]).status).toBe(0)
+      expect(cli(["--unpacked-root", join(releaseDir, "deps")]).stderr).toMatch(
+        /missing packaged runtime files/
+      )
       const withoutNode = entries.filter(entry => entry !== "pdpp-node.exe")
       expect(() =>
         assertPackagedNode(withoutNode, "DataConnect.exe", "windows")
