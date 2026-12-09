@@ -129,7 +129,7 @@ test("the sign-in card is moved from More, not from a button on the card", () =>
 test("the first tap in the remote page folds the card once and never unfolds it", () => {
   assert.match(
     source,
-    /useEffect\(\(\) => \{\s*if \(remoteTapped && interactionKind === "manual_action"\) \{\s*setCollapsed\(true\);/
+    /if \(seenTap === null \|\| seenTap\.interactionKind !== interactionKind \|\| seenTap\.remoteTapped !== remoteTapped\) \{\s*setSeenTap\(\{ interactionKind, remoteTapped \}\);\s*if \(remoteTapped && interactionKind === "manual_action"\) \{\s*setCollapsed\(true\);/
   );
   assert.doesNotMatch(source, /setCollapsed\(false\);\s*\}\s*,\s*\[(interactionKind, )?remoteTapped/);
   assert.match(source, /onPointerDownCapture=\{handleRemotePageTap\}/);
