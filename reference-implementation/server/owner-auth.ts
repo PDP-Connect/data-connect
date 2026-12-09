@@ -1937,7 +1937,7 @@ export function createOwnerAuthPlaceholder({
         res.status(409).json({
           error: {
             code: "owner_password_provider_only",
-            message: "You have no password yet. Add one from Settings, Sign-in, and confirm it with your provider.",
+            message: "You have no password yet. Add one from Settings, then My sign-in, and confirm it with your provider.",
           },
         });
         return;

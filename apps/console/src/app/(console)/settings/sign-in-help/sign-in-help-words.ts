@@ -24,9 +24,9 @@ export function joinHelpLabel(admin: string): string {
 export function joinHelpDetail(admin: string): string {
   return `${admin} could then reset my sign-in. You’d see a notice the next time you sign in, and so would every device you use.`;
 }
-export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it on later in Settings, under Password and sign-in.";
+export const JOIN_HELP_FAILED = "Couldn’t turn on admin help. You can turn it on later in Settings, under My sign-in.";
 
-/** Settings › Password and sign-in. */
+/** Settings › My sign-in. */
 export const SETTING_LABEL = "Let an admin help me get back in";
 export const SETTING_ON =
   "On. An admin can make a one-use link that lets you choose a new password. It works only in the browser where you turned this on. Anywhere else, use your recovery code. If the link is used, you see a notice the next time you sign in.";

@@ -100,10 +100,17 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   const lost = html.indexOf("If you can’t get back in");
   assert.ok(device > -1 && code > device && lost > code, "the ways come in that order");
   assert.match(html, /<label for="r-code">Recovery code<\/label>/u);
-  // The ruled sentence for the recovery-code way, word for word.
-  assert.match(html, /Enter your recovery code and choose a new password\. You will need to sign in again on every device\./u);
-  assert.match(html, /Enter the recovery code you saved\./u);
-  assert.match(html, /This signs you out on every device and ends access for your scripts and tools\. Apps you approved keep their access; you can end that under Apps\./u);
+  // The recovery-code way, as ruled: what to do above the form, the new password's rule under its field, and what a
+  // reset does before the button. Each is said once.
+  const instruction = html.indexOf("<p>Enter your recovery code and choose a new password.</p>");
+  const rule = html.indexOf(">At least 15 characters.</p>");
+  const effect = html.indexOf("This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.");
+  const button = html.indexOf(">Set new password</button>");
+  assert.ok(instruction > code && rule > instruction && effect > rule && button > effect, "instruction, rule, effect, button");
+  assert.ok(html.indexOf('id="r-pw"') < rule, "the rule is under the new password");
+  assert.equal(html.match(/every device/gu)?.length, 1, "what a reset does is said once");
+  assert.equal(html.match(/Enter (?:your|the) recovery code/gu)?.length, 1, "the recovery code is asked for once");
+  assert.doesNotMatch(html, /You will need to sign in again|Enter the recovery code you saved/u);
   assert.match(html, /<details class="hosted-ui-details"><summary>If you can’t get back in<\/summary>/u);
   assert.match(html, /Your records, connections and app approvals here can’t be reached again\. Sources you connect again will bring back what those services still keep\. Files you uploaded and history a service no longer keeps are gone\./u);
   // No sign-in service is set up here, so it is not offered. Admin help is #1418's way (people-sign-in-help.test.ts).
