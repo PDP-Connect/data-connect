@@ -319,7 +319,7 @@ import { personalDatasetReads } from "./personal-dataset.ts";
 import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
-import { createPeopleStore, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
+import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
@@ -480,6 +480,7 @@ import { mountOwnerConnectorInstall } from "./routes/owner-connector-install.ts"
 import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
 import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
+import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
 import { OPERATIONS_FOLDER, ReachabilityOperations } from "./reachability/operations.ts";
 import { mountServiceChallenge } from "./reachability/service-challenge.ts";
 import {
@@ -942,10 +943,12 @@ interface MutationContext {
   actorId?: string | null;
   actorType?: string | null;
   connectorId?: string | null;
+  connectorInstanceId?: string | null;
   operation?: string | null;
   requestedEmitted?: boolean;
   requestedRecordId?: string | null;
   requestId?: string | null;
+  runId?: string | null;
   scenarioId?: string | null;
   sourceDescriptor?: unknown;
   streamId?: string | null;
@@ -976,6 +979,8 @@ interface ServerOpts {
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
+  /** Narrow status for the address the Connect page uses, not the owner's host settings. */
+  resolveSameWifiPaused?: (resource: string | null) => Promise<DesktopLanPauseReason | undefined>;
   /**
    * The published origins of the routes this server holds right now. A request that
    * arrives for one of them is answered with that address (see `heldRoutePublicOrigin`).
@@ -2392,9 +2397,11 @@ function buildMutationContext(
   res: ResLike,
   {
     connectorId = null as string | null,
+    connectorInstanceId = null as string | null,
     operation = null as string | null,
     streamId = null as string | null,
     requestedRecordId = null as string | null,
+    runId = null as string | null,
     submittedRecordCount = null as number | null,
     traceId = null as string | null,
     scenarioId = null as string | null,
@@ -2405,10 +2412,12 @@ function buildMutationContext(
     actorId: req.tokenInfo?.subject_id || null,
     actorType: "subject",
     connectorId,
+    connectorInstanceId,
     operation,
     requestedEmitted: false,
     requestedRecordId,
     requestId,
+    runId,
     scenarioId: scenarioId || null,
     sourceDescriptor: connectorId ? buildSourceDescriptor({ id: connectorId, kind: "connector" }) : null,
     streamId,
@@ -2432,6 +2441,9 @@ async function emitMutationEvent(
     data: {
       operation: context.operation,
       source: context.sourceDescriptor ?? null,
+      ...(context.operation === "ingest_records" && context.connectorInstanceId
+        ? { connector_instance_id: context.connectorInstanceId }
+        : {}),
       ...(context.requestedRecordId ? { requested_record_id: context.requestedRecordId } : {}),
       ...(typeof context.submittedRecordCount === "number"
         ? { submitted_record_count: context.submittedRecordCount }
@@ -2441,6 +2453,9 @@ async function emitMutationEvent(
     event_type: eventType,
     object_id: context.requestId ?? null,
     object_type: "mutation_request",
+    ...(context.operation === "ingest_records"
+      ? { request_id: context.requestId ?? null, run_id: context.runId ?? null }
+      : {}),
     scenario_id: context.scenarioId ?? null,
     status,
     stream_id: context.streamId ?? null,
@@ -5960,6 +5975,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const base = trustedResourceBase();
       return base ? trustedMcpResource(base) : null;
     },
+    ...(opts.resolveSameWifiPaused ? { resolveSameWifiPaused: opts.resolveSameWifiPaused } : {}),
     getOwnerSubjectId,
     isServerAdmin: async (scope: PersonScope) => isLiveAdmin(await readAuthorityPeople.findBySubject(requirePersonScope(scope).personId)),
     ownerPersonScope,
@@ -9315,7 +9331,7 @@ async function startServerOwned(
   }
   const hasOtherPersonPassword = !configuredOwnerPassword && ownerPasswordVerifier === null && (await people.list()).some(
     (person) => person.subjectId !== installOwnerSubjectId &&
-      person.removedAt === null && person.pausedAt === null && person.hasVerifier
+      isActivePerson(person) && person.hasVerifier
   );
   const hasOwnerPassword = configuredOwnerPassword || ownerPasswordVerifier !== null || hasOtherPersonPassword;
   const hasActiveHouseholdProvider = Boolean(await readOidcConfig("active"));
@@ -10131,6 +10147,9 @@ async function startServerOwned(
     publicDynamicClientRegistrationRateLimit: opts.publicDynamicClientRegistrationRateLimit,
     referenceRevision: opts.referenceRevision,
     resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
+    resolveSameWifiPaused: (resource: string | null) => readPausedSameWifiAddress(
+      resource, hasPublicUrl || publishedOrigins().length > 0, reachability?.readPausedLanReason,
+    ),
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     staticSecretCredentialProber,
     streamingClearTimeout: opts.streamingClearTimeout,
