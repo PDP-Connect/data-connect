@@ -827,16 +827,17 @@ test("derivePrimaryRowAction words the server's provider-pressure refusal as a c
     connectorId: "chatgpt",
     hasLocalDeviceProgress: false,
     manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: "2026-06-10T22:30:00.000Z" },
+    now: new Date("2026-06-10T22:10:00.000Z"),
   });
   assert.equal(action.kind, "cooldown_wait");
   if (action.kind === "cooldown_wait") {
     assert.equal(action.label, "Cooling off");
-    assert.match(action.detail, /2026-06-10T22:30:00\.000Z/);
-    assert.match(action.detail, /retained/i);
+    assert.equal(action.detail, "DataConnect can sync it again in 20 minutes.", "the time is in the shared date words, not a raw timestamp");
+    assert.doesNotMatch(action.detail, /2026-06-10T/);
   }
   const untimed = derivePrimaryRowAction({ connectorId: "chatgpt", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: null } });
   assert.equal(untimed.kind, "cooldown_wait");
-  if (untimed.kind === "cooldown_wait") assert.match(untimed.detail, /next scheduled retry/);
+  if (untimed.kind === "cooldown_wait") assert.equal(untimed.detail, "DataConnect can’t start a sync yet.", "no time given: no promise of a scheduled retry");
 });
 
 test("derivePrimaryRowAction infers nothing: an admitted or missing answer and any other refusal keep the sync kind", () => {

@@ -405,19 +405,46 @@ test("the source page gives a runtime retry or a not_retriable stop its generic 
   }
 });
 
-test("a stop that needs an update shows the one Update control as its step, and the generic Sync now only when no update is ready", async () => {
+test("a stop that needs an update shows the one Update control, and the generic Sync now whenever the server does not refuse a start", async () => {
   for (const hint of ["update_selector", "retry_on_connector_upgrade"]) for (const armed of [true, false]) {
     const error = { code: "some_new_source_code", retryable: false, recovery_hint: { action: hint } };
     const ready = await renderStopPage(error, { armed, updateReady: true });
     const updates = [...ready.document.querySelectorAll("button, a")].filter((node) => node.textContent?.trim() === "Update");
     assert.equal(updates.length, 1, `${hint}: one Update`);
-    assert.deepEqual(ready.manualStarts.map((node) => node.textContent), [], `${hint}: the Update takes the step's place`);
+    // An update being ready does not take the ordinary Sync now away: the server's answer alone decides it.
+    for (const manual_start of [undefined, { admitted: true as const }]) {
+      const beside = await renderStopPage(error, { armed, updateReady: true, manual_start });
+      assert.equal([...beside.document.querySelectorAll("button, a")].filter((node) => node.textContent?.trim() === "Update").length, 1, `${hint}: one Update beside Sync now, ${manual_start ? "admitted" : "unknown"}`);
+      assert.deepEqual(beside.manualStarts.map((node) => node.textContent?.trim()), ["Sync now"], `${hint}: ready Update beside an ordinary Sync now, ${manual_start ? "admitted" : "unknown"}`);
+    }
+    const readyRefused = await renderStopPage(error, { armed, updateReady: true, manual_start: REFUSED });
+    assert.equal([...readyRefused.document.querySelectorAll("button, a")].filter((node) => node.textContent?.trim() === "Update").length, 1, `${hint}: Update stays when the start is refused`);
+    assert.deepEqual(readyRefused.manualStarts.map((node) => node.textContent?.trim()).filter((label) => label !== "Force run anyway"), [], `${hint}: ready Update, refused start`);
     // No update is ready: the stop has no step, and the generic start is the server's to give.
     const none = await renderStopPage(error, { armed, updateReady: false });
     assert.deepEqual(none.manualStarts.map((node) => node.textContent?.trim()), ["Sync now"], `${hint}: no update ready, nothing refuses a start`);
     const refused = await renderStopPage(error, { armed, updateReady: false, manual_start: REFUSED });
     assert.deepEqual(refused.manualStarts.map((node) => node.textContent?.trim()).filter((label) => label !== "Force run anyway"), [], `${hint}: refused`);
   }
+});
+
+test("a source the server could not answer for offers no Sync now, with or without an update ready, and the refusal's time is on the page in words", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const error = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "update_selector" } };
+  for (const armed of [true, false]) for (const updateReady of [false, true]) {
+    const unknown = await renderStopPage(error, { armed, updateReady, manual_start: null });
+    assert.deepEqual(unknown.manualStarts.map((node) => node.textContent?.trim()).filter((label) => label !== "Force run anyway"), [], `unknown, ${armed ? "armed" : "no schedule"}, update ${updateReady ? "ready" : "not ready"}: nothing promises a start`);
+    assert.equal(canStartSync(coolingModel(null).source), false);
+  }
+  const { SourceTechnicalDetails } = await import("./source-page.tsx");
+  const refusal = { admitted: false as const, reason: "provider_pressure_cooldown", until: new Date(NOW.getTime() + 20 * 60_000).toISOString() };
+  const model = coolingModel(refusal);
+  const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
+  const detail = dom.window.document.querySelector('[data-testid="cooldown-detail"]');
+  assert.equal(detail?.textContent, "DataConnect can sync it again in 20 minutes.");
+  const cooling = dom.window.document.querySelector('[data-testid="detail-action-cooldown-wait"]');
+  assert.equal(cooling?.getAttribute("title"), null, "the time is not hidden in a tooltip");
+  assert.doesNotMatch(dom.window.document.querySelector('[data-testid="cooldown-detail"]')?.parentElement?.textContent ?? "", new RegExp(refusal.until.slice(0, 16)), "no raw timestamp beside the action");
 });
 
 async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {

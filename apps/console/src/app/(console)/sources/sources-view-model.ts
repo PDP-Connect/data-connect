@@ -72,7 +72,7 @@ import {
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { ENTER_THE_CODE, manifestCredentialKind, manualStartRefused, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { ENTER_THE_CODE, manifestCredentialKind, manualStartWithheld, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
 
@@ -165,8 +165,8 @@ export interface SourceInstanceView {
    * `false`, never a guess.
    */
   connectorNotInstalled: boolean;
-  /** The server refused a manual start (`manual_start.admitted === false`); the one fact that hides the menu's "Sync now". */
-  manualStartRefused: boolean;
+  /** The server refused a manual start or could not say (`manual_start` refused or `null`); the one fact that hides the menu's "Sync now". */
+  manualStartWithheld: boolean;
   /** The instance-scoped selector the sync action prefers. */
   connectorInstanceId: string | null;
   /** Deep link to the in-app connection detail page (the always-safe target). */
@@ -386,7 +386,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
 
-  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartRefused) {
+  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartWithheld) {
     items.push({ kind: "sync", label: "Sync now" });
   }
   if (instance.manualUploadHref) {
@@ -776,7 +776,7 @@ export function toSourceInstanceView(
     connectorId,
     connectorInstanceId,
     connectorNotInstalled,
-    manualStartRefused: manualStartRefused(summary),
+    manualStartWithheld: manualStartWithheld(summary),
     detailHref: sourceDetailHrefFor(routeId, summary),
     displayName,
     icon: options.connectorIcons?.[connectorId] ?? manifest?.icon ?? null,

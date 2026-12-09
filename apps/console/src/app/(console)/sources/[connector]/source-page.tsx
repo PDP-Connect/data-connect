@@ -109,7 +109,7 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartRefused, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -872,6 +872,7 @@ export function ConnectorPageView({
     connectorId,
     hasLocalDeviceProgress: Boolean(overview.localDeviceProgress),
     manualStart: source.manual_start,
+    now: new Date(now),
   });
   const syncIdleLabel = syncActionIdleLabel(overview.lastRun?.status);
   const restoring = source.connector_implementation?.state === "restoring";
@@ -883,7 +884,7 @@ export function ConnectorPageView({
   const statusOptions = { language, now: renderedAt, offset, serviceName, updateReady, scheduleConfirmed: model.scheduleError === null, signInRepairAvailable, streams: manifest.streams as StreamManifestEntry[], credentialKind: manifestCredentialKind(manifest) };
   const sourceStatus = sourceStatusWords(answerSource, statusOptions);
   // The status words decide whether any manual start is offered; this page adds none of its own against them.
-  const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !manualStartRefused(source);
+  const scheduleSyncAvailable = !restoring && connectionPrimaryAction?.kind === "reattach_schedule" && primaryAction.kind === "sync" && !manualStartWithheld(source);
   const stateSentence = sourceStateSentence(answerSource, { ...statusOptions, name: serviceName });
   // What did not copy and is not a main-line fact: one sentence per cause, with counts, in the Details fold below.
   // Each kind is worded once: Details leaves out a count the main line above already said.
@@ -910,7 +911,9 @@ export function ConnectorPageView({
     ? countWords(recordTotal.count, { one: "record", other: "records" }, language)
     : sourceStaleRecordCountLabel(source);
 
-  const recoveryAction = interruptedExportHref !== null || (pageStatusAction !== null && pageStatusAction.kind !== "update_connector") || scheduleSyncAvailable || hasDeviceLocalRemediation;
+  // A ready update is its own control (SourceUpdateSlot); the ordinary Sync now beside it is the server's answer alone.
+  const syncBesideUpdate = pageStatusAction?.kind === "update_connector" && !archived && sourceCanStartSync(source) && primaryAction.kind === "sync";
+  const recoveryAction = interruptedExportHref !== null || (pageStatusAction !== null && pageStatusAction.kind !== "update_connector") || syncBesideUpdate || scheduleSyncAvailable || hasDeviceLocalRemediation;
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
   const headerActions = interruptedExportHref ? (
     <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
@@ -1121,7 +1124,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
     coverageHorizons, latestKnownGaps, streams, collectionFactsByStream, collectionOwnerActionByStream,
     connectorNotInstalled, coverageAsOf, providerOrigin, scheduleError, sourceInstancesError,
     configRevisions, configuration, displayName } = model;
-  const primaryAction = derivePrimaryRowAction({ connectorId, hasLocalDeviceProgress: Boolean(overview.localDeviceProgress), manualStart: model.source.manual_start });
+  const primaryAction = derivePrimaryRowAction({ connectorId, hasLocalDeviceProgress: Boolean(overview.localDeviceProgress), manualStart: model.source.manual_start, now: new Date(now) });
   const running = overview.isRunning;
   const installPromptShown = connectorNotInstalled && !isRevokedConnection(overview) && !model.setupFailed;
   const autoPausedBanner = deriveAutoPausedBanner(schedule);
@@ -1221,7 +1224,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
               />
               {primaryAction.kind === "cooldown_wait" ? (
                 <Section title="Sync options">
-                  <p className="mb-2 text-sm text-muted-foreground">The next attempt is delayed.</p>
+                  <p className="mb-2 text-sm text-muted-foreground" data-testid="cooldown-detail">{primaryAction.detail}</p>
                   <CooldownPrimaryAction
                     action={primaryAction}
                     connectionId={connectorInstanceId ?? connectionId}
@@ -1431,7 +1434,7 @@ function ConnectorPrimaryHeaderAction({
   }
   // During a source-pressure cooldown the ordinary sync waits; the page keeps
   // only the named "Force run anyway" override in Sync options.
-  if (statusAction === null && canStartSync && primaryAction.kind === "sync") {
+  if ((statusAction === null || statusAction.kind === "update_connector") && canStartSync && primaryAction.kind === "sync") {
     return <SyncNowButton connectionId={connectionId} connectorId={connectorId} displayName={displayName} installPromptShown={installPromptShown} idleLabel="Sync now" initialRunning={running} variant="outline" />;
   }
   if (statusAction === null && primaryAction.kind === "device_wait") {
@@ -1840,7 +1843,6 @@ function CooldownPrimaryAction({
       <span
         className="pdpp-caption max-w-[18rem] text-right text-muted-foreground"
         data-testid="detail-action-cooldown-wait"
-        title={action.detail}
       >
         {action.label}
       </span>

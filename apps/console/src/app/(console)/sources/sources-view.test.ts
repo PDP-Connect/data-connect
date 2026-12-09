@@ -595,28 +595,33 @@ test("the list keeps Sync now through a failure back-off and under a paused sche
   const outage = { code: "upstream_unavailable", message: "x", retryable: true };
   const cooling = toSourcesView([{ ...base, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
   assert.match(cooling.statusWords.words, /on its own/);
-  assert.equal(cooling.manualStartRefused, false);
+  assert.equal(cooling.manualStartWithheld, false);
   assert.deepEqual(sourceRowMenuItems(cooling).filter((item) => item.kind === "sync"), SYNC_NOW_MENU);
   // The same back-off with the server's refusal: no control anywhere. A cooling-off health with no refusal refuses nothing.
   const health = { ...base.connection_health, state: "cooling_off", reason_code: "source_pressure", next_attempt_at: next };
   const unrefused = toSourcesView([{ ...base, connection_health: health, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
-  assert.equal(unrefused.manualStartRefused, false);
+  assert.equal(unrefused.manualStartWithheld, false);
   const refused = toSourcesView([{ ...base, manual_start: { admitted: false, reason: "provider_pressure_cooldown", until: next }, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
-  assert.equal(refused.manualStartRefused, true);
+  assert.equal(refused.manualStartWithheld, true);
   assert.deepEqual(manualStarts(refused).controls, []);
   assert.deepEqual(sourceRowMenuItems(refused).filter((item) => item.kind === "sync"), []);
+  // No answer from the server (null: left for later, or the read failed) is not an admission: no Sync now in the row or the menu.
+  const unknown = toSourcesView([{ ...base, manual_start: null, schedule: backoff, last_run: failedRun(outage) } as never], { now: NOW })[0]!;
+  assert.equal(unknown.manualStartWithheld, true);
+  assert.deepEqual(manualStarts(unknown).controls, []);
+  assert.deepEqual(sourceRowMenuItems(unknown).filter((item) => item.kind === "sync"), []);
   // The paused schedule after a not_retriable stop: Resume stays, and the server decides the run-now.
   const paused = { ...base, owner_state: { ...base.owner_state!, resolver: "owner_paused" }, last_run: failedRun({ code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } }) };
   const pausedView = toSourcesView([paused as never], { now: NOW })[0]!;
   assert.equal(pausedView.statusWords.row, 10);
-  assert.equal(pausedView.manualStartRefused, false);
+  assert.equal(pausedView.manualStartWithheld, false);
   assert.deepEqual(sourceRowMenuItems(pausedView).filter((item) => item.kind === "sync"), SYNC_NOW_MENU);
   const pausedRefused = toSourcesView([{ ...paused, manual_start: { admitted: false, reason: "run_already_active", until: null } } as never], { now: NOW })[0]!;
-  assert.equal(pausedRefused.manualStartRefused, true);
+  assert.equal(pausedRefused.manualStartWithheld, true);
   assert.deepEqual(sourceRowMenuItems(pausedRefused).filter((item) => item.kind === "sync"), []);
   // The same paused schedule after an ordinary stop keeps the menu's Sync now.
   const ordinary = toSourcesView([{ ...paused, last_run: failedRun({ code: "some_new_source_code", retryable: false }) } as never], { now: NOW })[0]!;
-  assert.equal(ordinary.manualStartRefused, false);
+  assert.equal(ordinary.manualStartWithheld, false);
 });
 
 test("one record count follows the status inside the row's responsive detail group", () => {
