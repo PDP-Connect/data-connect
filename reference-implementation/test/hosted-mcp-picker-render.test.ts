@@ -348,8 +348,6 @@ test("the server-drawn page leaves out the bookkeeping kinds the app's page leav
   };
   const html = await renderPicker(makeCaps({
     getConnectorManifest: async (connectorId: string) => (connectorId === SPOTIFY_ID ? manifest : MANIFESTS[connectorId] ?? null),
-    listStreamsWithRecords: async ({ connectorId }: { connectorId: string }) =>
-      connectorId === SPOTIFY_ID ? manifest.streams.map((stream) => stream.name) : defaultListStreamsWithRecords({ connectorId }),
   }));
   const offered = Array.from(html.matchAll(/data-stream-name="([^"]+)"/g), (match) => match[1]);
   assert.ok(offered.includes("saved_tracks"), "control: the person's own kind is offered");

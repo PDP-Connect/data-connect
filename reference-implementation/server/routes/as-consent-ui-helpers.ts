@@ -165,8 +165,8 @@ export interface ConsentPickerCapabilities {
     connectorInstanceId: string | null;
     streamNames: readonly string[];
   }) => Promise<string[]>;
-  /** The types of data this archived entry holds records for. Used only to decide whether an archived entry is offered at all. */
-  listStreamsWithRecords: (opts: { connectorId: string; connectorInstanceId: string | null }) => Promise<string[]>;
+  /** The types of data this archived entry holds records for. Used only to decide whether an archived entry is offered at all. Absent: no archived entry is offered. */
+  listStreamsWithRecords?: (opts: { connectorId: string; connectorInstanceId: string | null }) => Promise<string[]>;
   /** What survives of these archived entries (see `readArchivedEntryFacts`). Absent: nothing is known of them. */
   readArchivedEntryFacts?: (connectorInstanceIds: readonly string[]) => Promise<ReadonlyMap<string, ArchivedEntryFacts>>;
   projectBindingForWire: (
@@ -1122,7 +1122,7 @@ async function buildConnectorPickerRows(
       const connectionName = words ? words.line : connectionId ? labels.get(connectionId) || null : null;
       if (isArchived) {
         // An archived entry is offered only while it holds records: with none it has nothing to give an app.
-        const held = new Set(await caps.listStreamsWithRecords({ connectorId, connectorInstanceId: connectionId ?? null }).catch(() => [] as string[]));
+        const held = new Set(await (caps.listStreamsWithRecords?.({ connectorId, connectorInstanceId: connectionId ?? null }) ?? Promise.resolve([] as string[])).catch(() => [] as string[]));
         if (!manifestStreams.some((stream) => held.has(stream.name))) return null;
       }
       // A failed read leaves every type unmarked: an unread count is never zero.

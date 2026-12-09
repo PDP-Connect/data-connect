@@ -2065,6 +2065,7 @@ async function archivedModel(archives, { live = true, facts = {}, names = {} } =
       listActiveBindingsForGrant: async () => (live ? [{ connectorInstanceId: "account" }] : []),
       listBindingsForLabels: async () => [...(live ? [{ connectorInstanceId: "account" }] : []), ...Object.keys(archives).map(archived)],
       listRegisteredConnectorIds: async () => [manifest.connector_id],
+      listKnownEmptyStreams: async () => [],
       listStreamsWithRecords: async ({ connectorInstanceId }) => archives[connectorInstanceId] ?? ["top_artists"],
       projectBindingForWire: (binding) => ({
         display_name: binding.connectorInstanceId === "account" ? "Spotify - owner" : names[binding.connectorInstanceId] ?? manifest.connector_id,
