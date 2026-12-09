@@ -3,6 +3,7 @@
 
 "use client";
 
+import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
 import type { FormEvent, } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -170,7 +171,7 @@ export function SignInHelpFlow() {
           <form className="rr-g-form" onSubmit={choose}>
             {screen.signInName ? <p>Your sign-in name is {screen.signInName}.</p> : null}
             <Field id="sign-in-help-new-password" label="New password">
-              <input autoComplete="new-password" id="sign-in-help-new-password" name="newPassword" required type="password" />
+              <IcInput autoComplete="new-password" id="sign-in-help-new-password" name="newPassword" required type="password" />
             </Field>
             {problem ? <p role="alert">{problem}</p> : null}
             <Button disabled={busy} type="submit">

@@ -43,7 +43,10 @@ import {
 import { unstable_rethrow, notFound } from "next/navigation";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { formatRelative } from "@pdpp/display";
+import { relativeTime } from "@pdpp/display/relative-time";
+import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
+import { formatCount } from "@pdpp/display/plain-words";
+import { readActivityClock, type ActivityClock } from "../activity-clock.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { isManagedDesktopHost } from "../../settings/settings-host.ts";
 import { ServerUnreachableView } from "../../components/server-unreachable-view.tsx";
@@ -138,15 +141,7 @@ function padIndex(n: number): string {
   return String(n + 1).padStart(3, "0");
 }
 
-function relativeTime(value: string | null | undefined): string {
-  if (!value) {
-    return "Time not available";
-  }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, Date.now());
-}
-
-function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
+function EventTableRow({ clock, event, index }: { clock: ActivityClock; event: SpineEvent; index: number }) {
   const endorseStatus = eventEndorseStatus(event.status);
   return (
     <TableRow>
@@ -169,7 +164,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
       </TableCell>
       <TableCell>
         <TypedSm className="text-muted-foreground">
-          {relativeTime(event.occurred_at)}
+          {relativeTime(event.occurred_at, clock)}
         </TypedSm>
       </TableCell>
       <TableCell>
@@ -194,7 +189,7 @@ function EventTableRow({ event, index }: { event: SpineEvent; index: number }) {
   );
 }
 
-function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; startIndex: number }) {
+function ProgressGroupTableRow({ clock, events, startIndex }: { clock: ActivityClock; events: SpineEvent[]; startIndex: number }) {
   const [first] = events;
   const last = events.at(-1);
   if (!(first && last)) {
@@ -213,7 +208,7 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
         Progress reports · Code: <Typed as="code">run.progress_reported</Typed>
         <br />
         <TypedSm className="text-muted-foreground">
-          {events.length.toLocaleString()} reports · {lastMessage}
+          {formatCount(events.length, clock.language)} reports · {lastMessage}
         </TypedSm>
       </TableCell>
       <TableCell>
@@ -221,17 +216,17 @@ function ProgressGroupTableRow({ events, startIndex }: { events: SpineEvent[]; s
       </TableCell>
       <TableCell>
         <TypedSm className="text-muted-foreground">
-          {relativeTime(first.occurred_at)} → {relativeTime(last.occurred_at)}
+          {relativeTime(first.occurred_at, clock)} → {relativeTime(last.occurred_at, clock)}
         </TypedSm>
       </TableCell>
       <TableCell>
         <details>
           <summary className="pdpp-caption cursor-pointer text-muted-foreground">
-            {events.length.toLocaleString()} individual reports
+            {formatCount(events.length, clock.language)} individual reports
           </summary>
           <ol className="mt-2" style={{ listStyle: "none", padding: 0 }}>
             {events.map((ev, offset) => (
-              <EventTableRow event={ev} index={startIndex + offset} key={ev.event_id} />
+              <EventTableRow clock={clock} event={ev} index={startIndex + offset} key={ev.event_id} />
             ))}
           </ol>
         </details>
@@ -298,8 +293,9 @@ export default async function TraceDetailPage({
   const grantIds = collectPivotIds(envelope, "grant_id");
   const runIds = collectPivotIds(envelope, "run_id");
 
+  const clock = await readActivityClock();
   const overall = traceOverall(events);
-  const readFacts = traceEntryReadFacts(events, !(cursor || envelope.truncated));
+  const readFacts = traceEntryReadFacts(events, !(cursor || envelope.truncated), clock.language);
   const { actor: firstActor, kind: firstKind, title: firstTitle } = traceEntryTitle(
     first,
     readFacts,
@@ -329,7 +325,7 @@ export default async function TraceDetailPage({
           <KV>
             {appWord ? <KVRow k="App">{appWord}</KVRow> : null}
             <KVRow k={`What${pageNote}`}>{what}</KVRow>
-            <KVRow k={`When${pageNote}`}>{first ? relativeTime(first.occurred_at) : "Time not available"}</KVRow>
+            <KVRow k={`When${pageNote}`}>{first ? relativeTime(first.occurred_at, clock) : TIME_NOT_AVAILABLE}</KVRow>
             {summaryRead.kind === "unreadable" ? <KVRow k="Summary">This summary couldn't be read</KVRow> : null}
           </KV>
         </SheetBody>
@@ -390,10 +386,10 @@ export default async function TraceDetailPage({
 
       {/* ─── Stat strip ─── */}
       <Band className="mb-6">
-        <BandCell k={partial ? "events in trace" : "events"} v={String(envelope.event_count)} />
-        <BandCell k={partial ? "events on this page" : "page"} v={String(events.length)} />
-        {grantIds.length > 0 ? <BandCell k={`grants${partial ? " on this page" : ""}`} v={String(grantIds.length)} /> : null}
-        {runIds.length > 0 ? <BandCell k={`runs${partial ? " on this page" : ""}`} v={String(runIds.length)} /> : null}
+        <BandCell k={partial ? "events in trace" : "events"} v={formatCount(envelope.event_count, clock.language)} />
+        <BandCell k={partial ? "events on this page" : "page"} v={formatCount(events.length, clock.language)} />
+        {grantIds.length > 0 ? <BandCell k={`grants${partial ? " on this page" : ""}`} v={formatCount(grantIds.length, clock.language)} /> : null}
+        {runIds.length > 0 ? <BandCell k={`runs${partial ? " on this page" : ""}`} v={formatCount(runIds.length, clock.language)} /> : null}
         {envelope.truncated ? <BandCell k="truncated" v="yes" /> : null}
       </Band>
 
@@ -444,7 +440,7 @@ export default async function TraceDetailPage({
         <header className="mb-3 flex items-baseline justify-between gap-4">
           <Eyebrow as="h2">Timeline</Eyebrow>
           <Caption className="text-muted-foreground">
-            {partial ? `this page · ${events.length} of ${envelope.event_count} events` : `${events.length} events`}
+            {partial ? `this page · ${formatCount(events.length, clock.language)} of ${formatCount(envelope.event_count, clock.language)} events` : `${formatCount(events.length, clock.language)} events`}
           </Caption>
         </header>
 
@@ -461,9 +457,9 @@ export default async function TraceDetailPage({
             </TableHeaderRow>
             {nodes.map((node) => {
               if (node.kind === "progress-group") {
-                return <ProgressGroupTableRow events={node.events} key={`pg-${node.start}`} startIndex={node.start} />;
+                return <ProgressGroupTableRow clock={clock} events={node.events} key={`pg-${node.start}`} startIndex={node.start} />;
               }
-              return <EventTableRow event={node.event} index={node.index} key={node.event.event_id} />;
+              return <EventTableRow clock={clock} event={node.event} index={node.index} key={node.event.event_id} />;
             })}
           </Table>
         )}

@@ -9,7 +9,7 @@ import { developersTrail } from "../settings/settings-trail.ts"
 import Link from "next/link"
 import { unstable_rethrow } from "next/navigation"
 import { readServerData } from "../lib/server-read.ts"
-import { StateMark } from "../components/state-mark.tsx"
+import { Select } from "../../../components/ui/select.tsx"
 import { RecordroomShellWithPalette } from "../components/recordroom-shell-with-palette.tsx"
 import { appNamesByClientId } from "../apps/app-access.ts"
 import {
@@ -21,8 +21,8 @@ import {
   type ClientEventSubscriptionDetail,
 } from "../lib/ref-client.ts"
 import { WebhookList } from "../event-subscriptions/webhook-view.tsx"
+import { WebhookReadNotice } from "../event-subscriptions/webhook-read-notice.tsx"
 import { type WebhookScope, buildWebhookPractice, practiceWebhookScope, webhookState } from "../event-subscriptions/webhook-model.ts"
-import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic"
 export const metadata = { title: "Webhooks" }
 export default async function WebhooksPage({
@@ -118,7 +118,7 @@ export default async function WebhooksPage({
           className="rr-g-buttons"
         >
           <label htmlFor="webhook-status">Status</label>
-          <select
+          <Select
             id="webhook-status"
             name="status"
             defaultValue={params.status || ""}
@@ -131,14 +131,14 @@ export default async function WebhooksPage({
             </option>
             <option value="disabled">Stopped</option>
             <option value="disabled_failure">{webhookState({ status: "disabled_failure", last_attempt_ok: null })}</option>
-          </select>
+          </Select>
           <PendingButton tone="outlined" pendingLabel="Working…">
             Apply
           </PendingButton>
         </form> : null}
-        {scopesUnavailable ? <p role="alert"><StateMark tone="attention">Could not load scope for some webhooks. <a href={retryDetailHref}>Try again</a>.</StateMark></p> : null}
-        {detailReadFailed ? <p role="alert"><StateMark tone="attention">Could not load this webhook. <a href={retryDetailHref}>Try again</a>.</StateMark></p> : null}
-        {labelsFailed ? <p role="alert"><StateMark tone="attention">App names could not be loaded.</StateMark> <TryAgain /></p> : null}
+        {scopesUnavailable ? <WebhookReadNotice kind="scope" retryHref={retryDetailHref} /> : null}
+        {detailReadFailed ? <WebhookReadNotice kind="detail" retryHref={retryDetailHref} /> : null}
+        {labelsFailed ? <WebhookReadNotice kind="names" /> : null}
         {failed ? (
           <div>
           <p>

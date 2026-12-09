@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import type { FormEvent, } from "react";
 import { useState } from "react";
@@ -55,7 +56,7 @@ export function SignInHelpSetting({ on }: { on: boolean }) {
       ) : asking ? (
         <form className="rr-g-form" onSubmit={turnOn}>
           <Field help={SETTING_PASSWORD_PROMPT} id="sign-in-help-password" label="Password">
-            <input autoComplete="current-password" id="sign-in-help-password" name="currentPassword" required type="password" />
+            <IcInput autoComplete="current-password" id="sign-in-help-password" name="currentPassword" required type="password" />
           </Field>
           <div className="rr-g-buttons">
             <Button disabled={busy} tone="outlined" type="submit">

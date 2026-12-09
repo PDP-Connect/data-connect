@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { OpenExternalLink } from "../../app/(console)/components/open-external-link.tsx";
 import type { ComponentProps } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -44,14 +45,14 @@ function Link({ children, href }: Props<"a">) {
 		return <span>{children}</span>;
 	}
 	return (
-		<a
+		<OpenExternalLink
 			className="text-primary underline"
 			href={href}
 			rel="noopener noreferrer"
 			target="_blank"
 		>
 			{children}
-		</a>
+		</OpenExternalLink>
 	);
 }
 
