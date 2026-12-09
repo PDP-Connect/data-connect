@@ -5,6 +5,7 @@
  * The SQL of automatic connector updates: the versioned state rows, the settled runs that are evidence for a release,
  * and the owners of sources. SQLite and PostgreSQL answer the same questions here; callers never run SQL.
  */
+import { RUN_REFUSED_BEFORE_LAUNCH } from "../../lib/run-refusals.ts";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged, writeTransaction } from "../../lib/db.ts";
 import { getDb } from "../db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
@@ -127,7 +128,7 @@ export async function settledRunRowsOfConnector(
     // A provably post-swap missing/broken install is evidence against the active digest,
     // even though its first sync could not launch. Do not use it as a pre-swap baseline.
     ...(sinceIso === null ? ["connector_install_invalid", "connector_not_installed"] : []),
-    "run_cancelled_before_launch", "owner_cancelled", "implementation changed before launch",
+    "run_cancelled_before_launch", "owner_cancelled", "implementation changed before launch", RUN_REFUSED_BEFORE_LAUNCH,
   ].map((value) => `${pg ? "strpos" : "instr"}(${reason}, '${value}') = 0`).join(" AND ");
   // Node SQLite's statement API binds anonymous ? arguments positionally. Use each exactly once
   // and reuse the normalized bounds through names in SQL, not numbered SQLite placeholders.

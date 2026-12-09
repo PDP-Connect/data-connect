@@ -34,6 +34,7 @@ import {
 import { notifyNtfy } from "../server/polyfill-connectors-runtime.ts";
 import type { ManifestManagedConnectors } from "./browser-surface-leases.ts";
 import { getOne, referenceQueries } from "../lib/db.ts";
+import { RUN_REFUSED_BEFORE_LAUNCH, RUN_REFUSED_BEFORE_LAUNCH_CODE } from "../lib/run-refusals.ts";
 import { createTraceContext, emitSpineEvent, getInstanceRunTerminalStatusForMaintenance, getRunTerminalStatus, type SpineTraceContext } from "../lib/spine.ts";
 import {
   approveOwnerDeviceAuthorization,
@@ -2618,6 +2619,16 @@ async function listActiveConnectorInstanceIds(ownerSubjectId: string, connectorI
 /**
  * Create a new controller instance.
  */
+/**
+ * The stored terminal reason of a launch that threw. A refusal because the installed code was in flux gets its own
+ * reason, so the run history can tell it from a failed launch and the update verifier does not count it as evidence.
+ */
+export function launchFailureReason(err: unknown): string {
+  return err instanceof ControllerError && err.code === RUN_REFUSED_BEFORE_LAUNCH_CODE
+    ? RUN_REFUSED_BEFORE_LAUNCH
+    : LAUNCH_FAILED_RUN_REASON;
+}
+
 export function createController(opts: ControllerOptions = {}): Controller {
   // Last continuation launch per connection id. Scoped to THIS controller, not
   // the module: a module-global map is shared by every controller in the
@@ -4453,7 +4464,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             if (await opts.hasPendingConnectorSwap?.(lifecycleId)) {
               throw new ControllerError(
                 `Connector implementation changed before launch for ${connectorId}: an interrupted update is being finished`,
-                "connector_install_invalid"
+                RUN_REFUSED_BEFORE_LAUNCH_CODE
               );
             }
             // Last read before the synchronous spawn: a cancel that landed during
@@ -5079,7 +5090,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             }
             const configReason = err instanceof RunConfigBlockedError ? err.reason : null;
             const configFailure = describeRunConfigFailure(configReason);
-            const reason = configReason ?? LAUNCH_FAILED_RUN_REASON;
+            const reason = configReason ?? launchFailureReason(err);
             await emitSpineEvent({
               actor_id: connectorId,
               actor_type: "runtime",

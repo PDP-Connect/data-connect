@@ -18,8 +18,11 @@ import {
   type ConnectorAutoUpdateState,
   createDbAutoUpdateStateStore,
 } from "../server/connector-install/auto-update-state.ts";
-import { ownersOfSources } from "../server/connector-auto-update-runtime.ts";
-import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { ownersOfSources, settledRunsOfConnector } from "../server/connector-auto-update-runtime.ts";
+import { systemScope } from "../server/person-scope.ts";
+import { writePostgresRunHistoryForSpineEvent } from "../server/stores/run-history-writer.ts";
+import { launchFailureEvents, succeededRunEvents } from "./helpers/refused-launch-runs.ts";
+import { closePostgresStorage, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -156,6 +159,59 @@ test("real PostgreSQL: the owners of a connector's sources are read from the ins
     }
     assert.deepEqual([...(await ownersOfSources(["pgown_s2", "pgown_s3", "pgown_s1", "missing"]))].sort(), ["person-a", "person-b"]);
     assert.deepEqual(await ownersOfSources([]), []);
+  } finally {
+    await cleanup();
+    await closePostgresStorage();
+  }
+});
+
+test("real PostgreSQL: a run the controller refused before launch is stored as that and is not first-run evidence; a launch that failed is", {
+  skip: POSTGRES_SKIP,
+}, async () => {
+  await initPostgresStorage(storageConfig());
+  const connector = `${CONNECTOR}_refused`;
+  const instances = ["pgref_refused", "pgref_failed"];
+  const runs = ["run_pgref_refused", "run_pgref_launch_failed", "run_pgref_good_1", "run_pgref_good_2"];
+  const cleanup = async () => {
+    await postgresQuery("DELETE FROM run_history WHERE run_id = ANY($1::text[])", [runs]);
+    await postgresQuery("DELETE FROM connector_instances WHERE connector_instance_id = ANY($1::text[])", [instances]);
+    await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [connector]);
+  };
+  try {
+    await cleanup();
+    await postgresQuery("INSERT INTO connectors(connector_id, manifest, created_at) VALUES ($1, $2::jsonb, $3)", [connector, JSON.stringify({ connector_id: connector }), NOW]);
+    for (const id of instances) {
+      await postgresQuery(
+        `INSERT INTO connector_instances(
+           connector_instance_id, owner_subject_id, connector_id, display_name, status,
+           source_kind, source_binding_key, source_binding_json, created_at, updated_at
+         ) VALUES ($1, 'person-a', $2, $1, 'active', 'account', $1, '{}'::jsonb, $3, $3)`,
+        [id, connector, NOW]
+      );
+    }
+    const events = [
+      ...launchFailureEvents({ at: "2026-12-08T13:00:00.000Z", connectorId: connector, instanceId: "pgref_refused", refused: true, runId: "run_pgref_refused" }),
+      ...launchFailureEvents({ at: "2026-12-08T13:30:00.000Z", connectorId: connector, instanceId: "pgref_failed", refused: false, runId: "run_pgref_launch_failed" }),
+      ...succeededRunEvents({ at: "2026-12-08T15:00:00.000Z", connectorId: connector, instanceId: "pgref_refused", runId: "run_pgref_good_1" }),
+      ...succeededRunEvents({ at: "2026-12-08T15:00:00.000Z", connectorId: connector, instanceId: "pgref_failed", runId: "run_pgref_good_2" }),
+    ];
+    const client = await getPostgresPool().connect();
+    try {
+      for (const event of events) {
+        // biome-ignore lint/performance/noAwaitInLoops: events must apply in order.
+        await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client, event);
+      }
+    } finally {
+      client.release();
+    }
+    const stored = await postgresQuery("SELECT run_id, status, terminal_reason FROM run_history WHERE run_id = ANY($1::text[]) ORDER BY run_id", [["run_pgref_refused", "run_pgref_launch_failed"]]);
+    assert.deepEqual(stored.rows.map((r) => [r.run_id, r.status, r.terminal_reason]), [["run_pgref_launch_failed", "failed", "launch_failed"], ["run_pgref_refused", "failed", "refused_before_launch"]]);
+    const first = await settledRunsOfConnector(connector, NOW);
+    assert.deepEqual(
+      first.map(({ runId, sourceId, status }) => [sourceId, runId, status]).sort(),
+      [["pgref_failed", "run_pgref_launch_failed", "failed"], ["pgref_refused", "run_pgref_good_1", "succeeded"]],
+      "the refusal is skipped and the later real success is the first run; a failed launch is still the first run"
+    );
   } finally {
     await cleanup();
     await closePostgresStorage();

@@ -26,6 +26,9 @@ import {
 } from "../server/connector-install/index.ts";
 import { installedConnectorManifestRegistration } from "../server/connector-install/manifest-registration.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+import { writeSqliteRunHistoryForSpineEvent } from "../server/stores/run-history-writer.ts";
+import { launchFailureEvents, succeededRunEvents } from "./helpers/refused-launch-runs.ts";
 
 type Manifest = Parameters<RegisterInstalledManifest>[0];
 
@@ -203,6 +206,42 @@ test("post-swap installed-digest refusals count as failed first runs", async () 
     assert.deepEqual(post.map(({ sourceId, status }) => [sourceId, status]), [
       ["cin_invalid", "failed"], ["cin_absent", "failed"],
     ]);
+  } finally {
+    closeDb();
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test("SQLite: a run the controller refused before launch is stored as that and is not first-run evidence; a launch that failed is", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-auto-update-refused-"));
+  initDb(join(dir, "pdpp.sqlite"));
+  try {
+    const { settledRunsOfConnector } = await import("../server/connector-auto-update-runtime.ts");
+    const manifest = released("amazon-0.2.18");
+    await registerConnector(manifest);
+    const id = String(manifest.connector_key);
+    const now = "2026-12-08T00:00:00.000Z";
+    const db = getDb();
+    for (const inst of ["cin_refused", "cin_failed"]) {
+      db.prepare(`INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name,
+        source_kind, source_binding_key, created_at, updated_at) VALUES(?, 'owner', ?, 'Amazon', 'account', ?, ?, ?)`)
+        .run(inst, id, inst, now, now);
+    }
+    const events = [
+      ...launchFailureEvents({ at: "2026-12-08T01:00:00.000Z", connectorId: id, instanceId: "cin_refused", refused: true, runId: "run_refused" }),
+      ...launchFailureEvents({ at: "2026-12-08T01:30:00.000Z", connectorId: id, instanceId: "cin_failed", refused: false, runId: "run_launch_failed" }),
+      ...succeededRunEvents({ at: "2026-12-08T03:00:00.000Z", connectorId: id, instanceId: "cin_refused", runId: "run_good_after_refusal" }),
+      ...succeededRunEvents({ at: "2026-12-08T03:00:00.000Z", connectorId: id, instanceId: "cin_failed", runId: "run_good_after_failure" }),
+    ];
+    for (const event of events) writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), event);
+    const stored = db.prepare("SELECT run_id, status, terminal_reason FROM run_history WHERE run_id IN ('run_refused', 'run_launch_failed') ORDER BY run_id").all() as { run_id: string; status: string; terminal_reason: string | null }[];
+    assert.deepEqual(stored.map((r) => [r.run_id, r.status, r.terminal_reason]), [["run_launch_failed", "failed", "launch_failed"], ["run_refused", "failed", "refused_before_launch"]]);
+    const first = await settledRunsOfConnector(id, now);
+    assert.deepEqual(
+      first.map(({ runId, sourceId, status }) => [sourceId, runId, status]).sort(),
+      [["cin_failed", "run_launch_failed", "failed"], ["cin_refused", "run_good_after_refusal", "succeeded"]],
+      "the refusal is skipped and the later real success is the first run; a failed launch is still the first run"
+    );
   } finally {
     closeDb();
     rmSync(dir, { force: true, recursive: true });
