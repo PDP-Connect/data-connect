@@ -58,7 +58,7 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/sync-history/{run:a}", expect: "You stopped this." },
+      { path: "/sync-history/{run:a}", expect: "You stopped this sync." },
       { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
