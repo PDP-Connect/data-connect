@@ -88,15 +88,10 @@ test("a help link may use any address the desktop answers at, so the one the per
   });
   desktop = true;
   process.env.PDPP_REFERENCE_ORIGIN = `${lan}:41421`;
-  route = {
-    origin: publicAddress,
-    presentation: { label: "Verified" },
-    published: publicAddress,
-    verification: { status: "verified", vantage: "public", validUntil: { known: true, value: "2099-01-01T00:00:00Z" } },
-  };
+  route = onAt(publicAddress);
   // An invitation takes the first; a help link is offered both, the local-network one and the verified public one.
   assert.deepEqual(await helpLinkAddresses(), [`${lan}:41421`, publicAddress]);
-  route.presentation.label = "Needs your action";
+  route = { ...onAt(publicAddress), status: "down" };
   assert.deepEqual(await helpLinkAddresses(), [`${lan}:41421`], "an address not verified now is not one the server answers at");
   desktop = false;
   reachedAt = publicAddress;

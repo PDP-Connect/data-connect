@@ -90,13 +90,13 @@ const testProblems: ReadonlyMap<string, string> = new Map([
   ["provider_test_conflict", "This test sign-in couldn’t be saved. Start a new test."],
 ]);
 const dependentSaveRefusal =
-  "Some people sign in only through the current service. Before you change the provider address or App ID, each of them needs to add a password or be removed."
+  "Some people sign in only through the current service. Before you change the provider address or Client ID, each of them needs to add a password or be removed."
 const dependentTurnOffRefusal =
   "Some people sign in only through this service. Each of them needs to add a password or be removed first."
 /** The refusals that name people with no way in but the service: the page tells the admin where a password is added. */
 export const dependentRefusals: ReadonlySet<string> = new Set([dependentSaveRefusal, dependentTurnOffRefusal])
 const saveProblems: ReadonlyMap<string, string> = new Map([
-  ["invalid_provider_config", "Check the provider address, App ID and name on the button."],
+  ["invalid_provider_config", "Check the provider address, Client ID and name on the button."],
   ["provider_only_people", dependentSaveRefusal],
   ["identity_taken", "This sign-in already belongs to someone else here. Test again with your own sign-in."],
   ["stale", "Test sign-in has expired or the settings changed. Test again before saving."],
@@ -471,7 +471,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     clearFeedback();
     const mustSave = !config.draft || changed;
     if (mustSave && existingSecret && !clientSecret && !clearSecret) {
-      refuse("Enter the app secret again, or choose to use an app without a secret.");
+      refuse("Enter the client secret again, or choose to use a client without a secret.");
       return;
     }
     const lifetime = life.current.signal;

@@ -136,7 +136,7 @@ function SetupScreen({
           />
           <p className="rr-g-prose">Use the address your sign-in service gives for apps that sign people in.</p>
         </Field>
-        <Field id="provider-client-id" label="App ID">
+        <Field id="provider-client-id" label="Client ID">
           <input
             autoCapitalize="none"
             disabled={settings.busy}
@@ -151,11 +151,11 @@ function SetupScreen({
         <Field
           help={
             settings.existingSecret
-              ? "An app secret is saved. Re-enter it when changing the settings."
-              : "No app secret? Leave this empty."
+              ? "A client secret is saved. Re-enter it when changing the settings."
+              : "No client secret? Leave this empty."
           }
           id="provider-client-secret"
-          label="App secret"
+          label="Client secret"
         >
           <input
             autoComplete="new-password"
@@ -176,7 +176,7 @@ function SetupScreen({
               onChange={(event) => settings.changeClearSecret(event.currentTarget.checked)}
               type="checkbox"
             />
-            Use an app without a secret
+            Use a client without a secret
           </label>
         ) : null}
         <Field id="provider-label" label="Name on the button" help={`People see this on the sign-in page, as "${continueWithService("<name>")}".`}>
@@ -236,7 +236,7 @@ const noConfirmation = "Set a password before testing these sign-in settings.";
 
 const REQUIRED_BOXES = [
   { field: "issuer", name: "Provider address" },
-  { field: "clientId", name: "App ID" },
+  { field: "clientId", name: "Client ID" },
   { field: "label", name: "Name on the button" },
 ] as const;
 
@@ -395,7 +395,7 @@ function RegistrationWarning({ activeLabel, people }: { activeLabel: string; peo
           <AddPasswordHint />
         </>
       ) : (
-        <p>Changing the provider address or App ID can affect how people sign in.</p>
+        <p>Changing the provider address or Client ID can affect how people sign in.</p>
       )}
       <p>Test sign-in with the new settings before saving.</p>
     </div>
