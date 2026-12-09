@@ -49,6 +49,7 @@ function loadActions(): Promise<typeof import("./actions.ts")> {
 		);
 		mock.module(new URL("../../lib/owner-token.ts", import.meta.url).href, {
 			namedExports: {
+				referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
 				getAsInternalUrl: () => "http://127.0.0.1:1",
 				getReferencePublicOrigin: async () => "https://as.example.test",
 				withOwnerSessionCookie: async (init: RequestInit = {}) => init,

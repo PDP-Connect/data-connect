@@ -22,6 +22,7 @@ function loadProducer(): Promise<typeof import("./operator-grant-request.ts")> {
 		});
 		mock.module("./owner-token.ts", {
 			namedExports: {
+				referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
 				getAsInternalUrl: () => "http://127.0.0.1:1",
 				getReferencePublicOrigin: async () => "https://as.example.test",
 				withOwnerSessionCookie: async (init: RequestInit = {}) => init,
