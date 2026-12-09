@@ -154,6 +154,17 @@ function error(res: Res, status: number, code: string, message: string): void {
  */
 const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 
+/** The last two ways on the "Forgot password?" page of a server with several people. Names nobody. */
+const RECOVER_OTHER_WAYS = `
+<section class="hosted-ui-surface">
+  <h2>Ask the person who manages this DataConnect</h2>
+  <p>If you turned on help, ask them for a link to choose a new password.</p>
+</section>
+<section class="hosted-ui-surface">
+  <h2>If you can’t get back in</h2>
+  <p>Your records, connections and app approvals here can't be reached again. Sources you connect again will bring back what those services still keep. Files you uploaded and history a service no longer keeps are gone.</p>
+</section>`;
+
 function unavailableInvite(res: Res): void {
 	error(res, 404, "invite_unavailable", "This invite can't be used any more.");
 }
@@ -201,15 +212,19 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			res,
 			status,
 			"Forgot your password?",
-			"Enter your recovery code and choose a new password. Signing in again will be needed on every device.",
+			// With several people the page lists every way back in, in order (DESIGN-DRAFT3 §B). One person alone keeps today's page.
+			askName
+				? "If you still have a device signed in, open Settings, then Password and sign-in, and choose Change password."
+				: "Enter your recovery code and choose a new password. Signing in again will be needed on every device.",
 			`<form class="hosted-ui-surface" method="POST" action="/owner/recover">
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
   ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
   <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" required /></div>
   <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" required /></div>
+  ${askName ? "<p>This signs you out on every device and ends access for your scripts and tools.</p>" : ""}
   <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
-</form>`,
+</form>${askName ? RECOVER_OTHER_WAYS : ""}`,
 		);
 	}
 
@@ -390,7 +405,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			id: person.personId,
 			current: person.personId === actor?.personId,
 			// The person turned on admin help, has their own password and is active; never the admin's own row.
-			canHelpSignIn: person.personId !== actor?.personId && canBeHelped.has(person.personId),
+			canHelpSignIn: person.personId !== actor?.personId && canBeHelped.has(person.personId) && deps.credentialSourceFor(person) === "app",
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
