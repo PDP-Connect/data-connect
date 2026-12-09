@@ -12222,9 +12222,9 @@ if (isMainModule(import.meta.url, process.argv[1])) {
           finish();
         }
       });
-    // Close the remote-access route this process owns. It runs beside the HTTP
-    // drain, is bounded by REACHABILITY_SHUTDOWN_DEADLINE_MS, and must settle
-    // before storage closes so its journal writes land.
+    // Close the remote-access routes this process owns beside the HTTP drain.
+    // Its wait is bounded by the close deadline plus the journal grace;
+    // returning does not guarantee its journal writes landed.
     const reachabilityClosed = (server.stopReachability?.() ?? Promise.resolve()).catch((err) => {
       cliLogger.warn({ err }, "remote access route close failed during shutdown");
     });
