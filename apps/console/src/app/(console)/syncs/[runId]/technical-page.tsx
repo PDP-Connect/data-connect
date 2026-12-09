@@ -248,7 +248,7 @@ export default async function RunDetailPage({
     </>
   );
   const startedAt = runStatus?.started_at ?? events.find((event) => event.event_type === "run.started")?.occurred_at ?? null;
-  const readAt = Date.now();
+  const readAt = new Date().getTime();
   const started = relativeTime(startedAt, { now: readAt, language, zone });
   const stateSentence = describeRunState(active, currentAssistance, displayTerminalStatus);
   const cliCommand = `pdpp ref run timeline ${runId}`;
