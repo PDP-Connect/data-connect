@@ -5,7 +5,7 @@ import { sourceRecordCount } from "../../lib/source-record-count.ts";
 
 import { formatRelative, humanizeFieldLabel } from "@pdpp/display";
 import { appConnectionIds, appNamesByClientId, appSourceName, groupGrantAccessByApp, pendingApprovalAppName } from "../../apps/app-access.ts";
-import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity } from "../../apps/app-access-words.ts";
+import { appAccessEndingSoon, appAccessLines, appReadableSourceCount, pendingClientIdentity, requestIdentityUnreadable } from "../../apps/app-access-words.ts";
 import { appReadsPhrase } from "../../apps/app-rows.tsx";
 import { formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
 import { DAMAGED_REQUEST_LINE } from "../../apps/damaged-request-words.ts";
@@ -292,7 +292,7 @@ function approvalRow(
   const asksFor = approvalReads(approval);
   const review = hrefs.approval(approval.approval_id);
   const damaged = approval.kind === "consent" && approval.damaged === true;
-  const identity = pendingClientIdentity(name, approval.client);
+  const identity = pendingClientIdentity(name, approval.client, requestIdentityUnreadable(approval));
   return {
     actionHref: review,
     actionLabel: "Review",
@@ -406,6 +406,8 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
   const knownNames = appNamesByClientId([], ownerClients);
   for (const app of appGroups) {
+    // Only a name an app really gave: a stand-in made from its address is never carried to a request.
+    if (app.nameGiven === false) continue;
     for (const id of app.clientIds) {
       knownNames.set(id, app.name);
     }
