@@ -8,7 +8,8 @@ import * as relativeWords from "./relative-time.ts";
 import {
   formatReadDate, formatReadDateTime, formatReadDayHeading, formatReadTime,
   isCalendarDay, isCivilDateTime, isValidPersonZone, personDate, personDateTime, personDateWithYear,
-  personDayDistance, personDayHeading, personInstant, personTime, readStoredTime, TIME_NOT_AVAILABLE,
+  personDateSettings, personDayDistance, personDayHeading, personInstant, personLanguage, personOffset, personTime,
+  personTimeZone, readStoredTime, reportedPersonClock, reportedPersonOffset, TIME_NOT_AVAILABLE, zoneOfClock,
   type PersonTimeValue,
 } from "./date-words.ts";
 import { formatReadRelativeTime, relativeTime } from "./relative-time.ts";
@@ -191,12 +192,60 @@ for (const [label, at, losAngeles, tokyo] of inputs) {
           "personDayDistance", "personDayWindow", "readTimeDayDistance", "storedTimeSortKey",
           // The hover of an instant only (no readable kind but an instant has one); its cases are in timestamp.test.ts.
           "personInstantTitle",
+          // Constants: the two cookie names and the language used when none can be read.
+          "DAY_COOKIE", "TIME_ZONE_COOKIE", "DEFAULT_LANGUAGE",
+          // Readers of the browser's cookies and Accept-Language; their handwritten cases are in the test below.
+          "personTimeZone", "reportedPersonOffset", "reportedPersonClock", "personOffset", "zoneOfClock",
+          "personLanguage", "personDateSettings",
         ].sort());
         for (const [writer, [actual, expected]] of Object.entries(writers)) assert.equal(actual, expected, writer);
       });
     }
   }
 }
+
+test("the browser's zone, offset and language are read as reported, and nothing unreadable becomes a guess", () => {
+  // A named zone: only one the runtime knows, written the runtime's way.
+  assert.equal(personTimeZone("America/Chicago"), "America/Chicago");
+  assert.equal(personTimeZone("america/chicago"), "America/Chicago");
+  assert.equal(personTimeZone("Etc/GMT+5"), "Etc/GMT+5");
+  for (const zone of [undefined, "", "Not/AZone", "bad zone!", "A".repeat(129)]) assert.equal(personTimeZone(zone), undefined, String(zone));
+
+  // A reported offset, in minutes east of UTC, from UTC−12 to UTC+14.
+  assert.equal(reportedPersonOffset("-300"), -300);
+  assert.equal(reportedPersonOffset("0"), 0);
+  assert.equal(reportedPersonOffset("840"), 840);
+  assert.equal(reportedPersonOffset("-720"), -720);
+  for (const offset of [undefined, "", " ", "abc", "841", "-721", "1.5"]) assert.equal(reportedPersonOffset(offset), null, String(offset));
+
+  // The clock is the named zone when there is one; an offset alone stands in for it.
+  assert.equal(reportedPersonClock(), null);
+  assert.equal(reportedPersonClock("abc", "bad zone!"), null);
+  assert.deepEqual(reportedPersonClock("-300"), { offset: -300 });
+  assert.deepEqual(reportedPersonClock(undefined, "Asia/Tokyo"), { offset: 0, timeZone: "Asia/Tokyo" });
+  assert.deepEqual(reportedPersonClock("540", "Asia/Tokyo"), { offset: 540, timeZone: "Asia/Tokyo" });
+  assert.equal(zoneOfClock({ offset: -300 }), -300);
+  assert.equal(zoneOfClock({ offset: 0, timeZone: "Asia/Tokyo" }), "Asia/Tokyo");
+
+  // With no readable offset, the server's own; an offset out of range is UTC.
+  assert.equal(personOffset("60", 0), 60);
+  assert.equal(personOffset(undefined, -300), -300);
+  assert.equal(personOffset("", 330), 330);
+  assert.equal(personOffset("abc", 120), 120);
+  assert.equal(personOffset("2000", 0), 0);
+
+  // The first language this runtime can write, by the header's own weights; en-US when there is none.
+  assert.equal(personLanguage("fr-CA,fr;q=0.9"), "fr-CA");
+  assert.equal(personLanguage("de;q=0.5, ja"), "ja");
+  assert.equal(personLanguage("en-gb"), "en-GB");
+  assert.equal(personLanguage("x-!!,de"), "de");
+  for (const header of [null, undefined, "", "*", "de;q=0", "a".repeat(401)]) assert.equal(personLanguage(header), "en-US", String(header).slice(0, 20));
+
+  // One request's settings: its language, and the named zone over the offset.
+  assert.deepEqual(personDateSettings("ja", "540", "Asia/Tokyo"), { language: "ja", zone: "Asia/Tokyo" });
+  assert.deepEqual(personDateSettings(null, "-300", undefined), { language: "en-US", zone: -300 });
+  assert.deepEqual(personDateSettings("fr-CA", undefined, "Europe/Paris"), { language: "fr-CA", zone: "Europe/Paris" });
+});
 
 test("day words use the right case and language", () => {
   for (const [delta, word, heading] of [
