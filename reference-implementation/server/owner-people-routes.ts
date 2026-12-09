@@ -296,15 +296,18 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		title: string,
 		lede: string,
 		bodyHtml: string,
-		eyebrow = "Sign-in",
+		eyebrow: string | null = "Sign-in",
 	): void {
 		res.setHeader("Content-Type", "text/html; charset=utf-8");
 		res.status(status).send(
 			renderHostedDocument({
 				body: [
-					renderPageIntro({ eyebrow, lede, title }),
+					renderPageIntro({ ...(eyebrow ? { eyebrow } : {}), lede, title }),
 					bodyHtml,
 				].join("\n"),
+				// No label above the heading means the DataConnect page style:
+				// the app's logo mark, no "Secured by PDPP" footer.
+				consoleStyle: eyebrow === null,
 				providerName: deps.providerName,
 				themeChoice: readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
 				title: `${deps.providerName} — ${title}`,
@@ -409,6 +412,7 @@ ${serviceWay}
 ${askName ? RECOVER_ADMIN_HELP_WAY : ""}
 ${elsewhere}
 <details class="hosted-ui-details"><summary>${words.cantGetBackIn}</summary><p class="pdpp-body">${words.whatIsLost}</p></details>`,
+			null,
 		);
 	}
 
@@ -428,6 +432,7 @@ ${elsewhere}
 			"Save your new recovery code",
 			"This is the only time it is shown. If you forget your password again, it is the only way back in.",
 			`<p><code>${escapeHtml(code)}</code></p><p><a href="/owner/login">Sign in</a></p>`,
+			null,
 		);
 	}
 

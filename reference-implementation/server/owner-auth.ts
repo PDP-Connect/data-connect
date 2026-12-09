@@ -923,10 +923,9 @@ function replyLoginRateLimited(
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.status(429).send(
       renderHostedDocument({
-        consoleStyle: false,
+        consoleStyle: true,
         body: [
           renderPageIntro({
-            eyebrow: "Owner sign-in",
             lede: `Too many sign-in attempts from this address. Try again in about ${retryAfterSeconds} seconds.`,
             title: "Slow down",
           }),
