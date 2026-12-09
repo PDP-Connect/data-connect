@@ -1335,6 +1335,7 @@ export class ReachabilityService {
     void this.refreshProof(handle, abort.signal);
   }
   private noteProof(route: Route): void {
+    if (!this.follows(route.handle)) return;
     if (this.lifecycle.phase === "verified" && (!route.published || route.verification.status !== "verified")) {
       this.transition({ type: "proof-expired" });
     }
@@ -1357,11 +1358,12 @@ export class ReachabilityService {
             this.watchers.get(handle.id)?.abort();
             this.watchers.delete(handle.id);
           }
+          // A watch of a route the lifecycle does not follow changes only that route.
           if (event.route.state === "lost") {
-            this.transition({ type: "agent-exit" });
+            if (this.follows(handle)) this.transition({ type: "agent-exit" });
             await this.stop(handle.id, handle.generation, true);
           } else if (event.type === "consent_changed") {
-            this.transition({ type: "approval-changed" });
+            if (this.follows(handle)) this.transition({ type: "approval-changed" });
           } else {
             this.noteProof(event.route);
           }
@@ -1375,7 +1377,7 @@ export class ReachabilityService {
     if (!signal.aborted) {
       this.withdrawProof(handle);
       this.reasons.set(handle.id, "route_observation_unavailable");
-      if (this.lifecycle.phase === "verified") this.transition({ type: "proof-expired" });
+      if (this.follows(handle) && this.lifecycle.phase === "verified") this.transition({ type: "proof-expired" });
     }
   }
   // The library's watcher reports changes, not polls, and a proof timestamp is
@@ -1424,6 +1426,10 @@ export class ReachabilityService {
     const tracked = this.follows(route.handle);
     if (tracked) this.transition({ type: "check" });
     const epoch = this.lifecycle.epoch;
+    // Read again after every await: the route followed at entry may have been stopped or replaced
+    // (and another route's check begun) while this one waited. Only a check whose route is still
+    // followed, under the same lifecycle epoch, may move the lifecycle.
+    const stillFollowed = () => tracked && this.follows(route.handle) && epoch === this.lifecycle.epoch;
     const proofCall = { handle: route.handle };
     this.proofCalls.set(handleKey(route.handle), proofCall);
     const proofGeneration = this.proofGeneration(route.handle);
@@ -1433,7 +1439,7 @@ export class ReachabilityService {
       // The outcome goes into the proof record before any answer is composed. A stop or a consent
       // change that moved the lifecycle on while this check waited means a passing result no
       // longer applies; a failing one still withdraws the route.
-      const moved = tracked && (epoch !== this.lifecycle.epoch || this.lifecycle.stopTombstone || this.lifecycle.phase !== "checking");
+      const moved = tracked && (!stillFollowed() || this.lifecycle.stopTombstone || this.lifecycle.phase !== "checking");
       if (moved) {
         if (!this.accepts(current, Date.now())) this.withdrawProof(route.handle);
         return this.route(id, generation);
@@ -1456,10 +1462,10 @@ export class ReachabilityService {
       const code = (error as { code?: string }).code;
       if (code === "route_not_found") this.unsettled.delete(id);
       if (code === "proof_refresh_unsupported") this.reasons.set(id, "proof_refresh_unsupported");
-      // Only the route the lifecycle follows moves it.
-      if (tracked && code === "proof_refresh_unsupported") {
+      // Only the route the lifecycle still follows moves it.
+      if (stillFollowed() && code === "proof_refresh_unsupported") {
         this.transition({ type: "proof-refresh-unsupported" });
-      } else if (tracked) {
+      } else if (stillFollowed()) {
         const failed = reduceLifecycle(this.lifecycle, { type: "proof-failed" });
         if (failed.accepted) {
           this.lifecycle = failed.state;
@@ -1496,9 +1502,14 @@ export class ReachabilityService {
       this.routes.set(id, closed);
       return closed;
     }
-    this.transition({ type: "stop" });
-    ++this.epoch;
-    this.reviews.clear();
+    // Stopping a route the lifecycle does not follow (one a stale page still names) closes that
+    // route only: the followed route's lifecycle, the start epoch and open reviews stay as they are.
+    const followed = this.follows(route.handle);
+    if (followed) {
+      this.transition({ type: "stop" });
+      ++this.epoch;
+      this.reviews.clear();
+    }
     this.runtimeReviews.delete(id);
     this.watchers.get(id)?.abort();
     this.routes.set(id, { ...route, published: null });
@@ -1508,7 +1519,10 @@ export class ReachabilityService {
       this.unreconciled.delete(handleKey(route.handle));
       this.unsettled.delete(id);
     }
-    this.transition({ type: closed.cleanup.state === "confirmed" ? "cleanup-confirmed" : "cleanup-unconfirmed" });
+    // Read again after the close: the lifecycle settles this stop only if it still follows the route.
+    if (followed && this.follows(route.handle)) {
+      this.transition({ type: closed.cleanup.state === "confirmed" ? "cleanup-confirmed" : "cleanup-unconfirmed" });
+    }
     return closed;
   }
   async reviewRuntime(id: string, generation: number): Promise<RuntimeConsentReview> {
@@ -1520,7 +1534,7 @@ export class ReachabilityService {
     } catch (error) {
       if ((error as { code?: string }).code === "proof_refresh_unsupported") {
         this.reasons.set(id, "proof_refresh_unsupported");
-        this.transition({ type: "proof-refresh-unsupported" });
+        if (this.follows(route.handle)) this.transition({ type: "proof-refresh-unsupported" });
         this.withdrawProof(route.handle);
         this.routes.set(id, { ...route, actions: ["stop"], published: null });
       }
