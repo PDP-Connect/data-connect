@@ -136,9 +136,6 @@ import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
-import { MayChangePackagesProvider } from "./package-changes.tsx";
-import { isInvitedPerson } from "../../settings/invited-person.ts";
-import { loadOwnerSessionInventory } from "../../settings/owner-sessions-data.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
@@ -528,14 +525,7 @@ export default async function ConnectorPage({
       model.newestRecordsFailed = true;
     }
   }
-  // The update offer and Reinstall are for who the server lets change connectors; a failed read offers neither.
-  const mayChangePackages = practiceModel
-    ? true
-    : await loadOwnerSessionInventory().then((inventory) => !isInvitedPerson(inventory), (error: unknown) => {
-        unstable_rethrow(error);
-        return false;
-      });
-  const updates = practiceModel || !mayChangePackages
+  const updates = practiceModel
     ? undefined
     : buildSourceUpdateModel(
         model.connectorId,
@@ -557,7 +547,6 @@ export default async function ConnectorPage({
       language={await readPersonLanguage()}
       updateDemo={updateDemo}
       updates={updates}
-      mayChangePackages={mayChangePackages}
       practiceState={practiceModel ? sp.demo : undefined}
     />
   );
@@ -796,7 +785,6 @@ export function ConnectorPageView({
   now,
   updateDemo,
   updates,
-  mayChangePackages,
   practiceState,
   offset=0,
   zone=0,
@@ -814,11 +802,6 @@ export function ConnectorPageView({
   now: string;
   updateDemo: SourceUpdateModel | null;
   updates?: Promise<SourceUpdateModel | null | "unavailable">;
-  /**
-   * Whether this person may install this source's connector again or update it: changes for everyone on the
-   * server, which the server lets only an admin make. Anyone else is offered neither.
-   */
-  mayChangePackages: boolean;
   practiceState?: string;
   offset?:number;
   /** The person's own zone (named when the browser reported one); dates on this page are on that day. */
@@ -988,9 +971,9 @@ export function ConnectorPageView({
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />
 
-      {mayChangePackages ? <Suspense fallback={null}>
+      <Suspense fallback={null}>
         <SourceUpdateSlot demoModel={updateDemo} displayName={serviceName} mayFix={updateMayFixLastSync(answerSource)} updates={updates} version={null} />
-      </Suspense> : null}
+      </Suspense>
       {!neverConnected ? <SourceRecords action={browseRecords} language={language} model={model} zone={zone}>
         {manualUploadHref ? <div className="rr-g-buttons">
           {!interruptedExportHref ? <Link className={buttonClass({ tone: "outlined" })} href={manualUploadHref}>{uploadLabel}</Link> : null}
@@ -1070,9 +1053,7 @@ export function ConnectorPageView({
 
   return (
     <RecordroomShellWithPalette>
-      <MayChangePackagesProvider value={mayChangePackages}>
-        {practiceState ? page : <RunDetailPoller enabled={running} readAt={renderedAt.getTime()}>{page}</RunDetailPoller>}
-      </MayChangePackagesProvider>
+      {practiceState ? page : <RunDetailPoller enabled={running} readAt={renderedAt.getTime()}>{page}</RunDetailPoller>}
     </RecordroomShellWithPalette>
   );
 }

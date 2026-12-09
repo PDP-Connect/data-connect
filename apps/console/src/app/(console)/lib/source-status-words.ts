@@ -228,8 +228,6 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
 }
 
 export const REINSTALL_SOURCE = "Reinstall";
-/** Said instead of the Reinstall button to a person who is not an admin: installing changes the server for everyone. */
-export const ASK_ADMIN_TO_REINSTALL = "Ask an admin to install it again.";
 
 export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
   const installAgain = `${name} needs to be installed again before it can sync.`;

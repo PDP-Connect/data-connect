@@ -229,7 +229,7 @@ test("owner auth off: the only person can use the admin-only install routes; two
 		assert.notEqual(alone.status, 401, "the only person is let through to an admin-only write without signing in");
 		assert.notEqual(alone.status, 403, "the only person is let through to an admin-only write without signing in");
 		for (const route of ["install", "update"] as const) {
-			assert.equal((await write(route)).status, 400, `the only person, an admin, is let through to ${route} without signing in`);
+			assert.equal((await write(route)).status, 400, `the only person, an admin, is let through to ${route} (install: admin-only) without signing in`);
 		}
 		if (!(await createPeopleStore().findBySubject(SECOND))) {
 			await createPeopleStore().createPerson({ isAdmin: false, name: "Second", signInName: "second", subjectId: SECOND, verifier: await createOwnerPasswordVerifier("people-open-second-password") });

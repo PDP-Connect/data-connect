@@ -8,6 +8,7 @@ import {
   addConnectorLocalSource,
   ConnectorAddReleaseChangedError,
   ConnectorDownloadError,
+  ConnectorUpdateNotAllowedError,
   ConnectorUpdateReleaseChangedError,
   ConnectorUpdateSourceCollisionError,
   ConnectorUpdateSourceIdentityError,
@@ -22,6 +23,7 @@ import type { ConnectorUpdateResult } from "../../lib/connector-install-contract
 import { connectorUpdateFailure } from "../../lib/connector-install-transient.ts";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { installFailureCopy } from "./connect-copy.ts";
+import { UPDATE_NOT_ALLOWED_COPY } from "../[connector]/source-detail-copy.ts";
 
 export type ConnectorInstallActionResult = { ok: true } | { ok: false; message: string };
 
@@ -92,6 +94,9 @@ export async function updateConnectorAction(connectorId: string, expectDigest: s
     }
     if (err instanceof ConnectorUpdateSourceCollisionError) {
       return { message: actionMessage(err), ok: false, reason: "source_collision" };
+    }
+    if (err instanceof ConnectorUpdateNotAllowedError) {
+      return { message: UPDATE_NOT_ALLOWED_COPY, ok: false, reason: "not_allowed" };
     }
     return { message: actionMessage(err), ok: false, reason: connectorUpdateFailure(err) };
   }

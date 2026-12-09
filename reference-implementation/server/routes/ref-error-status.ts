@@ -123,7 +123,7 @@ export const codeToStatus: Readonly<Record<string, number>> = {
   connector_source_identity_collision: 409,
   connector_source_identity_refused: 409,
   connector_run_active: 409,
-  // A person who is not an admin asked to replace an installed connector's release by adding the service again.
+  // A person who is not an admin asked to change a connector's installed version (an update, or a reinstall over it).
   connector_update_not_admin: 403,
   // A person who is not an admin asked to install a catalog version other than the current one.
   connector_version_not_current: 403,

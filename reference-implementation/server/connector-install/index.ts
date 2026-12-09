@@ -44,7 +44,7 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
-import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
+import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget, UPDATE_NOT_ADMIN, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
 import {
   checkConfinedFile,
@@ -1032,10 +1032,10 @@ async function installStagedEntry(options: {
  */
 export interface ConnectorInstallOptions {
   /**
-   * The install may not replace a different installed release: it only adds a connector that is not installed (or
-   * repairs the same release). Replacing an installed release is an update for everyone, which is an admin's.
+   * For a person who is not an admin. The install may only put in a connector that is missing (or repair the same
+   * release), and only a release the catalog offers to add. Changing an installed release is an admin's.
    */
-  readonly addOnly?: boolean;
+  readonly installMissingOnly?: boolean;
   readonly currentVersionOnly?: boolean;
   /**
    * The release the person was shown when they asked to update. `update` resolves the target from a fresh
@@ -1556,9 +1556,15 @@ export function createConnectorInstallService(options: {
                 return { record: inspected.record, changed: false };
               }
             }
-            // Checked under the lock, against what is installed now: the page the person added from can be out of date.
-            if (installOptions.addOnly && existing && existing.digest !== entry.digest) {
-              throw Object.assign(new Error("Only an admin can update a connector."), { code: "connector_update_not_admin" });
+            // Decided by what the install does, whichever route asked, under the lock against what is installed now:
+            // the page the person acted from can be out of date.
+            if (installOptions.installMissingOnly) {
+              if (!isAddInstallTarget(entry)) {
+                throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
+              }
+              if (existing && existing.digest !== entry.digest) {
+                throw Object.assign(new Error("Only an admin can change the installed version."), { code: UPDATE_NOT_ADMIN });
+              }
             }
             // One reading of the catalog under the lock decides both checks below. Two readings could disagree when
             // the release changes between them, and the second check would then give the admin-only refusal for what

@@ -30,7 +30,7 @@ let runResult: RunResult = {
   ok: false,
   reason: "connector_not_installed",
 };
-let installResult: { ok: true } | { ok: false; message: string } = { ok: true };
+let installResult: { ok: true } | { ok: false; message: string; notAllowed?: true } = { ok: true };
 const installCalls: { connectorKey: string; routeId: string }[] = [];
 let refreshCalls = 0;
 
@@ -66,16 +66,11 @@ const harness = (async () => {
     },
   });
   const { SyncNowButton } = await import("./sync-now-button.tsx");
-  const { MayChangePackagesProvider } = await import("./package-changes.tsx");
-  return { dom, MayChangePackagesProvider, SyncNowButton };
+  return { dom, SyncNowButton };
 })();
 
-/** Rendered as the source page renders it: for an admin unless `mayChangePackages` says otherwise. */
-async function mounted(
-  { mayChangePackages = true, ...props }: Record<string, unknown> & { mayChangePackages?: boolean },
-  run: (container: HTMLElement) => Promise<void>
-) {
-  const { dom, MayChangePackagesProvider, SyncNowButton } = await harness;
+async function mounted(props: Record<string, unknown>, run: (container: HTMLElement) => Promise<void>) {
+  const { dom, SyncNowButton } = await harness;
   dom.window.sessionStorage.clear();
   const container = dom.window.document.createElement("div");
   dom.window.document.body.append(container);
@@ -83,14 +78,14 @@ async function mounted(
   try {
     await act(async () =>
       root.render(
-        createElement(MayChangePackagesProvider, { value: mayChangePackages, children: createElement(SyncNowButton, {
+        createElement(SyncNowButton, {
           connectionId: "cin_chase",
           connectorId: "chase",
           displayName: "Chase",
           idleLabel: "Refresh now",
           initialRunning: false,
           ...props,
-        }) })
+        })
       )
     );
     await run(container);
@@ -125,25 +120,6 @@ test("a connector_not_installed refusal reads as plain copy with an Install acti
   });
 });
 
-test("a person who is not an admin reads the refusal and is told to ask an admin, with nothing to press", async () => {
-  runResult = {
-    connector_id: "chase",
-    message: "This connector isn't installed on this server yet, so it can't sync.",
-    ok: false,
-    reason: "connector_not_installed",
-  };
-  installCalls.length = 0;
-  await mounted({ mayChangePackages: false }, async (container) => {
-    await act(async () => button(container, "Refresh now").click());
-    const prompt = container.querySelector('[data-testid="connector-not-installed-inline"]');
-    assert.ok(prompt, "the inline prompt renders after the refusal");
-    assert.match(prompt.textContent ?? "", /Chase needs to be installed again before it can sync\./);
-    assert.match(prompt.textContent ?? "", /Ask an admin to install it again\./);
-    assert.equal(prompt.querySelector("button"), null, "no Reinstall button");
-    assert.equal(installCalls.length, 0);
-  });
-});
-
 test("Install calls the owner install action with the connector key and shows a failure plainly", async () => {
   installCalls.length = 0;
   refreshCalls = 0;
@@ -167,6 +143,25 @@ test("Install calls the owner install action with the connector key and shows a 
       null,
       "a successful install removes the inline not-installed prompt even if this component is preserved"
     );
+  });
+});
+
+test("Reinstall that the server refuses for this person says who can update it, with nothing raw", async () => {
+  runResult = {
+    connector_id: "chase",
+    message: "This connector isn't installed on this server yet, so it can't sync.",
+    ok: false,
+    reason: "connector_not_installed",
+  };
+  refreshCalls = 0;
+  await mounted({}, async (container) => {
+    await act(async () => button(container, "Refresh now").click());
+    installResult = { message: "Ask the person who runs this server to update it.", notAllowed: true, ok: false };
+    await act(async () => button(container, "Reinstall").click());
+    const feedback = container.querySelector('[data-testid="connector-install-feedback"]');
+    assert.equal(feedback?.querySelector("p")?.textContent, "Ask the person who runs this server to update it.");
+    assert.equal(feedback?.querySelector("details"), null, "no server detail is shown for it");
+    assert.equal(refreshCalls, 0);
   });
 });
 

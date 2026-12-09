@@ -10,7 +10,7 @@
  */
 
 import { cookies } from "next/headers";
-import { ADD_RELEASE_CHANGED, UPDATE_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
+import { ADD_RELEASE_CHANGED, UPDATE_NOT_ADMIN, UPDATE_RELEASE_CHANGED } from "../../../../../../reference-implementation/server/connector-install/add-install-policy.ts";
 import { SOURCE_IDENTITY_COLLISION, SOURCE_IDENTITY_REFUSED } from "../../../../../../reference-implementation/server/connector-install/source-identity-refusal.ts";
 import {
   ConnectorInstallContractError,
@@ -53,6 +53,8 @@ export class ConnectorUpdateReleaseChangedError extends ResourceServerHttpError 
 export class ConnectorUpdateSourceIdentityError extends ResourceServerHttpError {}
 /** The server refused the update: its identity conflicts with a current one. A retry gets the same answer. */
 export class ConnectorUpdateSourceCollisionError extends ResourceServerHttpError {}
+/** The server refused: this person may install a missing connector, but changing an installed version is not theirs. */
+export class ConnectorUpdateNotAllowedError extends ResourceServerHttpError {}
 const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
 const UPDATE_PATH = "/v1/owner/connector-install/update";
 
@@ -107,6 +109,9 @@ async function connectorInstallFetch(path: string, init: RequestInit = {}): Prom
       if (code === UPDATE_RELEASE_CHANGED) throw new ConnectorUpdateReleaseChangedError(path, response.status, message);
       if (code === SOURCE_IDENTITY_REFUSED) throw new ConnectorUpdateSourceIdentityError(path, response.status, message);
       if (code === SOURCE_IDENTITY_COLLISION) throw new ConnectorUpdateSourceCollisionError(path, response.status, message);
+    }
+    if (path === UPDATE_PATH && response.status === 403 && refErrorCode(body) === UPDATE_NOT_ADMIN) {
+      throw new ConnectorUpdateNotAllowedError(path, response.status, message);
     }
     throw new ResourceServerHttpError(path, response.status, message);
   }

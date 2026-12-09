@@ -248,7 +248,7 @@ test("connected sources show What is here only when there is a record detail or 
       streams: [],
     };
     const render = (view: typeof model) => new JSDOM(renderToStaticMarkup(
-      createElement(ConnectorPageView, { language: "en-US", model: view, now: NOW.toISOString(), mayChangePackages: true, updateDemo: null }),
+      createElement(ConnectorPageView, { language: "en-US", model: view, now: NOW.toISOString(), updateDemo: null }),
     )).window.document;
     const headings = (document: Document) => [...document.querySelectorAll("h2")].map((heading) => heading.textContent);
     assert.ok(!headings(render(model)).includes("What is here"), `row ${row}: the heading has no rows or actions`);
@@ -290,7 +290,7 @@ test("an interrupted WhatsApp chat export ends with one upload action in the not
     schedule: null, source,
   };
   const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US",
-    model, now: NOW.toISOString(), mayChangePackages: true, updateDemo: null,
+    model, now: NOW.toISOString(), updateDemo: null,
   }))).window.document;
   const sentence = doc.querySelector('[data-testid="source-state-sentence"]');
   assert.equal(sentence?.textContent?.trim(), "DataConnect closed while this export was being copied. What it copied is kept.");
@@ -311,7 +311,7 @@ test("a source that is not a file export keeps the old words after the same aban
     last_run: { ...base.source.last_run!, status: "abandoned" as const, terminal_reason: "controller_terminated_before_run_finished", failure_reason: null, trigger_kind: "manual" },
   };
   const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US",
-    model: { ...base, source }, now: NOW.toISOString(), mayChangePackages: true, updateDemo: null,
+    model: { ...base, source }, now: NOW.toISOString(), updateDemo: null,
   }))).window.document;
   const sentence = doc.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "";
   assert.match(sentence, /^DataConnect closed while this sync was running\./);
@@ -900,7 +900,7 @@ test("the source page waits for automatic restore", async () => {
   const html = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US",
     model: { ...model, source, connectorNotInstalled: true },
     now: NOW.toISOString(),
-    mayChangePackages: true, updateDemo: null,
+    updateDemo: null,
   }));
   const document = new JSDOM(html).window.document;
   assert.match(document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "", /Restoring the .+ connection…/);
@@ -1019,7 +1019,7 @@ test("newest records distinguish an unavailable feed from a confirmed empty feed
   const { ConnectorPageView } = await import("./source-page.tsx");
   for (const failed of [true, false]) {
     const model = { ...buildRecoveryDemoModel(19), newestRecords: [], newestRecordsFailed: failed };
-    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), mayChangePackages: true, updateDemo: null }))).window.document;
+    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
     assert.match(doc.body.textContent ?? "", /Newest records/);
     if (failed) {
       assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /newest records[\s\S]*Try again/);
@@ -1061,7 +1061,7 @@ test("kept older kinds are disclosed only in the source's technical details", as
   const technical = renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() }));
   assert.match(technical, /2 older records of kinds this source no longer provides are kept and are not shown\./);
   assert.match(technical, /previous_messages/);
-  const main = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), mayChangePackages: true, updateDemo: null }));
+  const main = renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }));
   assert.doesNotMatch(main, /previous_messages|older records of kinds/);
 });
 
@@ -1071,7 +1071,7 @@ function reportEntry(stream: string, extra: Record<string, unknown> = {}) {
 
 async function sourcePage(model: ReturnType<typeof buildRecoveryDemoModel>) {
   const { ConnectorPageView } = await import("./source-page.tsx");
-  return new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), mayChangePackages: true, updateDemo: null })));
+  return new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null })));
 }
 
 const GONE_WORDS = /could not be copied after several tries|set (it|them) aside|keeps syncing/;
@@ -1162,35 +1162,12 @@ test("the Details sentence names a kind as its heading does, keeping the service
   }
 });
 
-test("Reinstall and the update offer are only for who may change the server's connectors", async () => {
-  const { ConnectorPageView } = await import("./source-page.tsx");
-  const offer = { confirmed: true, connectorKey: "claude-code", currentVersion: "1.4.0", otherSources: [], targetDigest: `sha256:${"b".repeat(64)}`, targetVersion: "1.5.0" };
-  const render = (row: SourceStatusRow, mayChangePackages: boolean) => new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, {
-    language: "en-US", model: buildRecoveryDemoModel(row), now: NOW.toISOString(), mayChangePackages, updateDemo: offer,
-  }))).window.document;
-  const buttons = (document: Document) => [...document.querySelectorAll("button")].map((button) => button.textContent?.trim() ?? "");
-  const text = (document: Document) => document.body.textContent ?? "";
-
-  const adminMissing = render(4, true);
-  const memberMissing = render(4, false);
-  assert.ok(buttons(adminMissing).includes("Reinstall"), "an admin is offered Reinstall");
-  assert.doesNotMatch(text(adminMissing), /Ask an admin/);
-  assert.ok(!buttons(memberMissing).includes("Reinstall"), "a member is not offered Reinstall");
-  assert.match(text(memberMissing), /needs to be installed again before it can sync\./, "a member still reads why it cannot sync");
-  assert.match(text(memberMissing), /Ask an admin to install it again\./, "and what to do instead");
-
-  assert.ok(buttons(render(16, true)).includes("Update"), "an admin is offered the update");
-  const member = render(16, false);
-  assert.ok(!buttons(member).some((label) => label.startsWith("Update")), "a member is not offered the update");
-  assert.doesNotMatch(text(member), /1\.5\.0/, "nor told about it");
-});
-
 test("a source's page keeps its last count and words it as being recounted while the recount is pending", async () => {
   const { ConnectorPageView } = await import("./source-page.tsx");
   const base = buildRecoveryDemoModel(16, false);
   const count = (input: Pick<typeof base.source, "total_records" | "total_records_state">) => {
     const model = { ...base, source: { ...base.source, stream_records: [], ...input } };
-    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), mayChangePackages: true, updateDemo: null }))).window.document;
+    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
     return doc.querySelector(".rr-g-page__count")?.textContent ?? null;
   };
   assert.equal(count({ total_records: 3, total_records_state: "stale" }), "3 records (being recounted)");

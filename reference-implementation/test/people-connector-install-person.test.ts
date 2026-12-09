@@ -4,19 +4,19 @@
 /**
  * Who may change which connectors on an install with two people.
  *
- * Any signed-in person may add a service whose connector is not installed yet,
- * from the signed catalog's current release: that adds an option and touches
- * nobody's data. Changing an installed connector is an admin's: updating it,
- * choosing a version (install), uninstalling it, and local sources (they run
- * unreviewed code from a folder on the server). An update changes what runs
- * for every person's accounts of that service. A caller with no session, and a
+ * One rule, decided on the server by what the act does, not by which page or
+ * route asked. Putting in a connector that is missing (a first add, or
+ * Reinstall when it is missing) is open to any signed-in person, for a release
+ * the signed catalog offers to add. Changing or removing an installed version
+ * is an admin's: update, choosing a version, uninstall, and a Reinstall that
+ * would replace a different installed version. Local sources (unreviewed code
+ * from a folder on the server) are an admin's. A caller with no session, and a
  * paused or removed admin, is refused everywhere.
  *
- * The service is a recorder for update and the routes that change nothing
- * real; install and its answer are the real service's. What the real service
- * accepts (only verified catalog artifacts) is tested in
- * connector-install.test.ts. Runs on SQLite, and on PostgreSQL when
- * `PDPP_TEST_POSTGRES_URL` is set (the people world picks the store).
+ * Add, update and install go through the real install service (a catalog with
+ * two versions, a fake artifact); uninstall and local sources record. Runs on
+ * SQLite, and on PostgreSQL when `PDPP_TEST_POSTGRES_URL` is set (the people
+ * world picks the store).
  */
 
 import assert from "node:assert/strict";
@@ -42,27 +42,10 @@ const OLD_DIGEST = `sha256:${"a".repeat(64)}`;
 const CURRENT_DIGEST = `sha256:${"d".repeat(64)}`;
 const DIGEST = CURRENT_DIGEST;
 const CONNECTOR = "people-install-fixture";
+/** Published, but only as an experimental release: the catalog does not offer it to add. */
+const EXPERIMENTAL = "people-install-experimental";
 
 const calls: string[] = [];
-
-const installed = {
-	activatedAt: "2026-01-01T00:00:00.000Z",
-	bindings: {},
-	configDigest: DIGEST,
-	connectorId: CONNECTOR,
-	digest: DIGEST,
-	entrypointPath: "dist/collection-profile.mjs",
-	entrypointSha256: DIGEST,
-	manifest: { connector_id: CONNECTOR },
-	manifestPath: "profile/collection-profile.json",
-	manifestSha256: DIGEST,
-	provenancePath: "provenance.json",
-	provenanceSha256: DIGEST,
-	registry: "ghcr.io",
-	repository: `pdp-connect/connector/${CONNECTOR}`,
-	tier: null,
-	version: "1.0.0",
-} as unknown as ConnectorInstallRecord;
 
 const localSource = {
 	connectorId: CONNECTOR,
@@ -80,6 +63,7 @@ const localSource = {
 
 let dataDir = "";
 let real: ConnectorInstallService;
+let store: ReturnType<typeof createFileConnectorInstallStore>;
 const installOptions: Array<ConnectorInstallOptions | undefined> = [];
 const updateOptions: Array<ConnectorInstallOptions | undefined> = [];
 
@@ -91,7 +75,7 @@ function writeFixture(root: string, version: string): void {
 	writeFileSync(join(root, "provenance.json"), "{}\n");
 }
 
-/** Install and its answer are the real service's (two catalog versions, a fake artifact); the rest records. */
+/** Install, add and update and their answers are the real service's; the rest records. */
 const recorder: ConnectorInstallService = {
 	addLocalSource: async () => { calls.push("local-add"); return localSource; },
 	catalog: async () => [],
@@ -107,7 +91,7 @@ const recorder: ConnectorInstallService = {
 	selectLocalSource: async () => { calls.push("local-select"); },
 	status: async () => [],
 	uninstall: async () => { calls.push("uninstall"); },
-	update: (_connectorId, options) => { calls.push("update"); updateOptions.push(options); return Promise.resolve(installed); },
+	update: (connectorId, options) => { calls.push("update"); updateOptions.push(options); return real.update(connectorId, options); },
 };
 
 let world: PeopleWorld;
@@ -121,15 +105,17 @@ before(async () => {
 		connector_key: CONNECTOR,
 		tier: "supported" as const,
 	};
+	store = createFileConnectorInstallStore(dataDir);
 	real = createConnectorInstallService({
 		catalogLoader: async () => [
 			{ ...entry, digest: OLD_DIGEST, version: "1.0.0" },
 			{ ...entry, digest: CURRENT_DIGEST, latest: true, version: "2.0.0" },
+			{ ...entry, connector_id: EXPERIMENTAL, connector_key: EXPERIMENTAL, digest: `sha256:${"e".repeat(64)}`, latest: true, tier: "experimental", version: "0.1.0" },
 		],
 		dataDir,
 		installArtifact: (root, target) => writeFixture(root, target.version ?? "0.0.0"),
 		registerManifest: () => Promise.resolve(),
-		store: createFileConnectorInstallStore(dataDir),
+		store,
 	});
 	world = await startPeopleWorld({ connectorInstallService: recorder });
 });
@@ -174,12 +160,12 @@ function post(person: PersonId | null, route: string, csrf = true, body?: Record
 
 const activeDigest = async () => (await real.status()).find((record) => record.connectorId === CONNECTOR)?.digest;
 
-/** Adding a service whose connector is not installed: any signed-in person. */
-const PERSON_ROUTES = ["install-for-add"];
-/** Changing an installed connector, or what code the server runs: an admin. */
-const ADMIN_ROUTES = ["install", "update", "uninstall", "local-sources/add", "local-sources/reload", "local-sources/remove", "local-sources/select"];
+/** Putting in a missing connector: any signed-in person (the service refuses a change to an installed one). */
+const PERSON_ROUTES = ["install-for-add", "update"];
+/** Choosing a version, uninstalling, local sources: an admin. */
+const ADMIN_ROUTES = ["install", "uninstall", "local-sources/add", "local-sources/reload", "local-sources/remove", "local-sources/select"];
 
-test("a person who is not an admin cannot update a connector, choose its version, uninstall it or touch local sources", async () => {
+test("a person who is not an admin cannot choose a version, uninstall or touch local sources", async () => {
 	assert.ok(!world.people.B.admin, "control: B is not an admin");
 	for (const route of ADMIN_ROUTES) {
 		calls.length = 0;
@@ -193,40 +179,60 @@ test("a person who is not an admin cannot update a connector, choose its version
 
 test("a person who is not an admin can add a service whose connector is not installed", async () => {
 	assert.equal(await activeDigest(), undefined, "control: the connector is not installed");
-	calls.length = 0;
 	const added = await post("B", "install-for-add");
 	assert.equal(added.status, 201, `B's add answered ${added.status}: ${added.text}`);
-	assert.deepEqual(calls, ["install"]);
 	assert.equal(await activeDigest(), CURRENT_DIGEST, "B's add installed the current release");
-});
-
-test("adding cannot replace the installed release unless the caller is an admin", async () => {
-	installOptions.length = 0;
-	const rollback = await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST });
-	assert.equal(rollback.status, 201, `A's choice of the older version answered ${rollback.status}: ${rollback.text}`);
-	assert.equal(await activeDigest(), OLD_DIGEST, "control: an admin may choose the older version");
-	assert.deepEqual(installOptions, [undefined], "an admin's install carries no restriction");
-
-	installOptions.length = 0;
-	const refused = await post("B", "install-for-add");
-	assert.equal(refused.status, 403, `B's add over the installed release answered ${refused.status}: ${refused.text}`);
-	assert.match(refused.text, /connector_update_not_admin/);
-	assert.equal(await activeDigest(), OLD_DIGEST, "the installed release stayed");
-
-	const allowed = await post("A", "install-for-add");
-	assert.equal(allowed.status, 201, `A's add over the installed release answered ${allowed.status}: ${allowed.text}`);
-	assert.equal(await activeDigest(), CURRENT_DIGEST, "an admin's add updates the installed release");
-
 	const again = await post("B", "install-for-add");
 	assert.equal(again.status, 201, `B's add of the release already installed answered ${again.status}: ${again.text}`);
 	assert.equal(await activeDigest(), CURRENT_DIGEST, "adding the installed release changes nothing");
 });
 
-test("an admin's update carries no restriction and the release the admin saw; a malformed digest is refused", async () => {
+test("Reinstall of a missing connector is open to a person who is not an admin", async () => {
+	await store.deactivate(CONNECTOR);
+	assert.equal(await activeDigest(), undefined, "control: the connector is missing");
+	// Reinstall names no version: it asks for the current one.
+	const reinstalled = await post("B", "update", true, { connector_id: CONNECTOR });
+	assert.equal(reinstalled.status, 200, `B's Reinstall answered ${reinstalled.status}: ${reinstalled.text}`);
+	assert.equal(await activeDigest(), CURRENT_DIGEST, "B put the current release back");
+});
+
+test("changing an installed version is an admin's, by update, Reinstall or add", async () => {
+	installOptions.length = 0;
+	const pinned = await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST });
+	assert.equal(pinned.status, 201, `A's choice of the older version answered ${pinned.status}: ${pinned.text}`);
+	assert.equal(await activeDigest(), OLD_DIGEST, "control: an admin may choose the older version");
+	assert.deepEqual(installOptions, [undefined], "an admin's install carries no restriction");
+
+	const asks: Array<[string, Record<string, unknown>]> = [
+		["update", { connector_id: CONNECTOR, digest: CURRENT_DIGEST }],
+		["update", { connector_id: CONNECTOR }],
+		["install-for-add", { connector_id: CONNECTOR, digest: CURRENT_DIGEST }],
+	];
+	for (const [route, body] of asks) {
+		const refused = await post("B", route, true, body);
+		assert.equal(refused.status, 403, `B's ${route} ${JSON.stringify(body)} over the older version answered ${refused.status}: ${refused.text}`);
+		assert.match(refused.text, /connector_update_not_admin/);
+		assert.equal(await activeDigest(), OLD_DIGEST, "the installed version stayed");
+	}
+
 	updateOptions.length = 0;
-	assert.equal((await post("A", "update")).status, 200);
-	assert.equal((await post("A", "update", true, { connector_id: CONNECTOR, digest: CURRENT_DIGEST })).status, 200);
-	assert.deepEqual(updateOptions, [undefined, { expectDigest: CURRENT_DIGEST }]);
+	const updated = await post("A", "update", true, { connector_id: CONNECTOR, digest: CURRENT_DIGEST });
+	assert.equal(updated.status, 200, `A's update answered ${updated.status}: ${updated.text}`);
+	assert.equal(await activeDigest(), CURRENT_DIGEST, "an admin updates");
+	assert.deepEqual(updateOptions, [{ expectDigest: CURRENT_DIGEST }], "an admin's update carries no restriction");
+});
+
+test("a person who is not an admin installs only what the catalog offers to add", async () => {
+	const experimental = async () => (await real.status()).find((record) => record.connectorId === EXPERIMENTAL);
+	for (const route of ["update", "install-for-add"]) {
+		const refused = await post("B", route, true, { connector_id: EXPERIMENTAL, digest: `sha256:${"e".repeat(64)}` });
+		assert.equal(refused.status, 409, `B's ${route} of an experimental release answered ${refused.status}: ${refused.text}`);
+		assert.match(refused.text, /connector_add_not_offered/);
+		assert.equal(await experimental(), undefined, "nothing was installed");
+	}
+});
+
+test("a malformed digest is refused before the service", async () => {
 	updateOptions.length = 0;
 	const malformed = await post("A", "update", true, { connector_id: CONNECTOR, digest: "latest" });
 	assert.equal(malformed.status, 400);
@@ -266,7 +272,7 @@ test("a person's owner token without a session is refused everywhere", async () 
 
 test("a session without its CSRF header is refused, an admin's too", async () => {
 	for (const person of ["A", "B"] as const) {
-		for (const route of [...PERSON_ROUTES, "update"]) {
+		for (const route of PERSON_ROUTES) {
 			calls.length = 0;
 			const response = await post(person, route, false);
 			assert.equal(response.status, 403, `${person} ${route} without CSRF answered ${response.status}: ${response.text}`);
@@ -301,30 +307,37 @@ test("the local sources listing is for an admin's session only", async () => {
 
 const CONSOLE = new URL("../../apps/console/src/app/(console)/", import.meta.url);
 
-test("the console offers update and Reinstall to exactly whom the server lets change connectors", async () => {
+test("the console's update and Reinstall answer each person by what the act does", async () => {
 	const harness = await startConsoleHarness(world);
-	const { loadOwnerSessionInventory } = await import(new URL("settings/owner-sessions-data.ts", CONSOLE).href) as {
-		loadOwnerSessionInventory: () => Promise<{ enabled: boolean; isAdmin: boolean }>;
+	type Result = { ok: boolean; message?: string; reason?: string; notAllowed?: true };
+	const { updateConnectorAction } = await import(new URL("sources/add/connector-install-actions.ts", CONSOLE).href) as {
+		updateConnectorAction: (connectorId: string, expectDigest: string) => Promise<Result>;
 	};
-	const { isInvitedPerson } = await import(new URL("settings/invited-person.ts", CONSOLE).href) as {
-		isInvitedPerson: (inventory: { enabled: boolean; isAdmin: boolean }) => boolean;
+	const { installConnectorForSourceAction } = await import(new URL("sources/[connector]/install-connector-action.ts", CONSOLE).href) as {
+		installConnectorForSourceAction: (connectorKey: string, routeId: string) => Promise<Result>;
 	};
-	const { updateConnector } = await import(new URL("lib/connector-install-client.ts", CONSOLE).href) as {
-		updateConnector: (connectorId: string, expectDigest?: string) => Promise<unknown>;
-	};
+	const ASK = "Ask the person who runs this server to update it.";
 	await harness.asRequest("A", () => harness.ownerToken.getOwnerToken());
-	for (const person of ["A", "B"] as const) {
-		// What the source page reads to decide whether to offer the buttons, and what the button then sends.
-		const offered = !isInvitedPerson(await harness.asRequest(person, () => loadOwnerSessionInventory()));
-		calls.length = 0;
-		const sent = await harness.asRequest(person, () => updateConnector(CONNECTOR, CURRENT_DIGEST)).then(
-			() => 200,
-			(error: unknown) => (error as { status?: number }).status ?? -1,
-		);
-		assert.equal(offered, person === "A", `${person} is offered the buttons only as an admin`);
-		assert.equal(sent, offered ? 200 : 403, `${person}'s update from the console is answered as the page offered it`);
-		assert.deepEqual(calls, offered ? ["update"] : [], `${person}'s update reached the service only when offered`);
-	}
+	const pinOld = async () => {
+		assert.equal((await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST })).status, 201, "control: A pins the older version");
+	};
+
+	await pinOld();
+	const update = await harness.asRequest("B", () => updateConnectorAction(CONNECTOR, CURRENT_DIGEST));
+	assert.deepEqual(update, { message: ASK, ok: false, reason: "not_allowed" }, "B's update offer answers with who can update");
+	const reinstallOver = await harness.asRequest("B", () => installConnectorForSourceAction(CONNECTOR, "cin_fixture"));
+	assert.deepEqual(reinstallOver, { message: ASK, notAllowed: true, ok: false }, "B's Reinstall over another version too");
+	assert.equal(await activeDigest(), OLD_DIGEST, "nothing changed");
+
+	await store.deactivate(CONNECTOR);
+	const reinstallMissing = await harness.asRequest("B", () => installConnectorForSourceAction(CONNECTOR, "cin_fixture"));
+	assert.deepEqual(reinstallMissing, { ok: true }, "B's Reinstall of the missing connector works");
+	assert.equal(await activeDigest(), CURRENT_DIGEST);
+
+	await pinOld();
+	const adminUpdate = await harness.asRequest("A", () => updateConnectorAction(CONNECTOR, CURRENT_DIGEST));
+	assert.equal(adminUpdate.ok, true, `A's update from the console: ${JSON.stringify(adminUpdate)}`);
+	assert.equal(await activeDigest(), CURRENT_DIGEST, "an admin's update from the console changes the version");
 });
 
 /** A's own call to a people route, as the People page sends it. */

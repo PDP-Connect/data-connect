@@ -3,6 +3,7 @@
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorInstallSnapshot, ConnectorUpdateFailure } from "../../lib/connector-install-contract.ts";
+import { UPDATE_NOT_ALLOWED_COPY } from "../../sources/[connector]/source-detail-copy.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import {
   type ConnectorInstallLifecycle,
@@ -136,5 +137,6 @@ export const updateFailureDetails = {
     retry: false,
     checks: false,
   },
+  not_allowed: { note: UPDATE_NOT_ALLOWED_COPY, retry: false, checks: false },
   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;
