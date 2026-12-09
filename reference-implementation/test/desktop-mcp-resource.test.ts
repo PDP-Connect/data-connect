@@ -171,7 +171,8 @@ function publishedAddresses([resource, mcpResource, authorization, mcp]: Discove
 // read from a real reachability service.
 async function withRemoteAccessDesktop(
   held: string[] | (() => readonly string[]),
-  run: (server: { asUrl: string }) => Promise<void>
+  run: (server: { asUrl: string; rsUrl: string }) => Promise<void>,
+  options: Partial<ServerOptions> = {}
 ): Promise<void> {
   const names = ["CONSOLE_PUBLIC_URL", "PDPP_REFERENCE_ORIGIN", "PDPP_TRUSTED_HOSTS", "AS_PUBLIC_URL", "PDPP_AS_URL", "PDPP_RS_URL"];
   const saved = Object.fromEntries(names.map(name => [name, process.env[name]]));
@@ -187,11 +188,12 @@ async function withRemoteAccessDesktop(
     asPort: 0, rsPort: 0, dbPath: ":memory:", quiet: true, ignoreAmbientPublicUrls: false,
     ...TEST_INTROSPECTION_SERVER_OPTS,
     reachability: { service } as unknown as NonNullable<ServerOptions["reachability"]>,
+    ...options,
   });
   try {
     process.env.PDPP_AS_URL = `http://127.0.0.1:${server.asPort}`;
     process.env.PDPP_RS_URL = `http://127.0.0.1:${server.rsPort}`;
-    await run({ asUrl: `http://127.0.0.1:${server.asPort}` });
+    await run({ asUrl: `http://127.0.0.1:${server.asPort}`, rsUrl: `http://127.0.0.1:${server.rsPort}` });
   } finally {
     await closeTestServer(server);
     for (const name of names) {
@@ -257,6 +259,69 @@ test("a Temporary address whose proof is accepted is what discovery, the MCP cha
     }
   });
 });
+
+// The address a held route publishes and the rule for which requests come from this computer must
+// agree: a request that arrives through the route is from elsewhere. Once the route's proof is
+// accepted, discovery through the route names the public address (the address an app is given), and
+// an owner write through the same route, with no owner session, is refused, with or without an owner
+// password. The same write from this computer still goes through, so the refusal is about where the
+// request came from. Requests reach the listeners the way the console relays them: from loopback,
+// carrying the route's host as X-Forwarded-Host.
+for (const password of [null, "held route owner password 7731"] as const) {
+  test(`through a held route whose proof is accepted, discovery names the public address and an owner write with no session is refused (${password ? "owner password set" : "no owner password"})`, async (t) => {
+    const { readFileSync } = await import("node:fs");
+    const { canonicalConnectorKeyFromManifest } = await import("../server/connector-key.ts");
+    const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
+    const origin = LOCALHOST_RUN.origin;
+    const start = await stubbedStart(t, {
+      route: (base) => ({
+        ...base,
+        handle: { ...base.handle, id: "temporary-address", kind: "session" },
+        hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
+        origin,
+        published: origin,
+        verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
+      }),
+    });
+    await start.exposeCalled;
+    start.answer();
+    assert.equal((await start.recorded()).failureCode, null);
+    assert.deepEqual(start.service.publishedOrigins(), [origin], "the service accepted the start's proof");
+    const spotify = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/spotify.json", import.meta.url), "utf8")) as Record<string, unknown>;
+    const manifest = JSON.stringify({ ...spotify, connector_id: canonicalConnectorKeyFromManifest(spotify) });
+    await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async ({ asUrl, rsUrl }) => {
+      const viaRoute = { "x-forwarded-host": new URL(origin).host, "x-forwarded-proto": "http" };
+      const resource = await fetch(`${rsUrl}/.well-known/oauth-protected-resource/mcp`, { headers: viaRoute });
+      assert.equal(resource.status, 200, await resource.clone().text());
+      const resourceDoc = (await resource.json()) as { resource: string; authorization_servers: string[] };
+      assert.equal(resourceDoc.resource, `${origin}/mcp`);
+      assert.deepEqual(resourceDoc.authorization_servers, [origin]);
+      const authorization = await fetch(`${asUrl}/.well-known/oauth-authorization-server`, { headers: viaRoute });
+      assert.equal(authorization.status, 200, await authorization.clone().text());
+      assert.equal(((await authorization.json()) as { issuer: string }).issuer, origin);
+      for (const url of publishedAddresses(await readDiscoveryThroughConsole(LOCALHOST_RUN.consoleBase, LOCALHOST_RUN.headers))) {
+        assert.equal(new URL(url).origin, origin, `${url} is not the route's address`);
+      }
+
+      const register = (headers: Record<string, string>) =>
+        fetch(`${asUrl}/connectors`, { body: manifest, headers: { ...headers, "Content-Type": "application/json" }, method: "POST" });
+      const refused = await register(viaRoute);
+      const refusedBody = await refused.text();
+      if (password) {
+        assert.equal(refused.status, 401, refusedBody.slice(0, 200));
+      } else {
+        assert.equal(refused.status, 403, refusedBody.slice(0, 200));
+        assert.equal((JSON.parse(refusedBody) as { error?: { code?: string } }).error?.code, "local_requests_only");
+      }
+      const read = await fetch(`${asUrl}/_ref/connections`, { headers: viaRoute });
+      assert.ok([401, 403].includes(read.status), `an owner read through the route: ${read.status}`);
+      if (!password) {
+        const local = await register({});
+        assert.equal(local.status, 201, `the same write from this computer: ${(await local.text()).slice(0, 200)}`);
+      }
+    }, password ? { ownerAuthPassword: password } : {});
+  });
+}
 
 test("with remote access on, this computer's own apps still see the loopback address", async () => {
   await withRemoteAccessDesktop([LOCALHOST_RUN.origin], async () => {
