@@ -1,20 +1,41 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { before, mock } from "node:test";
+import { JSDOM } from "jsdom";
 import type { Action as SetupAction } from "@tnunamak/gozar";
-import { projectAction, projectCandidate } from "pdpp-reference-implementation/reachability-projection";
+import { projectAction, projectCandidate, projectDraft } from "pdpp-reference-implementation/reachability-projection";
 import * as React from "react";
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import fixture from "../../../../../../reference-implementation/test/fixtures/reachability/configuration.json" with {
   type: "json",
 };
-import { SetupApprovalCard } from "./reachability-consent.tsx";
-import { TurnOnCard } from "./turn-on.tsx";
+import { PlainDisclosure, SetupApprovalCard } from "./reachability-consent.tsx";
+import { PersonDateProvider } from "../history/person-date-context.tsx";
+import { DiagnosticsContext } from "./diagnostics.tsx";
+
+const openSource = mock.fn(async () => true);
+mock.module(new URL("../../../../../../src/lib/open-resource.ts", import.meta.url).href, {
+  exports: { openResource: openSource },
+});
+let AllowCard: typeof import("./turn-on.tsx").AllowCard;
+let TurnOnCard: typeof import("./turn-on.tsx").TurnOnCard;
+before(async () => {
+  ({ AllowCard, TurnOnCard } = await import("./turn-on.tsx"));
+});
 
 // The shared Button (vendored, classic JSX runtime) reads the React global while rendering.
 Object.assign(globalThis, { React });
+
+test("the approval disclosure uses the supplied language and zone on first render", () => {
+  const markup = renderToStaticMarkup(createElement(PersonDateProvider, {
+    settings: { language: "de-DE", zone: "America/Chicago" },
+    children: createElement(PlainDisclosure, { value: { summary: "Ends 2024-12-07T02:00:00Z" } }),
+  }));
+  assert.match(markup, /Ends 6\. Dez\. 2024, 20:00/);
+  assert.doesNotMatch(markup, /Dec 7|2:00 AM/);
+});
 
 const turnOnCard = (candidate: ReturnType<typeof projectCandidate>) =>
   createElement(TurnOnCard, { review: { id: "review-1", kind: "route", candidate }, busy: false, changed: null, onTurnOn: () => {} });
@@ -216,4 +237,364 @@ test("canary private fields are absent from projected setup and route snapshots"
     },
   } as unknown as Parameters<typeof projectCandidate>[0]);
   assert.ok(!JSON.stringify({ setup, route }).includes(canary));
+});
+
+type RawDraft = Parameters<typeof projectDraft>[0];
+type SetupConsent = NonNullable<SetupAction["consent"]>;
+
+function actionWithConsent(
+  action: SetupConsent["disclosures"]["action"],
+  facts: SetupConsent["facts"],
+  providerId = base.consent!.scope.providerId,
+): SetupAction {
+  return {
+    ...action,
+    consent: {
+      ...base.consent!,
+      facts,
+      disclosures: { action },
+      scope: {
+        ...base.consent!.scope,
+        providerId,
+        actionId: action.id,
+        actionDigest: action.digest,
+        disclosureRevision: action.disclosure.revision,
+      },
+    },
+  };
+}
+
+function inputDraft(actions: SetupAction[], inputRequirements: RawDraft["configuration"]["inputRequirements"]) {
+  const rawDraft = fixture as RawDraft;
+  const projected = projectDraft({ ...rawDraft, configuration: { ...rawDraft.configuration, actions, inputRequirements } });
+  // The console receives the response over HTTP, where absent optional properties are omitted.
+  return JSON.parse(JSON.stringify(projected)) as typeof projected;
+}
+
+function allowCard(draft: ReturnType<typeof projectDraft>, index = 0) {
+  return createElement(AllowCard, {
+    action: draft.configuration.actions[index]!,
+    draft,
+    busy: false, onAllow: () => {}, onOther: () => {}, onRetry: () => {},
+  });
+}
+
+function renderAllowCard(draft: ReturnType<typeof projectDraft>, index = 0, technical = false) {
+  return new JSDOM(renderToStaticMarkup(createElement(
+    DiagnosticsContext.Provider, { value: { technical } }, allowCard(draft, index),
+  )));
+}
+
+// The real-shapes fixture has no domain action. These are the fields shown in walk 1.
+test("a domain setup shows one help line and keeps the full approval in a closed fold", () => {
+  const help = "Copy the assigned development domain from your account; it is valid on Free. The reserved ngrok-branded domains are distinct from bring-your-own domains; use either only if your account already permits it.";
+  const disclosure = {
+    revision: "domain-v1",
+    links: [],
+    text: "Serve this app through an ngrok HTTPS listener on your assigned development or permitted reserved domain while the app runs. The ngrok edge terminates TLS and can read payloads. Credential custody stays with the configured host backend.",
+  };
+  const inputAction = {
+    id: "provide-domain",
+    kind: "provide-value" as const,
+    digest: "domain-digest",
+    label: "Provide your assigned development or reserved domain",
+    help,
+    disclosure,
+    required: true,
+    valueFormat: "domain" as const,
+    valueLabel: "Assigned development or reserved domain",
+    valuePlaceholder: "example.ngrok.app",
+  };
+  const reader = "The ngrok edge can read the traffic.";
+  const source = "adapter architecture: the ngrok HTTPS edge terminates TLS and forwards HTTP to the host gate (adapters/providers/ngrok-https-edge/index.mjs)";
+  const action = actionWithConsent(inputAction, [{
+    id: "payload-readers",
+    group: "privacy",
+    known: true,
+    value: reader,
+    label: "Payload readers",
+    source,
+    asOf: null,
+    affectsConsent: true,
+  }], "ngrok-https-edge");
+  const draft = inputDraft([action], [{
+    id: "domain", actionId: action.id, kind: "domain", label: inputAction.valueLabel,
+    help, required: true, secret: false, obtainUrl: null, validation: "syntax-only",
+  }]);
+  const dom = renderAllowCard(draft);
+  try {
+    const card = dom.window.document.querySelector("section")!;
+    const visible = card.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    const visibleText = visible.textContent ?? "";
+    assert.doesNotMatch(visibleText, /Required|Value format|Value placeholder|Date not recorded|adapters\/providers\//);
+    assert.equal(visibleText.split(help).length - 1, 1);
+    assert.deepEqual(
+      [...visible.children].map((node) => node.textContent),
+      [inputAction.label, help, inputAction.valueLabel, `Who can read the traffic ${reader}`, "AllowChoose another way"],
+    );
+    const input = visible.querySelector("input")!;
+    assert.equal(input.labels?.[0]?.textContent, inputAction.valueLabel);
+    assert.equal(input.placeholder, inputAction.valuePlaceholder);
+
+    const fold = card.querySelector("details");
+    assert.ok(fold);
+    assert.equal(fold.open, false);
+    assert.equal(fold.querySelector("summary")?.textContent, "Everything this approval covers");
+    assert.equal(card.lastElementChild, fold);
+    // Match the structured rows recorded before the change, including the traffic fact's evidence.
+    assert.deepEqual(
+      [...fold.querySelectorAll("[data-disclosure] dt + dd > [data-consent-value]")].map((node) => [
+        node.parentElement?.previousElementSibling?.textContent,
+        node.textContent,
+      ]),
+      [
+        ["Text", disclosure.text],
+        ["Help", help],
+        ["Label", inputAction.label],
+        ["Required", "true"],
+        ["Value format", "domain"],
+        ["Value label", inputAction.valueLabel],
+        ["Value placeholder", inputAction.valuePlaceholder],
+      ],
+    );
+    assert.deepEqual(
+      [...fold.querySelectorAll('section[aria-label="privacy"] h4, section[aria-label="privacy"] dt, section[aria-label="privacy"] dd')].map((node) => node.textContent),
+      ["privacy", "Payload readers", reader, `${source} · Date not recorded`],
+    );
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("a way with several inputs shows only the current field and keeps its approval available", () => {
+  const token = actionWithConsent({
+    id: "account-token", kind: "provide-secret", digest: "token-digest", label: "Provide your account token",
+    help: "Copy the token from your account.", secretLabel: "Account token",
+    disclosure: { revision: "one", text: "The relay can see the traffic.", links: [] },
+  }, []);
+  const name = actionWithConsent({
+    id: "account-name", kind: "provide-value", digest: "name-digest", label: "Provide your account name",
+    help: "Use the name from your account.", valueLabel: "Account name",
+    disclosure: { revision: "two", text: "The relay can see the traffic.", links: [] },
+  }, []);
+  const draft = inputDraft([token, name], [
+    { id: "token", actionId: token.id, kind: "text", label: "Token", help: token.help!, required: true, secret: true, obtainUrl: null, validation: "syntax-only" },
+    { id: "name", actionId: name.id, kind: "text", label: "Name", help: name.help!, required: true, secret: false, obtainUrl: null, validation: "syntax-only" },
+  ]);
+  for (const [index, label, type, otherHelp] of [
+    [0, token.secretLabel, "password", name.help],
+    [1, name.valueLabel, "text", token.help],
+  ] as const) {
+    const dom = renderAllowCard(draft, index);
+    try {
+      const { document } = dom.window;
+      const inputs = document.querySelectorAll("input");
+      assert.equal(inputs.length, 1);
+      assert.equal(inputs[0]?.type, type);
+      assert.equal(inputs[0]?.labels?.[0]?.textContent, label);
+      assert.ok(!document.body.textContent?.includes(otherHelp!));
+      const fold = document.querySelector("details");
+      assert.equal(fold?.open, false);
+      assert.ok(fold?.textContent?.includes(label!));
+      const visible = document.body.cloneNode(true) as HTMLElement;
+      visible.querySelector("details")?.remove();
+      assert.match(visible.textContent ?? "", /The relay can see the traffic\./);
+      assert.doesNotMatch(visible.textContent ?? "", /This way does not say/);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test("an input whose approval could not be read offers a retry and cannot be allowed", () => {
+  const action = {
+    id: "name", kind: "provide-value" as const, digest: "name-digest", label: "Provide your account name",
+    disclosure: { revision: "one", text: "The relay can see the traffic.", links: [] },
+    effects: { writes: ["/example/config"], networkOrigins: [], requiresPrivilege: false, restartRequired: false },
+  };
+  const dom = renderAllowCard(inputDraft([action], [{
+    id: "name", actionId: action.id, kind: "text", label: "Name", help: "", required: false, secret: false, obtainUrl: null, validation: "syntax-only",
+  }]));
+  try {
+    const { document } = dom.window;
+    assert.match(document.querySelector('[role="status"]')?.textContent ?? "", /couldn't load this service's details/);
+    const buttons = [...document.querySelectorAll("button")];
+    assert.equal(buttons.find((button) => button.textContent === "Allow")?.disabled, true);
+    assert.equal(buttons.find((button) => button.textContent === "Try again")?.disabled, false);
+    const fold = document.querySelector("details");
+    const visible = document.body.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    assert.match(visible.textContent ?? "", /The relay can see the traffic\./);
+    assert.doesNotMatch(visible.textContent ?? "", /\/example\/config/);
+    assert.equal(fold?.open, false);
+    assert.equal(fold?.querySelector("summary")?.textContent, "What is known so far about this approval");
+    assert.match(fold?.textContent ?? "", /Changes \/example\/config\./);
+  } finally {
+    dom.window.close();
+  }
+});
+
+const helpAction = {
+  id: "account-name", kind: "provide-value" as const, digest: "name-digest", label: "Provide your account name",
+  help: "Use your account settings.",
+  disclosure: { revision: "one", text: "This connection keeps your current address.", links: [] },
+};
+const nameRequirement = {
+  id: "name", actionId: helpAction.id, kind: "text" as const, label: "Name",
+  help: "Paste the name shown under Profile.", required: true, secret: false, obtainUrl: null, validation: "syntax-only" as const,
+};
+
+test("a setup shows both directions once when the field's help differs from the action's help", () => {
+  const dom = renderAllowCard(inputDraft([actionWithConsent(helpAction, [])], [nameRequirement]));
+  try {
+    const visible = dom.window.document.body.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    const text = visible.textContent ?? "";
+    assert.equal(text.split(nameRequirement.help).length - 1, 1);
+    assert.equal(text.split(helpAction.help).length - 1, 1);
+    assert.equal(visible.querySelector("input")?.parentElement?.querySelector(".pdpp-field__hint")?.textContent, nameRequirement.help);
+    assert.doesNotMatch(text, /This way does not say/);
+    assert.match(text, /This connection keeps your current address\./);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("an HTTPS source for an input is linked, using the field's source before the action's", () => {
+  const url = "https://example.test/profile";
+  for (const [actionUrl, fieldUrl] of [
+    [url, null],
+    ["https://other.example.test/account", url],
+  ] as const) {
+    const action = actionWithConsent({ ...helpAction, obtainUrl: actionUrl }, []);
+    const dom = renderAllowCard(inputDraft([action], [{ ...nameRequirement, obtainUrl: fieldUrl }]));
+    try {
+      const link = dom.window.document.querySelector("a");
+      assert.equal(link?.textContent, "Where to get it");
+      assert.equal(link?.getAttribute("href"), url);
+    } finally {
+      dom.window.close();
+    }
+  }
+});
+
+test("rejected input sources leave only the source label, including in the technical view", () => {
+  const marker = "fixture-source-private";
+  for (const address of [
+    `https://user:${marker}@example.test/profile`,
+    `https://${marker}@example.test/profile`,
+    `http://example.test/${marker}`,
+    `data:text/plain,${marker}`,
+    `javascript:void("${marker}")`,
+    `/profile/${marker}`,
+    `https://exa mple.test/${marker}`,
+  ]) {
+    for (const action of [actionWithConsent({ ...helpAction, obtainUrl: address }, []), { ...helpAction, obtainUrl: address }]) {
+      const draft = inputDraft([action], [{ ...nameRequirement, obtainUrl: address }]);
+      assert.doesNotMatch(JSON.stringify(draft), new RegExp(marker));
+      const dom = renderAllowCard(draft, 0, true);
+      try {
+        const { document } = dom.window;
+        assert.equal(document.querySelector("a"), null);
+        assert.ok([...document.querySelectorAll("p")].some((line) => line.textContent === "Where to get it"));
+        assert.doesNotMatch(dom.serialize(), new RegExp(marker));
+        const diagnostics = document.querySelector("[data-diagnostics] pre");
+        assert.ok(diagnostics);
+        assert.doesNotMatch(diagnostics.textContent ?? "", new RegExp(marker));
+      } finally {
+        dom.window.close();
+      }
+    }
+  }
+});
+
+test("a console given an unfiltered source keeps it out of the link and technical view", () => {
+  const draft = inputDraft([helpAction], [nameRequirement]);
+  draft.configuration.actions[0]!.obtainUrl = "https://user:fixture-source-private@example.test/profile";
+  const dom = renderAllowCard(draft, 0, true);
+  try {
+    assert.equal(dom.window.document.querySelector("a"), null);
+    assert.match(dom.window.document.body.textContent ?? "", /Where to get it/);
+    assert.doesNotMatch(dom.serialize(), /fixture-source-private/);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("an absent source leaves no line and the privacy fallback requires an absent declaration", () => {
+  const action = actionWithConsent({ ...helpAction, disclosure: { ...helpAction.disclosure, text: "" } }, []);
+  const dom = renderAllowCard(inputDraft([action], [nameRequirement]));
+  try {
+    const { document } = dom.window;
+    assert.doesNotMatch(document.body.textContent ?? "", /Where to get it/);
+    assert.match(document.body.textContent ?? "", /This way does not say who can read what passes through\./);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("all declared prose remains visible when there is no reader fact", () => {
+  const action = actionWithConsent({ ...helpAction }, []);
+  action.consent!.disclosures.action.disclosure = {
+    ...helpAction.disclosure, text: "The relay can see the traffic.",
+  };
+  const dom = renderAllowCard(inputDraft([action], [nameRequirement]));
+  try {
+    const visible = dom.window.document.body.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    assert.match(visible.textContent ?? "", /This connection keeps your current address\./);
+    assert.match(visible.textContent ?? "", /The relay can see the traffic\./);
+    assert.doesNotMatch(visible.textContent ?? "", /This way does not say/);
+    const fold = dom.window.document.querySelector("details")!;
+    assert.equal(fold.open, false);
+    fold.querySelector("summary")!.click();
+    assert.equal(fold.open, true);
+    assert.match(fold.textContent ?? "", /This connection keeps your current address\./);
+    assert.match(fold.textContent ?? "", /The relay can see the traffic\./);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("a reader fact still has a labelled line when it repeats the help", () => {
+  const reader = "The relay can see the traffic.";
+  const action = actionWithConsent({
+    ...helpAction, help: reader, disclosure: { ...helpAction.disclosure, text: reader },
+  }, [{
+    id: "payload-readers", group: "privacy", known: true, value: reader, label: "Payload readers",
+    source: "fixture", asOf: null, affectsConsent: true,
+  }]);
+  action.disclosure = helpAction.disclosure;
+  const dom = renderAllowCard(inputDraft([action], [{ ...nameRequirement, help: reader }]));
+  try {
+    const visible = dom.window.document.body.cloneNode(true) as HTMLElement;
+    visible.querySelector("details")?.remove();
+    assert.match(visible.textContent ?? "", /Who can read the traffic The relay can see the traffic\./);
+    assert.doesNotMatch(visible.textContent ?? "", /This connection keeps your current address/);
+    assert.match(dom.window.document.querySelector("details")?.textContent ?? "", /This connection keeps your current address\./);
+  } finally {
+    dom.window.close();
+  }
+});
+
+test("clicking the validated source calls the shared opener", async () => {
+  const address = "https://example.test/caf%C3%A9?q=a%20b";
+  const draft = inputDraft([actionWithConsent({ ...helpAction, obtainUrl: address }, [])], [nameRequirement]);
+  const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example.test" });
+  const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const save = { window: globals.window, document: globals.document, IS_REACT_ACT_ENVIRONMENT: globals.IS_REACT_ACT_ENVIRONMENT };
+  Object.assign(globals, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.window.document.querySelector("#root")!);
+  try {
+    await act(async () => root.render(allowCard(draft)));
+    openSource.mock.resetCalls();
+    dom.window.document.querySelector("a")!.click();
+    assert.deepEqual(openSource.mock.calls.map(({ arguments: args }) => args), [[address, { kind: "external-url" }]]);
+  } finally {
+    await act(async () => root.unmount());
+    Object.assign(globals, save);
+    dom.window.close();
+  }
 });

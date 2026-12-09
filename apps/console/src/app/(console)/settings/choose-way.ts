@@ -7,7 +7,7 @@
 // dependency wrote about a way reaches the page.
 import type { DataHome } from "../sources/add/data-home.ts";
 import { type Inventory, pickUsage } from "./prepare-remote-access.ts";
-import { WAY_TEXT } from "./way-text.ts";
+import { type AddressStability, addressPortNote, serviceName, wayAddressStability, WAY_TEXT } from "./way-text.ts";
 
 type Provider = Inventory["providers"][number];
 type Capabilities = Parameters<typeof pickUsage>[1];
@@ -16,12 +16,15 @@ export type Missing = { text: string; link?: { label: string; href: string }; ca
 export type WayRow = {
   providerId: string;
   reach: string;
+  stability: AddressStability;
   title: string;
   line: string;
   /** True when this computer can run the way now (the radio is enabled). */
   usable: boolean;
   /** What stops the way, in plain words. Null when nothing does. */
   missing: Missing | null;
+  /** The way's own note about a port, shown as written, only when its address is known to carry one. */
+  portNote: string | null;
 };
 
 /** What the list is for. An assistant that runs on the internet cannot use an address that works only on your own devices. */
@@ -44,6 +47,29 @@ const isDevelopmentOnly = (provider: Provider) => {
 };
 
 const prerequisiteState = (provider: Provider, id: string) => provider.prerequisites.find((item) => item.id === id)?.state;
+
+type PortObservation = Provider["portInAddress"];
+const isKnown = (fact: PortObservation, value: boolean) => fact?.known === true && fact.value === value;
+
+/** The way's own note about a port, when its address is known to carry one. A port chosen as the way starts is not known yet. */
+function portNoteOf({ portInAddress, portNote }: Provider): string | null {
+  const hasPort = portInAddress?.known === true ? portInAddress.value : undefined;
+  return addressPortNote(hasPort, portNote) ?? null;
+}
+
+/** True when the way's data says it needs an account and that the account is free. */
+const freeAccountOf = (provider: Provider): boolean => isKnown(provider.needsAccount, true) && isKnown(provider.accountFree, true);
+
+/** Put false before true among the ranked ways, leaving every unranked way in its slot. */
+function orderRankedWays(providers: Provider[], rank: (item: Provider) => boolean | undefined): Provider[] {
+  const ranks = providers.map(rank);
+  const ordered = [
+    ...providers.filter((_, index) => ranks[index] === false),
+    ...providers.filter((_, index) => ranks[index] === true),
+  ];
+  let next = 0;
+  return providers.map((item, index) => ranks[index] === undefined ? item : ordered[next++]!);
+}
 
 const isTailscale = (provider: Provider) => provider.providerId.startsWith("tailscale-");
 
@@ -128,17 +154,33 @@ export function wayUnusable(provider: Provider, capabilities: Capabilities, bloc
   return missingFor(provider, capabilities, blocks) !== null;
 }
 
-/** Every way this console has words for, for the assistant being connected, in list order, not by readiness. */
-function listedProviders(inventory: Inventory, scope: WayScope): Provider[] {
-  return inventory.providers
+/**
+ * Every way this console has words for, for the assistant being connected, in list order, not by readiness.
+ * For an assistant on the internet a way whose address can stop within minutes goes last: the assistant
+ * keeps the address it was given. For that assistant a ready way whose address has no port also comes
+ * before a ready one whose address has a port.
+ */
+function listedProviders(inventory: Inventory, scope: WayScope, ready: (item: Provider) => boolean): Provider[] {
+  const forAssistant = scope.assistantReach === "internet";
+  const listed = inventory.providers
     .filter((item) => !isDevelopmentOnly(item) && Object.hasOwn(WAY_TEXT, item.providerId))
-    .filter((item) => scope.assistantReach !== "internet" || INTERNET_REACHES.has(item.reach))
+    .filter((item) => !forAssistant || INTERNET_REACHES.has(item.reach))
     .sort((a, b) => WAY_IDS.indexOf(a.providerId) - WAY_IDS.indexOf(b.providerId));
+  if (!forAssistant) return listed;
+  const lastingFirst = orderRankedWays(listed, (item) => wayAddressStability(item) === "ephemeral");
+  return orderRankedWays(lastingFirst, (item) => {
+    if (wayAddressStability(item) === "stable" && item.portInAddress?.known === true && ready(item)) {
+      return item.portInAddress.value;
+    }
+    return undefined;
+  });
 }
 
 /**
  * The way selected when the page opens: the first listed way this computer can finish now. That is
  * the temporary address whenever it can run, whatever else is set up. Readiness never reorders the list.
+ * For an assistant on the internet it is never the temporary address: only a way that keeps the same
+ * address, and none when no such way is ready.
  */
 export function recommendedWay(
   inventory: Inventory,
@@ -146,7 +188,8 @@ export function recommendedWay(
   blocks: Blocks = {},
   scope: WayScope = {}
 ): Provider | undefined {
-  return listedProviders(inventory, scope).find((item) => missingFor(item, capabilities, blocks) === null);
+  const ready = (item: Provider) => missingFor(item, capabilities, blocks) === null;
+  return listedProviders(inventory, scope, ready).find((item) => (scope.assistantReach !== "internet" || wayAddressStability(item) === "stable") && ready(item));
 }
 
 export function wayRow(
@@ -154,35 +197,60 @@ export function wayRow(
   capabilities: Capabilities,
   blocks: Blocks = {},
   home: DataHome = "desktop",
-  assistant = "your assistant"
+  assistant = "your assistant",
+  scope: WayScope = {}
 ): WayRow {
   const text = WAY_TEXT[provider.providerId];
   const missing = missingFor(provider, capabilities, blocks, home);
   return {
     providerId: provider.providerId,
     reach: provider.reach,
+    stability: wayAddressStability(provider),
     title: text?.title ?? "",
-    line: text?.line.replaceAll("{assistant}", assistant) ?? "",
+    line: ((scope.assistantReach === "internet" && text?.assistantLine) || text?.line || "").replaceAll("{assistant}", assistant),
     usable: missing === null,
     missing,
+    portNote: portNoteOf(provider),
   };
 }
 
 /**
- * The ways to show: three up front, then the rest under "More ways". Both keep the table's order. A
- * way that cannot run on this computer is not listed, and for an internet assistant neither is a way
- * that reaches only your own devices.
+ * The ways to show: three up front, then the rest under "More ways" ("Other ways" for an assistant). Both
+ * keep the list's order. A way that cannot run on this computer is not listed, and for an internet
+ * assistant neither is a way that reaches only your own devices. For an internet assistant the
+ * temporary address is never up front: it is the last of the other ways.
  */
 export function wayList(
   inventory: Inventory,
   capabilities: Capabilities,
   options: { blocks?: Blocks; home?: DataHome; assistant?: string } & WayScope = {}
 ): { featured: WayRow[]; more: WayRow[] } {
-  const rows = listedProviders(inventory, options)
-    .map((item) => wayRow(item, capabilities, options.blocks ?? {}, options.home ?? "desktop", options.assistant))
+  const ready = (item: Provider) => missingFor(item, capabilities, options.blocks ?? {}) === null;
+  const rows = listedProviders(inventory, options, ready)
+    .map((item) => wayRow(item, capabilities, options.blocks ?? {}, options.home ?? "desktop", options.assistant, options))
     .filter((row) => !row.missing?.cannotRun);
+  if (options.assistantReach === "internet") {
+    const firstTemporary = rows.findIndex((row) => row.stability === "ephemeral");
+    const featuredCount = firstTemporary === -1 ? FEATURED_IDS.length : Math.min(firstTemporary, FEATURED_IDS.length);
+    return { featured: rows.slice(0, featuredCount), more: rows.slice(featuredCount) };
+  }
   return {
     featured: rows.filter((row) => FEATURED_IDS.includes(row.providerId)),
     more: rows.filter((row) => !FEATURED_IDS.includes(row.providerId)),
   };
+}
+
+/**
+ * For an assistant on the internet: the first way in the list that keeps its address and is not ready yet,
+ * by name, and whether its data says it needs an account that is free; null when the list has none.
+ */
+export function lastingWayToSetUp(
+  inventory: Inventory,
+  capabilities: Capabilities,
+  options: { blocks?: Blocks; home?: DataHome; assistant?: string } = {}
+): { name: string; freeAccount: boolean } | null {
+  const { featured, more } = wayList(inventory, capabilities, { ...options, assistantReach: "internet" });
+  const row = [...featured, ...more].find((item) => item.stability === "stable" && !item.usable);
+  const provider = row ? inventory.providers.find((item) => item.providerId === row.providerId) : undefined;
+  return row && provider ? { name: serviceName(row.providerId), freeAccount: freeAccountOf(provider) } : null;
 }

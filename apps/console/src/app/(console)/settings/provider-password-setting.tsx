@@ -6,6 +6,7 @@
 import { useState } from "react"
 import { Button } from "../components/button.tsx"
 import { Field } from "../components/field.tsx"
+import { SIGN_IN_SERVICE_UNREADABLE } from "./provider-words.ts"
 import { READ_DEADLINE_MS, useProviderRead } from "./use-provider-read.ts"
 
 /** Matches the server's rule for a sign-in name (`SIGN_IN_NAME_PATTERN`): the server stays the judge. */
@@ -70,7 +71,7 @@ export function ProviderPasswordSetting({
     return (
       <div className="rr-g-stack">
         {lead}
-        <p role="alert">Couldn’t check the sign-in service right now.</p>
+        <p role="alert">{SIGN_IN_SERVICE_UNREADABLE}</p>
         <Button onClick={retry} tone="outlined">
           Try again
         </Button>
@@ -113,7 +114,7 @@ export function ProviderPasswordSetting({
           </Field>
           {message ? <p role="alert">{message}</p> : null}
           <div className="rr-g-form__submit">
-            <Button type="submit">Continue with {load.label}</Button>
+            <Button tone="outlined" type="submit">Continue with {load.label}</Button>
             <Button onClick={stopAsking} tone="outlined">
               Cancel
             </Button>

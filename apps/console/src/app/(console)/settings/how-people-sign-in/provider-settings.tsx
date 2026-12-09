@@ -3,11 +3,29 @@
 
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
-import { dependentRefusals, useProviderSettings } from "./use-provider-settings.ts";
+import { addressReach } from "../../connect/remote-access.ts";
+import { SettingsDisclosure } from "../../components/page-kinds.tsx";
+import { dependentRefusals, type ProviderProblemMessage, useProviderSettings } from "./use-provider-settings.ts";
+
+function ProviderProblem({ value }: { value: string | ProviderProblemMessage }) {
+  if (typeof value === "string" || !value.configuredOrigin) {
+    return <p role="alert">{typeof value === "string" ? value : value.message}</p>;
+  }
+  const href = new URL("/settings/how-people-sign-in", value.configuredOrigin).href;
+  return (
+    <p role="alert">
+      Open DataConnect at{" "}
+      <a className="underline" href={href}>
+        {value.configuredOrigin}
+      </a>{" "}
+      to manage the sign-in service.
+    </p>
+  );
+}
 
 export function ProviderSettings({
   hasPassword,
@@ -19,15 +37,20 @@ export function ProviderSettings({
   deadlineMs?: number;
 }) {
   const settings = useProviderSettings(testResult, deadlineMs);
-  const [unfolded, setUnfolded] = useState(false);
-  const { load } = settings;
+  const { fold, load } = settings;
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  useLayoutEffect(() => {
+    // The browser changes open before delivering toggle. Reconcile even when React last rendered the same value.
+    const element = disclosure.current;
+    if (element && element.open !== fold.open) element.open = fold.open;
+  }, [fold]);
   if (!load) {
     return <p role="status">Loading sign-in settings…</p>;
   }
   if ("problem" in load) {
     return (
       <div className="rr-g-stack">
-        <p role="alert">{load.problem}</p>
+        <ProviderProblem value={load.problem} />
         <Button onClick={settings.retry} tone="outlined">
           {load.unconfirmed ? "Check" : "Try again"}
         </Button>
@@ -35,7 +58,37 @@ export function ProviderSettings({
     );
   }
 
-  const { active, callback, csrfToken, draft, providerOnlyPeople } = load.config;
+  const { csrfToken, draft } = load.config;
+  // A pending proof has its own screen; the setup form stays hidden while it is open.
+  return settings.proof && draft ? (
+    <TestSignIn
+      cancel={settings.cancelProof}
+      csrfToken={csrfToken}
+      hasPassword={hasPassword}
+      providerProofLabel={settings.providerProofLabel}
+      revision={draft.revision}
+    />
+  ) : (
+    <SetupScreen config={load.config} disclosure={disclosure} hasPassword={hasPassword} settings={settings} />
+  );
+}
+
+type Settings = ReturnType<typeof useProviderSettings>;
+type LoadedConfig = Extract<NonNullable<Settings["load"]>, { config: unknown }>["config"];
+
+/** Who gets in, turning the service off, and the setup form (folded while the service is on). */
+function SetupScreen({
+  config,
+  disclosure,
+  hasPassword,
+  settings,
+}: {
+  config: LoadedConfig;
+  disclosure: RefObject<HTMLDetailsElement | null>;
+  hasPassword: boolean;
+  settings: Settings;
+}) {
+  const { active, callback, draft, providerOnlyPeople } = config;
   const { providerProofLabel } = settings;
   const canTest = Boolean(hasPassword || providerProofLabel);
   const registrationBlocked = settings.changingRegistration && Boolean(providerOnlyPeople?.length);
@@ -47,22 +100,11 @@ export function ProviderSettings({
     settings.prepareTest(String(form.get("clientSecret") ?? ""));
   }
 
-  // A pending proof has its own screen; the setup form stays hidden while it is open.
-  if (settings.proof && draft) {
-    return (
-      <TestSignIn
-        cancel={settings.cancelProof}
-        csrfToken={csrfToken}
-        hasPassword={hasPassword}
-        providerProofLabel={providerProofLabel}
-        revision={draft.revision}
-      />
-    );
-  }
-
   const buttonName = fields.label.trim();
   const providerLabel = buttonName || "your sign-in service";
-  const returnAddress = loopback(callback) ? null : callback;
+  // A sign-in service elsewhere cannot send anyone back to an address that works only on this computer.
+  const reach = addressReach(callback).kind;
+  const returnAddress = reach === "this-computer" || reach === "unusable" ? null : callback;
   const setup = (
     <>
       {returnAddress ? (
@@ -154,63 +196,36 @@ export function ProviderSettings({
           save={settings.enable}
           saveLabel={active ? "Save" : buttonName ? `Turn on ${buttonName}` : "Turn on the sign-in service"}
         />
-        {feedback ? <p role="alert">{feedback}</p> : null}
-        {feedback && dependentRefusals.has(feedback) ? <AddPasswordHint /> : null}
+        {feedback ? <ProviderProblem value={feedback} /> : null}
+        {feedback && dependentRefusals.has(typeof feedback === "string" ? feedback : feedback.message) ? <AddPasswordHint /> : null}
         {!feedback && settings.tested ? <p role="status">Test sign-in passed.</p> : null}
       </form>
     </>
   );
-  // While the service is on, the setup form is folded to one line. It stays open once there is something to
-  // act on in it: a test result, a passed test to save, or a change in progress.
-  const open = unfolded || Boolean(feedback) || settings.tested || settings.busy;
   return (
     <div className="rr-g-stack">
       {active ? (
-        <>
-          <section aria-label="Who gets in" className="rr-g-prose">
-            <p>{active.label} is on.</p>
-            <p>Only people you invite can join. Passwords remain available.</p>
-            <TurnOff
-              busy={settings.busy}
-              label={active.label}
-              people={providerOnlyPeople}
-              turnOff={settings.turnOff}
-            />
-          </section>
-          <details onToggle={(event) => setUnfolded(event.currentTarget.open)} open={open}>
-            <summary>Change {active.label} settings</summary>
-            <div className="rr-g-stack">{setup}</div>
-          </details>
-        </>
-      ) : (
-        setup
-      )}
+        <section aria-label="Who gets in" className="rr-g-prose">
+          <p>{active.label} is on.</p>
+          <p>Only people you invite can join. Passwords remain available.</p>
+          <TurnOff busy={settings.busy} label={active.label} people={providerOnlyPeople} turnOff={settings.turnOff} />
+        </section>
+      ) : null}
+
+      {/* Closed on a plain visit; opened when a result or the next step (Save) arrives inside it. */}
+      <SettingsDisclosure
+        label={active ? `Change ${active.label} settings` : undefined}
+        onToggle={settings.toggleFold}
+        open={settings.fold.open}
+        ref={disclosure}
+      >
+        {setup}
+      </SettingsDisclosure>
     </div>
   );
 }
 
 const noConfirmation = "Set a password before testing these sign-in settings.";
-
-/** The address people reach the server at is never loopback: a provider elsewhere cannot send anyone back to it. */
-function loopback(address: string): boolean {
-  let host: string;
-  try {
-    host = new URL(address).hostname.toLowerCase().replace(/\.$/u, "");
-  } catch {
-    return false;
-  }
-  // `new URL` writes IPv6 in brackets and turns a mapped IPv4 address into hex groups (::ffff:7f00:1).
-  const bare = host.replace(/^\[|\]$/gu, "");
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    /^127\./u.test(host) ||
-    host === "0.0.0.0" ||
-    bare === "::1" ||
-    bare === "::" ||
-    /^::ffff:(7f[0-9a-f]{2}|0):[0-9a-f]{1,4}$/u.test(bare)
-  );
-}
 
 /** Where a password is added: each person adds their own, on their own Password and sign-in page. */
 function AddPasswordHint() {
@@ -231,11 +246,15 @@ function TurnOff({
   busy: boolean;
   label: string;
   people?: string[];
-  turnOff: (currentPassword: string) => Promise<void>;
+  turnOff: (currentPassword: string) => Promise<ProviderProblemMessage | null>;
 }) {
   const [asking, setAsking] = useState(false);
+  const [refusal, setRefusal] = useState<ProviderProblemMessage | null>(null);
   const startAsking = () => setAsking(true);
-  const stopAsking = () => setAsking(false);
+  const stopAsking = () => {
+    setAsking(false);
+    setRefusal(null);
+  };
   const left = [...new Set(people)];
   if (!asking) {
     return (
@@ -250,7 +269,8 @@ function TurnOff({
       onSubmit={(event) => {
         event.preventDefault();
         if (!busy && left.length === 0) {
-          turnOff(String(new FormData(event.currentTarget).get("currentPassword") ?? ""));
+          setRefusal(null);
+          turnOff(String(new FormData(event.currentTarget).get("currentPassword") ?? "")).then(setRefusal);
         }
       }}
     >
@@ -274,8 +294,9 @@ function TurnOff({
           </Field>
         </>
       )}
+      {refusal ? <ProviderProblem value={refusal} /> : null}
       <div className="rr-g-form__submit">
-        <Button disabled={busy || left.length > 0} type="submit">
+        <Button disabled={busy || left.length > 0} tone="danger" type="submit">
           Turn off {label}
         </Button>
         <Button onClick={stopAsking} tone="outlined">

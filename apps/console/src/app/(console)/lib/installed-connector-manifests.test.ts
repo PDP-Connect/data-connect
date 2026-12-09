@@ -24,7 +24,7 @@ marker.loaded = true;
 require.cache[markerPath] = marker;
 Object.assign(globalThis, { AsyncLocalStorage, React });
 // No browser zone has been reported for these renders, so the page reads the person's zone from an empty cookie store.
-mock.module("next/headers", { namedExports: { cookies: async () => ({ get: () => undefined }) } });
+mock.module("next/headers", { namedExports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 
 const MANIFEST_READ_ERROR = /Connector manifest storage unavailable/;
 
@@ -77,7 +77,7 @@ test("Home presents a message subject and excludes its body from the mixed feed 
 
   const [message] = entries;
   assert.ok(message);
-  assert.equal(exploreRecordTitle(message), "November statement");
+  assert.equal(exploreRecordTitle({ ...message, language: "en-US", now: Date.UTC(2026, 11, 7) }), "November statement");
   assert.deepEqual(entries.filter((entry) => isMixedFeedRow(entry)).map((entry) => entry.stream), ["messages"]);
 });
 
@@ -146,7 +146,8 @@ test("Apps shows one manifest outage notice and keeps the grant and pending requ
   assert.ok(html.includes("Receipt organizer"));
   assert.doesNotMatch(html, /Never read/);
   assert.match(html, /Practice Notebook/);
-  assert.match(html, /127\.0\.0\.1/);
+  assert.match(html, /It runs on this computer\./);
+  assert.doesNotMatch(html, /127\.0\.0\.1|After you approve, you go back/);
   assert.doesNotMatch(html, /An app that gave no name/);
   assert.ok(html.includes(`/apps/approvals/${approvalId}`));
   assert.equal(html.match(CONNECTOR_DETAILS_NOTICE)?.length, 1);

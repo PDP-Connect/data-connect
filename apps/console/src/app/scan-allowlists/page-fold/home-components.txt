@@ -1,0 +1,4 @@
+# Files in home-components that still break "page-fold", with how many places. Shrink-only: delete a line when its file is fixed, lower a count when one is; never add or raise.
+apps/console/src/app/(console)/components/record-inspector.tsx 2
+apps/console/src/app/(console)/components/web-push-settings.tsx 1
+apps/console/src/app/(console)/privacy/privacy-content.tsx 1

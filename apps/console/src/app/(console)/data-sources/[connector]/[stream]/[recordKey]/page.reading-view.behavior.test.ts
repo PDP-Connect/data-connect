@@ -15,7 +15,7 @@ mock.module("server-only", { namedExports: {} });
 mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });
-mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
+mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
 
 // The pinned ChatGPT manifest with the declarations the connector repo still has to add.
 const manifest = { streams: chatgptStreams() };
@@ -176,6 +176,19 @@ test("a message off the path read stays on its own page, with a link to the conv
   await assert.rejects(render("messages", "conv-big:node-4322"), (error: { digest?: string }) => /NEXT_REDIRECT/.test(String(error.digest)));
 });
 
+test("an off-path message renders its formatted text on its own record page", async () => {
+  const row = messages.find(message => message.id === "conv-big:alt-1")!;
+  const original = row.data.content;
+  row.data.content = "Use **this** first.";
+  try {
+    const html = await render("messages", row.id);
+    assert.match(html, /<h1[^>]*>Use this first\.<\/h1>/);
+    assert.match(html, /Use <strong>this<\/strong> first/);
+  } finally {
+    row.data.content = original;
+  }
+});
+
 test("a conversation page reads the conversation, with the fields nobody named folded under Details", async () => {
   queries.length = 0;
   const html = await render("conversations", "conv-big");
@@ -202,16 +215,43 @@ test("a conversation page reads the conversation, with the fields nobody named f
   assert.ok(html.indexOf("Technical details") > fold);
 });
 
-test("a manifest that declares no actor values names no author and hides no step", async () => {
+test("the conversation renders strong formatting while an explicit plain body stays literal", async () => {
+  const row = messages[2]!;
+  const original = row.data.content;
+  row.data.content = "# Workshop notes\nUse **this** first.";
+  try {
+    let html = await render("conversations", "conv-big");
+    assert.match(html, /<h2>Workshop notes<\/h2>/);
+    assert.match(html, /Use <strong>this<\/strong> first/);
+    const streams = chatgptStreams();
+    const content = streams.find(stream => stream.name === "messages")?.schema?.properties?.content;
+    assert.ok(content);
+    Object.assign(content, { contentMediaType: "text/plain" });
+    manifestStreams = streams;
+    html = await render("conversations", "conv-big");
+    assert.match(html, /# Workshop notes\s+Use \*\*this\*\* first/);
+  } finally {
+    row.data.content = original;
+    manifestStreams = manifest.streams;
+  }
+});
+
+test("a manifest with no actor classes tidies readable senders and leaves steps unfolded", async () => {
   manifestStreams = chatgptStreams({ actorValues: false });
+  const row = messages[2]!;
+  const actor = row.data.role;
+  row.data.role = "\uFEFFada";
   try {
     const html = await render("conversations", "conv-big");
     assert.ok(html.includes("message-number-0") && html.includes("message-number-2"));
-    // The declared event time still shows above each message, with no author beside it.
+    // The rejected sender keeps its date alone. Other rows show the tidied sender before the date.
     assert.ok(!html.includes("reading__who\">You") && !html.includes("reading__who\">ChatGPT") && !html.includes("steps not shown"));
     assert.ok(html.includes('<p class="rr-g-reading__who"><time'));
-    assert.ok(!html.includes("User") && !html.includes("Assistant"));
+    assert.match(html, /reading__who">User · <time/);
+    assert.match(html, /reading__who">Tool · <time/);
+    assert.doesNotMatch(html, /reading__who">Ada/);
   } finally {
+    row.data.role = actor;
     manifestStreams = manifest.streams;
   }
 });
@@ -276,6 +316,31 @@ test("a message past the scan is shown first and marked, then one line and a lin
   // Nothing else is offered: no cursor was issued for this query, so there is no earlier or later page.
   assert.ok(!html.includes("Earlier messages") && !html.includes("Later messages"));
   assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-tie"[^>]*>[\s\S]*?Read the conversation from the start/);
+});
+
+test("the reading notice and the link back to the parent use authored singulars", async () => {
+  const singulars: Record<string, string> = { conversations: "exchange", messages: "entry" };
+  manifestStreams = manifest.streams.map((stream) => {
+    const singular = singulars[stream.name];
+    const display = stream.display as { label?: string } | undefined;
+    return singular ? { ...stream, display: { ...display, singular_label: singular } } : stream;
+  });
+  try {
+    const reading = await render("conversations", "conv-tie", { around: "conv-tie:b-399" });
+    const own = await render("messages", "conv-big:alt-1");
+    const step = await render("messages", "conv-big:attach-1");
+    assert.deepEqual([
+      /This [^<]+/.exec(reading)?.[0],
+      /Read the [^<]+ from the start/.exec(reading)?.[0],
+      /Open the [^<]+/.exec(own)?.[0],
+      /Open the [^<]+/.exec(step)?.[0],
+    ], ["This entry is far into a long exchange.", "Read the exchange from the start", "Open the exchange", "Open the exchange"]);
+    assert.ok(step.includes("This is a behind-the-scenes step in this exchange. It has no text."));
+    const first = await render("conversations", "conv-big");
+    assert.match(first, /Later messages/);
+  } finally {
+    manifestStreams = manifest.streams;
+  }
 });
 
 test("the link to read from the start is a plain first page, and its next page carries on from it with no gap", async () => {
@@ -382,4 +447,26 @@ test("an old link with a cursor and the opened message but no bound restarts at 
   const html = await render("conversations", "conv-big", { around: "conv-big:node-4322", cursor: "bogus-cursor" });
   assert.ok(html.includes("message-number-4321"));
   assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+});
+
+test("the conversation skips page code, keeps tag-shaped prose, and shows a standalone address by its host", async () => {
+  const code = messages[1]!;
+  const link = messages[2]!;
+  const prose = messages[5]!;
+  const originalCode = code.data.content;
+  const originalLink = link.data.content;
+  const originalProse = prose.data.content;
+  try {
+    code.data.content = "// Page loader\nwindow.pageData={ready:true};";
+    link.data.content = "https://workshops.example.test/guide#message";
+    prose.data.content = "<Alice> hi there";
+    const html = await render("conversations", conversation.id);
+    assert.doesNotMatch(html, /Page loader|window\.pageData/);
+    assert.match(html, /&lt;Alice&gt; hi there/);
+    assert.match(html, /<a href="https:\/\/workshops\.example\.test\/guide#message">workshops\.example\.test<\/a>/);
+  } finally {
+    code.data.content = originalCode;
+    link.data.content = originalLink;
+    prose.data.content = originalProse;
+  }
 });

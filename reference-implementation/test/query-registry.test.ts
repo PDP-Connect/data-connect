@@ -83,7 +83,7 @@ test("loads query artifacts deterministically with camelCase keys", () => {
     assert.equal(registry.nestedBetaQuery?.sql, "SELECT 2 AS value");
     // Sanity: the production registry's required keys are also present.
     assert.ok(registry.listRegisteredConnectors);
-    assert.ok(registry.spineListEventsByRunId);
+    assert.ok(registry.spineGetRunStartedEvent);
   });
 });
 

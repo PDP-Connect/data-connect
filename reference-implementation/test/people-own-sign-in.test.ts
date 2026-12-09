@@ -242,19 +242,14 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 	const { a, b } = await twoPeople();
 	const otherMemberSession = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 	const accountPath = "/owner/sessions?view=account";
-	async function readAccount(cookie: string, name: string) {
+	async function readAccount(cookie: string, name: string | null) {
 		const response = await fetch(`${world.asUrl}${accountPath}`, {
 			headers: { Accept: "application/json", Cookie: cookie },
 		});
 		assert.equal(response.status, 200);
 		assert.match(response.headers.get("cache-control") ?? "", /\bno-store\b/u);
-		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown; serverOwner?: unknown };
-		// A member also learns the admin's name (who runs this server); the admin's own account has no such line.
-		assert.deepEqual(
-			Object.keys(account).sort(),
-			name === "Admin" ? ["csrfToken", "name", "object", "preferencesScope"] : ["csrfToken", "name", "object", "preferencesScope", "serverOwner"],
-		);
-		if (name !== "Admin") assert.equal(account.serverOwner, "Admin");
+		const account = await response.json() as { csrfToken?: unknown; name?: unknown; object?: unknown; preferencesScope?: unknown; sessionRef?: unknown };
+		assert.deepEqual(Object.keys(account).sort(), ["csrfToken", "name", "object", "preferencesScope", "sessionRef"]);
 		assert.equal(account.object, "owner_account");
 		assert.equal(account.name, name);
 		assert.ok(typeof account.csrfToken === "string" && account.csrfToken.length > 0);
@@ -262,14 +257,16 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 		const csrfCookie = response.headers.getSetCookie()
 			.find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0];
 		assert.ok(csrfCookie, "the account form and cookie use the same CSRF pair");
-		return { csrfCookie, token: account.csrfToken, preferencesScope: account.preferencesScope };
+		assert.ok(typeof account.sessionRef === "string" && account.sessionRef.length > 0);
+		return { csrfCookie, token: account.csrfToken, preferencesScope: account.preferencesScope, sessionRef: account.sessionRef };
 	}
 
-	const admin = await readAccount(a, "Admin");
-	const { csrfCookie, token, preferencesScope } = await readAccount(b, "B");
+	// The admin still carries the placeholder name, so the account names no one.
+	const admin = await readAccount(a, null);
+	const { csrfCookie, token, preferencesScope, sessionRef } = await readAccount(b, "B");
 	assert.notEqual(preferencesScope, admin.preferencesScope, "each person has a separate browser preferences scope");
 	const signOut = await fetch(`${world.asUrl}/owner/logout`, {
-		body: new URLSearchParams({ _csrf: token }),
+		body: new URLSearchParams({ _csrf: token, session_ref: sessionRef }),
 		headers: { Accept: "text/html", Cookie: `${b}; ${csrfCookie}` },
 		method: "POST",
 		redirect: "manual",
@@ -280,7 +277,7 @@ test("the shell shows each signed-in person and the ordinary form signs out this
 	assert.ok(signOut.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_csrf=;")));
 	assert.equal((await get("", accountPath)).status, 401);
 	assert.equal((await get(b, accountPath)).status, 401);
-	assert.equal((await readAccount(a, "Admin")).preferencesScope, admin.preferencesScope);
+	assert.equal((await readAccount(a, null)).preferencesScope, admin.preferencesScope);
 	assert.equal((await readAccount(otherMemberSession, "B")).preferencesScope, preferencesScope, "B’s other session keeps the same preferences scope");
 });
 
@@ -295,4 +292,79 @@ test("each person creates a separate desktop pairing", async () => {
 		(pairingB.body as { code: string }).code,
 		"one person's pairing code is not reused for another person",
 	);
+});
+
+test("Today preferences read and save only the signed-in person's own choices", async () => {
+	const { A, B } = world.people;
+	// Password rotation in this suite revokes previously issued owner tokens.
+	const credentials = await Promise.all([A, B].map(async (person) => ({
+		person,
+		token: await issueOwnerToken(person.subject, { clientId: "pdpp_cli" }),
+	})));
+	const request = (token: string, method: "GET" | "POST", json?: Record<string, unknown>) =>
+		fetch(`${world.rsUrl}/v1/owner/show-on-today`, {
+			method,
+			headers: {
+				Authorization: `Bearer ${token}`,
+				...(json ? { "Content-Type": "application/json" } : {}),
+			},
+			...(json ? { body: JSON.stringify(json) } : {}),
+		});
+	for (const { person, token } of credentials) {
+		const data = { connectionId: person.connectionId, stream: "records", show: false };
+		const response = await request(token, "POST", data);
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), { data, object: "show_on_today_preference" });
+	}
+	for (const { person, token } of credentials) {
+		const response = await request(token, "GET");
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), {
+			data: [{ connectionId: person.connectionId, stream: "records" }],
+			object: "show_on_today_preferences",
+		});
+	}
+});
+
+test("both people register, list, remove and test only their own browser push", async () => {
+	const { a, b } = await twoPeople();
+	const browserA = "https://push.example.invalid/sub/people-regression-a";
+	const browserB = "https://push.example.invalid/sub/people-regression-b";
+	const pushPath = "/_ref/web-push/subscriptions";
+	const responseHas = async (cookie: string, endpoint: string) => {
+		const listed = await get(cookie, pushPath);
+		assert.equal(listed.status, 200);
+		return (listed.body as { data: { endpoint: string }[] }).data.some((row) => row.endpoint === endpoint);
+	};
+	for (const [cookie, endpoint] of [[a, browserA], [b, browserB]] as const) {
+		const saved = await post(cookie, pushPath, {
+			platform: "test",
+			subscription: { endpoint, keys: { auth: "fixture-auth", p256dh: "fixture-key" } },
+		});
+		assert.equal(saved.status, 201);
+		assert.equal((saved.body as { subscription: { endpoint: string } }).subscription.endpoint, endpoint);
+	}
+	assert.equal(await responseHas(a, browserA), true);
+	assert.equal(await responseHas(b, browserB), true);
+	assert.equal(await responseHas(a, browserB), false);
+	assert.equal(await responseHas(b, browserA), false);
+	for (const [cookie, endpoint] of [[a, browserA], [b, browserB]] as const) {
+		const removed = await send(cookie, pushPath, { method: "DELETE", json: { endpoint } });
+		assert.equal(removed.status, 200);
+		assert.equal((removed.body as { deleted: boolean }).deleted, true);
+		assert.equal(await responseHas(cookie, endpoint), false);
+	}
+	// Remove the world fixtures before Ping, so this test never contacts a service.
+	for (const [cookie, person] of [[a, world.people.A], [b, world.people.B]] as const) {
+		const removed = await send(cookie, pushPath, { method: "DELETE", json: { endpoint: person.pushEndpoint } });
+		assert.equal(removed.status, 200);
+		const listed = await get(cookie, pushPath);
+		assert.equal(listed.status, 200);
+		assert.deepEqual((listed.body as { data: unknown[] }).data, []);
+	}
+	for (const cookie of [a, b]) {
+		const ping = await post(cookie, "/_ref/web-push/test");
+		assert.equal(ping.status, 200);
+		assert.equal((ping.body as { attempted: number }).attempted, 0);
+	}
 });

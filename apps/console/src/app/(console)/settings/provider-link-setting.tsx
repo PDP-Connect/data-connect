@@ -7,6 +7,7 @@ import { useState } from "react"
 import { Button } from "../components/button.tsx"
 import { Field } from "../components/field.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
+import { SIGN_IN_SERVICE_UNREADABLE, TOO_MANY_ATTEMPTS } from "./provider-words.ts"
 import { READ_DEADLINE_MS, useProviderRead } from "./use-provider-read.ts"
 
 /** Refusals of the typed password: they belong under the password field, which stays open. */
@@ -25,7 +26,7 @@ function outcomeText(outcome: string | undefined, label: string): string | null 
     case "provider_link_password_required":
       return "That password didn’t match."
     case "provider_password_rate_limited":
-      return "Too many attempts. Wait a moment before you try again."
+      return TOO_MANY_ATTEMPTS
     case "provider_identity_already_linked":
       return `That ${label} account already belongs to someone here. Choose another account.`
     case "provider_already_linked":
@@ -62,7 +63,7 @@ export function ProviderLinkSetting({
   if (load === "unreadable") {
     return (
       <RowGroup id="provider-link" label="Ways to sign in">
-        <p role="alert">Couldn’t check the sign-in service right now.</p>
+        <p role="alert">{SIGN_IN_SERVICE_UNREADABLE}</p>
         <Button onClick={retry} tone="outlined">
           Try again
         </Button>
@@ -76,7 +77,7 @@ export function ProviderLinkSetting({
   const open = asking && !load.linked
   return (
     <RowGroup id="provider-link" label="Ways to sign in">
-      <Row label="provider" name={load.label} second={load.linked ? "Linked" : "Not linked"} />
+      <Row label="provider" name={load.label} second={load.linked ? "Linked" : load.waiting ? "Waiting for your next sign-in" : "Not linked"} />
       {load.linked ? (
         load.hasPassword ? (
           unlinking ? (
@@ -88,7 +89,7 @@ export function ProviderLinkSetting({
               </Field>
               {underField ? <p role="alert">{underField}</p> : null}
               <div className="rr-g-form__submit">
-                <Button type="submit">Unlink {load.label}</Button>
+                <Button tone="danger" type="submit">Unlink {load.label}</Button>
                 <Button onClick={stopAsking} tone="outlined">
                   Cancel
                 </Button>
@@ -111,7 +112,7 @@ export function ProviderLinkSetting({
           </Field>
           {underField ? <p role="alert">{underField}</p> : null}
           <div className="rr-g-form__submit">
-            <Button type="submit">Continue with {load.label}</Button>
+            <Button tone="outlined" type="submit">Continue with {load.label}</Button>
             <Button onClick={stopAsking} tone="outlined">
               Cancel
             </Button>

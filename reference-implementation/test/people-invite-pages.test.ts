@@ -67,13 +67,15 @@ async function loginForm(page: ReturnType<typeof browser>) {
   return { csrf, html };
 }
 
-test("the sign-in form for several people has one Forgot password? line, with the recovery code as its link", async () => {
+test("the hosted sign-in page for several people explains recovery inline", async () => {
   const { html } = await loginForm(browser());
   assert.equal(html.match(/Forgot password\?/gu)?.length, 1, "Forgot password? appears once");
   assert.match(
     html,
-    /<p class="pdpp-body">Forgot password\? <a href="\/owner\/recover">Use your recovery code<\/a> to choose a new password\. If you turned on help from the person who manages this DataConnect, ask them\. Need an invite\? Ask them too\.<\/p>/u,
+    /<p class="pdpp-body">Forgot password\? <a href="\/owner\/recover">Use your recovery code<\/a> to choose a new password\. Need an invite\? Ask the person who manages this DataConnect\.<\/p>/u,
   );
+  // Admin help is not built yet, so the page must not offer it.
+  assert.doesNotMatch(html, /turned on help|ask them\./iu);
   assert.doesNotMatch(html, /<details/u, "nothing about signing in is folded away");
   assert.doesNotMatch(html, /Help signing in/u);
   // The single-person hint names a person who may no longer be the one to ask.

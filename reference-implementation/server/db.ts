@@ -24,6 +24,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
@@ -37,6 +38,8 @@ import {
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
+import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
+import { installSqliteRecordLiveCounts } from "./record-live-counts.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
@@ -72,6 +75,7 @@ interface SqliteDatabase {
   prepare: (sql: string) => SqliteStatement;
   transaction: <T>(fn: () => T) => (() => T) & { immediate: () => T };
   serialize: () => Buffer;
+  readonly inTransaction: boolean;
 }
 type VectorIndexKind = "sqlite-vec" | "blob-flat";
 type DatabaseHandle = SqliteDatabase & { vectorIndexKind: VectorIndexKind };
@@ -1207,6 +1211,9 @@ CREATE TABLE IF NOT EXISTS people (
   person_id          TEXT PRIMARY KEY,
   subject_id         TEXT NOT NULL UNIQUE,
   name               TEXT NOT NULL,
+  -- Where the name came from: the placeholder ('default'), an admin's invitation ('invite'), the person
+  -- themself ('typed') or the sign-in service ('provider'). Only 'typed' is never replaced by a service's name.
+  name_source        TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'invite', 'typed', 'provider')),
   sign_in_name       TEXT UNIQUE CHECK (sign_in_name IS NULL OR sign_in_name = lower(sign_in_name)),
   verifier_json      TEXT,
   recovery_code_hash TEXT,
@@ -1240,13 +1247,20 @@ CREATE TABLE IF NOT EXISTS people_oidc_config (
   tested_person_id TEXT REFERENCES people(person_id) ON DELETE CASCADE,
   tested_oidc_subject TEXT,
   tested_session_id_hash TEXT,
-  tested_until BIGINT
+  tested_until BIGINT,
+  tested_name TEXT,
+  tested_contact TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_identities (
   issuer TEXT NOT NULL,
   oidc_subject TEXT NOT NULL,
   person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+  -- The client registration the link was made under. A provider can give each client its own subject for a person, so a
+  -- link counts only while this is the active configuration's client.
+  client_id TEXT,
+  -- The service's email for this person, else its username. Shown under their name in People.
+  contact TEXT,
   PRIMARY KEY (issuer, oidc_subject),
   UNIQUE (issuer, person_id)
 );
@@ -1941,6 +1955,9 @@ CREATE TABLE IF NOT EXISTS records (
   record_key    TEXT NOT NULL,
   record_json   TEXT NOT NULL,
   emitted_at    TEXT NOT NULL,
+  -- When this server first copied the record: this server's clock at the first copy (never the envelope's emitted_at), set
+  -- once on insert and never updated. NULL for rows copied before the column existed.
+  first_copied_at TEXT,
   -- The record's SEMANTIC time (when the thing happened): the manifest
   -- consent_time_field / cursor_field value from record_json, coerced to ISO
   -- (epoch-aware), falling back to emitted_at when no semantic field is declared
@@ -2524,6 +2541,10 @@ CREATE TABLE IF NOT EXISTS retained_size_connection (
   record_rejection_count       INTEGER NOT NULL DEFAULT 0,
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
+  measured_at                   TEXT,
+  measured_bytes                INTEGER,
+  -- The row's generation when measured_at/measured_bytes were published. A later write moves generation past it.
+  measured_generation           INTEGER NOT NULL DEFAULT 0,
   -- Bytes of the blob rows this connection stored, each blob once (blob_bytes above counts a blob once per record
   -- bound to it). A person's total storage sums this column.
   blob_owned_bytes              INTEGER NOT NULL DEFAULT 0,
@@ -2580,6 +2601,14 @@ CREATE TABLE IF NOT EXISTS retained_size_record_family (
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
   PRIMARY KEY(connector_instance_id, stream, record_family)
+);
+
+-- One row. A full rebuild replaces every row it measures, so the row generations restart; this counter does not.
+-- A refresh pass reads it before it reads anything and publishes only if it is unchanged, so a pass that began
+-- before a rebuild can never publish into the rows the rebuild wrote.
+CREATE TABLE IF NOT EXISTS retained_size_epoch (
+  id    INTEGER PRIMARY KEY CHECK (id = 1),
+  epoch INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS retained_size_top_rows (
@@ -2931,7 +2960,8 @@ function addColumnIfMissing(raw: SqliteDatabase, table: string, column: string, 
   return true;
 }
 
-function rekeyRecordRejectionReplayKeys(raw: SqliteDatabase): void {
+function rekeyRecordRejectionReplayKeys(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   const rows = raw
     .prepare(
       `SELECT receipt_id, owner_subject_id, connector_instance_id, stream, payload, reason_code
@@ -2964,7 +2994,17 @@ function rekeyRecordRejectionReplayKeys(raw: SqliteDatabase): void {
   }
 }
 
-function migrateRecordRejectionBytePayload(raw: SqliteDatabase): void {
+/**
+ * Links made before they carried a client id keep none. Nothing stored says which client made them (a person taken out
+ * while the household changed client and put back looks like one never taken out), so each is proven later, by its
+ * person signing in through the service under the active client.
+ */
+function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT");
+}
+
+function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   raw.transaction(() => {
     addColumnIfMissing(raw, "record_rejection_quota", "pending_receipt_count", "INTEGER NOT NULL DEFAULT 0");
     const columns = raw.prepare("PRAGMA table_info(record_rejections)").all<{ name: string }>();
@@ -3122,7 +3162,7 @@ function migrateRecordRejectionBytePayload(raw: SqliteDatabase): void {
             WHERE record_rejections.owner_subject_id = record_rejection_quota.owner_subject_id
         )
   `);
-    rekeyRecordRejectionReplayKeys(raw);
+    rekeyRecordRejectionReplayKeys(scope, raw);
   }).immediate();
 }
 
@@ -3320,7 +3360,8 @@ function repairCollectionRunSequencesForeignKey(raw: SqliteDatabase): void {
 // fresh observation sets it (RUN_ORDER_OBSERVATION), and a stale 0 only means
 // no observation has been recorded yet. Idempotent and a single indexed pass,
 // so it runs on every boot.
-function reconcileRunOrderCounters(raw: SqliteDatabase): void {
+function reconcileRunOrderCounters(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   raw.transaction(() => {
     raw.exec(`
       UPDATE connector_instances
@@ -3423,6 +3464,10 @@ function ensureRetainedSizeStoredFigureColumns(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "retained_size_connection", "blob_owned_bytes", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "retained_size_connection", "generation", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "retained_size_connection", "initialised", "INTEGER NOT NULL DEFAULT 0");
+  // Do not infer a full measurement from inherited mutable figures or a timestamp.
+  addColumnIfMissing(raw, "retained_size_connection", "measured_at", "TEXT");
+  addColumnIfMissing(raw, "retained_size_connection", "measured_bytes", "INTEGER");
+  addColumnIfMissing(raw, "retained_size_connection", "measured_generation", "INTEGER NOT NULL DEFAULT 0");
   for (const column of ["earliest_ingested_at", "latest_ingested_at", "earliest_record_time", "latest_record_time", "consent_time_field"]) {
     addColumnIfMissing(raw, "retained_size_stream", column, "TEXT");
   }
@@ -3430,7 +3475,8 @@ function ensureRetainedSizeStoredFigureColumns(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "retained_size_stream", "generation", "INTEGER NOT NULL DEFAULT 0");
 }
 
-function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
+function ensureRetainedSizeRejectionColumns(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   const needsRepair = (raw.prepare("PRAGMA table_info(retained_size_connection)").all() as { name: string }[]).every(
     (column) => column.name !== "record_rejection_payload_bytes"
   );
@@ -3469,7 +3515,8 @@ function ensureRetainedSizeRejectionColumns(raw: SqliteDatabase): void {
  * fault can never roll back a canonical write. The caller installs this
  * primitive inside one BEGIN IMMEDIATE migration transaction.
  */
-function ensureConnectorSummarySourceRevisionPrimitive(raw: SqliteDatabase): void {
+function ensureConnectorSummarySourceRevisionPrimitive(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   // Test-only marker: the surrounding transaction is already BEGIN IMMEDIATE,
   // so a second connection that observes this file is guaranteed to contend
   // with the installation lock rather than enter an unprotected DDL gap.
@@ -3649,7 +3696,8 @@ function ensureConnectorMaintenanceCursorColumns(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "connector_maintenance_cursor", "lease_expires_at", "TEXT");
 }
 
-function migrateManifestWriteViolations(raw: SqliteDatabase): void {
+function migrateManifestWriteViolations(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   if (!hasTableColumn(raw, "manifest_write_violations", "manifest_fingerprint")) {
     return;
   }
@@ -3829,7 +3877,8 @@ function sqliteLeaseDependentObjects(raw: SqliteDatabase): Array<{ name: string;
   return objects.filter((object) => !BROWSER_SURFACE_LEASE_GENERATED_OBJECTS.has(object.name));
 }
 
-function migrateBrowserSurfaceLeaseEnumChecks(raw: SqliteDatabase): void {
+function migrateBrowserSurfaceLeaseEnumChecks(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   // SQLite cannot rebuild a referenced table while foreign-key enforcement is
   // enabled: dropping the old table invalidates inbound references before the
   // replacement takes its name. Disable enforcement only around this single
@@ -4032,12 +4081,8 @@ function legacyLocalDeviceConnectorId(connectorId: string, sourceInstanceId: str
   return `${localDeviceConnectorId(connectorId)}:${encodeURIComponent(sourceInstanceId)}`;
 }
 
-function makeDefaultAccountConnectorInstanceId(ownerSubjectId: string, connectorId: string): string {
-  const hash = createHash("sha256").update(`${ownerSubjectId}\n${connectorId}\naccount\ndefault`).digest("hex");
-  return `cin_${hash.slice(0, 24)}`;
-}
-
-function defaultConnectorInstanceIdForBackfill(raw: SqliteDatabase, connectorId: string): string {
+function defaultConnectorInstanceIdForBackfill(scope: SystemScope, raw: SqliteDatabase, connectorId: string): string {
+  requireSystemScope(scope);
   const rows = raw
     .prepare(
       `SELECT connector_instance_id
@@ -4054,10 +4099,11 @@ function defaultConnectorInstanceIdForBackfill(raw: SqliteDatabase, connectorId:
   if (multiplePeople) {
     return `cin_unattributed_${createHash("sha256").update(connectorId).digest("hex").slice(0, 24)}`;
   }
-  return makeDefaultAccountConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId);
+  return canonicalConnectorInstanceId(LEGACY_SYNC_STATE_OWNER_SUBJECT_ID, connectorId, "account", "default");
 }
 
-function migrateConnectorSyncStateInstanceColumns(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateConnectorSyncStateInstanceColumns(scope: SystemScope, raw: SqliteDatabase, opts: MigrationOptions = {}) {
+  requireSystemScope(scope);
   const ownerHasInstanceColumn = hasTableColumn(raw, "connector_state", "connector_instance_id");
   const grantHasInstanceColumn = hasTableColumn(raw, "grant_connector_state", "connector_instance_id");
   if (ownerHasInstanceColumn && grantHasInstanceColumn) {
@@ -4095,7 +4141,7 @@ function migrateConnectorSyncStateInstanceColumns(raw: SqliteDatabase, opts: Mig
       }
       const connectorId = row.connector_id;
       if (!byConnector.has(connectorId)) {
-        byConnector.set(connectorId, defaultConnectorInstanceIdForBackfill(raw, connectorId));
+        byConnector.set(connectorId, defaultConnectorInstanceIdForBackfill(scope, raw, connectorId));
       }
       return getMappedValue(byConnector, connectorId);
     };
@@ -4333,7 +4379,8 @@ function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, ro
   return backfilledRows;
 }
 
-function migrateLocalDeviceConnectorInstances(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateLocalDeviceConnectorInstances(scope: SystemScope, raw: SqliteDatabase, opts: MigrationOptions = {}) {
+  requireSystemScope(scope);
   if (
     !(
       hasTableColumn(raw, "device_source_instances", "connector_instance_id") &&
@@ -4534,19 +4581,21 @@ function migrateRecordSemanticTimeColumn(raw: SqliteDatabase): { added: boolean 
 }
 
 function copyRecordStorageRows(
+  scope: SystemScope,
   raw: SqliteDatabase,
   records: RecordStorageRow[],
   changes: RecordStorageRow[],
   counters: VersionCounterRow[],
   bindings: BlobBindingRow[]
 ): void {
+  requireSystemScope(scope);
   const instanceIds = new Map<string, string>();
   const resolveInstanceId = (row: ConnectorScopedRow): string => {
     if (typeof row.connector_instance_id === "string" && row.connector_instance_id.trim()) {
       return row.connector_instance_id.trim();
     }
     if (!instanceIds.has(row.connector_id)) {
-      instanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(raw, row.connector_id));
+      instanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(scope, raw, row.connector_id));
     }
     return getMappedValue(instanceIds, row.connector_id);
   };
@@ -4605,7 +4654,8 @@ function copyRecordStorageRows(
   }
 }
 
-function migrateRecordStorageInstanceColumns(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateRecordStorageInstanceColumns(scope: SystemScope, raw: SqliteDatabase, opts: MigrationOptions = {}) {
+  requireSystemScope(scope);
   const recordsHaveInstance = hasTableColumn(raw, "records", "connector_instance_id");
   const changesHaveInstance = hasTableColumn(raw, "record_changes", "connector_instance_id");
   const countersHaveInstance = hasTableColumn(raw, "version_counter", "connector_instance_id");
@@ -4696,7 +4746,7 @@ function migrateRecordStorageInstanceColumns(raw: SqliteDatabase, opts: Migratio
       );
     `);
 
-    copyRecordStorageRows(raw, records, changes, counters, bindings);
+    copyRecordStorageRows(scope, raw, records, changes, counters, bindings);
 
     raw.exec(`
       CREATE INDEX IF NOT EXISTS idx_records_lookup ON records(connector_instance_id, stream, record_key);
@@ -4722,7 +4772,8 @@ function migrateRecordStorageInstanceColumns(raw: SqliteDatabase, opts: Migratio
   return result;
 }
 
-function migrateBlobOriginInstanceColumn(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateBlobOriginInstanceColumn(scope: SystemScope, raw: SqliteDatabase, opts: MigrationOptions = {}) {
+  requireSystemScope(scope);
   addColumnIfMissing(raw, "blobs", "connector_instance_id", "TEXT");
   const rows = raw
     .prepare(
@@ -4755,7 +4806,7 @@ function migrateBlobOriginInstanceColumn(raw: SqliteDatabase, opts: MigrationOpt
         typeof binding?.connector_instance_id === "string" ? binding.connector_instance_id.trim() : "";
       if (!connectorInstanceId) {
         if (!legacyInstanceIds.has(row.connector_id)) {
-          legacyInstanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(raw, row.connector_id));
+          legacyInstanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(scope, raw, row.connector_id));
         }
         connectorInstanceId = getMappedValue(legacyInstanceIds, row.connector_id);
       }
@@ -4772,7 +4823,8 @@ function migrateBlobOriginInstanceColumn(raw: SqliteDatabase, opts: MigrationOpt
   return result;
 }
 
-function migrateLexicalSearchInstanceColumns(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateLexicalSearchInstanceColumns(scope: SystemScope, raw: SqliteDatabase, opts: MigrationOptions = {}) {
+  requireSystemScope(scope);
   const indexHasInstance = hasTableColumn(raw, "lexical_search_index", "connector_instance_id");
   const metaHasInstance = hasTableColumn(raw, "lexical_search_meta", "connector_instance_id");
   if (indexHasInstance && metaHasInstance) {
@@ -4800,7 +4852,7 @@ function migrateLexicalSearchInstanceColumns(raw: SqliteDatabase, opts: Migratio
         return row.connector_instance_id.trim();
       }
       if (!instanceIds.has(row.connector_id)) {
-        instanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(raw, row.connector_id));
+        instanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(scope, raw, row.connector_id));
       }
       return getMappedValue(instanceIds, row.connector_id);
     };
@@ -4861,7 +4913,8 @@ function migrateLexicalSearchInstanceColumns(raw: SqliteDatabase, opts: Migratio
   return result;
 }
 
-function migrateConnectorDetailGapInstanceColumns(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateConnectorDetailGapInstanceColumns(scope: SystemScope, raw: SqliteDatabase, opts: MigrationOptions = {}) {
+  requireSystemScope(scope);
   // A recovery lease is distinct from a recovery attempt. A pre-lease schema
   // can contain interrupted work with no owner tuple; schema bootstrap is the
   // one bounded point that converts that legacy state back to retryable work.
@@ -4908,7 +4961,7 @@ function migrateConnectorDetailGapInstanceColumns(raw: SqliteDatabase, opts: Mig
     const instanceIds = new Map<string, string>();
     const resolveInstanceId = (connectorId: string): string => {
       if (!instanceIds.has(connectorId)) {
-        instanceIds.set(connectorId, defaultConnectorInstanceIdForBackfill(raw, connectorId));
+        instanceIds.set(connectorId, defaultConnectorInstanceIdForBackfill(scope, raw, connectorId));
       }
       return getMappedValue(instanceIds, connectorId);
     };
@@ -4986,7 +5039,8 @@ CREATE INDEX IF NOT EXISTS idx_connector_detail_gaps_latest_pending
 `);
 }
 
-function migrateSchedulerInstanceColumns(raw: SqliteDatabase) {
+function migrateSchedulerInstanceColumns(scope: SystemScope, raw: SqliteDatabase) {
+  requireSystemScope(scope);
   // This entire migration operates on the legacy scheduler_run_history
   // table name (drop/recreate by that name, below) and predates the
   // run_history generalization. A DB that never had scheduler_run_history
@@ -5036,7 +5090,7 @@ function migrateSchedulerInstanceColumns(raw: SqliteDatabase) {
         return row.connector_instance_id.trim();
       }
       if (!instanceIds.has(row.connector_id)) {
-        instanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(raw, row.connector_id));
+        instanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(scope, raw, row.connector_id));
       }
       return getMappedValue(instanceIds, row.connector_id);
     };
@@ -5234,7 +5288,8 @@ function migrateConnectorMaintenanceCursorNameCheck(raw: SqliteDatabase): void {
 // migrateRunHistoryRename body (this function included) — SQLite commits
 // or rolls back the whole thing atomically, so table existence itself is
 // the only idempotency marker needed, exactly as on Postgres.
-function reconcileLegacySchedulerRunHistory(raw: SqliteDatabase): void {
+function reconcileLegacySchedulerRunHistory(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   const rhNullCountBefore = (
     raw.prepare("SELECT COUNT(*) AS n FROM run_history WHERE run_id IS NULL").get() as { n: number }
   ).n;
@@ -5348,7 +5403,8 @@ ORDER BY id ASC;
   }
 }
 
-function migrateRunHistoryRename(raw: SqliteDatabase): void {
+function migrateRunHistoryRename(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   const legacyExists = raw
     .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduler_run_history'")
     .get();
@@ -5370,7 +5426,7 @@ function migrateRunHistoryRename(raw: SqliteDatabase): void {
         // non-empty, so its own CREATE TABLE IF NOT EXISTS or an earlier
         // completed rename already established it) — only the merge and
         // the legacy DROP are needed here.
-        reconcileLegacySchedulerRunHistory(raw);
+        reconcileLegacySchedulerRunHistory(scope, raw);
         raw.exec("DROP TABLE scheduler_run_history;");
         return;
       }
@@ -5631,11 +5687,13 @@ function rewriteLegacyConnectorReferencesAfterRename(
 }
 
 function rewriteLegacyConnectorInstance(
+  scope: SystemScope,
   context: LegacyConnectorMigrationContext,
   legacy: LegacyInstanceRow
 ): { rewrittenInstanceCount: number; rewrittenRows: number } {
+  requireSystemScope(scope);
   const oldId = legacy.connector_instance_id;
-  const newId = makeDefaultAccountConnectorInstanceId(legacy.owner_subject_id, legacy.connector_id);
+  const newId = canonicalConnectorInstanceId(legacy.owner_subject_id, legacy.connector_id, "account", "default");
   const now = new Date().toISOString();
   const destination = context.getDestination.get<AccountDestinationRow>(legacy.owner_subject_id, legacy.connector_id);
 
@@ -5674,7 +5732,12 @@ function rewriteLegacyConnectorInstance(
   return { rewrittenInstanceCount: 1, rewrittenRows };
 }
 
-function migrateLegacyConnectorInstancesToDefaultAccount(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateLegacyConnectorInstancesToDefaultAccount(
+  scope: SystemScope,
+  raw: SqliteDatabase,
+  opts: MigrationOptions = {}
+) {
+  requireSystemScope(scope);
   if (!hasTableColumn(raw, "connector_instances", "source_kind")) {
     return { rewrittenInstanceCount: 0, rewrittenRows: 0 };
   }
@@ -5734,7 +5797,7 @@ function migrateLegacyConnectorInstancesToDefaultAccount(raw: SqliteDatabase, op
     let rewrittenRows = 0;
     let rewrittenInstanceCount = 0;
     for (const legacy of legacyRows) {
-      const result = rewriteLegacyConnectorInstance(context, legacy);
+      const result = rewriteLegacyConnectorInstance(scope, context, legacy);
       rewrittenRows += result.rewrittenRows;
       rewrittenInstanceCount += result.rewrittenInstanceCount;
     }
@@ -5801,7 +5864,8 @@ function nullSafeSqliteWhere(columns: readonly string[]): string {
   return columns.map((column) => `(${column} = ? OR (${column} IS NULL AND ? IS NULL))`).join(" AND ");
 }
 
-function migrateConnectorInstancesSourceKindCheck(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateConnectorInstancesSourceKindCheck(scope: SystemScope, raw: SqliteDatabase, opts: MigrationOptions = {}) {
+  requireSystemScope(scope);
   const table = raw
     .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'connector_instances'`)
     .get<SqliteMasterRow>();
@@ -6344,9 +6408,11 @@ const SPINE_TERMINAL_EVENT_TYPES_SQL = "('run.completed', 'run.failed', 'run.bro
  * intentional, not an error.
  */
 function migrateSpineEventsConnectorInstanceIdBackfill(
+  scope: SystemScope,
   raw: SqliteDatabase,
   opts: MigrationOptions = {}
 ): { backfilledRows: number } {
+  requireSystemScope(scope);
   if (!(tableColumns(raw, "spine_events").length && hasTableColumn(raw, "spine_events", "connector_instance_id"))) {
     return { backfilledRows: 0 };
   }
@@ -6446,7 +6512,8 @@ function migrateRetiredCollectionSourceField(raw: SqliteDatabase): void {
   }).immediate();
 }
 
-function migrateRunHistoryDeviceRunProvenance(raw: SqliteDatabase): void {
+function migrateRunHistoryDeviceRunProvenance(scope: SystemScope, raw: SqliteDatabase): void {
+  requireSystemScope(scope);
   if (!(tableColumns(raw, "run_history").length && hasTableColumn(raw, "spine_events", "connector_instance_id"))) {
     return;
   }
@@ -6515,7 +6582,8 @@ function migrateRunHistoryDeviceRunProvenance(raw: SqliteDatabase): void {
  *
  * See docs/reference/binary-content-invariant-design-brief.md §4.6.
  */
-function migrateBlobBindingsJsonPath(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateBlobBindingsJsonPath(scope: SystemScope, raw: SqliteDatabase, opts: MigrationOptions = {}) {
+  requireSystemScope(scope);
   if (hasTableColumn(raw, "blob_bindings", "json_path")) {
     return { backfilledRows: 0, rebuilt: false };
   }
@@ -6561,7 +6629,8 @@ function migrateBlobBindingsJsonPath(raw: SqliteDatabase, opts: MigrationOptions
   return result;
 }
 
-function migrateSemanticSearchInstanceColumns(raw: SqliteDatabase, opts: MigrationOptions = {}) {
+function migrateSemanticSearchInstanceColumns(scope: SystemScope, raw: SqliteDatabase, opts: MigrationOptions = {}) {
+  requireSystemScope(scope);
   const rowidHasInstance = hasTableColumn(raw, "semantic_search_rowid", "connector_instance_id");
   const blobHasInstance = hasTableColumn(raw, "semantic_search_blob", "connector_instance_id");
   const metaHasInstance = hasTableColumn(raw, "semantic_search_meta", "connector_instance_id");
@@ -6602,7 +6671,7 @@ function migrateSemanticSearchInstanceColumns(raw: SqliteDatabase, opts: Migrati
         return row.connector_instance_id.trim();
       }
       if (!instanceIds.has(row.connector_id)) {
-        instanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(raw, row.connector_id));
+        instanceIds.set(row.connector_id, defaultConnectorInstanceIdForBackfill(scope, raw, row.connector_id));
       }
       return getMappedValue(instanceIds, row.connector_id);
     };
@@ -6778,6 +6847,7 @@ export function publishSchemaSnapshotFile(
  * `buildPrivateSchemaSnapshot`) as well as on the connection it returns.
  */
 function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions): void {
+  const scope = systemScope("SQLite schema setup and migrations");
   // SQLite's documented table-rebuild procedure disables FK enforcement before
   // BEGIN, checks references before COMMIT, then restores enforcement outside
   // the transaction: https://www.sqlite.org/lang_altertable.html#otheralter
@@ -6788,7 +6858,7 @@ function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions): void {
     // about 151.5s; busyTimeoutMs can raise that bound for larger migrations.
     runWithSqliteBusyRetrySync(
       () => raw.transaction(() => {
-        buildSqliteSchemaInTransaction(raw, opts);
+        buildSqliteSchemaInTransaction(scope, raw, opts);
         const violations = raw.prepare("PRAGMA foreign_key_check").all();
         if (violations.length > 0) {
           throw new Error(`SQLite bootstrap failed foreign_key_check: ${JSON.stringify(violations)}`);
@@ -6801,7 +6871,8 @@ function buildSqliteSchema(raw: SqliteDatabase, opts: InitDbOptions): void {
   }
 }
 
-function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions): void {
+function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase, opts: InitDbOptions): void {
+  requireSystemScope(scope);
   // The caller holds BEGIN IMMEDIATE across schema probes and DDL. The busy
   // retry in buildSqliteSchema wraps this whole body, not only the lock
   // acquisition: a transient failure anywhere inside it (body, onSchemaMigration
@@ -7042,19 +7113,40 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "browser_surfaces", "browser_generation_hash", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "allocator_metadata_json", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "retained", "INTEGER CHECK (retained IS NULL OR retained IN (0, 1))");
-  migrateBrowserSurfaceLeaseEnumChecks(raw);
+  migrateBrowserSurfaceLeaseEnumChecks(scope, raw);
   ensureBrowserSurfaceLeaseIndexes(raw);
   ensureConnectorSummaryEvidenceColumns(raw);
   // Adaptive whale-repair pages: pre-existing databases have the durable
   // chunk table but not the next page limit. Add it without rewriting the
   // retained records or changing any evidence authority.
   addColumnIfMissing(raw, "connector_summary_evidence_repair_chunk", "page_size", "INTEGER");
-  ensureRetainedSizeRejectionColumns(raw);
+  ensureRetainedSizeRejectionColumns(scope, raw);
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
+  // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
+  // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is
+  // 'typed': the invitation record is gone, so a person who joined with a password and kept the invited name
+  // cannot be told from one who typed it, and keeping it is the safe side.
+  if (addColumnIfMissing(raw, "people", "name_source", "TEXT NOT NULL DEFAULT 'default' CHECK (name_source IN ('default', 'invite', 'typed', 'provider'))")) {
+    raw.exec(`UPDATE people SET name_source = CASE
+      WHEN name = 'Admin' AND subject_id = COALESCE(
+        (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+        (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+      ) THEN 'default'
+      WHEN verifier_json IS NULL AND EXISTS (SELECT 1 FROM people_oidc_identities i WHERE i.person_id = people.person_id)
+        AND subject_id <> COALESCE(
+          (SELECT adopted_subject_id FROM people_install_state WHERE singleton = 1),
+          (SELECT subject_id FROM people ORDER BY created_at, person_id LIMIT 1)
+        ) THEN 'invite'
+      ELSE 'typed' END`);
+  }
+  addColumnIfMissing(raw, "people_oidc_config", "tested_name", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
-  migrateManifestWriteViolations(raw);
+  migrateManifestWriteViolations(scope, raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the
   // CREATE TABLE comment above): a pre-existing reference DB created the
   // table before these columns existed on it.
@@ -7145,10 +7237,10 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // during sqlite→postgres migration; see
   // docs/reference/binary-content-invariant-design-brief.md §4.6. Legacy rows
   // backfill with '@record' (their existing record-level semantics).
-  migrateBlobBindingsJsonPath(raw, opts);
-  migrateConnectorSyncStateInstanceColumns(raw, opts);
-  migrateConnectorDetailGapInstanceColumns(raw, opts);
-  migrateRecordStorageInstanceColumns(raw, opts);
+  migrateBlobBindingsJsonPath(scope, raw, opts);
+  migrateConnectorSyncStateInstanceColumns(scope, raw, opts);
+  migrateConnectorDetailGapInstanceColumns(scope, raw, opts);
+  migrateRecordStorageInstanceColumns(scope, raw, opts);
   // Pre-existing DBs predate changes_floor. Seed it at each stream's head so
   // every older changes_since token expires once (clients re-sync from
   // `beginning`): history may already have been pruned or compacted, and the
@@ -7168,13 +7260,13 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
       );
     }
   }).immediate();
-  migrateBlobOriginInstanceColumn(raw, opts);
-  migrateSemanticSearchInstanceColumns(raw, opts);
+  migrateBlobOriginInstanceColumn(scope, raw, opts);
+  migrateSemanticSearchInstanceColumns(scope, raw, opts);
   // A legacy vector has no evidence that it was produced from the current
   // normalized input. NULL deliberately forces one guarded refresh.
   addColumnIfMissing(raw, "semantic_search_blob", "input_identity", "TEXT");
   addColumnIfMissing(raw, "semantic_search_rowid", "input_identity", "TEXT");
-  migrateLexicalSearchInstanceColumns(raw, opts);
+  migrateLexicalSearchInstanceColumns(scope, raw, opts);
   // Rename ids that older collectors spelled with underscores before any
   // migration below derives identity from a connector id.
   addColumnIfMissing(raw, "acquisition_batches", "superseded_by_batch_id", "TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL");
@@ -7196,8 +7288,10 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   if (connectorIdRenameSummary) {
     console.warn(`[db] ${connectorIdRenameSummary}`);
   }
-  migrateLocalDeviceConnectorInstances(raw, opts);
+  migrateLocalDeviceConnectorInstances(scope, raw, opts);
   migrateRecordSemanticTimeColumn(raw);
+  // Deliberately nullable: existing writes do not prove when a record was first copied.
+  addColumnIfMissing(raw, "records", "first_copied_at", "TEXT");
   raw.exec(`
 DROP INDEX IF EXISTS idx_records_lookup;
 DROP INDEX IF EXISTS idx_records_version;
@@ -7206,21 +7300,25 @@ DROP INDEX IF EXISTS idx_blob_bindings_record;
 CREATE INDEX IF NOT EXISTS idx_records_lookup ON records(connector_instance_id, stream, record_key);
 CREATE INDEX IF NOT EXISTS idx_records_version ON records(connector_instance_id, stream, version);
 CREATE INDEX IF NOT EXISTS idx_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC);
+CREATE INDEX IF NOT EXISTS idx_records_placement_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC)
+  WHERE COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_records_placement_missing ON records(connector_instance_id, stream)
+  WHERE deleted = 0 AND COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NULL;
 CREATE INDEX IF NOT EXISTS idx_records_canonical_count ON records(connector_instance_id, deleted, stream, emitted_at);
 CREATE INDEX IF NOT EXISTS idx_record_changes_record ON record_changes(connector_instance_id, stream, record_key, version);
 CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connector_instance_id, stream, emitted_at);
 CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_instance_id, stream, record_key);
 `);
-  migrateSchedulerInstanceColumns(raw);
-  migrateRunHistoryRename(raw);
+  migrateSchedulerInstanceColumns(scope, raw);
+  migrateRunHistoryRename(scope, raw);
   migrateRunHistoryCompletedAtNullable(raw);
   // After both run_history rebuilds above: they copy an explicit column list
   // and would drop a column added earlier. Additive and nullable; rows that
   // predate it read NULL until the startup actor backfill reaches them.
   addColumnIfMissing(raw, "run_history", "actor_type", "TEXT");
   migrateConnectorMaintenanceCursorNameCheck(raw);
-  migrateLegacyConnectorInstancesToDefaultAccount(raw, opts);
-  migrateConnectorInstancesSourceKindCheck(raw, opts);
+  migrateLegacyConnectorInstancesToDefaultAccount(scope, raw, opts);
+  migrateConnectorInstancesSourceKindCheck(scope, raw, opts);
   migrateConnectorInstancesSourceKindBrowserCollector(raw, opts);
   migrateConnectorInstancesStatusDraft(raw, opts);
   // These legacy migrations rebuild connector_instances from fixed column
@@ -7229,8 +7327,9 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   addColumnIfMissing(raw, "connector_instances", "manifest_generation", "INTEGER NOT NULL DEFAULT 0");
   ensureCollectionRevisionColumns(raw);
   repairCollectionRunSequencesForeignKey(raw);
-  reconcileRunOrderCounters(raw);
-  migrateRecordRejectionBytePayload(raw);
+  reconcileRunOrderCounters(scope, raw);
+  migrateRecordRejectionBytePayload(scope, raw);
+  migratePeopleOidcIdentityClient(raw);
   migrateConnectorCredentialKindCheck(raw, opts);
   migrateConnectorCredentialStatusRejected(raw, opts);
   migrateConnectorCredentialKindCheckAccessTokenApiKey(raw, opts);
@@ -7359,9 +7458,9 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   // Precedence matches `readEventConnectionId` in
   // connector-summary-read-model.ts exactly: `data.connector_instance_id`
   // first, then `data.connection_id`.
-  migrateSpineEventsConnectorInstanceIdBackfill(raw, opts);
+  migrateSpineEventsConnectorInstanceIdBackfill(scope, raw, opts);
   migrateRetiredCollectionSourceField(raw);
-  migrateRunHistoryDeviceRunProvenance(raw);
+  migrateRunHistoryDeviceRunProvenance(scope, raw);
   // Index gives us a fast lookup-by-approval-id and approximates the
   // UNIQUE constraint on the column (the inline CREATE TABLE form
   // declares it UNIQUE; SQLite's ALTER TABLE ADD COLUMN does not
@@ -7430,7 +7529,12 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // (safe baseline — the column default also ensures new rows without an
   // explicit value start at 1). See docs/research/slvp-ideal-stuck-run-liveness-2026-06-14.md §2.6 / §8.
   addColumnIfMissing(raw, "controller_active_runs", "run_generation", "INTEGER NOT NULL DEFAULT 1");
-  raw.transaction(() => ensureConnectorSummarySourceRevisionPrimitive(raw)).immediate();
+  raw
+    .transaction(() => {
+      ensureConnectorSummarySourceRevisionPrimitive(scope, raw);
+      installSqliteRecordLiveCounts(scope, raw);
+    })
+    .immediate();
 }
 
 /**
@@ -7540,6 +7644,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
+    raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
+      typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);
 
     // SQLite connection settings are not part of a serialized database. The

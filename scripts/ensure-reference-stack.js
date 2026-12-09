@@ -28,6 +28,7 @@ import {
   collectOldStageGenerations,
   installStageGeneration,
   publishStageGeneration,
+  reuseStagedStacksRequested,
 } from "./stage-generations.js"
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -531,6 +532,36 @@ export function pruneForeignLibcPackages(stageRoot, libc = hostLibc()) {
   }
 }
 
+// Packages rebuilt from source for the bundled Node. Building them takes over a
+// minute on Windows; NATIVE_REBUILD_CACHE_DIR names a directory that keeps the
+// rebuilt packages, keyed by their installed versions, the Node version they
+// target, and this platform, so an unchanged set is copied instead of rebuilt.
+// The name avoids the PDPP_ prefix: the Console stack hashes PDPP_* variables
+// into its inputs, and this one is set only while staging.
+export const REBUILT_PACKAGES = ["better-sqlite3", "sqlite-vec", "patchright", "patchright-core"]
+
+export function rebuiltPackagesKey(stageRoot, target) {
+  const versions = REBUILT_PACKAGES.map((name) => {
+    const manifest = join(stageRoot, "node_modules", name, "package.json")
+    return [name, existsSync(manifest) ? JSON.parse(readFileSync(manifest, "utf8")).version : null]
+  })
+  return createHash("sha256")
+    .update(JSON.stringify({ versions, target, platform: process.platform, arch: process.arch }))
+    .digest("hex")
+    .slice(0, 32)
+}
+
+function copyRebuiltPackages(fromModules, toModules) {
+  for (const name of REBUILT_PACKAGES) {
+    const from = join(fromModules, name)
+    if (!existsSync(from)) continue
+    const to = join(toModules, name)
+    rmSync(to, { recursive: true, force: true })
+    mkdirSync(dirname(to), { recursive: true })
+    cpSync(from, to, { recursive: true, verbatimSymlinks: true })
+  }
+}
+
 export function installStagedDependencies(projectRoot, stageRoot, nodeBinary) {
   writeFileSync(
     join(stageRoot, "package.json"),
@@ -564,31 +595,49 @@ export function installStagedDependencies(projectRoot, stageRoot, nodeBinary) {
       },
     }
   )
-  runNpm(
-    nodeBinary,
-    [
-      "rebuild",
-      "better-sqlite3",
-      "sqlite-vec",
-      "patchright",
-      "patchright-core",
-      "--dangerously-allow-all-scripts",
-    ],
-    {
-      cwd: stageRoot,
-      env: {
-        ...process.env,
-        npm_config_build_from_source: "true",
-        npm_config_runtime: "node",
-        npm_config_target:
-          process.env.PDPP_NODE_VERSION || nodeVersion(nodeBinary),
-        PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
-        PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
-      },
+  const target = process.env.PDPP_NODE_VERSION || nodeVersion(nodeBinary)
+  const cacheRoot = process.env.NATIVE_REBUILD_CACHE_DIR
+  const cached = cacheRoot
+    ? join(cacheRoot, rebuiltPackagesKey(stageRoot, target))
+    : null
+  if (cached) pruneOtherRebuildSets(cacheRoot, cached)
+  if (cached && existsSync(join(cached, ".complete"))) {
+    console.log(`[ensure-reference-stack] Reusing rebuilt native packages from ${cached}`)
+    copyRebuiltPackages(cached, join(stageRoot, "node_modules"))
+  } else {
+    runNpm(
+      nodeBinary,
+      ["rebuild", ...REBUILT_PACKAGES, "--dangerously-allow-all-scripts"],
+      {
+        cwd: stageRoot,
+        env: {
+          ...process.env,
+          npm_config_build_from_source: "true",
+          npm_config_runtime: "node",
+          npm_config_target: target,
+          PATCHRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1",
+        },
+      }
+    )
+    if (cached) {
+      rmSync(cached, { recursive: true, force: true })
+      copyRebuiltPackages(join(stageRoot, "node_modules"), cached)
+      writeFileSync(join(cached, ".complete"), "")
     }
-  )
+  }
   pruneForeignPlatformPrebuilds(stageRoot)
   pruneForeignLibcPackages(stageRoot)
+}
+
+// A restore by prefix brings back older sets too; keep only the one this build
+// uses, so the saved cache does not grow with every version change.
+function pruneOtherRebuildSets(cacheRoot, keep) {
+  if (!existsSync(cacheRoot)) return
+  for (const entry of readdirSync(cacheRoot)) {
+    const path = join(cacheRoot, entry)
+    if (path !== keep) rmSync(path, { recursive: true, force: true })
+  }
 }
 
 function nodeVersion(nodeBinary) {
@@ -896,6 +945,7 @@ export function stageReferenceStack({
   nodeBinary = defaultNodeBinary(projectRoot),
   target,
   profile,
+  requireCurrent = false,
 } = {}) {
   const resolvedProjectRoot = resolve(projectRoot)
   const resolvedTarget = manifestTarget(target)
@@ -948,6 +998,15 @@ export function stageReferenceStack({
         root: resolvedOutputRoot,
       }
     }
+  }
+
+  // The caller (the release workflow) verified this root earlier in the same
+  // job. Staging a new one here would ship a reference stack that no check
+  // has seen, so stop instead.
+  if (requireCurrent) {
+    fail(
+      `staged root at ${resolvedOutputRoot} no longer matches the build verified earlier in this job; refusing to restage it. Unset PDPP_REUSE_STAGED_STACKS to restage.`
+    )
   }
 
   ensureHostDependencies(resolvedProjectRoot, nodeBinary)
@@ -1040,7 +1099,10 @@ function parseArgs(argv) {
 
 if (isMainModule(import.meta.url, process.argv[1])) {
   try {
-    const result = stageReferenceStack(parseArgs(process.argv.slice(2)))
+    const result = stageReferenceStack({
+      ...parseArgs(process.argv.slice(2)),
+      requireCurrent: reuseStagedStacksRequested(),
+    })
     console.log(
       result.reused
         ? `[ensure-reference-stack] staged root is current: ${result.root}`

@@ -6,19 +6,51 @@ import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { FilterBox } from "../components/filter-box.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
+import { EmptyRows, Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
 import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
+import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
 import { presentAppRegistrations } from "./app-presentation.ts";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
 import { appSourceCount, removeUnusedApps, unusedApps } from "./unused-apps.ts";
 import { Button } from "../components/button.tsx";
+
+/** The Apps page narrowed to one data source (the source page's "All N apps" link): only its apps, all shown. */
+export function AppsForSource({
+  apps,
+  clock,
+  language,
+  demo,
+  now,
+  sourceName,
+}: {
+  apps: AppAccess[];
+  clock?: PersonClock | null;
+  language: string;
+  demo?: string;
+  now: number;
+  sourceName: string;
+}) {
+  const presentation = new Map(presentAppRegistrations(apps).map((row) => [row.hrefId, row]));
+  const appRows = apps.filter((app) => presentation.has(app.hrefId));
+  return (
+    <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
+      {apps.length ? (
+        <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
+      ) : (
+        <EmptyRows note={NO_APP_CAN_READ_YET} />
+      )}
+    </RowGroup>
+  );
+}
+
 export function AppsGroups({
   apps,
   clock,
+  language,
   demo,
   fullAccess,
   now,
@@ -26,6 +58,7 @@ export function AppsGroups({
 }: {
   apps: AppAccess[];
   clock?: PersonClock | null;
+  language: string;
   /** The Full access keys, drawn under the filter so one box searches every group. */
   fullAccess?: ListGroupData;
   demo?: string;
@@ -117,7 +150,7 @@ export function AppsGroups({
             <RowGroup
               label={`Can read your data${activeView.length > 5 ? ` · ${activeView.length}` : ""}`}
             >
-              <AppAccessList apps={recent} presentation={displayById} clock={clock} demo={demo} now={now} query={query} />
+              <AppAccessList apps={recent} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />
             </RowGroup>
           ) : null}
           {unused.length ? (
@@ -163,7 +196,7 @@ export function AppsGroups({
                       </Button>
                     </div>
                   ) : null}
-                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} now={now} query={query} />}
+                  {choosing ? visibleUnused.map(app=><Row control={<input aria-label={`Remove ${app.name}`} checked={selected.includes(app.hrefId)} id={`remove-${app.hrefId}`} onChange={event=>setSelected(previous=>event.target.checked?[...previous,app.hrefId]:previous.filter(id=>id!==app.hrefId))} type="checkbox" value={app.hrefId} />} htmlFor={`remove-${app.hrefId}`} key={app.hrefId} name={`${app.name}${app.place && app.place !== "no address given" ? ` · ${app.place}` : ""}`} />) : <AppAccessList apps={displayedUnused} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />}
                 </RowGroup>
               ) : null}
             </>
@@ -183,7 +216,7 @@ export function AppsGroups({
             name={`${stopped.length} app${stopped.length === 1 ? "" : "s"} no longer ${stopped.length === 1 ? "has" : "have"} access${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${MAX_STOPPED_SHOWN} shown` : ""}`}
             onClick={() => setStoppedOpen(!stoppedOpen)}
           />
-          {stoppedOpen || filtering ? <AppAccessList apps={stopped} presentation={stoppedById} demo={demo} now={now} query={query} stopped /> : null}
+          {stoppedOpen || filtering ? <AppAccessList apps={stopped} presentation={stoppedById} demo={demo} language={language} now={now} query={query} stopped /> : null}
         </RowGroup>
       ) : null}
     </>

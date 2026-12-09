@@ -9,17 +9,21 @@ import { createOwnerPasswordVerifier, OWNER_PASSWORD_MIN_LENGTH, type OwnerPassw
 import type { PeopleRouteApp } from "./owner-people-routes.ts";
 import { parseCookieHeader, type OwnerSessionProviderProof, type OwnerSessionRecord } from "./owner-session.ts";
 import { isOidcIssuer, newOidcSecret, type OidcIdentity, startOidc } from "./people-oidc.ts";
+import { fenceGaveUp } from "./people-fence-retry.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { CredentialEncryptionError } from "./stores/credential-encryption.ts";
 import { FirstPasswordFenceError, SignInNameTakenError } from "./stores/owner-password-verifier-store.ts";
 import {
+	applyServiceProfile,
 	beginOidcTest,
 	disableOidc,
 	enableOidc,
+	findOidcLoginSubject,
 	findOidcPersonSubject,
 	hasActiveOidcLink,
 	isOidcIdentityLinked,
 	isPersonLinkedToActiveOidc,
+	isPersonWaitingOnActiveOidc,
 	linkOidcIdentity,
 	listProviderOnlyNames,
 	readOidcConfig,
@@ -160,6 +164,21 @@ function error(res: Response, status: number, code: string): void {
 	res.status(status).json({ error: { code } });
 }
 
+function safeConfiguredOrigin(value: unknown): string | null {
+	if (typeof value !== "string" || !/^https?:\/\//i.test(value)) {
+		return null;
+	}
+	try {
+		const url = new URL(value);
+		if (url.username || url.password || url.href !== `${url.origin}/`) {
+			return null;
+		}
+		return url.origin;
+	} catch {
+		return null;
+	}
+}
+
 function isAdminTest(purpose: Purpose): boolean {
 	return purpose.kind === "test" || purpose.kind === "reauth";
 }
@@ -266,7 +285,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	 * The proof's deadline, the provider's revision and the session are checked inside the write itself.
 	 */
 	setFirstPassword(
-		subjectId: string,
+		person: PersonRecord,
 		verifier: OwnerPasswordVerifier,
 		keepSessionIdHash: string,
 		signInName: string | undefined,
@@ -274,7 +293,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		proof: { revision: string; identity: OidcIdentity; deadline: number },
 	): Promise<boolean>;
 	verifyCurrentPassword(req: R, person: PersonRecord, password: string): Promise<OwnerPasswordCheckResult>;
-	resumeApproval(challengeId: string, subjectId: string): Promise<string | null>;
+	resumeApproval(challengeId: string, person: PersonRecord): Promise<string | null>;
 	endSession(req: R, res: S): Promise<void>;
 }): void {
 	const callback = `${deps.origin}${BASE}/callback`;
@@ -297,7 +316,12 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			return false;
 		}
 		if (deps.requestOrigin(req) === deps.origin) return true;
-		error(res, 400, "provider_origin_mismatch");
+		const configuredOrigin = safeConfiguredOrigin(deps.origin);
+		if (configuredOrigin) {
+			res.status(400).json({ error: { code: "provider_origin_mismatch", configured_origin: configuredOrigin } });
+		} else {
+			error(res, 400, "provider_origin_mismatch");
+		}
 		return false;
 	}
 
@@ -315,13 +339,30 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			: current === null;
 	}
 
-	function takeAttempt(req: R, state: string, stage: Attempt["stage"]): Attempt | undefined {
+	/** The attempt this browser started for `state`, spent on first use, and whether its time is still running. */
+	function spendAttempt(req: R, state: string, stage: Attempt["stage"]): { attempt: Attempt; live: boolean } | undefined {
 		const attempt = attempts.get(state);
 		if (!attempt || attempt.stage !== stage || attempt.browser !== parseCookieHeader(req.headers.cookie)[cookieName]) {
 			return undefined;
 		}
 		attempts.delete(state);
-		return attempt.expires > Date.now() ? attempt : undefined;
+		return { attempt, live: attempt.expires > Date.now() };
+	}
+
+	function takeAttempt(req: R, state: string, stage: Attempt["stage"]): Attempt | undefined {
+		const spent = spendAttempt(req, state, stage);
+		return spent?.live ? spent.attempt : undefined;
+	}
+
+	/**
+	 * A browser back from the service with an attempt this server cannot use: it ran out of time (a slow second step at
+	 * the service is enough), was already used, or began in another browser. A signed-in person goes back to their
+	 * sign-in settings; anyone else gets the sign-in page, with the password form and the way to try the service again.
+	 */
+	async function replyUnknownAttempt(req: R, res: S): Promise<void> {
+		if (!returnsHtml(req)) return error(res, 400, "invalid_provider_attempt");
+		if (await deps.readSession(req)) return returnToMySignIn(res, "invalid_provider_attempt");
+		await deps.renderLoginFailure(req, res, { error: "provider_login_incomplete", returnTo: "/", status: 400 });
 	}
 
 	async function replyAttemptError(req: R, res: S, purpose: Purpose, status: number, code: TestFailure): Promise<void> {
@@ -332,7 +373,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			replyLinkFailure(req, res, status, linkFailures.has(code) ? code as LinkFailure : "invalid_provider_attempt");
 		} else if (purpose.kind === "password") {
 			replyPasswordFailure(req, res, status, passwordFailures.has(code) ? code as PasswordFailure : "invalid_provider_attempt");
-		} else if (purpose.kind === "login" && returnsHtml(req) && code !== "invalid_provider_attempt") {
+		} else if (purpose.kind === "login" && returnsHtml(req)) {
 			await deps.renderLoginFailure(req, res, { error: "provider_login_incomplete", returnTo: purpose.returnTo, status });
 		} else {
 			error(res, status, code);
@@ -394,12 +435,14 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		// A signed-in person also learns whether the provider is already part of their sign-in.
 		const session = await deps.readSession(req);
+		const person = session ? await deps.people.findBySubject(session.sub) : null;
 		res.json({
 			provider: { label: active.label },
 			csrfToken: deps.ensureCsrfToken(req, res),
 			...(session ? {
-				linked: await isPersonLinkedToActiveOidc(active.revision, session.sub),
-				hasPassword: session.sub === deps.passwordBackedInstallOwner() || (await deps.people.findBySubject(session.sub))?.hasVerifier === true,
+				linked: person ? await isPersonLinkedToActiveOidc(active.revision, person) : false,
+				waiting: person ? await isPersonWaitingOnActiveOidc(active.revision, person) : false,
+				hasPassword: session.sub === deps.passwordBackedInstallOwner() || person?.hasVerifier === true,
 			} : {}),
 		});
 	});
@@ -413,7 +456,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const csrfToken = deps.ensureCsrfToken(req, res);
 		const [providerOnlyPeople, canConfirmWithProvider] = active
 			? await Promise.all([
-				listProviderOnlyNames(active.issuer, deps.passwordBackedInstallOwner()),
+				listProviderOnlyNames(active, deps.passwordBackedInstallOwner()),
 				hasActiveOidcLink(active.revision, session.sub),
 			])
 			: [[], false];
@@ -473,10 +516,19 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (!session) return error(res, 401, "provider_admin_required");
 		const person = await deps.people.findBySubject(session.sub);
 		if (!person) return error(res, 403, "provider_admin_required");
-		const result = await enableOidc(deps.people, {
-			revision: field(req.body, "revision"), personId: person.personId,
-			sessionHash: session.idHash, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
-		});
+		let result: Awaited<ReturnType<typeof enableOidc>>;
+		try {
+			result = await enableOidc(deps.people, {
+				revision: field(req.body, "revision"), personId: person.personId,
+				sessionHash: session.idHash, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+			});
+		} catch (cause) {
+			const gaveUp = fenceGaveUp(cause);
+			if (!gaveUp) throw cause;
+			// The page has its own "try again" words for either code.
+			res.setHeader("Retry-After", gaveUp.retryAfter);
+			return error(res, 503, gaveUp.code);
+		}
 		if (result !== "enabled") return error(res, 409, result);
 		res.status(204).end();
 	});
@@ -490,7 +542,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const session = await deps.readSession(req);
 		if (!session) return error(res, 401, "provider_admin_required");
 		const admin = await deps.people.findBySubject(session.sub);
-		if (!admin?.isAdmin) return error(res, 403, "provider_admin_required");
+		if (!admin || !isLiveAdmin(admin)) return error(res, 403, "provider_admin_required");
 		const password = await deps.verifyCurrentPassword(req, admin, field(req.body, "currentPassword"));
 		if (password.status === "rate_limited") {
 			res.setHeader("Retry-After", String(password.retryAfterSeconds));
@@ -498,7 +550,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		if (password.status !== "ok") return error(res, 401, "provider_link_password_required");
 		const result = await disableOidc(deps.people, {
-			revision: field(req.body, "revision"), subjectId: session.sub, sessionHash: session.idHash,
+			revision: field(req.body, "revision"), admin, sessionHash: session.idHash,
 			passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});
 		if (result === "admin_required") return error(res, 403, "provider_admin_required");
@@ -514,7 +566,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		if (!deps.csrfAuthorized(req, res)) return;
 		const session = await deps.readSession(req);
 		if (!session) return error(res, 401, "provider_session_required");
-		const resume = await deps.resumeApproval(field(req.body, "challenge"), session.sub);
+		const person = await deps.people.findBySubject(session.sub);
+		if (!person || person.removedAt !== null || person.pausedAt !== null) return error(res, 401, "provider_session_required");
+		const resume = await deps.resumeApproval(field(req.body, "challenge"), person);
 		if (!resume) return error(res, 404, "approval_unavailable");
 		const returnTo = deps.returnTo(resume);
 		const active = await readOidcConfig("active");
@@ -546,8 +600,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		if (password.status !== "ok") return replyLinkFailure(req, res, 401, "provider_link_password_required");
 		const result = await unlinkOidcIdentity(deps.people, {
-			revision: active.revision, subjectId: session.sub, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
+			revision: active.revision, person, sessionHash: session.idHash, passwordBackedInstallOwner: deps.passwordBackedInstallOwner(),
 		});
+		if (result === "session_ended") return replyLinkFailure(req, res, 401, "provider_session_required");
 		if (result === "no_other_way_in") return replyLinkFailure(req, res, 409, "provider_no_other_way_in");
 		if (result !== "unlinked") return replyLinkFailure(req, res, 409, "stale_provider_config");
 		if (returnsHtml(req)) res.status(303).setHeader("Location", `${MY_SIGN_IN}?link=unlinked`).end();
@@ -568,7 +623,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		}
 		const active = await readOidcConfig("active");
 		if (!active) return replyLinkFailure(req, res, 404, "provider_disabled");
-		if (await isPersonLinkedToActiveOidc(active.revision, session.sub)) {
+		if (await isPersonLinkedToActiveOidc(active.revision, person)) {
 			return replyLinkFailure(req, res, 409, "provider_already_linked");
 		}
 		const password = await deps.verifyCurrentPassword(req, person, field(req.body, "currentPassword"));
@@ -595,7 +650,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 		const active = await readOidcConfig("active");
 		if (!active) return replyPasswordFailure(req, res, 404, "provider_disabled");
 		if (!deps.canAddFirstPassword(person)) return replyPasswordFailure(req, res, 409, "provider_password_unavailable");
-		if (!(await isPersonLinkedToActiveOidc(active.revision, session.sub))) {
+		if (!(await isPersonLinkedToActiveOidc(active.revision, person))) {
 			return replyPasswordFailure(req, res, 409, "provider_not_linked");
 		}
 		const newPassword = field(req.body, "newPassword");
@@ -653,9 +708,11 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 	app.get(`${BASE}/callback`, async (req, res) => {
 		if (!onOrigin(req, res)) return;
 		const state = field(req.query, "state");
-		const attempt = takeAttempt(req, state, "authorization");
-		if (!attempt || attempt.stage !== "authorization") return error(res, 400, "invalid_provider_attempt");
+		const spent = spendAttempt(req, state, "authorization");
+		if (!spent || spent.attempt.stage !== "authorization") return replyUnknownAttempt(req, res);
+		const { attempt } = spent;
 		const { purpose, revision } = attempt;
+		if (!spent.live) return replyAttemptError(req, res, purpose, 400, "invalid_provider_attempt");
 		const slot = purpose.kind === "test" ? "draft" : "active";
 		if (!(await bindingMatches(req, purpose))) return replyAttemptError(req, res, purpose, 400, "invalid_provider_attempt");
 		const config = await readOidcConfig(slot);
@@ -706,7 +763,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			return;
 		}
 		if (purpose.kind === "login") {
-			const subject = await findOidcPersonSubject(identity, revision);
+			const subject = await findOidcLoginSubject(identity, revision);
 			const person = subject && await deps.people.findBySubject(subject);
 			if (!person || !await deps.finishSignIn(req, res, person, { issuer: identity.issuer, subject: identity.subject, revision })) {
 				if (returnsHtml(req)) {
@@ -719,6 +776,9 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 				}
 				return error(res, 403, "provider_person_unavailable");
 			}
+			// A name from the service follows it on every sign-in, through the link this sign-in proved: should the link
+			// have moved since, nobody changes. A failure here never blocks the sign-in.
+			await applyServiceProfile(identity, person, revision).catch(() => console.warn("[people] could not update a person from their sign-in service"));
 			browserCookie(res, "", 0);
 			res.status(303).setHeader("Location", purpose.returnTo).end();
 			return;
@@ -738,7 +798,7 @@ export function attachOwnerProviderRoutes<R extends Request, S extends Response>
 			if (person.signInName === null && signInName === null) return replyPasswordFailure(req, res, 400, "sign_in_name_invalid");
 			let written: boolean;
 			try {
-				written = await deps.setFirstPassword(person.subjectId, purpose.verifier, purpose.session.idHash, signInName ?? undefined, {
+				written = await deps.setFirstPassword(person, purpose.verifier, purpose.session.idHash, signInName ?? undefined, {
 					revision, identity, deadline: attempt.expires,
 				});
 			} catch (cause) {

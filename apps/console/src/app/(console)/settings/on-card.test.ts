@@ -14,6 +14,7 @@ import ts from "typescript";
 import { formatLocalTime } from "./plain-text.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
+import { projectCatalogFixture, projectRouteFixture } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
   namedExports: { canOpenOwnerPasswordWindowAction: async () => true, requestOwnerPasswordWindowAction: async () => ({ ok: true }) },
@@ -79,7 +80,7 @@ const lifecycle = (phase: string, over: Record<string, unknown> = {}) => ({
   reason: null,
   ...over,
 });
-const onState = (route = routeAt(), phase = "verified") => ok({ routes: [route], reasons: {}, starting: false, services: [], lifecycle: lifecycle(phase), operations: [] });
+const onState = (route: unknown = routeAt(), phase = "verified") => ok({ routes: [route], reasons: {}, starting: false, services: [], lifecycle: lifecycle(phase), operations: [] });
 const offState = ok({ routes: [], reasons: {}, starting: false, services: [] });
 
 const provider = {
@@ -244,7 +245,7 @@ test("On shows the address, Copy, the check age, the server's end time, the way 
     assert.ok(visible.includes("https://one.example.invalid"), visible);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Copy address"));
     assert.match(visible, /Works from the internet · checked just now/);
-    assert.ok(visible.includes(`Turns off at ${formatLocalTime(T0 + 5 * 60_000 + 3_600_000)}`), visible);
+    assert.ok(visible.includes(`Turns off at ${formatLocalTime(T0 + 5 * 60_000 + 3_600_000, { language: "en-US", zone: 0 })}`), visible);
     assert.ok(visible.includes("Keep this computer awake and online until then."), visible);
     assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn off"));
     // Three fact lines under the address: when it ends, the way and cost it runs
@@ -317,7 +318,7 @@ test("a public address without a public check stays unconfirmed", async (t) => {
 test("the end time is the server's, not a fixed length: a 7-minute route shows 7 minutes from now", async (t) => {
   const route = routeAt({ expiresAt: T0 + 7 * 60_000 });
   await withScreen(host({ "/state": onState(route) }), async ({ text }) => {
-    assert.ok(text().includes(`Turns off at ${formatLocalTime(T0 + 7 * 60_000)}`), text());
+    assert.ok(text().includes(`Turns off at ${formatLocalTime(T0 + 7 * 60_000, { language: "en-US", zone: 0 })}`), text());
   }, t);
 });
 
@@ -1067,3 +1068,139 @@ test("an expired proof is not On while an unrelated stop prevents its recheck", 
     await act(async () => {});
   }, t);
 })
+
+// What the relay library wrote for a temporary address it still holds but cannot prove (rehearsal picture 50).
+const libraryText = "Verify the public HTTPS trial. Gozar requires an independent challenge over TLS; the SSH process and known-hosts are fine.";
+const stuckState = (remedyId: string, providerId: string | null = null) => {
+  const route = routeAt({ providerId });
+  return ok({
+    routes: [{
+      ...route,
+      presentation: { label: "Unpublished", actions: [], reason: null },
+      binding: { ...route.binding, remedy: { id: remedyId, label: "Verify trial", instructions: libraryText, disclosure: { text: "" } } },
+      verification: { ...route.verification, status: "unverified" },
+    }],
+    reasons: {},
+    starting: false,
+    services: [],
+    lifecycle: lifecycle("unknown"),
+    operations: [],
+  });
+};
+
+test("a temporary address that stopped says so in our words, and the main button turns it on again", async (t) => {
+  const temporary = { ...provider, providerId: "future-way", addressStability: { known: true, value: "ephemeral" } };
+  await withScreen(host({
+    "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [temporary] })),
+    "/state": () => stuckState("some-future-remedy", temporary.providerId),
+  }), async ({ text, container }) => {
+    assert.match(text(), /Needs your action/);
+    assert.match(text(), /This temporary address stopped working\. Turn it on again to get a new address\. Apps you connected through the old address need the new one\./);
+    assert.doesNotMatch(text(), /Not confirmed yet|Gozar|TLS|SSH|known-hosts|Verify the public HTTPS trial/);
+    assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
+    assert.ok(![...container.querySelectorAll("button")].some((node) => node.textContent === "Check again"), "a check of the same address cannot help");
+    const copies = [...container.querySelectorAll("button")].filter((node) => node.textContent === "Copy details for support");
+    assert.equal(copies.length, 1, "the library's text goes only to the card's one support copy");
+    assert.ok((await copySupport(container)).includes(libraryText));
+  }, t);
+});
+
+test("a cause we have no sentence for reads the plain sentence, never the library's text", async (t) => {
+  const lasting = { ...provider, addressStability: { known: true, value: "stable" } };
+  await withScreen(host({
+    "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [lasting] })),
+    "/state": () => stuckState("verify-trial", lasting.providerId),
+  }), async ({ text, container }) => {
+    assert.match(text(), /Needs your action/);
+    assert.match(text(), /This address stopped working\. Turn it on again\./);
+    assert.doesNotMatch(text(), /temporary address stopped|Not confirmed yet|Gozar|TLS|known-hosts/);
+    assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn on again"));
+  }, t);
+});
+
+test("a stopped address with unknown stability retains the ordinary stopped-address sentence", async (t) => {
+  const uncertain = { ...provider, providerId: "future-way", addressStability: { known: false, reason: "not-observed" } };
+  await withScreen(host({
+    "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [uncertain] })),
+    "/state": () => stuckState("some-future-remedy", uncertain.providerId),
+  }), async ({ text }) => {
+    assert.match(text(), /Needs your action/);
+    assert.match(text(), /This address stopped working\. Turn it on again\./);
+    assert.match(text(), /Turn on again/);
+  }, t);
+});
+
+// R23: a way whose port is chosen as it starts says nothing before it is on; once on, its route says.
+test("an address that is on shows the way's port note only when the address has a port", async (t) => {
+  const note = "Made-up note the way wrote about its port.";
+  const decidedAtStart = { ...provider, portInAddress: { known: false, reason: "decided-at-start" }, portNote: note };
+  const withPort = { ...provider, portInAddress: { known: true, value: true }, portNote: note };
+  const cases = [
+    { row: decidedAtStart, address: { portInAddress: true, portNote: note }, shown: true },
+    { row: decidedAtStart, address: { portInAddress: false, portNote: null }, shown: false },
+    { row: withPort, address: { portInAddress: false, portNote: null }, shown: false },
+    { row: withPort, address: undefined, shown: true },
+    { row: decidedAtStart, address: undefined, shown: false },
+  ];
+  for (const { row, address, shown } of cases) {
+    const route = projectRouteFixture(address, row.providerId);
+    let state = row === decidedAtStart ? offState : onState(route);
+    await withScreen(host({
+      "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [row] })),
+      "/state": () => state,
+    }), async ({ text, tick, container }) => {
+      if (row === decidedAtStart) {
+        assert.ok(container.querySelector("input[type=radio]"), "the address is offered before it is on");
+        assert.ok(!text().includes(note));
+        state = onState(route);
+        await tick(3_000);
+      }
+      assert.match(text(), /Through /);
+      assert.equal(text().includes(note), shown);
+    }, t);
+  }
+});
+
+test("an On route shows its own port note when its way is absent from the catalog", async (t) => {
+  const note = "Made-up note from an active route.";
+  const route = projectRouteFixture({ portInAddress: true, portNote: note }, "missing-way");
+  await withScreen(host({
+    "/catalog": ok(projectCatalogFixture({ ...catalog, providers: [] })),
+    "/state": () => onState(route),
+  }), async ({ container }) => {
+    const card = container.querySelector('section[aria-label="On"]');
+    assert.ok(card);
+    assert.ok(card.textContent?.includes(note));
+  }, t);
+});
+
+test("the cleanup advice is in the support details, not on the card", async (t) => {
+  const route = {
+    ...routeAt({ state: "released", expiresAt: null }),
+    routeState: "inactive",
+    cleanup: { state: "unconfirmed", nextAction: { id: "retry-route-cleanup", label: "Made-up cleanup advice", supportCode: "made-up-close" } },
+    verification: { ...routeAt().verification, status: "unverified" },
+  };
+  const state = ok({ routes: [route], reasons: {}, starting: false, services: [], lifecycle: lifecycle("unknown"), operations: [] });
+  await withScreen(host({ "/state": () => state }), async ({ text, container }) => {
+    assert.match(text(), /Needs your action/);
+    const card = container.cloneNode(true) as Element;
+    for (const node of card.querySelectorAll("[data-diagnostics]")) node.remove();
+    assert.doesNotMatch(card.textContent ?? "", /Made-up cleanup advice|made-up-close/);
+    assert.ok((await copySupport(container)).includes("Cleanup advice: Made-up cleanup advice (support code: made-up-close)"));
+  }, t);
+});
+
+test("while the first check after turning on runs, the card says Turning on and that it is checking", async (t) => {
+  const route = routeAt();
+  const checking = ok({
+    // The server's presentation calls a route that has not passed its check unpublished.
+    routes: [{ ...route, routeState: "detected", presentation: { label: "Unpublished", actions: [], reason: null }, verification: { ...route.verification, status: "unverified", observedAt: null } }],
+    reasons: {}, starting: false, services: [], lifecycle: lifecycle("checking"), operations: [],
+  });
+  await withScreen(host({ "/state": () => checking }), async ({ text }) => {
+    assert.match(text(), /Turning on/);
+    assert.match(text(), /Checking that the address works…/);
+    assert.doesNotMatch(text(), /Not confirmed yet|Needs your action/);
+  }, t);
+});

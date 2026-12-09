@@ -54,6 +54,8 @@ import { getStreamMetadata, listConnectorManifests } from "../lib/rs-client.ts";
 import { optionalServerData } from "../lib/server-read.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
 import { ExploreCanvas } from "./explore-canvas.tsx";
+import { EXPLORE_RESTARTED_PARAM, exploreRestartHref, hasFeedPosition, isStaleExploreCursorError } from "./explore-cursor-restart.ts";
+import { EXPLORE_RESTARTED_MESSAGE } from "./explore-presentation.ts";
 import { ExploreClock } from "./explore-clock.tsx";
 import { buildPeekRelationships, type PeekRelationships } from "./explore-peek-relationships.ts";
 import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "./explore-saved-views.ts";
@@ -162,6 +164,8 @@ export default async function RecordsExplorerPage({
     ucursors?: string | string[];
     // P3: snapshot anchor for point-in-time stability. Forwarded unchanged across pages.
     anchor?: string;
+    // Set by the restart redirect (explore-cursor-restart.ts): this page is at the top because its old position no longer applied.
+    restarted?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -259,10 +263,19 @@ export default async function RecordsExplorerPage({
         </RecordroomShellWithPalette>
       );
     }
+    // The server refused the page position (expired, unknown, or cut before its date index was ready): start the
+    // same view again from the top. Only a URL that holds a position can have caused it, so a restart cannot loop.
+    if (isStaleExploreCursorError(err) && hasFeedPosition(params)) {
+      redirect(exploreRestartHref(dashboardRoutes.section.explore, params));
+    }
     throw err;
   }
+  const restarted = params[EXPLORE_RESTARTED_PARAM] === "1";
   return renderExplore({
     ...view,
+    ...(restarted
+      ? { data: { ...view.data, warnings: [...view.data.warnings, { code: "explore_restarted", message: EXPLORE_RESTARTED_MESSAGE }] } }
+      : {}),
     ...(typeof savedViewScope === "string" ? { rememberedViewScope: savedViewScope } : {}),
   });
 }

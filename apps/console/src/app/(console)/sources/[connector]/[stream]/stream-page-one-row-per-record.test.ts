@@ -10,13 +10,14 @@
 // rewrite) while the grouping silently returned; this pins the rendered rows.
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", {
-	namedExports: { cookies: async () => ({ get: () => undefined }) },
+	namedExports: { cookies: async () => ({ get: () => undefined }), headers: async () => new Headers({ "accept-language": "de-DE" }) },
 });
 mock.module(
 	new URL(
@@ -67,17 +68,28 @@ const RECORDS = [
 	untitledRecord("msg_b", "2026-07-01T09:00:00.000Z"),
 	untitledRecord("msg_c", "2026-07-01T08:00:00.000Z"),
 ];
+const PURCHASE = {
+	...untitledRecord("purchase", "2026-07-01T10:00:00.000Z"),
+	data: { description: "Furniture", amount: 4381200, quantity: 15000 },
+	stream: "purchases",
+};
 
 mock.module(new URL("../../../lib/rs-client.ts", import.meta.url).href, {
 	namedExports: {
 		computeDefaultColumns: () => [],
-		deriveAllColumns: () => [],
+		deriveAllColumns: (rows: typeof PURCHASE[]) => Object.keys(rows[0]?.data ?? {}),
 		// Replica of rs-client's timestamp formatting for the evidence row.
 		formatTimestamp: (iso: string | null | undefined) =>
 			iso ? iso.replace("T", " ").replace(/\.\d+/, "Z") : "",
-		getStreamMetadata: async () => null,
-		queryRecords: async () => ({
-			data: RECORDS,
+		getStreamMetadata: async (_connector: string, stream: string) => stream === "purchases" ? {
+			field_capabilities: {
+				description: { role: "primary-title" },
+				amount: { role: "amount", type: "currency_milliunits" },
+				quantity: { schema: { type: "integer" } },
+			},
+		} : null,
+		queryRecords: async (_connector: string, stream: string) => ({
+			data: stream === "purchases" ? [PURCHASE] : RECORDS,
 			has_more: false,
 			next_cursor: undefined,
 			object: "list",
@@ -87,10 +99,21 @@ mock.module(new URL("../../../lib/rs-client.ts", import.meta.url).href, {
 			manifests: [],
 			unreadableConnectorIds: [],
 		}),
-		resolveSelectedColumns: () => ({ columns: [], mode: "default" }),
+		resolveSelectedColumns: (_selected: string, columns: string[]) => ({ columns, mode: "default" }),
 		stringifyCell: String,
 		truncate: String,
 	},
+});
+
+test("the stream preview and both table layouts format fields in the request language", async () => {
+	const { default: Page } = await import("../../../data-sources/[connector]/[stream]/page.tsx");
+	const element = await Page({
+		params: Promise.resolve({ connector: "cin_1", stream: "purchases" }),
+		searchParams: Promise.resolve({ view: "table" }),
+	});
+	const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: { replace: () => undefined } as never }, element));
+	assert.equal(html.match(/>4\.381,20</g)?.length ?? 0, 3, "money appears in the preview and both table layouts");
+	assert.equal(html.match(/>15\.000</g)?.length ?? 0, 2, "typed whole numbers are grouped in both table layouts");
 });
 mock.module(new URL("../../../lib/show-on-today.ts", import.meta.url).href, {
 	namedExports: {

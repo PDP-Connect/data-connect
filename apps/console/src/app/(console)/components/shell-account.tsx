@@ -3,13 +3,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
+import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
 import { OwnerAccountContext, type OwnerAccount, type SignedInOwnerAccount } from "./owner-account-context.ts";
 import styles from "./shell-account.module.css";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
+const OWNER_ACCOUNT_RECHECK_EVENT = "pdpp:owner-account-recheck";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
 type AccountStatus = { checking: boolean; unavailable: boolean; signedOut: boolean; rememberedView: boolean };
 const OwnerAccountScopeContext = createContext<AccountScope | null>(null);
@@ -62,6 +64,11 @@ function rememberedExploreScope(): string | null {
   return new URLSearchParams(window.location.search).get(SAVED_VIEW_SCOPE_PARAM);
 }
 
+function sameAccount(a: OwnerAccount, b: OwnerAccount): boolean {
+  return a.name === b.name && a.csrfToken === b.csrfToken && a.preferencesScope === b.preferencesScope
+    && (a.csrfToken === null ? null : a.sessionRef ?? null) === (b.csrfToken === null ? null : b.sessionRef ?? null);
+}
+
 function parseOwnerAccount(value: unknown): OwnerAccount | null {
   if (typeof value !== "object" || value === null) return null;
   const account = value as Record<string, unknown>;
@@ -69,16 +76,21 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
   const preferencesScope = typeof account.preferencesScope === "string" && /^[A-Za-z0-9_-]+$/u.test(account.preferencesScope)
     ? account.preferencesScope
     : null;
-  if (account.name === null && account.csrfToken === null && preferencesScope) {
-    return { name: null, csrfToken: null, preferencesScope };
+  // A person who has not chosen a name has none (null); an empty name is not an answer.
+  const name = account.name === null ? null : typeof account.name === "string" && account.name.trim() ? account.name : undefined;
+  if (name !== undefined && account.csrfToken === null && preferencesScope) {
+    return { name, csrfToken: null, preferencesScope };
   }
   if (
-    typeof account.name !== "string" ||
-    account.name.trim().length === 0 ||
+    name === undefined ||
     typeof account.csrfToken !== "string" ||
     account.csrfToken.length === 0
   ) return null;
-  return { name: account.name, csrfToken: account.csrfToken, preferencesScope };
+  // A signed account without a valid scope cannot be matched to the page. Reloading would meet the same answer, so
+  // it is not a session change: the payload is not an account this page can use.
+  if (!preferencesScope) return null;
+  const sessionRef = typeof account.sessionRef === "string" && /^[A-Za-z0-9_-]+$/u.test(account.sessionRef) ? account.sessionRef : null;
+  return { name, csrfToken: account.csrfToken, preferencesScope, sessionRef };
 }
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
@@ -97,14 +109,18 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
   useEffect(() => {
     let controller: AbortController | null = null;
     let checking = false;
-    let lastAccount: OwnerAccount | null = serverAccount;
+    let lastAccount: OwnerAccount | null = confirmed ?? serverAccount;
+    let accountVisible = lastAccount !== null;
     let suspended = document.visibilityState === "hidden";
     let confirmedSignOut = false;
+    // A tab that was hidden (not unloaded or frozen) keeps its page. It is rechecked in the background on return.
+    let recheckOnReturn = false;
     let sessionChangeDetected = false;
 
     function handleSessionChange() {
       if (sessionChangeDetected) return;
       sessionChangeDetected = true;
+      accountVisible = false;
       setAccount(null);
       setUnavailable(true);
       onSessionChange?.();
@@ -120,13 +136,14 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       controller?.abort();
       controller = null;
       checking = false;
+      accountVisible = false;
       setAccount(null);
       setChecking(true);
     }
 
     function suspend() {
-      if (suspended) return;
       suspended = true;
+      recheckOnReturn = false;
       // Clear the visible account before the browser can freeze this page.
       flushSync(() => {
         clearAccount();
@@ -135,17 +152,33 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     }
 
     /**
-     * Ask the server who is signed in. A foreground check clears the account first, so the gate stands in
-     * for the page until the answer arrives. A confirming check (the first one, after the server drew the
-     * page from its own read) leaves the page alone: it replaces it only on a different or missing answer.
+     * Ask the server who is signed in. A foreground check clears the account first, so the gate stands in for the page
+     * until the answer arrives. Background checks include confirmation of the first server-rendered account.
+     * They leave a confirmed page and everything typed on it alone unless the account changes or cannot be verified.
      */
-    function refreshAccount(confirming = false) {
+    function refreshAccount(background = false) {
       if (sessionChangeDetected) return;
-      if (!confirming) clearAccount();
+      if (background && (checking || !accountVisible)) return;
+      if (!background) clearAccount();
       const nextController = new AbortController();
       controller = nextController;
+      // Time out the visible check even if a transport ignores abort and never settles.
+      // Keep the controller after a normal completion so pagehide/freeze can still invalidate it.
+      const deadline = setTimeout(() => {
+        if (controller !== nextController || nextController.signal.aborted) return;
+        controller = null;
+        nextController.abort();
+        checking = false;
+        accountVisible = false;
+        setRememberedViewSuspended(false);
+        setAccount(null);
+        setUnavailable(true);
+        setChecking(false);
+      }, SESSION_CHECK_DEADLINE_MS);
+      const stopDeadline = () => clearTimeout(deadline);
+      nextController.signal.addEventListener("abort", stopDeadline, { once: true });
       checking = true;
-      if (!confirming) {
+      if (!background) {
         setChecking(true);
         setUnavailable(false);
       }
@@ -171,7 +204,9 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
             return;
           }
           if (value && (confirmedSignOut || (lastAccount && (
-            value.csrfToken !== lastAccount.csrfToken || value.preferencesScope !== lastAccount.preferencesScope
+            value.csrfToken !== lastAccount.csrfToken || value.preferencesScope !== lastAccount.preferencesScope ||
+            (value.csrfToken !== null && lastAccount.csrfToken !== null &&
+              Boolean(value.sessionRef && lastAccount.sessionRef && value.sessionRef !== lastAccount.sessionRef))
           )))) {
             handleSessionChange();
             return;
@@ -182,40 +217,67 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
           }
           const remembered = rememberedExploreScope();
           if (remembered !== null) {
-            if (!value?.preferencesScope) return;
+            if (!value?.preferencesScope) {
+              // No usable answer for a remembered page: say so, with the retry, as any other unusable answer does.
+              accountVisible = false;
+              setRememberedViewSuspended(false);
+              setAccount(null);
+              setUnavailable(true);
+              return;
+            }
             if (savedViewPreferencesScope(value.preferencesScope, value.csrfToken === null) !== remembered) {
               handleSessionChange();
               return;
             }
             setRememberedViewSuspended(false);
           }
+          // The same session shown with a different name (or sign-in reference) still has to replace what is on screen.
+          const unchanged = background && value && lastAccount !== null && sameAccount(lastAccount, value);
           if (value) lastAccount = value;
-          setAccount(value);
+          accountVisible = value !== null;
+          if (!unchanged) setAccount(value);
           setUnavailable(!value);
         })
         .catch(() => {
           if (!nextController.signal.aborted) {
+            accountVisible = false;
+            setRememberedViewSuspended(false);
             setAccount(null);
             setUnavailable(true);
           }
         })
         .finally(() => {
+          stopDeadline();
+          nextController.signal.removeEventListener("abort", stopDeadline);
           if (controller === nextController) {
             checking = false;
             setChecking(false);
+            if (recheckOnReturn && document.visibilityState !== "hidden") resumeIfVisible();
           }
         });
     }
 
     function resumeIfVisible() {
-      if (document.visibilityState === "hidden" || !suspended) return;
-      suspended = false;
-      refreshAccount();
+      if (document.visibilityState === "hidden") return;
+      if (suspended) {
+        suspended = false;
+        recheckOnReturn = false;
+        refreshAccount();
+      } else if (recheckOnReturn && !checking) {
+        recheckOnReturn = false;
+        refreshAccount(accountVisible);
+      }
     }
 
     function onVisibilityChange() {
-      if (document.visibilityState === "hidden") suspend();
-      else resumeIfVisible();
+      if (document.visibilityState !== "hidden") {
+        resumeIfVisible();
+      } else if (!suspended && accountVisible) {
+        // The page is still alive and its account is confirmed: keep it, and recheck when the tab is shown again.
+        recheckOnReturn = true;
+      } else {
+        suspend();
+      }
     }
 
     function onPageShow(event: PageTransitionEvent) {
@@ -229,7 +291,16 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     function onFocus() {
       if (document.visibilityState === "hidden" || checking) return;
       if (suspended) resumeIfVisible();
-      else refreshAccount();
+      else {
+        recheckOnReturn = false;
+        // A first check that failed has no confirmed account to keep on screen: check again as a normal first check.
+        refreshAccount(accountVisible);
+      }
+    }
+
+    function onRecheckRequested() {
+      if (document.visibilityState === "hidden" || checking) return;
+      refreshAccount(accountVisible);
     }
 
     function onStorage(event: StorageEvent) {
@@ -247,21 +318,26 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       resumeIfVisible();
     }
 
-    if (!suspended) refreshAccount(serverAccount !== null);
+    if (!suspended) refreshAccount(accountVisible);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onFocus);
+    window.addEventListener(OWNER_ACCOUNT_RECHECK_EVENT, onRecheckRequested);
     window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("freeze", onPageHide);
     window.addEventListener("pageshow", onPageShow);
     window.addEventListener("storage", onStorage);
     return () => {
       controller?.abort();
+      controller = null;
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener(OWNER_ACCOUNT_RECHECK_EVENT, onRecheckRequested);
       window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("freeze", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       window.removeEventListener("storage", onStorage);
     };
-  }, [expectedScope, onSessionChange, serverAccount]);
+  }, [confirmed, expectedScope, onSessionChange, serverAccount]);
 
   return <OwnerAccountContext.Provider value={account}>
     <OwnerAccountStatusContext.Provider value={{ checking, unavailable, signedOut: signedOutElsewhere, rememberedView: rememberedViewSuspended }}>
@@ -272,14 +348,14 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
 
 export function ShellAccountFooter() {
   const account = useContext(OwnerAccountContext);
-  if (!account?.csrfToken) return null;
+  if (!account) return null;
 
   return <AccountDetails account={account} />;
 }
 
 export function ShellAccountHeader() {
   const account = useContext(OwnerAccountContext);
-  if (!account?.csrfToken) return null;
+  if (!account) return null;
 
   return <AccountDetails account={account} header />;
 }
@@ -291,50 +367,131 @@ export function ShellAccountDrawerAction() {
   return <LogoutForm account={account} />;
 }
 
-function AccountDetails({ account, header = false }: { account: SignedInOwnerAccount; header?: boolean }) {
+function AccountDetails({ account, header = false }: { account: OwnerAccount; header?: boolean }) {
+  const name = account.name ?? UNNAMED_ACCOUNT_LABEL;
+  if (account.csrfToken === null) {
+    return <div className={`${styles.account} ${styles.name}${header ? ` ${styles.headerName}` : ""}`}>{name}</div>;
+  }
   return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account}>
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
-      <span className={styles.name}>{account.name}</span>
+      <span className={styles.name}>{name}</span>
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>
   </details>;
 }
 
-function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
-  const [submitting, setSubmitting] = useState(false);
-  async function signOut(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (submitting) return;
-    setSubmitting(true);
-    const form = event.currentTarget;
-    let response: Response;
-    try {
-      response = await fetch(form.action, {
+const SIGN_OUT_DEADLINE_MS = 10_000;
+const SESSION_CHECK_DEADLINE_MS = 5_000;
+
+async function withinDeadline<T>(ms: number, action: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    return await action(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function readSessionAccount(): Promise<"ended" | "unknown" | SignedInOwnerAccount> {
+  try {
+    return await withinDeadline(SESSION_CHECK_DEADLINE_MS, async signal => {
+      const response = await fetch("/owner/sessions?view=account", {
+        cache: "no-store", credentials: "same-origin", signal,
+      });
+      // 403 is a refusal, not confirmation that the session ended.
+      if (response.status === 401) return "ended";
+      if (!response.ok) return "unknown";
+      const current = parseOwnerAccount(await response.json());
+      return current && current.csrfToken !== null ? current : "unknown";
+    });
+  } catch {
+    return "unknown";
+  }
+}
+
+async function postSignOut(action: string, csrfToken: string, sessionRef: string): Promise<number | null> {
+  try {
+    return await withinDeadline(SIGN_OUT_DEADLINE_MS, async signal => {
+      const response = await fetch(action, {
         method: "POST",
-        body: new URLSearchParams({ _csrf: account.csrfToken }),
+        body: new URLSearchParams({ _csrf: csrfToken, session_ref: sessionRef }),
         cache: "no-store",
         credentials: "same-origin",
         headers: { Accept: "application/json" },
         redirect: "error",
+        signal,
       });
-    } catch {
-      form.submit();
+      return response.status;
+    });
+  } catch {
+    return null;
+  }
+}
+
+function finishSignOut(confirmedPost: boolean) {
+  try {
+    const storage = window.localStorage;
+    if (confirmedPost) clearLegacySavedViewsAfterSignOut(204, storage);
+    storage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
+  } catch {
+    // Storage can be unavailable. The session has already ended.
+  }
+  window.location.replace("/owner/login");
+}
+
+function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
+  const [submitting, setSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<"refreshed" | "failed" | null>(null);
+  async function signOut(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setFeedback(null);
+    const { action } = event.currentTarget;
+    const sessionRef = account.sessionRef;
+    const stop = (message: "refreshed" | "failed" = "failed") => {
+      setFeedback(message);
+      setSubmitting(false);
+    };
+    if (!sessionRef) {
+      const current = await readSessionAccount();
+      if (current === "ended") {
+        finishSignOut(false);
+      } else if (current === "unknown" || !current.sessionRef) {
+        stop();
+      } else if (current.preferencesScope !== account.preferencesScope) {
+        window.location.reload();
+      } else {
+        // Sign out only on a new click made against the newly confirmed view.
+        window.dispatchEvent(new window.Event(OWNER_ACCOUNT_RECHECK_EVENT));
+        stop("refreshed");
+      }
       return;
     }
-    if (response.status !== 204) {
-      form.submit();
+    const outcome = await postSignOut(action, account.csrfToken, sessionRef);
+    if (outcome === 204) { finishSignOut(true); return; }
+    if (outcome === 409) { window.location.reload(); return; }
+
+    const current = await readSessionAccount();
+    if (current === "ended") { finishSignOut(false); return; }
+    if (current === "unknown" || !current.sessionRef) { stop(); return; }
+    if (current.sessionRef !== sessionRef || current.preferencesScope !== account.preferencesScope) {
+      window.location.reload();
       return;
     }
-    try {
-      window.localStorage.setItem(SIGN_OUT_SIGNAL, crypto.randomUUID());
-    } catch {
-      // Storage can be unavailable. Sign-out has already completed.
-    }
-    window.location.replace("/owner/login");
+    // A CSRF token does not identify a session. The confirmed public reference does.
+    const retry = await postSignOut(action, current.csrfToken, sessionRef);
+    if (retry === 204) { finishSignOut(true); return; }
+    if (retry === 409) { window.location.reload(); return; }
+    stop();
   }
 
   return <form action="/owner/logout" method="post" onSubmit={signOut}>
     <input name="_csrf" type="hidden" value={account.csrfToken} />
+    <input name="session_ref" type="hidden" value={account.sessionRef ?? ""} />
     <button className={styles.signOut} disabled={submitting} type="submit">Sign out</button>
+    {feedback === "refreshed" ? <p role="status">Your session was refreshed. Choose Sign out again.</p> : null}
+    {feedback === "failed" ? <p role="alert">Couldn&apos;t sign out. Check your connection and try again.</p> : null}
   </form>;
 }

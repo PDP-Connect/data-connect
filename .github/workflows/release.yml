@@ -67,6 +67,7 @@ on:
       - scripts/sync-skills.js
       - scripts/verify-bundled-personal-server.mjs
       - scripts/verify-reference-stack.mjs
+      - scripts/verify-installed-dependencies.mjs
       - scripts/verify-release-ref.mjs
       # tsc -b in the frontend build type-checks all of these (tsconfig.node.json).
       - scripts/mutation-falsification/**
@@ -113,11 +114,16 @@ permissions:
 # Builds on integration run one at a time and never cancel a running build:
 # GitHub keeps one pending run per group and replaces it with the newer head,
 # so the latest head is built at most once and a busy queue does not starve it.
-# Every other run gets its own group, so it queues behind nothing. A call from
-# the release path is such a run, because the caller's event is not "push".
+# A pull request's runs share one group and a newer push cancels the older
+# run: only the latest head of a pull request can merge, so finishing a build
+# of an older head spends Mac and Windows runners for nothing. Every other run
+# gets its own group, so it queues behind nothing. A publishing call from the
+# release path is checked first: it inherits its caller's event, which can be
+# a push, and must never wait in, be replaced in, or be cancelled with either
+# of the groups above.
 concurrency:
-  group: ${{ github.event_name == 'push' && 'installers-integration' || format('installers-{0}', github.run_id) }}
-  cancel-in-progress: false
+  group: ${{ inputs.publish_tag != '' && format('release-run-{0}-{1}', github.run_id, github.run_attempt) || github.event_name == 'push' && 'installers-integration' || inputs.publish_tag == '' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('release-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('release-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ inputs.publish_tag == '' && github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -135,6 +141,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Pull requests skip the Intel macOS leg (artifact_key macos-x64): it is
+        # the slowest runner (about 40 minutes) and shares its code paths with
+        # the Apple silicon leg. The merge-candidate build after a merge into
+        # integration, and every release, still build it, so an Intel-only
+        # break is caught before main. GitHub adds an include entry whose
+        # artifact_key is not listed here as a new leg, so on pull requests the
+        # Intel entry below collapses to the Apple silicon key, which adds
+        # nothing.
+        artifact_key: ${{ fromJSON(github.event_name == 'pull_request' && '["macos-arm64","linux-x64","windows-x64"]' || '["macos-arm64","macos-x64","linux-x64","windows-x64"]') }}
         include:
           - platform: macos-15
             os_family: macos
@@ -149,17 +164,7 @@ jobs:
             ps_binary_name: personal-server
           # onnxruntime-node@1.30.0 ships only a Darwin arm64 binding. Keep
           # this leg on its current x64 runner until the package provides x64.
-          - platform: macos-15-intel
-            os_family: macos
-            target: x86_64-apple-darwin
-            verify_reference_stacks: false
-            artifact_key: macos-x64
-            expected_arch: x86_64
-            node_platform: darwin
-            node_arch: x64
-            pkg_target: node22-macos-x64
-            binary_name: playwright-runner
-            ps_binary_name: personal-server
+          - ${{ github.event_name == 'pull_request' && fromJSON('{"artifact_key":"macos-arm64"}') || fromJSON('{"platform":"macos-15-intel","os_family":"macos","target":"x86_64-apple-darwin","verify_reference_stacks":false,"artifact_key":"macos-x64","expected_arch":"x86_64","node_platform":"darwin","node_arch":"x64","pkg_target":"node22-macos-x64","binary_name":"playwright-runner","ps_binary_name":"personal-server"}') }}
           - platform: ubuntu-22.04
             os_family: linux
             target: x86_64-unknown-linux-gnu
@@ -256,8 +261,43 @@ jobs:
           node-version: "24.22.1"
           architecture: ${{ matrix.node_arch }}
 
+      # Installed dependency trees, restored on pull requests and integration
+      # pushes only and saved by integration pushes only (see "Save installed
+      # dependencies"). The key names every input the trees depend on. A miss,
+      # or a restore the next step cannot confirm, runs the same `npm ci`
+      # commands as before. Releases and manual runs always install.
+      - name: Name the installed dependency cache
+        id: installed-inputs
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        shell: bash
+        run: |
+          echo "node=$(node -p process.versions.node)-$(node -p process.arch)" >> "$GITHUB_OUTPUT"
+          node scripts/verify-installed-dependencies.mjs --print-cache-paths
+
+      # A restore that errors (for example a tar failure on Windows links) must
+      # not fail the job: it leaves cache-hit unset, the verify step is skipped
+      # and the full `npm ci` path runs, which starts from a clean tree.
+      - name: Restore installed dependencies
+        id: installed-dependencies
+        if: (github.event_name == 'pull_request' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.installed-inputs.outputs.paths }}
+          key: installer-dependencies-v1-${{ matrix.artifact_key }}-${{ matrix.platform }}-node${{ steps.installed-inputs.outputs.node }}-ort-${{ env.ONNXRUNTIME_NODE_INSTALL }}-${{ hashFiles('package.json', 'package-lock.json', 'playwright-runner/package.json', 'playwright-runner/package-lock.json', 'personal-server/package.json', 'personal-server/package-lock.json', 'pdpp-runtime/package.json', 'pdpp-runtime/package-lock.json', 'packages/*/package.json', 'apps/console/package.json', 'reference-implementation/package.json', 'reference-implementation/vendor/*/package.json', 'connectors/lock.json', '.npmrc') }}
+
+      - name: Verify restored dependencies
+        id: installed-dependencies-verify
+        if: steps.installed-dependencies.outputs.cache-hit == 'true'
+        continue-on-error: true
+        shell: bash
+        run: node scripts/verify-installed-dependencies.mjs
+
       - name: Restore dependency download caches
         uses: ./.github/actions/dependency-download-cache
+        with:
+          npm-downloads: ${{ steps.installed-dependencies-verify.outputs.valid != 'true' }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -306,18 +346,49 @@ jobs:
           echo "apt install (no download): $((SECONDS - started)) s"
 
       - name: Install frontend dependencies
+        if: steps.installed-dependencies-verify.outputs.valid != 'true'
         run: npm ci
 
-      - name: Install and build playwright-runner
-        working-directory: playwright-runner
+      # A restored tree skips `npm ci`, so do what `npm ci` does besides
+      # unpacking: build the workspace packages and run the root postinstall
+      # (connector check and platform registry).
+      - name: Finish restored frontend dependencies
+        if: steps.installed-dependencies-verify.outputs.valid == 'true'
+        shell: bash
         run: |
-          npm ci
-          npm run build -- --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
+          npm run prepare --workspaces --if-present
+          npm run postinstall
 
-      - name: Install, test, and build personal-server
+      - name: Install playwright-runner dependencies
+        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        working-directory: playwright-runner
+        run: npm ci
+
+      - name: Install personal-server dependencies
+        if: steps.installed-dependencies-verify.outputs.valid != 'true'
+        working-directory: personal-server
+        run: npm ci
+
+      - name: Install PDPP runtime dependencies
+        run: node scripts/ensure-pdpp-runtime.js
+
+      # Save the trees as installed, before any build or test touches them:
+      # the personal-server build replaces symlinks in its node_modules.
+      - name: Save installed dependencies
+        # Pull requests never build Intel macOS, so nothing would restore its tree.
+        if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true' && steps.installed-inputs.outputs.paths != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.installed-inputs.outputs.paths }}
+          key: ${{ steps.installed-dependencies.outputs.cache-primary-key }}
+
+      - name: Build playwright-runner
+        working-directory: playwright-runner
+        run: npm run build -- --require-browser --target ${{ matrix.pkg_target }} --output dist/${{ matrix.binary_name }}
+
+      - name: Test and build personal-server
         working-directory: personal-server
         run: |
-          npm ci
           npm run test:security
           npm run build
 
@@ -331,11 +402,27 @@ jobs:
         working-directory: personal-server
         run: node scripts/verify-artifact-relocatable.js
 
-      - name: Install PDPP runtime dependencies
-        run: node scripts/ensure-pdpp-runtime.js
+      # Native packages the reference stack rebuilds from source for the bundled
+      # Node (over a minute on Windows). The directory keys each set by package
+      # versions, Node version and platform, so a restore from an older
+      # lockfile is used only where it still matches. The key also covers the
+      # sidecar's Node version (scripts/stage-pdpp-node.mjs), so a new Node
+      # gets a new entry that is saved. Saved by integration pushes only, like
+      # the other caches.
+      - name: Restore rebuilt native packages
+        id: native-rebuild
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/native-rebuild
+          key: native-rebuild-v1-${{ matrix.artifact_key }}-${{ hashFiles('package-lock.json', 'scripts/stage-pdpp-node.mjs') }}
+          restore-keys: native-rebuild-v1-${{ matrix.artifact_key }}-
 
       - name: Stage reference-stack roots
         shell: bash
+        env:
+          NATIVE_REBUILD_CACHE_DIR: ${{ runner.temp }}/native-rebuild
         run: |
           set -euo pipefail
           node_binary="src-tauri/binaries/pdpp-node-${{ matrix.target }}"
@@ -347,6 +434,14 @@ jobs:
             --target "${{ matrix.target }}" \
             --profile release
           node scripts/ensure-console-stack.js --profile release
+
+      - name: Save rebuilt native packages
+        if: github.event_name == 'push' && steps.native-rebuild.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/native-rebuild
+          key: ${{ steps.native-rebuild.outputs.cache-primary-key }}
 
       - name: Smoke staged reference and Console stacks
         shell: bash
@@ -369,6 +464,11 @@ jobs:
         uses: ./.github/actions/dependency-download-cache
         with:
           save: 'true'
+          # The installed tree replaces the npm downloads on macOS and Windows.
+          # On Linux they stay: the reference test lanes share that cache key.
+          # A run that restored the tree installed nothing, so it has no
+          # downloads to save.
+          npm-downloads: ${{ matrix.os_family == 'linux' && steps.installed-dependencies-verify.outputs.valid != 'true' }}
 
       - name: Verify staged reference implementation
         shell: bash
@@ -406,13 +506,30 @@ jobs:
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # action-v1.0.0
         env:
           ARCH: ${{ matrix.os_family == 'linux' && 'x86_64' || '' }}
+          # Tauri's beforeBuildCommand runs the same ensure-* scripts the
+          # "Stage reference-stack roots" step already ran, rebuilding the
+          # Console from source and re-hashing the reference stack that
+          # "Verify staged reference implementation" has just checked. With
+          # this set, each script reuses its staged root only when the
+          # inputs it recorded still match the tree and every staged file
+          # still matches its manifest; otherwise it fails rather than build
+          # a root no earlier step checked. The root that was smoke-tested
+          # and verified is the root that ships.
+          PDPP_REUSE_STAGED_STACKS: "1"
         with:
-          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}
+          # Pull requests only need to prove that the app builds with every
+          # resource in place, so they skip packaging work nobody consumes:
+          # Windows builds no installer (packing it takes 5 to 7 minutes; the
+          # verifier checks the unpacked app instead), and Linux builds the
+          # AppImage only, not the deb.
+          # Releases and the merge-candidate build keep all of it.
+          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}
 
       - name: Finalize platform bundles
         shell: bash
         run: |
           set -euo pipefail
+          PR_BUILD="${{ github.event_name == 'pull_request' }}"
           bundle_root="src-tauri/target/${{ matrix.target }}/release/bundle"
           if [ "${{ matrix.verify_reference_stacks }}" = "true" ]; then
             stack_verification_enabled=true
@@ -445,19 +562,25 @@ jobs:
 
               node scripts/package-macos-node-helper.mjs "$app"
 
-              version=$(node -p "require('./src-tauri/tauri.conf.json').version")
-              arch=$(echo "${{ matrix.target }}" | cut -d- -f1)
-              dmg_path="$bundle_root/dmg/DataConnect_${version}_${arch}.dmg"
-              staging_dir="$RUNNER_TEMP/dmg-${arch}"
-              rm -rf "$staging_dir"
-              mkdir -p "$bundle_root/dmg"
-              find "$bundle_root/dmg" -maxdepth 1 -type f -name '*.dmg' -delete
-              mkdir -p "$staging_dir"
-              cp -R "$app" "$staging_dir/"
-              ln -s /Applications "$staging_dir/Applications"
-              node scripts/create-macos-dmg.mjs --volume-name DataConnect --source-folder "$staging_dir" --output "$dmg_path"
+              # Pull requests verify the finalized .app and skip the DMG.
+              if [ "$PR_BUILD" != "true" ]; then
+                version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+                arch=$(echo "${{ matrix.target }}" | cut -d- -f1)
+                dmg_path="$bundle_root/dmg/DataConnect_${version}_${arch}.dmg"
+                staging_dir="$RUNNER_TEMP/dmg-${arch}"
+                rm -rf "$staging_dir"
+                mkdir -p "$bundle_root/dmg"
+                find "$bundle_root/dmg" -maxdepth 1 -type f -name '*.dmg' -delete
+                mkdir -p "$staging_dir"
+                cp -R "$app" "$staging_dir/"
+                ln -s /Applications "$staging_dir/Applications"
+                node scripts/create-macos-dmg.mjs --volume-name DataConnect --source-folder "$staging_dir" --output "$dmg_path"
+              fi
             done
             verification_args=(--platform macos --expected-arch "${{ matrix.expected_arch }}" --bundle-root "$bundle_root")
+            if [ "$PR_BUILD" = "true" ]; then
+              verification_args+=(--skip-dmg)
+            fi
             if [ "$stack_verification_enabled" = "true" ]; then
               verification_args+=(--verify-reference-stacks)
             fi
@@ -466,19 +589,27 @@ jobs:
 
           if [ "${{ matrix.os_family }}" = "linux" ]; then
             node scripts/finalize-linux-appimage.js --appimage-dir "$bundle_root/appimage"
+            verification_args=(--platform linux --bundle-root "$bundle_root")
             if [ "$stack_verification_enabled" = "true" ]; then
-              node scripts/verify-bundled-personal-server.mjs --platform linux --bundle-root "$bundle_root" --verify-reference-stacks
-            else
-              node scripts/verify-bundled-personal-server.mjs --platform linux --bundle-root "$bundle_root"
+              verification_args+=(--verify-reference-stacks)
             fi
+            if [ "$PR_BUILD" = "true" ]; then
+              verification_args+=(--skip-deb)
+            fi
+            node scripts/verify-bundled-personal-server.mjs "${verification_args[@]}"
           fi
 
           if [ "${{ matrix.os_family }}" = "windows" ]; then
+            verification_args=(--platform windows --bundle-root "$bundle_root")
             if [ "$stack_verification_enabled" = "true" ]; then
-              node scripts/verify-bundled-personal-server.mjs --platform windows --bundle-root "$bundle_root" --verify-reference-stacks
-            else
-              node scripts/verify-bundled-personal-server.mjs --platform windows --bundle-root "$bundle_root"
+              verification_args+=(--verify-reference-stacks)
             fi
+            if [ "$PR_BUILD" = "true" ]; then
+              # tauri-build copies the resources under Cargo's build directory.
+              unpacked_root="${CARGO_BUILD_BUILD_DIR:-src-tauri/target}/${{ matrix.target }}/release"
+              verification_args+=(--skip-installer --unpacked-root "$unpacked_root")
+            fi
+            node scripts/verify-bundled-personal-server.mjs "${verification_args[@]}"
           fi
 
       - name: Stage verified release artifacts

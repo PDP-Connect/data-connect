@@ -147,7 +147,7 @@ const SORT_NEWEST_ARIA_RE = /aria-pressed=\{order === "newest"\}/;
 const SORT_OLDEST_ARIA_RE = /aria-pressed=\{order === "oldest"\}/;
 const DATE_PRESET_ARIA_CHECKED_RE = /aria-checked=\{selected\}/;
 const RAW_JSON_DISCLOSURE_RE =
-  /<details className="rr-x-raw rr-x-inspector-details">[\s\S]*<summary>Details<\/summary>[\s\S]*<summary>Raw JSON<\/summary>[\s\S]*<pre>\{record\.bodyJson\}<\/pre>/;
+  /<details className="rr-x-raw rr-x-inspector-details">[\s\S]*<summary>Details<\/summary>[\s\S]*<summary>\{anyHidden \? RAW_JSON_NORMALIZED_LABEL : RAW_JSON_LABEL\}<\/summary>[\s\S]*<pre>\{rawJson\}<\/pre>/;
 const INSPECTOR_OPEN_FULL_RECORD_TOP_RE = /<SheetHead>[\s\S]*recordHref \? <a href=\{recordHref\}>Open full record →<\/a>/;
 const CANVAS_RECORD_HREF_RE = /recordHref=\{!feedStateOnly && data\.peek \? buildRecordDetailHref\(recordsBasePath, data\.peek\) : null\}/;
 const CANVAS_COUNT_LINE_RE = /<ExploreScopeLine[\s\S]*countLine=\{exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleFeed\.length \}\) : null\}/;
@@ -174,7 +174,7 @@ const GENERIC_KV_CSS_RE = /\.rr-x-kv\s*\{/;
 // role is parsed via parseFieldRole (unknown roles drop → generic fallback).
 const ASSEMBLER_ROLES_SEAM_RE =
   /function declaredRolesFromCapabilities\([\s\S]*\):\s*DeclaredFieldRoles\s*\{[\s\S]*parseFieldRole\(cap\.role\)/;
-const ASSEMBLER_PASSES_ROLES_RE = /buildRecordPreview\(kind, data, dtypes, droles\)/;
+const ASSEMBLER_PASSES_ROLES_RE = /buildRecordPreview\(kind, data, dtypes, droles(?:, [^)]*\)?)?\)/;
 // The live feed uses one shared presentation rule for its title and context.
 const CANVAS_RECORD_ROW_HELPER_RE = /const \{ title, source: sourceName, kind, time \} = exploreRecordRow\(entry, useExploreNow\(\)\);/;
 const CANVAS_ROW_CONTEXT_RE = /<span className="rr-x-row__meta">\{kind\} · \{sourceName\}<\/span>/;
@@ -362,7 +362,7 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
@@ -490,7 +490,7 @@ test("Explore rows use Today's relative time and amount presentation", async () 
 test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} now={useExploreNow()} zone={zone} />"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
   assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));

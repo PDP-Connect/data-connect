@@ -33,16 +33,18 @@ interface Props {
   pendingHorizons: readonly RefCoverageHorizon[] | null | undefined;
   /** The person's own zone; a date here is the day it was for them. */
   zone: PersonZone;
+  /** The person's language, for every date written here. */
+  language: string;
 }
 
-function formatValue(value: string | null | undefined, zone: PersonZone): string {
+function formatValue(value: string | null | undefined, zone: PersonZone, language: string): string {
   if (!value?.trim()) return "Not supplied";
   if (!/^\d{4}-\d{2}-\d{2}(?:T.*)?$/.test(value)) return formatChoice(value);
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "Date unavailable";
   const now = Date.now();
   if (Math.abs(now - date.getTime()) < 7 * 24 * 60 * 60 * 1000) return formatRelative(date, now);
-  return personDate(value, zone);
+  return personDate(value, zone, language, now);
 }
 
 function formatInputDate(value: string | null | undefined): string {
@@ -53,16 +55,16 @@ function formatChoice(value: string): string {
   return value.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
 }
 
-function EvidenceField({ label, value, zone }: { label: string; value: string | null | undefined; zone: PersonZone }) {
+function EvidenceField({ label, value, zone, language }: { label: string; value: string | null | undefined; zone: PersonZone; language: string }) {
   return (
     <div>
       <dt className="pdpp-caption text-muted-foreground">{label}</dt>
-      <dd className="pdpp-body break-words text-foreground">{formatValue(value, zone)}</dd>
+      <dd className="pdpp-body break-words text-foreground">{formatValue(value, zone, language)}</dd>
     </div>
   );
 }
 
-function HorizonEvidence({ horizons, zone }: { horizons: readonly RefCoverageHorizon[]; zone: PersonZone }) {
+function HorizonEvidence({ horizons, language, zone }: { horizons: readonly RefCoverageHorizon[]; language: string; zone: PersonZone }) {
   if (horizons.length === 0) {
     return null;
   }
@@ -73,16 +75,16 @@ function HorizonEvidence({ horizons, zone }: { horizons: readonly RefCoverageHor
       {horizons.map((horizon) => (
     <div className="border-t border-border pt-3" key={horizon.horizonId}>
           <dl className="grid gap-3 sm:grid-cols-2">
-            <EvidenceField zone={zone} label="Kind of record" value={horizon.stream} />
-            <EvidenceField zone={zone} label="Earliest available" value={horizon.earliestAvailable} />
-            <EvidenceField zone={zone} label="Basis" value={horizon.basis} />
-            <EvidenceField zone={zone} label="Reason" value={horizon.reason} />
-            <EvidenceField zone={zone} label="Confirmed by" value={horizon.confirmedBy} />
-            <EvidenceField zone={zone} label="Confirmed at" value={horizon.confirmedAt} />
-            <EvidenceField zone={zone} label="Superseded at" value={horizon.supersededAt} />
-            <EvidenceField zone={zone} label="Superseded by" value={horizon.supersededByHorizonId} />
-            <EvidenceField zone={zone} label="Status" value={horizon.supersededAt === null ? "Current" : "Superseded"} />
-            <EvidenceField zone={zone} label="Note" value={horizon.note} />
+            <EvidenceField language={language} zone={zone} label="Kind of record" value={horizon.stream} />
+            <EvidenceField language={language} zone={zone} label="Earliest available" value={horizon.earliestAvailable} />
+            <EvidenceField language={language} zone={zone} label="Basis" value={horizon.basis} />
+            <EvidenceField language={language} zone={zone} label="Reason" value={horizon.reason} />
+            <EvidenceField language={language} zone={zone} label="Confirmed by" value={horizon.confirmedBy} />
+            <EvidenceField language={language} zone={zone} label="Confirmed at" value={horizon.confirmedAt} />
+            <EvidenceField language={language} zone={zone} label="Superseded at" value={horizon.supersededAt} />
+            <EvidenceField language={language} zone={zone} label="Superseded by" value={horizon.supersededByHorizonId} />
+            <EvidenceField language={language} zone={zone} label="Status" value={horizon.supersededAt === null ? "Current" : "Superseded"} />
+            <EvidenceField language={language} zone={zone} label="Note" value={horizon.note} />
           </dl>
         </div>
       ))}
@@ -173,17 +175,17 @@ function HorizonForm({
   );
 }
 
-function LossEvidence({ record, zone }: { record: RefAcknowledgedLossRecord; zone: PersonZone }) {
+function LossEvidence({ record, language, zone }: { record: RefAcknowledgedLossRecord; language: string; zone: PersonZone }) {
   return (
     <div className="border-t border-border pt-3">
       <h3 className="pdpp-body font-medium text-foreground">Recorded loss acknowledgement</h3>
       <dl className="mt-3 grid gap-3 sm:grid-cols-2">
-        <EvidenceField zone={zone} label="Cause" value={record.cause} />
-        <EvidenceField zone={zone} label="Scope" value={record.scope} />
-        <EvidenceField zone={zone} label="Acknowledged by" value={record.acknowledgedBy} />
-        <EvidenceField zone={zone} label="Acknowledged at" value={record.acknowledgedAt} />
-        <EvidenceField zone={zone} label="Kinds of record" value={record.streams?.join(", ") || "All kinds of record"} />
-        <EvidenceField zone={zone} label="Note" value={record.note} />
+        <EvidenceField language={language} zone={zone} label="Cause" value={record.cause} />
+        <EvidenceField language={language} zone={zone} label="Scope" value={record.scope} />
+        <EvidenceField language={language} zone={zone} label="Acknowledged by" value={record.acknowledgedBy} />
+        <EvidenceField language={language} zone={zone} label="Acknowledged at" value={record.acknowledgedAt} />
+        <EvidenceField language={language} zone={zone} label="Kinds of record" value={record.streams?.join(", ") || "All kinds of record"} />
+        <EvidenceField language={language} zone={zone} label="Note" value={record.note} />
       </dl>
     </div>
   );
@@ -280,6 +282,7 @@ export function ConnectionConfirmation({
   error,
   latestKnownGaps,
   message,
+  language,
   pendingHorizons,
   zone,
 }: Props) {
@@ -338,7 +341,7 @@ export function ConnectionConfirmation({
         stream={candidate.stream}
       />
     )),
-    <HorizonEvidence horizons={pendingHorizons ?? []} zone={zone} />,
-    acknowledgedLoss ? <LossEvidence record={acknowledgedLoss} zone={zone} /> : null
+    <HorizonEvidence horizons={pendingHorizons ?? []} language={language} zone={zone} />,
+    acknowledgedLoss ? <LossEvidence record={acknowledgedLoss} language={language} zone={zone} /> : null
   );
 }

@@ -91,12 +91,12 @@ async function readForm(req) {
   return new URLSearchParams(Buffer.concat(chunks).toString("utf8"))
 }
 
-function authorizationRequest(params, callbackUrl) {
+function authorizationRequest(params, callbackUrl, clients) {
   const state = params.get("state")
   const nonce = params.get("nonce")
   const challenge = params.get("code_challenge") ?? ""
   if (
-    params.get("client_id") !== clientId ||
+    !clients.has(params.get("client_id")) ||
     params.get("redirect_uri") !== callbackUrl ||
     params.get("response_type") !== "code" ||
     !params.get("scope")?.split(" ").includes("openid") ||
@@ -106,7 +106,7 @@ function authorizationRequest(params, callbackUrl) {
     !nonce
   )
     return null
-  return { challenge, nonce, state, expires: nowSeconds() + lifetime }
+  return { challenge, clientId: params.get("client_id"), nonce, state, expires: nowSeconds() + lifetime }
 }
 
 function authorizationPage(attempt) {
@@ -166,10 +166,11 @@ function fixtureHandler(callbackUrl, attempts, codes, state) {
         })
       case "GET /jwks":
         state.jwksRequests += 1
+        state.keyArrived?.()
         await state.keyHold
         return json(res, 200, { keys: state.jwks })
       case "GET /authorize": {
-        const request = authorizationRequest(url.searchParams, callbackUrl)
+        const request = authorizationRequest(url.searchParams, callbackUrl, state.clients)
         if (!request) return json(res, 400, { error: "invalid_request" })
         const attempt = opaqueValue()
         attempts.set(attempt, request)
@@ -212,12 +213,14 @@ function fixtureHandler(callbackUrl, attempts, codes, state) {
         if (
           !form ||
           form.get("grant_type") !== "authorization_code" ||
-          form.get("client_id") !== clientId
+          !state.clients.has(form.get("client_id"))
         ) {
           return json(res, 400, { error: "invalid_request" })
         }
         const code = form.get("code")
         const issued = codes.get(code)
+        // The registration the code was issued to is the one that redeems it.
+        if (issued && issued.clientId !== form.get("client_id")) return json(res, 400, { error: "invalid_grant" })
         const verifier = form.get("code_verifier") ?? ""
         if (
           !issued ||
@@ -234,8 +237,10 @@ function fixtureHandler(callbackUrl, attempts, codes, state) {
         const header = encodeJson({ alg: "RS256", kid: state.fault === "unknown-kid" ? "never-published" : state.kid, typ: "JWT" })
         const claims = encodeJson({
           ...issued.person,
+          // A client registered after the first sees its own subject for each person, as a provider with pairwise subjects gives.
+          sub: issued.clientId === clientId ? issued.person.sub : `${issued.person.sub}@${issued.clientId}`,
           iss: state.fault === "wrong-issuer" ? "https://not-the-provider.invalid" : issuer,
-          aud: state.fault === "wrong-audience" ? "another-application" : clientId,
+          aud: state.fault === "wrong-audience" ? "another-application" : issued.clientId,
           auth_time: state.fault === "stale-auth-time" ? issued.authenticatedAt - 3600 : issued.authenticatedAt,
           iat: expired ? issuedAt - 2 * lifetime : issuedAt,
           exp: expired ? issuedAt - lifetime : issuedAt + lifetime,
@@ -320,6 +325,7 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
     const codes = new Map()
     const state = {
       fault: "none",
+      clients: new Set([clientId]),
       kid: keyId,
       signingKey: first.privateKey,
       jwks: [first.jwk],
@@ -328,6 +334,7 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       discoveryHold: undefined,
       discoveryArrived: undefined,
       keyHold: undefined,
+      keyArrived: undefined,
       // Signs under the published key id, so only the signature is wrong.
       otherKey: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey,
     }
@@ -369,6 +376,11 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       state.jwks = [next.jwk]
     }
 
+    /** Registers another client at the provider. It sees its own subject for each person (pairwise subjects). */
+    function registerClient(newClientId) {
+      state.clients.add(newClientId)
+    }
+
     /** Holds every token response until the returned function is called. */
     function holdTokens() {
       let release
@@ -386,15 +398,18 @@ export async function startHouseholdProviderFixture({ callbackUrl }) {
       return { arrived, release: () => { state.discoveryHold = undefined; state.discoveryArrived = undefined; release() } }
     }
 
-    /** Holds every key-set response until the returned function is called. */
+    /** Holds every key-set response until the returned function is called; its `arrived` settles once one is waiting. */
     function holdKeys() {
       let release
+      let arrive
+      const arrived = new Promise(resolve => { arrive = resolve })
       state.keyHold = new Promise(resolve => { release = resolve })
-      return () => { state.keyHold = undefined; release() }
+      state.keyArrived = arrive
+      return Object.assign(() => { state.keyHold = undefined; state.keyArrived = undefined; release() }, { arrived })
     }
 
     return {
-      issuer, clientId, certificatePath, close, setFault, rotateKey, holdTokens, holdKeys, holdDiscovery,
+      issuer, clientId, certificatePath, close, setFault, rotateKey, registerClient, holdTokens, holdKeys, holdDiscovery,
       jwksRequests: () => state.jwksRequests,
     }
   } catch (error) {

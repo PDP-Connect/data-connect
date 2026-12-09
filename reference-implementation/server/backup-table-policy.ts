@@ -353,7 +353,7 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
   },
   people_oidc_identities: {
     classification: "backup_required",
-    reason: "Provider identities must stay attached to their original people across restores.",
+    reason: "Provider identities must stay attached to their original people across restores, with the client they were linked under: a restored backup from before that column is filled in from the active client at startup, and links with no client count as stale.",
   },
   owner_show_on_today_preferences: {
     classification: "backup_required",
@@ -394,6 +394,21 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason:
       "Queued re-derivation of manifest-derived record columns after a manifest publication. Loss leaves those columns derived from the previous manifest until the connector is installed again.",
   },
+  record_live_count_offsets: {
+    classification: "backup_required",
+    reason:
+      "Per-stream corrections a PostgreSQL seed adds to the trigger-kept counts (server/record-live-counts.ts). A consistent snapshot restores them exact with the counts and records; a restore without the records triggers drops every seed and offset at boot.",
+  },
+  record_live_count_seeds: {
+    classification: "backup_required",
+    reason:
+      "Marks which connections' live counts were seeded from a grouped count (server/record-live-counts.ts). A restore of a consistent snapshot keeps it valid; a restore without the records triggers drops every seed at boot.",
+  },
+  record_live_counts: {
+    classification: "backup_required",
+    reason:
+      "Per-connection, per-stream live record counts kept by triggers on records (server/record-live-counts.ts). A consistent snapshot restores them exact with the records they count.",
+  },
   record_rejection_quota: {
     classification: "backup_required",
     reason: "Hosted rejection quota counters bound durable rejection accounting and replay.",
@@ -407,6 +422,10 @@ export const BACKUP_TABLE_INVENTORY: Record<string, BackupTableInventoryEntry> =
     reason: "Current records are durable owner data.",
   },
   retained_size_connection: {
+    classification: "backup_required",
+    reason: "Retained-size rows are rebuildable projections.",
+  },
+  retained_size_epoch: {
     classification: "backup_required",
     reason: "Retained-size rows are rebuildable projections.",
   },
@@ -519,8 +538,11 @@ const POSTGRES_SQLITE_ONLY_TABLES = ["semantic_search_rowid"] as const;
 // SQLite-only exception above rather than part of the shared storage seam.
 // The derived-index maintenance receipt is Postgres-only for the same reason:
 // it records VACUUM/REINDEX windows, which SQLite's backend never runs.
+// Live-count seed offsets exist only on Postgres: SQLite seeds rewrite the
+// counts inside one serialized write transaction instead.
 const SQLITE_POSTGRES_ONLY_TABLES = [
   "postgres_derived_index_maintenance_receipts",
+  "record_live_count_offsets",
   "semantic_hnsw_index_build",
 ] as const;
 
