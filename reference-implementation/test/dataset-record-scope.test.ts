@@ -130,6 +130,9 @@ eachBackend("blob reads preserve shared content and list only the checked person
   assert.deepEqual((await store.loadContentAddressedBlob(PERSON_A, "blob_a"))?.data, Buffer.alloc(7, 1));
   assert.deepEqual((await store.loadContentAddressedBlob(PERSON_B, "blob_a"))?.data, Buffer.alloc(7, 1));
   assert.equal(await store.loadContentAddressedBlob(PERSON_C, "blob_a"), null);
+  assert.equal(await store.loadBlobSize(PERSON_A, "blob_a"), 7);
+  assert.equal(await store.loadBlobSize(PERSON_B, "blob_a"), 7);
+  assert.equal(await store.loadBlobSize(PERSON_C, "blob_a"), null);
   assert.deepEqual((await store.listBlobBindings(PERSON_A, "blob_a")).map((row) => row.connector_instance_id), ["a"]);
   assert.deepEqual((await store.listBlobBindings(PERSON_B, "blob_a", { limit: 1 })).map((row) => row.connector_instance_id), ["b"]);
   assert.deepEqual(await store.listBlobBindings(PERSON_C, "blob_a"), []);

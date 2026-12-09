@@ -4052,8 +4052,21 @@ export async function postgresLoadContentAddressedBlob(scope: PersonScope, blobI
  * a record's `blob_ref.size_bytes` without pulling the blob's bytes into
  * memory. Mirrors `blobsGetSizeById` (SQLite).
  */
-export async function postgresLoadBlobSize(blobId: string): Promise<number | null> {
-  const result = await postgresQuery("SELECT size_bytes FROM blobs WHERE blob_id = $1", [blobId]);
+export async function postgresLoadBlobSize(scope: PersonScope, blobId: string): Promise<number | null> {
+  const origin = postgresPersonConnectionFilter(scope, 2, "blobs.connector_instance_id");
+  const binding = postgresPersonConnectionFilter(scope, 2, "binding.connector_instance_id");
+  const result = await postgresQuery(
+    `SELECT size_bytes
+     FROM blobs
+     WHERE blob_id = $1
+       AND (
+         ${origin.sql} OR EXISTS (
+           SELECT 1 FROM blob_bindings AS binding
+           WHERE binding.blob_id = blobs.blob_id AND ${binding.sql}
+         )
+       )`,
+    [blobId, origin.param]
+  );
   const row = result.rows[0];
   return row && row.size_bytes !== undefined && row.size_bytes !== null ? Number(row.size_bytes) : null;
 }

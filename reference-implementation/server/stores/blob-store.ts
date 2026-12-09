@@ -71,7 +71,7 @@ export interface BlobStore {
    * `blob_ref.size_bytes` without loading the blob's data into memory.
    * `null` when the blob row does not exist.
    */
-  loadBlobSize: (blobId: string) => MaybeAsync<number | null>;
+  loadBlobSize: (scope: PersonScope, blobId: string) => MaybeAsync<number | null>;
   loadContentAddressedBlob: (scope: PersonScope, blobId: string) => MaybeAsync<BlobRow | null>;
 }
 
@@ -103,8 +103,8 @@ export function createBlobStore(): BlobStore {
       ): MaybeAsync<readonly BlobBinding[]> {
         return postgresListBlobBindings(scope, blobId, { limit }) as unknown as Promise<readonly BlobBinding[]>;
       },
-      loadBlobSize(blobId: string): MaybeAsync<number | null> {
-        return postgresLoadBlobSize(blobId);
+      loadBlobSize(scope: PersonScope, blobId: string): MaybeAsync<number | null> {
+        return postgresLoadBlobSize(scope, blobId);
       },
       loadContentAddressedBlob(scope: PersonScope, blobId: string): MaybeAsync<BlobRow | null> {
         return postgresLoadContentAddressedBlob(scope, blobId) as unknown as Promise<BlobRow | null>;
@@ -122,8 +122,9 @@ export function createBlobStore(): BlobStore {
       const { rows } = getMany<BlobBinding>(referenceQueries.blobsListBindingsById, [blobId, blobId, personId], { limit });
       return rows;
     },
-    loadBlobSize(blobId: string): number | null {
-      const row = getOne<{ size_bytes: number }>(referenceQueries.blobsGetSizeById, [blobId]);
+    loadBlobSize(scope: PersonScope, blobId: string): number | null {
+      const { personId } = requirePersonScope(scope);
+      const row = getOne<{ size_bytes: number }>(referenceQueries.blobsGetSizeById, [blobId, personId, personId]);
       return row ? row.size_bytes : null;
     },
     loadContentAddressedBlob(scope: PersonScope, blobId: string): BlobRow | null {
