@@ -25,7 +25,7 @@ test("the connect form fold renders the authored words, not the server message",
   assert.doesNotMatch(parts, /message\.replaceAll/);
 });
 
-/** Each sentence with the files that write it today (paths from this folder). The job that moves them to the home updates this table. */
+/** Each sentence with the files that show it (paths from this folder). Each file takes the sentence from the home by name; none writes it again. */
 const SHARED: ReadonlyArray<readonly [string, string, readonly string[]]> = [
   ["SECURE_BROWSER_BUSY", SECURE_BROWSER_BUSY, ["../connect/browser-session/[connectorId]/launch/launch-result.ts", "../connect/flow-preview.ts"]],
   [
@@ -44,7 +44,9 @@ const SHARED: ReadonlyArray<readonly [string, string, readonly string[]]> = [
 for (const [name, text, files] of SHARED) {
   test(`source: ${name} is the text every connect screen shows, so a hand edit of one is caught`, () => {
     for (const file of files) {
-      assert.ok(readFileSync(new URL(file, import.meta.url), "utf8").includes(text), `${file} no longer contains "${text}"`);
+      const source = readFileSync(new URL(file, import.meta.url), "utf8");
+      assert.ok(source.includes(name), `${file} no longer takes ${name} from the home`);
+      assert.ok(!source.includes(text), `${file} writes "${text}" again instead of using ${name}`);
     }
   });
 }

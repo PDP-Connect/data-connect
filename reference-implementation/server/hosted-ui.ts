@@ -1084,6 +1084,7 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   font-size: 0.8125rem;
 }
 .hosted-ui-console-page .hosted-ui-details > summary {
+  color: var(--primary);
   cursor: pointer;
   min-height: 44px;
   display: flex;

@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * Pure formatting helpers that turn the reference's per-stream Collection
  * Report (`collection_report` on a connector summary,
@@ -80,8 +83,8 @@ export function formatPendingDetailGapsLabel(count: number, isFloor = false): st
     return null;
   }
   const safeCount = Math.floor(count);
-  const noun = safeCount === 1 ? "pending gap" : "pending gaps";
-  return `${isFloor ? "at least " : ""}${safeCount.toLocaleString()} ${noun}`;
+  const label = countWords(safeCount, { one: "pending gap", other: "pending gaps" }, DEFAULT_LANGUAGE);
+  return isFloor ? `at least ${label}` : label;
 }
 
 function proofLabelForStrategy(strategy: RefCollectionReportEntry["coverage_strategy"]): string | null {
@@ -187,7 +190,7 @@ export function runStatusWithCollectionReportGaps(
  */
 function buildCountsLine(entry: RefCollectionReportEntry): { label: string | null; title: string } {
   const collected = Number.isFinite(entry.collected) ? entry.collected : 0;
-  const collectedText = collected.toLocaleString();
+  const collectedText = formatCount(collected, DEFAULT_LANGUAGE);
   const proofLabel =
     entry.coverage_condition === "complete" && checkpointProvesBoundary(entry.checkpoint)
       ? proofLabelForStrategy(entry.coverage_strategy)
@@ -195,7 +198,7 @@ function buildCountsLine(entry: RefCollectionReportEntry): { label: string | nul
   if (proofLabel) {
     const considered =
       typeof entry.considered === "number" && Number.isFinite(entry.considered)
-        ? entry.considered.toLocaleString()
+        ? formatCount(entry.considered, DEFAULT_LANGUAGE)
         : null;
     const proofExplanation = proofExplanationForStrategy(entry.coverage_strategy);
     return {
@@ -229,18 +232,18 @@ function buildKnownDenominatorCountsLine(
   collected: number,
   collectedText: string
 ): { label: string; title: string } {
-  const considered = consideredCount.toLocaleString();
+  const considered = formatCount(consideredCount, DEFAULT_LANGUAGE);
   // Honesty clamp: the rendered fraction numerator can never exceed its
   // denominator. The title keeps the raw count visible when clamping occurs.
   const overReported = collected > consideredCount;
-  const clampedNumerator = Math.min(collected, consideredCount).toLocaleString();
+  const clampedNumerator = formatCount(Math.min(collected, consideredCount), DEFAULT_LANGUAGE);
   if (typeof entry.covered === "number" && Number.isFinite(entry.covered)) {
-    const covered = Math.min(entry.covered, consideredCount).toLocaleString();
+    const covered = formatCount(Math.min(entry.covered, consideredCount), DEFAULT_LANGUAGE);
     const overCovered = entry.covered > consideredCount;
     if (overCovered) {
       return {
         label: `${covered} / ${considered} covered · ${collectedText} collected`,
-        title: `This run accounted for ${entry.covered.toLocaleString()} of ${considered} considered records for this stream — more than the considered denominator, so the displayed covered fraction is clamped to ${considered} / ${considered}. It collected ${collectedText}; covered also includes records deliberately suppressed because they were unchanged.`,
+        title: `This run accounted for ${formatCount(entry.covered, DEFAULT_LANGUAGE)} of ${considered} considered records for this stream — more than the considered denominator, so the displayed covered fraction is clamped to ${considered} / ${considered}. It collected ${collectedText}; covered also includes records deliberately suppressed because they were unchanged.`,
       };
     }
     return {

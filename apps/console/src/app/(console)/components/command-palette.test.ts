@@ -62,7 +62,7 @@ const CONSOLE_REEXPORTS_UNIFIED_RE =
   /export \{[\s\S]*CommandPalette[\s\S]*\} from "@pdpp\/operator-ui\/components\/command-palette"/;
 const PROVIDER_SHORTCUT_RE = /\(e\.metaKey \|\| e\.ctrlKey\) && e\.key\.toLowerCase\(\) === "k"/;
 const SHELL_HAS_SHORTCUT_RE = /metaKey[\s\S]{0,40}ctrlKey[\s\S]{0,80}"k"/;
-const PALETTE_IMPORTS_DIALOG_RE = /import \{[^}]*\bDialog\b[^}]*\} from "\.\.\/ui\/dialog\.tsx"/;
+const PALETTE_IMPORTS_DIALOG_RE = /import \{[^}]*\bIcDialog as Dialog\b[^}]*\} from "@pdpp\/brand-react\/dialog"/;
 const PALETTE_DIALOG_ONOPENCHANGE_RE = /<Dialog[\s\S]*onOpenChange=\{[\s\S]*palette\.close\(\)/;
 const PALETTE_INITIAL_FOCUS_RE = /initialFocus=\{inputRef\}/;
 const PALETTE_NO_MICROTASK_RE = /queueMicrotask/;

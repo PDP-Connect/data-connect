@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isActiveSourceRunStatus } from "@pdpp/display";
+import { isActiveRunStatus } from "@pdpp/display/run-status";
 
 /**
  * Connector-summary liveness from ref-control's `isActiveRunSummaryStatus`.
@@ -12,7 +12,7 @@ import { isActiveSourceRunStatus } from "@pdpp/display";
  * console-facing name that several route modules and invariant tests pin.
  */
 export function isActiveConnectorRunSummaryStatus(status: string): boolean {
-  return isActiveSourceRunStatus(status);
+  return isActiveRunStatus(status);
 }
 
 /** Synthetic scheduler gate decisions have no run id and are not navigable syncs. */

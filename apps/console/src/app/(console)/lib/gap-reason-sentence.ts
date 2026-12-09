@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatCount } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 import { slowDownCause } from "./source-status-words.ts";
 import { midSentenceKind, singularNoun } from "./source-record-label.ts";
 
@@ -57,15 +60,17 @@ const SET_ASIDE_TAIL = "The rest keeps syncing.";
  */
 export function setAsideItemsSentence(
   streamLabels: readonly (string | null)[],
-  source?: { displayName: string }
+  source?: { displayName: string },
+  keepSyncing = true,
 ): string | null {
   const count = streamLabels.length;
   if (count === 0) return null;
+  const tail = keepSyncing ? ` ${SET_ASIDE_TAIL}` : "";
   const labels = new Set(streamLabels.map((label) => midSentenceKind(label, source)));
   const kind = labels.size === 1 ? ([...labels][0] ?? null) : null;
   if (count === 1) {
     const noun = (kind && singularNoun(kind)) || "item";
-    return `1 ${noun} could not be copied after several tries, so DataConnect set it aside. ${SET_ASIDE_TAIL}`;
+    return `1 ${noun} could not be copied after several tries, so DataConnect set it aside.${tail}`;
   }
-  return `${count.toLocaleString("en-US")} ${kind ?? "items"} could not be copied after several tries, so DataConnect set them aside. ${SET_ASIDE_TAIL}`;
+  return `${formatCount(count, DEFAULT_LANGUAGE)} ${kind ?? "items"} could not be copied after several tries, so DataConnect set them aside.${tail}`;
 }

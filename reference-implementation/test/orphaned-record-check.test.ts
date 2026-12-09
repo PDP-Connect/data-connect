@@ -18,6 +18,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { systemScope } from "../server/person-scope.ts";
 import { checkOrphanedRecordsAtBoot, findOrphanedRecords } from "../lib/orphaned-record-check.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
@@ -103,7 +104,7 @@ test("a live record whose connection row is gone is reported as orphaned", async
     insertRecord("cin_gone", "amazon", "orders", "k2");
     insertRecord("cin_gone", "amazon", "order_items", "k3");
 
-    const result = await findOrphanedRecords();
+    const result = await findOrphanedRecords(systemScope("test"));
 
     assert.equal(result.orphanedInstanceCount, 1, "only the connection-less instance counts");
     assert.equal(result.orphanedRecordCount, 3, "every live record under it counts");
@@ -120,7 +121,7 @@ test("a deleted (tombstoned) record under a missing connection is not counted as
   await withDb(async () => {
     insertRecord("cin_gone", "amazon", "orders", "k1", { deleted: true });
 
-    const result = await findOrphanedRecords();
+    const result = await findOrphanedRecords(systemScope("test"));
 
     assert.equal(result.orphanedRecordCount, 0, "soft-deleted rows are already invisible by intent");
     assert.equal(result.orphanedInstanceCount, 0);
@@ -132,7 +133,7 @@ test("boot check logs at error level and names the stranded instance", async () 
     insertRecord("cin_gone", "amazon", "orders", "k1");
     const logger = capturingLogger();
 
-    await checkOrphanedRecordsAtBoot(logger);
+    await checkOrphanedRecordsAtBoot(systemScope("test"), logger);
 
     const errors = logger.entries.filter((e) => e.level === "error");
     assert.equal(errors.length, 1, "a strand must be reported exactly once, at error level");
@@ -152,7 +153,7 @@ test("a clean database reports positively rather than silently", async () => {
     insertRecord("cin_live", "gmail", "messages", "k1");
     const logger = capturingLogger();
 
-    const result = await checkOrphanedRecordsAtBoot(logger);
+    const result = await checkOrphanedRecordsAtBoot(systemScope("test"), logger);
 
     assert.equal(result.orphanedRecordCount, 0);
     assert.equal(logger.entries.filter((e) => e.level === "error").length, 0, "no strand, no error");
@@ -169,7 +170,7 @@ test("a stranded group names the connector it belongs to, not just an opaque id"
     insertRecord("cin_gone", "amazon", "orders", "k1");
     insertRecord("cin_gone", "amazon", "order_items", "k2");
 
-    const result = await findOrphanedRecords();
+    const result = await findOrphanedRecords(systemScope("test"));
 
     // The whole point of the field: "which of my sources is this?" must be
     // answerable from the report alone. `cin_gone` names nothing to a reader.
@@ -184,7 +185,7 @@ test("a group whose rows disagree on connector reports mixed rather than picking
     insertRecord("cin_gone", "amazon", "orders", "k1");
     insertRecord("cin_gone", "gmail", "messages", "k2");
 
-    const result = await findOrphanedRecords();
+    const result = await findOrphanedRecords(systemScope("test"));
 
     assert.equal(result.groups[0]?.connectorId, "mixed");
   });
@@ -197,7 +198,7 @@ test("the boot log lists the affected connectors, deduped, alongside the capped 
     insertRecord("cin_gone_c", "gmail", "messages", "k3");
     const logger = capturingLogger();
 
-    await checkOrphanedRecordsAtBoot(logger);
+    await checkOrphanedRecordsAtBoot(systemScope("test"), logger);
 
     const [entry] = logger.entries.filter((e) => e.level === "error");
     assert.deepEqual(
