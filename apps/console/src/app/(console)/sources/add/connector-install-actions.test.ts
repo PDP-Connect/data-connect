@@ -42,10 +42,10 @@ const actions = import("./connector-install-actions.ts");
 const definitionActions = import("./connector-definition-actions.ts");
 
 test("remove definition sends the browser admin session and only the source id", async (t) => {
-  const request = t.mock.method(globalThis, "fetch", async (_url: string | Request | URL, _init?: RequestInit) =>
+  const request = t.mock.method(globalThis, "fetch", async () =>
     Response.json({ object: "connector_definition_removal", data: { connector_id: "practice" } }));
   const { removeConnectorDefinitionAction } = await definitionActions;
-  assert.deepEqual(await removeConnectorDefinitionAction("practice", null, new FormData()), { ok: true });
+  assert.deepEqual(await removeConnectorDefinitionAction("practice"), { ok: true });
   const [url, init] = request.mock.calls[0]!.arguments;
   assert.ok(init);
   assert.equal(url, "http://rs.invalid/v1/owner/connector-install/definitions/remove");
@@ -61,7 +61,7 @@ test("remove definition reports when a data source began using it", async (t) =>
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({ error: { code: "connector_definition_in_use", message: "Fixture refusal." } }, { status: 409 }));
   const { removeConnectorDefinitionAction } = await definitionActions;
-  assert.deepEqual(await removeConnectorDefinitionAction("practice", null, new FormData()), { ok: false, reason: "in_use" });
+  assert.deepEqual(await removeConnectorDefinitionAction("practice"), { ok: false, reason: "in_use" });
 });
 
 test("the Add action sends only the chosen digest to the guarded install operation", async (t) => {
