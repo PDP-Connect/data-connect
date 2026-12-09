@@ -31,7 +31,7 @@ function refusal(problem: string, pinned: string, dataDir: string): InstanceIden
     `${problem} The identity file is kept in the data folder, set by PDPP_DATA_DIR (now ${dataDir}); ` +
       "put that folder on a volume that survives a redeploy, and give every server process on this database the same one. " +
       `If this is a new server on purpose, start once with ${ACCEPT_NEW_IDENTITY_ENV}=${pinned}. ` +
-      "Invitation links and attached desktops made under the old identity then stop working.",
+      "Desktops attached under the old identity then have to be attached again; invitation links already sent keep working.",
   );
 }
 

@@ -1,9 +1,11 @@
 # The server's identity file
 
-Invitation links and attached desktops are made from the server's identity, a key kept in
-`instance-identity.json` inside the data folder (`PDPP_DATA_DIR`). The file is outside the
-database. If it is replaced, every invitation link made before stops working and attached
-desktops stop trusting the server.
+Attached desktops trust the server's identity, a key kept in `instance-identity.json` inside the
+data folder (`PDPP_DATA_DIR`). The file is outside the database. If it is replaced, attached
+desktops stop trusting the server. Invitation links already sent keep working (the server checks a
+link against what it stored, not against the key), but an invitation made before the change can no
+longer be shown again by pressing "Make invite link" with the same name: the server refuses that
+retry, and the admin makes a new invitation instead.
 
 ## What the server checks
 
@@ -25,10 +27,10 @@ uses one database the same folder. How to mount it: `deploy/docker/README.md` an
 
 Start once with `PDPP_ACCEPT_NEW_INSTANCE_IDENTITY=<the fingerprint in the refusal message>`.
 The server then records the identity in the folder as the new one. The value names the identity
-being given up, so a wrong value does nothing and the setting is harmless if left in place. Links
-made under the old identity stop working. Remove the setting after the start.
+being given up, so a wrong value does nothing and the setting is harmless if left in place.
+Desktops attached under the old identity must be attached again. Remove the setting after the start.
 
-## Moving an existing server onto a new data folder and keeping its links
+## Moving an existing server onto a new data folder and keeping its identity
 
 The old identity file is the one in the old container's folder (`/app/data` before the reference
 image set `PDPP_DATA_DIR`, otherwise the folder `PDPP_DATA_DIR` named). It is the server's

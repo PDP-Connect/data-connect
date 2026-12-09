@@ -3,8 +3,8 @@
 
 /**
  * The identity file and the database must agree. Risk: a redeploy that loses the data folder, or a second
- * server process with a folder of its own, quietly gets a new identity, and every invitation link made
- * under the old one stops working with no sign why. Oracle: the database remembers the public fingerprint
+ * server process with a folder of its own, quietly gets a new identity, and every attached desktop stops
+ * trusting the server with no sign why. Oracle: the database remembers the public fingerprint
  * of the identity it was first started with; a start with no file, or another file, is refused with a
  * message that names PDPP_DATA_DIR; naming the old fingerprint deliberately accepts the new identity.
  * Runs on SQLite, and on PostgreSQL when the runner names one.
@@ -187,7 +187,7 @@ test(`${backend}: upgrade, file copied onto the new volume before the new image 
 		fs.mkdirSync(volume, { mode: 0o700 });
 		fs.copyFileSync(join(legacy, INSTANCE_IDENTITY_FILE), join(volume, INSTANCE_IDENTITY_FILE));
 		const started = await boot(scratch, volume);
-		assert.equal(await readInstanceIdentityPin(), legacyFingerprint, "links made under the old identity still verify");
+		assert.equal(await readInstanceIdentityPin(), legacyFingerprint, "the old identity is the one recorded again");
 		await started.close();
 	});
 });

@@ -156,8 +156,8 @@ SQLite, the database:
 
 **Upgrading a reference service that already exists.** Before this image the identity file was
 in the container's own folder, `/app/data/instance-identity.json` (or under your `PDPP_DATA_DIR`,
-if you had set one), and a redeploy made a new one. To keep the invitation links you have already
-sent, take the file with you. It holds the server's private key: keep it private, and delete your
+if you had set one), and a redeploy made a new one. To keep attached desktops trusting the server,
+take the file with you. It holds the server's private key: keep it private, and delete your
 copy afterwards. Every path below is the configured data folder, `PDPP_DATA_DIR`.
 
 1. Before changing anything, read the file out of the running service:
