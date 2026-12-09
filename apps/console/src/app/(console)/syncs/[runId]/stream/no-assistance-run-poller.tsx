@@ -17,16 +17,16 @@ function timelineEventsFrom(body: unknown): SpineEvent[] {
   return Array.isArray(events) ? (events as SpineEvent[]) : [];
 }
 
-async function browserSurfaceAssistanceIsReady(runId: string, signal: AbortSignal): Promise<boolean> {
+export async function browserSurfaceAssistanceIsReady(runId: string, signal: AbortSignal): Promise<boolean> {
   const response = await fetch(`/_ref/runs/${encodeURIComponent(runId)}/timeline`, {
     cache: "no-store",
     credentials: "same-origin",
     signal,
   });
+  const body = await response.json().catch(() => null);
   if (!response.ok) {
     return false;
   }
-  const body = await response.json().catch(() => null);
   return getCurrentBrowserSurfaceAssistance(timelineEventsFrom(body)) !== null;
 }
 

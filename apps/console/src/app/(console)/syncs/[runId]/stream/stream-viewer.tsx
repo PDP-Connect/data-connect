@@ -3762,8 +3762,9 @@ function readNekoStatusSnapshot(payload: unknown): NekoStatusSnapshot {
   };
 }
 
-async function fetchNekoStatus(statusPath: string): Promise<NekoStatusSnapshot> {
+export async function fetchNekoStatus(statusPath: string): Promise<NekoStatusSnapshot> {
   const response = await fetch(statusPath, { credentials: "same-origin" });
+  const body = await response.json().catch(() => null);
   if (!response.ok) {
     return {
       page: null,
@@ -3774,7 +3775,7 @@ async function fetchNekoStatus(statusPath: string): Promise<NekoStatusSnapshot> 
       screen: null,
     };
   }
-  return readNekoStatusSnapshot(await response.json());
+  return readNekoStatusSnapshot(body);
 }
 
 async function fetchNekoStatusBestEffort(statusPath: string): Promise<NekoStatusSnapshot> {
