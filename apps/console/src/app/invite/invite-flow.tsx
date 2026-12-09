@@ -36,12 +36,13 @@ interface Invite {
 
 /**
  * The link's token comes in the address fragment, which never reaches a server. The page keeps it for
- * this tab only, so a refresh finds the same invite: only a joined person, or a link the server calls
- * unavailable, ends it. It is never kept beyond the tab, and never the recovery code.
+ * this tab only, so a refresh finds the same invite. Only the server ends it: by calling it unavailable,
+ * or by saying, to a browser signed in here, that it is no longer open. It is never kept beyond the tab,
+ * and never the recovery code.
  *
- * A link's token is kept only once the server has answered for it with anything but "unavailable", so
- * opening a made-up link never replaces the saved invite; a link whose address has the token part but
- * no token clears it.
+ * Opening a link ends any other saved invite at once, so a refresh never shows an earlier invite (on a
+ * shared browser, perhaps someone else's) in place of the link that was opened. The new token is kept
+ * only once the server has answered for it with anything but "unavailable".
  */
 const TOKEN_KEY = "dataconnect-invite-token";
 function rememberToken(token: string) {
@@ -58,26 +59,11 @@ function rememberedToken(): string {
     return "";
   }
 }
-/**
- * The invite the tab sent to the sign-in service. The service's pages are the server's own, so the tab
- * cannot see how that ends; it learns it from the next time this page asks and finds the person signed
- * in. Until then the invite stays saved, so Back or a navigation that failed finds it again.
- */
-const PROVIDER_SENT_KEY = "dataconnect-invite-provider-token";
-function sentToProvider(token?: string): string {
-  try {
-    if (token !== undefined) window.sessionStorage.setItem(PROVIDER_SENT_KEY, token);
-    return window.sessionStorage.getItem(PROVIDER_SENT_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
 /** Forget the saved invite; with `only`, just when the saved one is that token. */
 function forgetToken(only?: string) {
   try {
     if (only !== undefined && window.sessionStorage.getItem(TOKEN_KEY) !== only) return;
     window.sessionStorage.removeItem(TOKEN_KEY);
-    if (only === undefined || window.sessionStorage.getItem(PROVIDER_SENT_KEY) === only) window.sessionStorage.removeItem(PROVIDER_SENT_KEY);
   } catch {
     // Nothing was kept.
   }
@@ -101,7 +87,8 @@ const PROVIDER_LOOKUP_MS = 5000;
 
 type PreviewScreen =
   | { kind: "unavailable" | "preview-failed" }
-  | { kind: "signed-in"; name: string | null }
+  /** `inviteEnded`: the server said the invite this tab holds is no longer open (used, cancelled or expired). */
+  | { kind: "signed-in"; name: string | null; inviteEnded?: boolean }
   | { kind: "intro"; invite: Invite };
 
 type Screen =
@@ -186,7 +173,7 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
   if (response.status !== 200) {
     const { error } = await response.json();
     if (error?.code === "already_signed_in") {
-      return { kind: "signed-in", name: await signedInName(signal) };
+      return { kind: "signed-in", name: await signedInName(signal), inviteEnded: error.invite === "ended" };
     }
     if (error?.code === "invite_unavailable" || error?.code === "owner_auth_disabled") {
       return { kind: "unavailable" };
@@ -205,14 +192,14 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
 }
 
 /**
- * Ask the server about a token, then keep it for a refresh unless the server says it is unavailable.
- * A person who is signed in after this tab sent that token to the sign-in service has joined with it,
- * so that token ends too; a signed-in person who sent nothing keeps it (an admin trying their own link).
+ * Ask the server about a token, then keep it for a refresh unless the server says it is unavailable, or
+ * says to a signed-in browser that it is no longer open (someone joined with it). A signed-in person
+ * whose invite is still open keeps it, to sign out and use it; nothing the tab did itself ends it.
  */
 async function previewAndRemember(token: string, signal?: AbortSignal): Promise<{ screen: PreviewScreen; keepToken: boolean }> {
   const screen = await previewInvite(token, signal);
   const keepToken = Boolean(token) && screen.kind !== "unavailable"
-    && !(screen.kind === "signed-in" && sentToProvider() === token);
+    && !(screen.kind === "signed-in" && screen.inviteEnded === true);
   if (token && !signal?.aborted) {
     if (keepToken) rememberToken(token);
     else forgetToken(token);
@@ -244,7 +231,8 @@ export function InviteFlow() {
       if (hash) {
         tokenFromAddress.current = new URLSearchParams(hash.slice(1)).get("token") ?? "";
         window.history.replaceState(window.history.state, "", pathname + search);
-        if (!tokenFromAddress.current) forgetToken();
+        // The link that was opened is the invite now: any other saved one ends, even if this one can't be used.
+        if (rememberedToken() !== tokenFromAddress.current) forgetToken();
       } else {
         tokenFromAddress.current = rememberedToken();
       }
@@ -479,7 +467,7 @@ export function InviteFlow() {
           <div className="rr-g-stack">
             {provider.kind === "available" ? (
               <>
-                <form action="/owner/provider/invite" method="post" onSubmit={() => sentToProvider(token)}>
+                <form action="/owner/provider/invite" method="post">
                   <input name="_csrf" type="hidden" value={provider.csrfToken} />
                   <input name="token" type="hidden" value={token} />
                   <Button tone="filled" type="submit">
