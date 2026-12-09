@@ -314,7 +314,15 @@ export class ReachabilityService {
       routes: [...this.routes.values(), ...carried],
       starting: this.starting,
       // The one status every page reads for a carried address, and which listed route it is.
-      stayOn: this.host.stayOn ? { ...this.host.stayOn.status(), routeId: carriedRoute?.handle.id ?? null } : null,
+      // `exposure` is fail-closed: applying, published and unknown all mean an address may answer for
+      // this server, so no request counts as coming from this computer alone.
+      stayOn: this.host.stayOn
+        ? {
+            ...this.host.stayOn.status(),
+            routeId: carriedRoute?.handle.id ?? null,
+            exposure: this.host.stayOn.snapshot().exposure,
+          }
+        : null,
     };
   }
   capabilities(): Record<string, { known: true; value: unknown } | { known: false; reason: string }> {

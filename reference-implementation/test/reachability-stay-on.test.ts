@@ -475,12 +475,16 @@ test(
     await first.service.shutdown(3000, noJournal);
 
     const second = await serviceBoot(t, dirs, target);
+    // Locality, fail-closed: before the address is back, it may still answer (a crash leaves it up),
+    // so nothing counts as this computer alone.
+    assert.equal(second.service.state().stayOn?.exposure, "unknown");
     const seen: (string | undefined)[] = [];
     const resumed = second.service.resumeStayingOn();
     seen.push(second.service.state().stayOn?.state);
     await resumed;
     seen.push(second.service.state().stayOn?.state);
     assert.deepEqual(seen, ["returning", "on"]);
+    assert.equal(second.service.state().stayOn?.exposure, "published");
     assert.equal(second.service.publishedOrigins().length, 1);
   }
 );
@@ -496,6 +500,7 @@ test(
     const closed = await first.service.stop(route.handle.id, route.handle.generation, true);
     assert.equal(closed.cleanup.state, "confirmed");
     assert.equal(first.service.state().stayOn?.state, "off");
+    assert.equal(first.service.state().stayOn?.exposure, "none", "only a confirmed close is none");
     assert.deepEqual(first.service.publishedOrigins(), []);
     await first.service.shutdown(3000, noJournal);
     const second = await serviceBoot(t, dirs, target);
@@ -553,7 +558,7 @@ test(
       usage: () => ({ kind: "session", lifetimeMs: 3_600_000 }),
     });
     const read = async () => {
-      let body: { data: { stayOn: StayOnStatus & { routeId: string | null } } } | undefined;
+      let body: { data: { stayOn: StayOnStatus & { routeId: string | null; exposure: string } } } | undefined;
       const res = { setHeader() {}, status: () => res, json: (value: never) => void (body = value) };
       await handlers.get("/v1/owner/reachability/state")!({ params: {}, query: {} }, res);
       return body!.data.stayOn;
@@ -563,6 +568,7 @@ test(
       address: route.published,
       changedFrom: null,
       routeId: route.handle.id,
+      exposure: "published",
     });
     // A check that fails through the library (the same path as a 502; see the test above for the
     // 502 itself), then passes again.
@@ -577,6 +583,7 @@ test(
     assert.equal((off as { cause: string }).cause, "address_stopped");
     assert.ok(Date.parse((off as { since: string }).since) >= failedAt);
     assert.equal(off.routeId, route.handle.id);
+    assert.notEqual((off as { exposure?: string }).exposure, "none", "a failed check is not proof that nothing answers");
     assert.equal((off as { oldAddress: string | null }).oldAddress, URL.parse(route.published!)?.origin, "the page names the address that stopped");
     world.world.api.routeStatus = realStatus;
     await world.ticks.tick();

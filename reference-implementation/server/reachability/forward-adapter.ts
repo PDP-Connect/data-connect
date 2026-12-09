@@ -136,9 +136,12 @@ export class ForwardAdapter {
     }
   }
 
-  /** On, but not started yet: the app's own listener is not there to publish. */
+  /**
+   * On, but not started yet: the app's own listener is not there to publish. Exposure is unknown, not
+   * none: after a crash the last run's address may still be published.
+   */
   hold(): void {
-    this.publish({ intent: "on", status: "starting", exposure: "none", down: null, step: null });
+    this.publish({ intent: "on", status: "starting", exposure: "unknown", down: null, step: null });
   }
 
   /** On, and the library could not bring it back; no retry is running. */
