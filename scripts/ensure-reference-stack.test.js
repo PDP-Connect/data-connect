@@ -137,8 +137,12 @@ function tauriHookFixture() {
   writeFileSync(join(root, "pnpm-lock.yaml"), EMPTY_LOCK)
   writeFileSync(
     join(root, "reference-implementation", "package.json"),
-    JSON.stringify({ dependencies: {} })
+    JSON.stringify({
+      dependencies: { "root-archive": "file:../vendor/root-archive-0123.tgz" },
+    })
   )
+  mkdirSync(join(root, "vendor"), { recursive: true })
+  writeFileSync(join(root, "vendor", "root-archive-0123.tgz"), "fixture tarball")
   mkdirSync(join(root, "node_modules", ".bin"), { recursive: true })
   writeFileSync(join(root, "node_modules", ".bin", "tsx"), "")
 
@@ -781,6 +785,11 @@ describe("reference stack staging contract", () => {
         })
 
         expect(explicitStage.reused).toBe(false)
+        // A dependency on a root vendor/ tarball is copied into the stage at
+        // the same root-relative path the staged package.json points at.
+        expect(
+          readFileSync(join(explicitStage.root, "vendor", "root-archive-0123.tgz"), "utf8")
+        ).toBe("fixture tarball")
         expect(
           existsSync(
             join(
