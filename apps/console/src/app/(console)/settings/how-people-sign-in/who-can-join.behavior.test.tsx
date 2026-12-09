@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
-import { createRoot } from "react-dom/client";
 import { WhoCanJoin } from "./who-can-join.tsx";
 
 type Respond = (path: string, init: RequestInit) => Response;
@@ -28,6 +27,9 @@ async function withSection(respond: Respond, check: (root: HTMLElement) => Promi
     window: dom.window,
     document: dom.window.document,
     IS_REACT_ACT_ENVIRONMENT: true,
+    Element: dom.window.Element,
+    HTMLElement: dom.window.HTMLElement,
+    HTMLInputElement: dom.window.HTMLInputElement,
     fetch: (path: string, init: RequestInit) => {
       assert.equal(init.credentials, "same-origin");
       return Promise.resolve(respond(path, init));
@@ -35,6 +37,8 @@ async function withSection(respond: Respond, check: (root: HTMLElement) => Promi
   };
   const previous = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals);
+  // react-dom decides at load time whether the DOM supports input events, so it loads after the globals.
+  const { createRoot } = await import("react-dom/client");
   const container = dom.window.document.querySelector<HTMLElement>("#root");
   assert.ok(container);
   const root = createRoot(container);
