@@ -119,9 +119,11 @@ const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
 export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
   const services = new Map<string, Map<string, ConnectionAccount[]>>();
   const result = new Map<string, string>();
-  // The date only tells two connections of one service apart. A service with one connection needs none.
+  // The date only tells two connections of one service apart. A service with one live connection needs none,
+  // and a recovered archive is no second connection, so it does not count.
   const perService = new Map<string, Set<string>>();
   for (const account of accounts) {
+    if (account.archived) continue;
     const ids = perService.get(account.service) ?? new Set<string>();
     perService.set(account.service, ids.add(account.id));
   }

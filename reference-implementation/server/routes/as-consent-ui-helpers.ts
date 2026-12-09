@@ -2563,11 +2563,15 @@ function buildApproveAllForm(
 }
 
 function buildBatchConsentSummaryScript(): string {
+  // The caption's words come from the shared function, so the page and its live count never drift apart.
+  const sourceWords = JSON.stringify({ one: approvalSourceCount(1).replace(/^1 /u, ""), other: approvalSourceCount(2).replace(/^2 /u, "") });
   return `<script>
 (() => {
   const form = document.getElementById("hosted-ui-batch-per-source-form");
   const empty = document.querySelector("[data-hosted-consent-summary]");
   if (!form || !empty) return;
+  const sourceWords = ${sourceWords};
+  const sourceCaption = document.querySelector("[data-approval-source-count]");
   const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   for (const limit of document.querySelectorAll("[data-approval-field-limit], [data-approval-date-limit]")) {
     limit.dataset.initial = limit.textContent;
@@ -2575,6 +2579,7 @@ function buildBatchConsentSummaryScript(): string {
   const update = () => {
     const posted = new FormData(form);
     let count = 0;
+    let shownSources = 0;
     for (const group of document.querySelectorAll("[data-approval-source]")) {
       const index = group.dataset.approvalSource;
       const included = posted.getAll("approved_source_indexes").includes(index);
@@ -2612,9 +2617,17 @@ function buildBatchConsentSummaryScript(): string {
       }
       const breadth = group.querySelector("[data-approval-breadth]");
       if (breadth) breadth.hidden = sourceCount !== group.querySelectorAll("[data-approval-type]").length;
-      if (!group.hidden) count += sourceCount;
+      if (!group.hidden) {
+        count += sourceCount;
+        shownSources += 1;
+      }
     }
     empty.hidden = count > 0;
+    // The caption counts the data sources still shown, the same ones the groups above keep.
+    if (sourceCaption) {
+      sourceCaption.hidden = shownSources === 0;
+      sourceCaption.textContent = shownSources + " " + (shownSources === 1 ? sourceWords.one : sourceWords.other);
+    }
   };
   document.addEventListener("input", event => { if (event.target.form === form) update(); });
   document.addEventListener("change", event => { if (event.target.form === form) update(); });
