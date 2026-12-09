@@ -5,6 +5,7 @@ import type { ConnectorProtocolCapability } from "@pdpp/connector-protocol";
 import {
   CONNECTOR_PROTOCOL_VERSION,
   isConnectorProtocolCapabilityArray,
+  OBSERVATION_CAPABILITY,
   RUN_COVERAGE_V1_CAPABILITY,
   unsupportedRequiredProtocolCapabilities,
 } from "@pdpp/connector-protocol";
@@ -101,6 +102,8 @@ export const PROVIDER_RUNTIME_CAPABILITIES: RuntimeCapabilityProfile = {
  * deliberately deferred rather than half-built here.
  * Also does NOT advertise `BLOB`: this collector has no durable host blob
  * transport. The runner rejects any BLOB line before it can accept a RECORD.
+ * Also does NOT advertise `OBSERVATION`; Collection Profile 0.2.0 requires it
+ * even when an individual connector does not emit observations.
  *
  * Advertises `RUN_COVERAGE_V1`: the runner may request store collection
  * evidence in START and commit it in a version 2 terminal run record. The
@@ -173,6 +176,8 @@ function interfaceSupported(decl: { interface?: string }, name: string): boolean
  * explicitly, full stop.
  */
 export interface ConnectorPlacementInput {
+  /** Raw base Collection Profile version from the verified manifest, when present. */
+  readonly collectionProfileVersion?: unknown;
   readonly connector_id: string;
   readonly protocol_capabilities: readonly ConnectorProtocolCapability[];
   readonly runtime_requirements?: ConnectorRuntimeRequirements;
@@ -191,6 +196,7 @@ export type PlacementDecision =
   | {
       readonly kind: "missing_capability";
       readonly missing: readonly RuntimeCapabilityName[];
+      readonly missingCollectionProfileSupport?: "0.2.0";
       /** Features a required binding declares that the runtime does not supply. */
       readonly missingFeatures?: readonly MissingBindingFeatures[];
       /** Interfaces a required binding declares that the runtime does not implement. */
@@ -301,7 +307,8 @@ function diffRequiredBindingFeatures(
  * does not advertise. A missing capability is a pre-spawn incompatibility.
  * An advisory capability (DETAIL_COVERAGE_KEY_SETS) is never missing: the
  * Collection Profile requires a runtime that does not advertise it to start
- * the connector anyway.
+ * the connector anyway. In contrast, 0.2.0 requires OBSERVATION support from
+ * the runtime even if this connector does not declare it (Section 3.4).
  *
  * `protocol_capabilities` is required by `ConnectorPlacementInput`, so a
  * well-typed caller always has it present. Call `hasMalformedCapabilities`
@@ -312,7 +319,18 @@ export function diffRequiredProtocolCapabilities(
   connector: ConnectorPlacementInput,
   runtime: RuntimeCapabilityProfile
 ): ConnectorProtocolCapability[] {
-  return unsupportedRequiredProtocolCapabilities(connector.protocol_capabilities, runtime.protocolCapabilities);
+  const missing = unsupportedRequiredProtocolCapabilities(
+    connector.protocol_capabilities,
+    runtime.protocolCapabilities
+  );
+  if (
+    connector.collectionProfileVersion === "0.2.0" &&
+    !runtime.protocolCapabilities.has(OBSERVATION_CAPABILITY) &&
+    !missing.includes(OBSERVATION_CAPABILITY)
+  ) {
+    return [...missing, OBSERVATION_CAPABILITY];
+  }
+  return missing;
 }
 
 /**
@@ -417,6 +435,9 @@ export function evaluatePlacement(
     connectorId: connector.connector_id,
     kind: "missing_capability",
     missing,
+    ...(connector.collectionProfileVersion === "0.2.0" && missingProtocolCapabilities.includes(OBSERVATION_CAPABILITY)
+      ? { missingCollectionProfileSupport: "0.2.0" as const }
+      : {}),
     ...(missingFeatures.length > 0 ? { missingFeatures } : {}),
     ...(missingInterfaces.length > 0 ? { missingInterfaces } : {}),
     runtime: runtime.id,
@@ -441,6 +462,7 @@ export class RuntimeCapabilityMismatchError extends Error {
     connectorId: string;
     runtime: string;
     missing: readonly RuntimeCapabilityName[];
+    missingCollectionProfileSupport?: "0.2.0";
     missingFeatures?: readonly MissingBindingFeatures[];
     missingInterfaces?: readonly MissingBindingInterface[];
   }) {
@@ -452,7 +474,9 @@ export class RuntimeCapabilityMismatchError extends Error {
         (args.missingInterfaces?.length
           ? `Unimplemented binding interfaces: ${args.missingInterfaces.map(({ interface: iface }) => iface).join(", ")}. `
           : "") +
-        "Run this connector in a runtime that advertises the required bindings (typically the local collector runtime)."
+        (args.missingCollectionProfileSupport
+          ? `Collection Profile ${args.missingCollectionProfileSupport} requires runtime support for OBSERVATION.`
+          : "Run this connector in a runtime that advertises the required bindings (typically the local collector runtime).")
     );
     this.name = "RuntimeCapabilityMismatchError";
     this.code = RUNTIME_CAPABILITY_MISMATCH_CODE;
@@ -546,6 +570,9 @@ export function assertPlacementOrThrow(
   throw new RuntimeCapabilityMismatchError({
     connectorId: decision.connectorId,
     missing: decision.missing,
+    ...(decision.missingCollectionProfileSupport
+      ? { missingCollectionProfileSupport: decision.missingCollectionProfileSupport }
+      : {}),
     ...(decision.missingFeatures ? { missingFeatures: decision.missingFeatures } : {}),
     ...(decision.missingInterfaces ? { missingInterfaces: decision.missingInterfaces } : {}),
     runtime: decision.runtime,

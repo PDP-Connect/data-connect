@@ -3,7 +3,7 @@
 
 import { ConnectorIcon, type ConnectorIconLike } from "@pdpp/brand-react";
 import { createElement, type CSSProperties } from "react";
-import { resolveConnectorIcon, resolveSourceIcon } from "../lib/resolve-connector-icon.ts";
+import { connectorMarkLetter, resolveConnectorIcon, resolveSourceIcon } from "../lib/resolve-connector-icon.ts";
 
 const TEXT_SPACING_CLASSES = { after: "mr-2", around: "mx-1" } as const;
 
@@ -81,6 +81,6 @@ export function ConnectorMark({
   return createElement(ConnectorIcon, {
     className: spacing ? TEXT_SPACING_CLASSES[spacing] : undefined,
     icon: resolvedIcon,
-    name: resolvedIcon ? name : Array.from(name.trim())[0] ?? "?",
+    name: resolvedIcon ? name : connectorMarkLetter(name),
   });
 }

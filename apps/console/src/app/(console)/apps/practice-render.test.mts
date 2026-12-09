@@ -184,7 +184,7 @@ test("app and history practice authorize the same sources and reading clocks",as
 test("a verified app's page says which host DataConnect checked and does not lead with Remove access", () => {
   const app = { ...buildAppPractice("one").apps[0]!, verified: true, verifiedHost: "chatgpt.com", state: "reading" as const };
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
-  assert.match(html, /DataConnect checked that chatgpt\.com runs this app\./);
+  assert.match(html, /DataConnect checked this app’s details at chatgpt\.com\./);
   assert.doesNotMatch(html, /couldn.t confirm|verified/i);
   assert.ok(html.indexOf("DataConnect checked") < html.indexOf("What it can read"));
   assert.ok(html.indexOf("What it can read") < html.indexOf("Remove access"), "Remove access is not the first thing under the title");
@@ -194,9 +194,9 @@ test("a self-named app shows its known host and offers removal beside it", () =>
   const app = { ...buildAppPractice("app-unverified").apps[0]!, state: "reading" as const };
   assert.equal(app.verified, false);
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
-  assert.match(html, /This app gave its own name\. Its access goes to chatgpt\.com\./);
-  assert.doesNotMatch(html, /DataConnect checked|not confirmed/);
-  assert.ok(html.indexOf("Its access goes to") < html.indexOf("Remove access"));
+  assert.match(html, /This app gave its own name\. It is registered to return to chatgpt\.com\./);
+  assert.doesNotMatch(html, /DataConnect checked|not confirmed|runs this app|access goes/);
+  assert.ok(html.indexOf("It is registered to return to") < html.indexOf("Remove access"));
   assert.ok(html.indexOf("Remove access") < html.indexOf("What it can read"));
 });
 

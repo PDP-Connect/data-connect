@@ -118,7 +118,6 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
   // A new service over the same library home is what a restart leaves behind.
   const newService = async (bootId: string) => {
     const identity = { bootId, instanceId: "fixture-instance" }
-    let service: ReachabilityService
     const harness = await createTestingGozar({ acknowledgeOrigin: async (request) => {
       assert.equal(service.approvesChallengeAuthority(new URL(request.origin).host), false, "allocation alone grants no Host permission")
       const reply = await service.acknowledgeOrigin(request)
@@ -126,7 +125,7 @@ async function withFixture(run: (fixture: Fixture) => Promise<void>) {
       return reply
     }, effects: effects.effects, hostCapabilities, identity, secretBackend })
     harnesses.push(harness)
-    service = new ReachabilityService(harness.gozar, {
+    const service = new ReachabilityService(harness.gozar, {
       acknowledgeDisconnect: async () => undefined,
       hostCapabilities,
       identity,

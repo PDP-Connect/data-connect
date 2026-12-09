@@ -47,7 +47,6 @@ for (const { name, pushes, variant } of CASES) {
     await seedEnabledSchedule(store, CONNECTOR_ID, INSTANCE_ID);
 
     const skipRecorded = deferred<void>();
-    let manager!: ReturnType<typeof createReferenceSchedulerManager>;
     let pushesAttempted = 0;
     const noop = (): void => undefined;
     const logger = {
@@ -66,7 +65,7 @@ for (const { name, pushes, variant } of CASES) {
       },
       warn: noop,
     };
-    manager = createReferenceSchedulerManager({
+    const manager: ReturnType<typeof createReferenceSchedulerManager> = createReferenceSchedulerManager({
       connectorPathResolver: () => "/nonexistent/connector.mjs",
       // Needs-human, so the pre-run gate raises the escalation instead of launching.
       controller: {
