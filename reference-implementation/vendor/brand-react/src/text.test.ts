@@ -184,3 +184,65 @@ test("withIcon + truncate moves the ellipsis onto an inner span", () => {
   assert.match(html, OVERFLOW_HIDDEN);
   assert.match(html, INNER_TRUNCATE_SPAN);
 });
+
+/**
+ * The type ladder is only a ladder if the shared sheets use it: a hand-set
+ * size in `components.css` or `shell.css` is a ninth rung nobody named. A size
+ * is on the scale when it is one of the eight `--text-*` rungs, `inherit`, or
+ * relative to the parent (`em`, `%`). `font:` shorthand may not set an absolute
+ * length either.
+ */
+const SHARED_SHEETS = ["components.css", "shell.css"] as const;
+const CSS_COMMENT_RE = /\/\*[\s\S]*?\*\//g;
+const FONT_DECLARATION_RE = /(?:^|[;{\s])(font-size|font)\s*:\s*([^;}]+)/g;
+const RUNG_VAR_RE = /^var\(--text-([a-z]+)\)$/;
+const PARENT_RELATIVE_RE = /^\d*\.?\d+(?:em|%)$/;
+const ABSOLUTE_LENGTH_RE = /\d(?:px|rem|pt|pc|cm|mm|in|q)\b/i;
+
+function offScaleFontSizes(css: string, rungs: ReadonlySet<string>): string[] {
+  const offenders: string[] = [];
+  for (const [, prop, raw] of css.replace(CSS_COMMENT_RE, "").matchAll(FONT_DECLARATION_RE)) {
+    const value = (raw ?? "").trim();
+    const rung = RUNG_VAR_RE.exec(value)?.[1];
+    const onScale =
+      prop === "font-size"
+        ? (rung !== undefined && rungs.has(rung)) || value === "inherit" || PARENT_RELATIVE_RE.test(value)
+        : !ABSOLUTE_LENGTH_RE.test(value);
+    if (!onScale) {
+      offenders.push(`${prop}: ${value}`);
+    }
+  }
+  return offenders;
+}
+
+test("the off-scale font size scan finds each hand-set form and passes the ladder forms", () => {
+  const rungs = new Set(["small", "body"]);
+  const handSet = ".a{font-size:13px}.b{ font-size: 0.75rem; }.c{font:12px/1.4 sans-serif}";
+  assert.deepEqual(offScaleFontSizes(handSet, rungs), [
+    "font-size: 13px",
+    "font-size: 0.75rem",
+    "font: 12px/1.4 sans-serif",
+  ]);
+  assert.deepEqual(offScaleFontSizes(".d{font-size:var(--text-nope)}", rungs), ["font-size: var(--text-nope)"]);
+  const onScale = ".a{font-size:var(--text-small)}.b{font-size:inherit}.c{font-size:0.8em}.d{--x-font-size:13px}";
+  assert.deepEqual(offScaleFontSizes(`${onScale}/* font-size: 13px */`, rungs), []);
+});
+
+test("shared sheets set font sizes only from the type ladder", () => {
+  const rungs = parseSemanticTextRungs(readFileSync(BRAND_SEMANTIC_CSS, "utf8"));
+  assert.equal(rungs.size, 8, "expected the eight --text-* rungs");
+  for (const sheet of SHARED_SHEETS) {
+    const css = readFileSync(join(HERE, sheet), "utf8");
+    assert.ok([...css.matchAll(FONT_DECLARATION_RE)].length > 0, `${sheet}: scan found no font-size declarations`);
+    const offenders = offScaleFontSizes(css, rungs);
+    const counts = new Map<string, number>();
+    for (const offender of offenders) {
+      counts.set(offender, (counts.get(offender) ?? 0) + 1);
+    }
+    assert.deepEqual(
+      [...counts].map(([offender, count]) => `${offender} x${count}`),
+      [],
+      `${sheet}: use a var(--text-*) rung, inherit, or a parent-relative size`
+    );
+  }
+});
