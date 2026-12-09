@@ -1802,26 +1802,30 @@ test("a picked day ends at the end of that day in the owner's time zone, and the
   }
 });
 
-test("a time zone that changed with no event holds Allow: the page shows the end in the new zone and asks again", async () => {
+test("a time zone that changed after the day was chosen holds Allow, heard or not: the page shows the end in the new zone and asks again", async () => {
   const savedZone = process.env.TZ;
   try {
     // 12:00 UTC on 1 Mar is 04:00 on 1 Mar in Los Angeles and 01:00 on 2 Mar in Auckland: 3 Mar is a day in both.
-    process.env.TZ = "America/Los_Angeles";
     mock.timers.enable({ apis: ["Date"], now: Date.parse("2027-03-01T12:00:00Z") });
-    const sent = [];
-    const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent.push(decision); return { ok: false, message: "Captured." }; });
-    await act(async () => {});
-    fireEvent.click(view.getByRole("button", { name: "Select all" }));
-    fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
-    fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } });
-    // The person travels east and the page hears no focus or visibility event. Sent as seen, the day would end in
-    // Los Angeles, 21 hours after it ends where the person now is.
-    process.env.TZ = "Pacific/Auckland";
-    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
-    assert.equal(sent.length, 0, "nothing is sent for a zone the page no longer shows");
-    assert.ok(view.getByRole("alert").textContent?.includes(approvalZoneChanged), "the person is asked to check the end and press again");
-    await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
-    assert.deepEqual(sent.map((decision) => [decision.grantExpiry, decision.grantExpiryZone]), [["2027-03-03", "Pacific/Auckland"]], "the second press sends the zone the page now shows");
+    // The page may hear the change (coming back to the window) or not at all. Either way the end of 3 Mar moved
+    // 21 hours earlier, and the words "Until the end of Mar 3, 2027." do not show it, so the person must be asked.
+    for (const heard of [false, true]) {
+      process.env.TZ = "America/Los_Angeles";
+      const sent = [];
+      const view = pickerRegressionView(buildConsentDemoModel("one"), async (decision) => { sent.push(decision); return { ok: false, message: "Captured." }; });
+      await act(async () => {});
+      fireEvent.click(view.getByRole("button", { name: "Select all" }));
+      fireEvent.click(view.getByRole("button", { name: "Pick a date" }));
+      fireEvent.change(view.getByLabelText("End date"), { target: { value: "2027-03-03" } });
+      process.env.TZ = "Pacific/Auckland";
+      if (heard) act(() => window.dispatchEvent(new window.Event("focus")));
+      await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      assert.equal(sent.length, 0, `heard=${heard}: nothing is sent for a zone the day was not chosen in`);
+      assert.ok(view.getByRole("alert").textContent?.includes(approvalZoneChanged), `heard=${heard}: the person is asked to check the end and press again`);
+      await act(async () => fireEvent.click(view.getByRole("button", { name: "Allow" })));
+      assert.deepEqual(sent.map((decision) => [decision.grantExpiry, decision.grantExpiryZone]), [["2027-03-03", "Pacific/Auckland"]], `heard=${heard}: the second press sends the zone the page now shows`);
+      cleanup();
+    }
   } finally {
     mock.timers.reset();
     if (savedZone === undefined) delete process.env.TZ;
