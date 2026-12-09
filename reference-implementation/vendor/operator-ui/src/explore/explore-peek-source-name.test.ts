@@ -135,8 +135,10 @@ test("a partly loaded inventory never claims one account when the rest are unrea
 
 test("unnamed connections: a lone one is the service alone, two are told apart by the day each was added, on facets and rows alike", async () => {
   const unnamed = (id: string, addedAt: string): RefConnectorIdentitySummary => {
-    const { connection_account_label: _label, ...rest } = steam(id, "");
-    return { ...rest, connection_added_at: addedAt, display_name: "Steam" };
+    const row = { ...steam(id, ""), connection_added_at: addedAt, display_name: "Steam" };
+    // An unnamed connection carries no account label at all, not an empty one.
+    delete (row as Partial<typeof row>).connection_account_label;
+    return row;
   };
   const lone = await namesOf([unnamed("cin_a", "2026-12-09T12:00:00Z")]);
   assert.deepEqual(lone.facets, [["cin_a", "Steam"]]);

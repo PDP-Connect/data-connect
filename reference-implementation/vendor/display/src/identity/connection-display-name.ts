@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { connectionAccountLabels, connectionAddedDate, statedConnectionAccount } from "./approval-words.ts";
-import { SERVICE_ACCOUNT_SEPARATOR, sourcePresentationName, type SourcePresentationInput, type SourcePresentationName } from "./source-presentation-name.ts";
+import { sourcePresentationName, type SourcePresentationInput, type SourcePresentationName } from "./source-presentation-name.ts";
 import { formatConnectionDisplayName, formatConnectorKeyForDisplay } from "./connector-display.ts";
 
 /** What `formatConnectionDisplayName` returns when neither the connection nor its service has a name. */

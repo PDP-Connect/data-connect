@@ -499,8 +499,6 @@ export default async function ConnectorPage({
   } else {
     try {
       model = await loadConnectorPageModel(routeId, sp.connection_id ?? null);
-      otherAccounts = <Suspense fallback={null}><OtherAccounts others={model.otherConnections} own={{ connection_account_label: model.source.connection_account_label, connection_id: model.connectorInstanceId ?? model.connectionId, connector_display_name: model.source.connector_display_name ?? null, connector_id: model.connectorId, display_name: model.source.display_name }} /></Suspense>;
-      addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
     } catch (err) {
       if (err instanceof ReferenceServerUnreachableError) {
         return (
@@ -513,6 +511,9 @@ export default async function ConnectorPage({
       }
       throw err;
     }
+    // The JSX is built outside the try: a render error is not catchable here, only the read is.
+    otherAccounts = <Suspense fallback={null}><OtherAccounts others={model.otherConnections} own={{ connection_account_label: model.source.connection_account_label, connection_id: model.connectorInstanceId ?? model.connectionId, connector_display_name: model.source.connector_display_name ?? null, connector_id: model.connectorId, display_name: model.source.display_name }} /></Suspense>;
+    addAnotherAccountAction = <Suspense fallback={null}><AddAnotherAccount connectorKey={model.connectorId} /></Suspense>;
   }
 
   // Capture the server render instant so the diagnostics recovery panel can arm

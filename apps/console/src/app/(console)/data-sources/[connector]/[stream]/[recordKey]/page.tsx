@@ -105,7 +105,7 @@ export default async function RecordDetailPage({
   let readInstanceId: string;
   let serviceName: string;
   let sourceLabel = routeId;
-  let sourcePresentation: { line: string; serviceName: string } | null = null;
+  let sourcePresentation: { line: string; serviceName: string } | null;
   let recordMetadata: StreamMetadata | null = null;
   let summary: RecordSummary;
   let partMetadata: Record<string, StreamMetadata | null> = {};
