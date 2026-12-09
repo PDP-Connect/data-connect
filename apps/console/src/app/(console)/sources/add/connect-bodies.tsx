@@ -22,6 +22,7 @@ import { StateMark } from "../../components/state-mark.tsx";
 import { Steps } from "../../components/steps.tsx";
 import { dataHome, savesDataLine } from "./data-home.ts";
 import { SubmitButton } from "./submit-button.tsx";
+import { helpLinkLabel } from "./credential-help.ts";
 import { CredentialFields, type CredentialFieldSpec, OptionalSignIn } from "./credential-fields.tsx";
 
 /** "Open Health. Tap your picture." becomes two lines; a sentence ends at . ! or ? before a capital or digit. */
@@ -169,14 +170,15 @@ export function KeyConnectBody({
   const reconnecting = mode !== "new";
   const isKey = isSinglePastedKey({ kind: credentialKind, fields });
   const copy = isKey ? keyCopy : savedSignInCopy;
-  const helpLink = helpUrl ? (
+  const helpLabel = helpUrl ? helpLinkLabel(helpUrl) : null;
+  const helpLink = helpUrl && helpLabel ? (
     <OpenExternalLink
       className="underline decoration-dotted underline-offset-4"
       href={helpUrl}
       rel="noopener noreferrer"
       target="_blank"
     >
-      {isKey ? keyCopy.whereToFind : savedSignInCopy.help}
+      {helpLabel}
     </OpenExternalLink>
   ) : null;
   const accounts = connectionId ? [] : service.accounts;

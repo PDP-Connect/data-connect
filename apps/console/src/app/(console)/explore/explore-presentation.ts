@@ -285,15 +285,21 @@ export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: stri
  * A single one stays as it is, and so does every record that has a name. A run never crosses
  * `bucket` (the local day, for a list that sorts by day), so each day keeps its own.
  */
-export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonly T[], bucket: (entry: T) => string = () => "", language = DEFAULT_LANGUAGE): FeedRowItem<T>[] {
+export function groupDateFallbackRuns<T extends FallbackSource>(
+  entries: readonly T[],
+  bucket: (entry: T) => string = () => "",
+  language = DEFAULT_LANGUAGE,
+  sourceName: (entry: T) => string | null = entry => entry.sourceName ?? entry.connectionDisplayName ?? "this data source",
+): FeedRowItem<T>[] {
   const items: FeedRowItem<T>[] = [];
   let open: T[] = [];
   const flush = () => {
     const first = open[0];
     if (first && open.length > 1) {
-      const source = first.sourceName ?? first.connectionDisplayName ?? "this data source";
+      const source = sourceName(first);
+      const label = `${formatCount(open.length, language)} ${exploreKindLabel(first.stream).toLowerCase()}`;
       items.push({
-        label: `${formatCount(open.length, language)} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
+        label: source === null ? label : `${label} from ${source}`,
         run: open,
       });
     } else {
