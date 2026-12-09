@@ -678,7 +678,7 @@ peopleTest("not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-
 	assert.equal(back.searchParams.get("state"), "xyz");
 	const mayaSession = cookieOf(finished, SESSION_COOKIE);
 	assert.ok(mayaSession);
-	assert.equal(await challenges.readPending("cc_switch_test", maya.subjectId), null, "Sam's pending approval is not Maya's");
+	assert.equal(await challenges.readPending(scopeFor(maya.subjectId), "cc_switch_test"), null, "Sam's pending approval is not Maya's");
 })));
 
 /**
