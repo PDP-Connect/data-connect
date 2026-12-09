@@ -168,6 +168,11 @@ jobs:
       - name: Check vendored build serialization
         run: timeout 900 node --test scripts/vendor-build-race.test.mjs
 
+      - name: Test developer helper scripts
+        run: |
+          bash scripts/dev/gate-once.test.sh
+          bash scripts/dev/link-dependencies.test.sh
+
       # Restore the installed tree the reference lanes save on integration, and run
       # npm ci only on a miss. A restored tree skips the workspace prepare scripts,
       # so build those packages after a hit, in the reference lanes' order.
