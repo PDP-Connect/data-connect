@@ -88,6 +88,9 @@
   --gap-stack: var(--scale-12);
   --gap-form: var(--scale-16);
   --gap-check: var(--scale-10);
+  /* A drawn radio: its size, and the larger size on a touch screen. */
+  --radio-size: var(--scale-18);
+  --radio-size-touch: var(--scale-22);
   --gap-label: var(--scale-4);
   --pad-block: var(--scale-12);
   --pad-sticky-end: var(--scale-16);

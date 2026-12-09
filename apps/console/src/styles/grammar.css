@@ -640,7 +640,7 @@ button.rr-g-row {
   flex-shrink: 0;
   width: var(--switch-track-width);
   height: var(--switch-track-height);
-  border: var(--hairline) solid var(--border);
+  border: var(--hairline) solid var(--control-border);
   border-radius: var(--pill);
   background: var(--muted);
 }
@@ -657,6 +657,10 @@ button.rr-g-row {
   border-radius: var(--pill);
   background: var(--background);
   transition: transform var(--duration-press) var(--ease-enter);
+}
+.rr-g-switch:not([aria-checked="true"])::after {
+  /* Off: the knob and the edge are the control-border colour, so an off switch is found on the page (3:1). */
+  background: var(--control-border);
 }
 .rr-g-switch[aria-checked="true"]::after {
   transform: translateX(var(--switch-travel));
@@ -783,6 +787,39 @@ button.rr-g-row {
   align-items: flex-start;
   gap: var(--gap-check);
   font-size: var(--text-row);
+}
+/* A radio is drawn, not left to the browser: an unchosen one has an edge that reaches 3:1 on the page in both
+   themes, a chosen one is filled with the accent. The size is the one the touch rule gives a bare checkbox. */
+.rr-g-check input[type="radio"] {
+  appearance: none;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--radio-size);
+  height: var(--radio-size);
+  margin: 0;
+  border: var(--hairline) solid var(--control-border);
+  border-radius: var(--pill);
+  background: transparent;
+}
+@media (pointer: coarse) {
+  .rr-g-check input[type="radio"] {
+    width: var(--radio-size-touch);
+    height: var(--radio-size-touch);
+  }
+}
+.rr-g-check input[type="radio"]:checked {
+  border-color: var(--primary);
+  background: radial-gradient(circle, var(--primary) 0 40%, transparent 45%);
+}
+.rr-g-check input[type="radio"]:focus-visible {
+  outline: var(--focus-width) solid var(--ring);
+  outline-offset: var(--focus-width);
+}
+@media (forced-colors: active) {
+  /* Forced colors suppress the gradient that marks the selected option. */
+  .rr-g-check input[type="radio"] {
+    appearance: auto;
+  }
 }
 
 /* ─── State mark: a dot, then the words ─────────────────────────────── */

@@ -35,6 +35,7 @@ import type {
   PendingGrantRequest,
 } from "./as-consent-ui-helpers.ts";
 import { buildAuthorizationResponseUrl } from "../authorization-response.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
 import { expandGrantDuration, GRANT_DURATION_OUT_OF_DATE, refusesGrantDuration, resolveGrantExpiry } from "../hosted-mcp-grant-expiry.ts";
 import { isLocalMcpResource, withHostedMcpGrantVersion } from "../hosted-mcp-grant-version.ts";
@@ -77,7 +78,7 @@ interface RouteRequest {
   readonly body: Record<string, unknown> | null | undefined;
   ownerSession?: { readonly idHash: string; readonly sub?: string };
   /** The person this request acts for, resolved once after `requireOwnerSession` admits it. */
-  consentSubjectId?: string;
+  consentScope?: PersonScope;
   readonly params?: Record<string, unknown>;
   readonly query: Record<string, unknown>;
   /**
@@ -120,12 +121,12 @@ function challengeIdFromParams(req: RouteRequest): string {
  * The person signed in on this request. The consent routes bind a request to that person, never to a default owner:
  * with nobody signed in the request is refused, so one person cannot read or decide another's consent.
  */
-function ownerSubjectIdFromRequest(req: RouteRequest | null | undefined): string {
-  const subjectId = req?.consentSubjectId;
-  if (!subjectId) {
+function consentScopeFromRequest(req: RouteRequest | null | undefined): PersonScope {
+  const scope = req?.consentScope;
+  if (!scope) {
     throw Object.assign(new Error("Sign in to continue."), { code: "authentication_error" });
   }
-  return subjectId;
+  return scope;
 }
 
 // The authorize params the approval path re-reads. `scope` and `resource` ride
@@ -917,7 +918,7 @@ async function renderHostedMcpPickerValidationPage(
     // needs the reason, not a replacement page.
     return res.status(400).json({ error: "invalid_request", error_description: message });
   }
-  const ownerSubjectId = ownerSubjectIdFromRequest(req);
+  const ownerSubjectId = consentScopeFromRequest(req).personId;
   const csrfToken = ctx.ensureCsrfToken(req, res);
   const html = await renderHostedMcpSourceSelection(
     ownerSubjectId,
@@ -1383,7 +1384,7 @@ async function handleHostedMcpPackageApproval(
   }
   const { client, selections, streamSelectionsBySource, packageAccessMode } = intake;
 
-  const ownerSubjectId = ownerSubjectIdFromRequest(req);
+  const ownerSubjectId = consentScopeFromRequest(req).personId;
 
   if (await rejectIfHostedMcpReviewDigestStale(req, res, body, ownerSubjectId, client, ctx)) {
     return;
@@ -1666,7 +1667,10 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
   const requireOwnerSession: MiddlewareHandler = (req, res, next) =>
     rawCtx.requireOwnerSession(req, res, async () => {
       try {
-        (req as RouteRequest).consentSubjectId = await rawCtx.resolveOwnerSubjectId(req as RouteRequest);
+        (req as RouteRequest).consentScope = personScopeFromCheckedSubject(
+          await rawCtx.resolveOwnerSubjectId(req as RouteRequest),
+          "owner_session"
+        );
       } catch (error) {
         const code = (error as { code?: string }).code;
         rawCtx.oauthError(res as RouteResponse, 401, "login_required", typeof code === "string" && code.startsWith("read_authority") ? (error as Error).message : "Sign in to continue.");
@@ -1679,8 +1683,8 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
 
   async function consumeApprovalChallenge(req: RouteRequest, res: RouteResponse, id: string, nonce?: string): Promise<boolean> {
     const consumed = await consentChallengeStore.consume(
+      consentScopeFromRequest(req),
       id,
-      ownerSubjectIdFromRequest(req),
       "accepted",
       typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null,
       undefined,
@@ -1700,8 +1704,8 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
   async function releaseApprovalChallenge(req: RouteRequest, id: string): Promise<void> {
     try {
       await consentChallengeStore.release(
+        consentScopeFromRequest(req),
         id,
-        ownerSubjectIdFromRequest(req),
         typeof req.body?.decision_digest === "string" ? req.body.decision_digest : null
       );
     } catch {
@@ -1762,17 +1766,17 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         // GET the console makes, so what the owner sees reflects their
         // connections at the moment they look — not at the moment the client
         // happened to redirect.
-        const ownerSubjectId = ownerSubjectIdFromRequest(req);
+        const scope = consentScopeFromRequest(req);
+        const ownerSubjectId = scope.personId;
         const now = Date.now();
         const id = `cc_${randomBytes(18).toString("base64url")}`;
         const authorizeParams = serializeAuthorizeParams(req.query);
-        await consentChallengeStore.create({
+        await consentChallengeStore.create(scope, {
           authorizeParams,
           client,
           createdAt: now,
           expiresAt: now + CONSENT_CHALLENGE_TTL_MS,
           id,
-          ownerSubjectId,
           // Source eligibility stays fresh at GET so the review digest can
           // reject drift. These are the request-bound render inputs,
           // including the resolved client identity and trust the owner saw.
@@ -1828,7 +1832,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       try {
         const id = typeof req.body?.consent_challenge === "string" ? req.body.consent_challenge.trim() : "";
         if (id) {
-          const challenge = await consentChallengeStore.consume(id, ownerSubjectIdFromRequest(req), "rejected", null);
+          const challenge = await consentChallengeStore.consume(consentScopeFromRequest(req), id, "rejected", null);
           if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
           return await handleHostedMcpCancel({ ...req, body: challenge.authorizeParams }, res, withIssuerOfRequest(ctx, req));
         }
@@ -1846,9 +1850,9 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
 
   app.get("/oauth/authorize/mcp-package", ctx.requireOwnerSession, async (req: RouteRequest, res: RouteResponse) => {
     const id = typeof req.query.consent_challenge === "string" ? req.query.consent_challenge : "";
-    const challenge = id ? await consentChallengeStore.readPending(id, ownerSubjectIdFromRequest(req)) : null;
+    const challenge = id ? await consentChallengeStore.readPending(consentScopeFromRequest(req), id) : null;
     if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
-    if (req.query.native === "1" && !(await consentChallengeStore.saveNativeReview(id, challenge.ownerSubjectId, { nonce: "required" }))) {
+    if (req.query.native === "1" && !(await consentChallengeStore.saveNativeReview(consentScopeFromRequest(req), id, { nonce: "required" }))) {
       return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
     }
     return await renderHostedMcpChallengePicker(req, res, ctx, challenge);
@@ -1859,8 +1863,9 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       const body = req.body ?? {};
       const id = typeof body.consent_challenge === "string" ? body.consent_challenge.trim() : "";
       if (!id) return ctx.oauthError(res, 400, "invalid_request", "Review what you want to share before allowing access.");
-      const ownerSubjectId = ownerSubjectIdFromRequest(req);
-      const challenge = await consentChallengeStore.readPending(id, ownerSubjectId);
+      const scope = consentScopeFromRequest(req);
+      const ownerSubjectId = scope.personId;
+      const challenge = await consentChallengeStore.readPending(scope, id);
       if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
       // The saved decision fixes the length; a posted length would be ignored, so refuse it.
       if (refusesGrantDuration(body)) return ctx.oauthError(res, 400, "invalid_request", GRANT_DURATION_OUT_OF_DATE);
@@ -1922,7 +1927,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
     async (req: RouteRequest, res: RouteResponse) => {
       try {
         const id = typeof req.body?.consent_challenge === "string" ? req.body.consent_challenge.trim() : "";
-        const challenge = id ? await consentChallengeStore.readPending(id, ownerSubjectIdFromRequest(req)) : null;
+        const challenge = id ? await consentChallengeStore.readPending(consentScopeFromRequest(req), id) : null;
         if (id && !challenge) {
           return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
         }
@@ -1946,7 +1951,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
               if (id) await releaseApprovalChallenge(boundRequest, id);
             },
             ...(challenge ? {
-              saveNativeReview: review => consentChallengeStore.saveNativeReview(id, challenge.ownerSubjectId, review),
+              saveNativeReview: review => consentChallengeStore.saveNativeReview(consentScopeFromRequest(req), id, review),
             } : {}),
           }
         );
@@ -1980,8 +1985,8 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
     ctx.requireOwnerSession,
     async (req: RouteRequest, res: RouteResponse) => {
       const challenge = await consentChallengeStore.readPending(
-        challengeIdFromParams(req),
-        ownerSubjectIdFromRequest(req)
+        consentScopeFromRequest(req),
+        challengeIdFromParams(req)
       );
       if (!challenge) {
         return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
@@ -2007,7 +2012,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       const id = challengeIdFromParams(req);
       try {
         const submitted = req.body || {};
-        const challenge = await consentChallengeStore.readPending(id, ownerSubjectIdFromRequest(req));
+        const challenge = await consentChallengeStore.readPending(consentScopeFromRequest(req), id);
         if (!challenge) {
           return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
         }
@@ -2054,8 +2059,8 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
       const id = challengeIdFromParams(req);
       try {
         const challenge = await consentChallengeStore.consume(
+          consentScopeFromRequest(req),
           id,
-          ownerSubjectIdFromRequest(req),
           "rejected",
           null
         );

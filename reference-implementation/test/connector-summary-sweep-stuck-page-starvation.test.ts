@@ -116,6 +116,8 @@ import {
   runBoundedSummaryEvidenceSweep,
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-08-12T00:00:00.000Z";
 const PAGE_SIZE = 25;
@@ -374,7 +376,7 @@ async function seedStuckFleet(): Promise<{ discriminatorId: string }> {
   // Baseline evidence rows for the whole fleet, so the scenario isolates the
   // starvation defect itself rather than cold-start discovery — matching
   // `connector-summary-dirty-priority-starvation.test.ts`'s own baseline step.
-  await rebuildConnectorSummaryEvidence();
+  await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
   seedTerminalEventBacklog("cin_stuck_0000", STUCK_BACKLOG_EVENT_COUNT);
   return { discriminatorId: "cin_stuck_0030" };
 }
@@ -405,7 +407,7 @@ test(
     for (let round = 1; round <= MAX_ROUNDS; round += 1) {
       const { chargeWalkPage } = saturateWalkPage(clock);
       // biome-ignore lint/performance/noAwaitInLoops: each round must observe the prior round's durable cursor and evidence state.
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: cursor,
         firstTranche: "walk",
         maxDurationMs: ROUND_MS,
@@ -424,7 +426,7 @@ test(
       );
     }
 
-    const evidence = await getConnectorSummaryEvidence(discriminatorId);
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, discriminatorId);
     assert.ok(evidence, "the discriminator has a durable evidence row");
     assert.equal(
       Number(evidence.dirty ?? 0),
@@ -456,7 +458,7 @@ test(
       for (let round = 1; round <= MAX_ROUNDS; round += 1) {
         const { chargeWalkPage, observedPoints } = saturateWalkPage(clock);
         // biome-ignore lint/performance/noAwaitInLoops: each round must observe the prior round's durable cursor and evidence state.
-        const result = await runBoundedSummaryEvidenceSweep({
+        const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
           afterId: cursor,
           firstTranche,
           maxDurationMs: ROUND_MS,
@@ -520,7 +522,7 @@ test(
       seedConnection(id);
       ids.push(id);
     }
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const laggard = ids.at(-1);
     const noisy = ids[0];
     assert.ok(laggard && noisy, "fleet seeded");
@@ -534,7 +536,7 @@ test(
       // biome-ignore lint/performance/noAwaitInLoops: each round must observe the prior round's durable cursor.
       await markConnectorSummaryEvidenceDirty({ connectorInstanceId: noisy, reason: "sustained dirty work" });
       // biome-ignore lint/performance/noAwaitInLoops: sequential by construction — each round resumes from the prior round's cursor.
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: cursor,
         firstTranche,
         maxDurationMs: 60_000,
@@ -571,7 +573,7 @@ test(
     // A small, fast fleet: whichever tranche runs first converges quickly,
     // leaving genuine time for the second — the ordinary, non-overloaded
     // case accounting must still get right in both tranche orders.
-    const walkFirst = await runBoundedSummaryEvidenceSweep({
+    const walkFirst = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       firstTranche: "walk",
       maxDurationMs: 60_000,
@@ -581,7 +583,7 @@ test(
     assert.equal(walkFirst.prunedComplete, true);
 
     await markConnectorSummaryEvidenceDirty({ connectorInstanceId: target, reason: "run.completed" });
-    const accelerationFirst = await runBoundedSummaryEvidenceSweep({
+    const accelerationFirst = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       firstTranche: "acceleration",
       maxDurationMs: 60_000,
@@ -600,7 +602,7 @@ test(
 
     // Zero-budget edge: a round with no time at all must not fabricate
     // progress regardless of which tranche was nominally "first."
-    const zeroBudgetAccelerationFirst = await runBoundedSummaryEvidenceSweep({
+    const zeroBudgetAccelerationFirst = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       firstTranche: "acceleration",
       maxDurationMs: 0,

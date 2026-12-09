@@ -218,7 +218,7 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
     if (typeof nextStep?.enrollment_code === "string") needles.push(nextStep.enrollment_code);
   }
   if (template === "/v1/owner/show-on-today" && method === "GET") {
-    await createOwnerShowOnTodayStore().set(p.subject, p.connectionId, "messages", false);
+    await createOwnerShowOnTodayStore().set(scopeFor(p.subject), p.connectionId, "messages", false);
   }
   if (template === "/v1/owner/connectors/:connectorId/resume") {
     const bearer = actAs(world, credentialActor(personId, p.subject, "owner_token"));
@@ -371,13 +371,12 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
   }
   if (template.includes("consent-challenges")) {
     ids.challenge = `challenge_people_${personId}`;
-    await createConsentChallengeStore().create({
+    await createConsentChallengeStore().create(scopeFor(p.subject), {
       authorizeParams: {},
       client: {},
       createdAt: Date.now(),
       expiresAt: Date.now() + 600_000,
       id: ids.challenge,
-      ownerSubjectId: p.subject,
       renderModelInputs: {},
     });
   }
@@ -904,8 +903,8 @@ export async function runIsolationRow(
   await proveOwnerScheduleActionIsScoped(template, world);
   if (key === "RS POST /v1/owner/show-on-today") {
     const preferences = createOwnerShowOnTodayStore();
-    const ownerPreferences = await preferences.listHidden(world.people.A.subject);
-    const callerPreferences = await preferences.listHidden(world.people.B.subject);
+    const ownerPreferences = await preferences.listHidden(scopeFor(world.people.A.subject));
+    const callerPreferences = await preferences.listHidden(scopeFor(world.people.B.subject));
     assert.deepEqual(ownerPreferences, [], "B's write must not change A's preference");
     assert.ok(callerPreferences.some(({ connectionId }) => connectionId === world.people.B.connectionId),
       "B's preference must be written under B's owner subject");
