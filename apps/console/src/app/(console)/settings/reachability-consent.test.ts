@@ -397,7 +397,8 @@ test("the library's where-to-get-it line is the link to the step's https address
   };
   const render = (obtainUrl: string) => {
     const requirement = { id: "token", actionId: step.id, kind: "text", label: "Token", required: true, secret: true, obtainUrl, validation: "syntax-only", person };
-    const draft = inputDraft([{ ...actionWithConsent(step, []), person }], [requirement] as unknown as RawDraft["configuration"]["inputRequirements"]);
+    const action = { ...actionWithConsent(step, []), person };
+    const draft = inputDraft([action], [requirement] as unknown as RawDraft["configuration"]["inputRequirements"]);
     return renderAllowCard(draft);
   };
   const https = render("https://dashboard.ngrok.com/get-started/your-authtoken");
