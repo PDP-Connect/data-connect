@@ -77,17 +77,22 @@ export function bodyDataArray(body: unknown): unknown[] {
   return [];
 }
 
-// The pagination cursor on the same `{ data: [...], next_cursor }` page
-// shape bodyDataArray reads; null when the response has no next page (or is
-// not a paginated page at all).
-export function bodyNextCursor(body: unknown): string | null {
-  if (body && typeof body === "object") {
-    const cursor = (body as { next_cursor?: unknown }).next_cursor;
-    if (typeof cursor === "string") {
-      return cursor;
-    }
+/** Validate the records envelope before any command prints it or follows its continuation. */
+export function readRecordsPage(
+  body: unknown,
+  requestedCursor?: string | true | null,
+  seen?: ReadonlySet<string>,
+): { data: unknown[]; nextCursor: string | null } {
+  const page = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  const cursor = page.next_cursor ?? null;
+  const validCursor = cursor === null || (typeof cursor === "string" && cursor.trim().length > 0);
+  if (page.object !== "list" || !Array.isArray(page.data) || !validCursor || page.has_more !== (cursor !== null)) {
+    throw new PdppCliError("Invalid list response");
   }
-  return null;
+  if (cursor !== null && (cursor === String(requestedCursor ?? "") || seen?.has(cursor))) {
+    throw new PdppCliError("Invalid list response");
+  }
+  return { data: page.data, nextCursor: cursor };
 }
 
 export interface OwnerSessionHeadersOpts {
