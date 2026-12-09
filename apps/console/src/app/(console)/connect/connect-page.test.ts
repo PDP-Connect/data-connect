@@ -3,6 +3,7 @@
 // First-answer brief Part B replaces the single address page with a URL-selected assistant path.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { approvalLabels } from "@pdpp/display";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -621,4 +622,40 @@ test("the password step tells the command-copy assistant what it will paste", ()
   });
   assert.match(html, /The command to paste appears here once step 1 is done\./);
   assert.doesNotMatch(html, /The address to paste|aria-label="Command"/);
+});
+
+test("ChatGPT shows the four steps ChatGPT's pages use, the plan note, and the Plugins link", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "https://data.example",
+    serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp" },
+  });
+  const doc = new JSDOM(html).window.document;
+  const steps = [...doc.querySelectorAll("ol.rr-g-steps li")].map((li) => li.textContent);
+  assert.equal(steps.length, 4);
+  assert.match(steps[0]!, /^Open ChatGPT’s “Plugins” page, press “Add”, then choose “Add custom MCP server”\.$/);
+  assert.match(steps[1]!, /Under “Connection”, keep “Server URL” and paste the address below\. Leave “Authentication” on “OAuth”\. Tick “I understand and want to continue”, then choose “Create as a plugin”\. This can take up to a minute\.$/);
+  assert.match(steps[2]!, /^ChatGPT then shows “Continue to” and the name you typed\. Press it\./);
+  assert.equal(steps[3], "In a new chat, use @ to choose it.");
+  const note = [...doc.querySelectorAll("p.rr-g-second")].find((p) => p.textContent?.startsWith("ChatGPT’s menus differ by plan"));
+  assert.equal(note?.textContent, "ChatGPT’s menus differ by plan. If yours does not show these names, see ChatGPT’s help.");
+  assert.equal(doc.querySelector("ol.rr-g-steps + p")?.textContent, note?.textContent);
+  assert.equal(doc.querySelector('a[href="https://chatgpt.com/plugins"]')?.textContent?.includes("Open ChatGPT"), true);
+  assert.ok(doc.querySelector('a[href^="https://help.openai.com/"]'));
+});
+
+test("the button word in ChatGPT's step 3 is the approval page's button word", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "https://data.example",
+    serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp" },
+  });
+  const step = [...new JSDOM(html).window.document.querySelectorAll("ol.rr-g-steps li")][2]?.textContent;
+  assert.ok(step?.endsWith(`then press “${approvalLabels.allow}”.`));
+});
+
+test("only ChatGPT carries the plan note", () => {
+  for (const app of assistants) assert.equal(app.note !== undefined, app.id === "chatgpt");
 });
