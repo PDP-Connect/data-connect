@@ -626,12 +626,9 @@ describe("release workflow", () => {
     expect(build).toContain(
       "${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}"
     )
-    // Pull requests compile the app's own crate with less optimization; the
-    // flag names that package only, so the dependency cache still matches.
-    expect(build).toContain(
-      "${{ github.event_name == 'pull_request' && ' -- --config profile.release.package.dataconnect.opt-level=1' || '' }}"
-    )
-    expect(build.trimEnd().endsWith("opt-level=1' || '' }}")).toBe(true)
+    // Every event compiles the app at the release profile: opt-level 1 on
+    // pull requests measured no faster (run 48191132410).
+    expect(build).not.toContain("opt-level")
     const releaseConfig = JSON.parse(
       readFileSync(resolve(process.cwd(), "src-tauri/tauri.conf.json"), "utf8")
     )

@@ -520,11 +520,8 @@ jobs:
           # Windows builds no installer (packing it takes 5 to 7 minutes; the
           # verifier checks the unpacked app instead), and Linux builds the
           # AppImage only, not the deb.
-          # The app's own crate also compiles at opt-level 1 on pull requests
-          # (about 3 minutes at the default 3). Only that package changes, so
-          # the cached dependency builds still match.
           # Releases and the merge-candidate build keep all of it.
-          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}${{ github.event_name == 'pull_request' && ' -- --config profile.release.package.dataconnect.opt-level=1' || '' }}
+          args: --target ${{ matrix.target }}${{ matrix.os_family == 'macos' && ' --bundles app' || '' }}${{ matrix.os_family == 'linux' && github.event_name == 'pull_request' && ' --bundles appimage' || '' }}${{ matrix.os_family == 'windows' && github.event_name == 'pull_request' && ' --no-bundle' || '' }}
 
       - name: Finalize platform bundles
         shell: bash
