@@ -71,6 +71,7 @@ import {
 } from "../hosted-mcp-stream-scope.ts";
 import { isConnectorKey } from "../connector-key.ts";
 import { base64UrlSha256 } from "../oauth-substrate/primitives.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 // Hosted-UI rendering surface (injected to avoid importing .js directly).
 
@@ -1350,11 +1351,11 @@ export async function listHostedMcpPickerRows(
     rows.push(...(await buildConnectorPickerRows(connectorId, ownerSubjectId, caps)));
   }
   rows.sort((a, b) => {
-    const typeOrder = a.connectorTypeLabel.localeCompare(b.connectorTypeLabel);
+    const typeOrder = compareNames(a.connectorTypeLabel, b.connectorTypeLabel);
     if (typeOrder !== 0) {
       return typeOrder;
     }
-    return (a.connectionName || "").localeCompare(b.connectionName || "");
+    return compareNames(a.connectionName || "", b.connectionName || "");
   });
   return rows;
 }

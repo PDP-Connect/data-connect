@@ -141,7 +141,7 @@ test("the owner sees the full structured acknowledgement record", () => {
     "provider_data_contradictory",
     "partial",
     "Alex",
-    "Aug 21",
+    "Aug\u00a021",
     "Reviewed with the owner.",
     'name="acknowledged_by"',
   ]) {

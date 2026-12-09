@@ -70,7 +70,7 @@ test("the exact fields, records and date limits of each kind are stated for the 
   const { facts, model } = mapped();
   const topArtists = model.sources[0]!.streams.find((stream) => stream.name === "top_artists")!;
   const limits = facts.limits[topArtists.id] ?? "";
-  for (const fact of ["Name", "Popularity", "2 specific records", "Jan 1, 2026"]) {
+  for (const fact of ["Name", "Popularity", "2 specific records", "Jan\u00a01,\u00a02026"]) {
     assert.ok(limits.includes(fact), `${fact} is missing from "${limits}"`);
   }
   assert.ok(topArtists.timePhrase);

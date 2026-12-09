@@ -1,0 +1,12 @@
+# Files in sources that still break "apostrophes". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/sources/[connector]/[stream]/show-on-today-setting.tsx
+apps/console/src/app/(console)/sources/[connector]/confirmation-actions.ts
+apps/console/src/app/(console)/sources/[connector]/connection-config-view-model.ts
+apps/console/src/app/(console)/sources/[connector]/connection-configuration.tsx
+apps/console/src/app/(console)/sources/[connector]/connection-confirmation.tsx
+apps/console/src/app/(console)/sources/[connector]/connection-diagnostics.tsx
+apps/console/src/app/(console)/sources/[connector]/source-page.tsx
+apps/console/src/app/(console)/sources/actions.ts
+apps/console/src/app/(console)/sources/add/add-source-list-model.ts
+apps/console/src/app/(console)/sources/add/add-source-list.tsx
+apps/console/src/app/(console)/sources/add/connect-copy.ts

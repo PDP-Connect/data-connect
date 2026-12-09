@@ -104,6 +104,10 @@
   line-height: var(--leading-second);
   color: var(--foreground-faint);
 }
+.rr-g-page__trail > span {
+  display: inline-flex;
+  gap: var(--gap-tight);
+}
 .rr-g-page__trail a {
   color: inherit;
   text-underline-offset: var(--underline-offset-tight);

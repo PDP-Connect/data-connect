@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { approvalIdentity, connectedAppIdentity } from "@pdpp/display";
-import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
+import { clockLabel, dayAtTime, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
@@ -72,7 +72,7 @@ export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, l
   const endOffset = personOffsetAt(expiresAt, clock);
   const nowOffset = personOffsetAt(now, clock);
   const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, language, now);
-  return `Ends ${date} at ${clockLabel(expiresAt, endOffset)}`;
+  return `Ends ${dayAtTime(date, clockLabel(expiresAt, endOffset))}`;
 }
 
 /** First live data-source permission that will stop within the coming week. */

@@ -6,12 +6,26 @@ import test from "node:test";
 import * as dateWords from "./date-words.ts";
 import * as relativeWords from "./relative-time.ts";
 import {
-  formatReadDate, formatReadDateTime, formatReadDayHeading, formatReadTime,
-  isCalendarDay, isCivilDateTime, isValidPersonZone, personDate, personDateTime, personDateWithYear,
-  personDayDistance, personDayHeading, personInstant, personTime, readStoredTime, TIME_NOT_AVAILABLE,
-  type PersonTimeValue,
+  dayAtTime, formatReadDate as writeReadDate, formatReadDateTime as writeReadDateTime,
+  formatReadDayHeading as writeReadDayHeading, formatReadTime as writeReadTime,
+  isCalendarDay, isCivilDateTime, isValidPersonZone, personDate as writeDate, personDateTime as writeDateTime,
+  personDateWithYear as writeDateWithYear, personDayDistance, personDayHeading as writeDayHeading, personInstant,
+  personTime as writeTime, readStoredTime, TIME_NOT_AVAILABLE, type PersonTimeValue,
 } from "./date-words.ts";
 import { formatReadRelativeTime, relativeTime } from "./relative-time.ts";
+
+const NBSP = "\u00a0";
+/** The words with their no-break spaces read as ordinary ones; the no-break tests below assert the spaces themselves. */
+const plain = (text: string) => text.replaceAll(NBSP, " ");
+const personDate = (...args: Parameters<typeof writeDate>) => plain(writeDate(...args));
+const personDateTime = (...args: Parameters<typeof writeDateTime>) => plain(writeDateTime(...args));
+const personTime = (...args: Parameters<typeof writeTime>) => plain(writeTime(...args));
+const personDateWithYear = (...args: Parameters<typeof writeDateWithYear>) => plain(writeDateWithYear(...args));
+const personDayHeading = (...args: Parameters<typeof writeDayHeading>) => plain(writeDayHeading(...args));
+const formatReadDate = (...args: Parameters<typeof writeReadDate>) => plain(writeReadDate(...args));
+const formatReadDateTime = (...args: Parameters<typeof writeReadDateTime>) => plain(writeReadDateTime(...args));
+const formatReadDayHeading = (...args: Parameters<typeof writeReadDayHeading>) => plain(writeReadDayHeading(...args));
+const formatReadTime = (...args: Parameters<typeof writeReadTime>) => plain(writeReadTime(...args));
 
 const now = Date.parse("2027-01-01T03:00:00Z");
 
@@ -176,8 +190,8 @@ for (const [label, at, losAngeles, tokyo] of inputs) {
           personDateTime: [personDateTime(at, zone, language, now), words.dateTime],
           personDateWithYear: [personDateWithYear(storedDay, language, true), words.forced],
           personDayHeading: [personDayHeading(storedDay, language, "2026"), words.heading],
-          relativeTime: [relativeTime(at, { now, zone, language }), words.relative[side]],
-          formatReadRelativeTime: [formatReadRelativeTime(read, { now, zone, language }), words.relative[side]],
+          relativeTime: [plain(relativeTime(at, { now, zone, language })), words.relative[side]],
+          formatReadRelativeTime: [plain(formatReadRelativeTime(read, { now, zone, language })), words.relative[side]],
           formatReadDate: [formatReadDate(read, zone, language, now), words.date],
           formatReadTime: [formatReadTime(read, zone, language), words.time],
           formatReadDateTime: [formatReadDateTime(read, zone, language, now), words.dateTime],
@@ -187,7 +201,7 @@ for (const [label, at, losAngeles, tokyo] of inputs) {
         // unless it is explicitly identified as parsing, calendar math or a constant.
         assert.deepEqual([...Object.keys(dateWords), ...Object.keys(relativeWords)].sort(), [
           ...Object.keys(writers), "relativeDayWord", "TIME_NOT_AVAILABLE", "readStoredTime", "dayOfReadTime",
-          "fixedOffsetOrUtc", "isCalendarDay", "isCivilDateTime", "isValidPersonZone", "personInstant",
+          "dayAtTime", "fixedOffsetOrUtc", "isCalendarDay", "isCivilDateTime", "isValidPersonZone", "personInstant",
           "personDayDistance", "personDayWindow", "readTimeDayDistance", "storedTimeSortKey",
           // The hover of an instant only (no readable kind but an instant has one); its cases are in timestamp.test.ts.
           "personInstantTitle",
@@ -217,7 +231,39 @@ test("relative words across midnight and using the UTC fallback", () => {
     [841, "2026-03-08T01:00:00Z", "7 hours ago"],
   ] as const) {
     const options = { now, zone, language };
-    assert.equal(relativeTime(at, options), words);
-    assert.equal(formatReadRelativeTime(readStoredTime(at), options), words);
+    assert.equal(plain(relativeTime(at, options)), words);
+    assert.equal(plain(formatReadRelativeTime(readStoredTime(at), options)), words);
   }
+});
+
+// Sweep B rows 3, 71 and 81: a date or a clock never breaks inside itself; only the spaces between words break.
+test("a date, a clock and a day-at-time phrase break only between their own words", () => {
+  const at = "2026-11-25T00:30:00Z";
+  const moment = Date.parse("2026-12-01T12:00:00Z");
+  const unbroken = (text: string) => text.split(" ");
+  for (const zone of ["UTC", "America/Chicago", "Asia/Tokyo", -300, 330] as const) {
+    assert.equal(unbroken(writeDate(at, zone, "en-US", moment)).length, 1, `date in ${zone}`);
+    assert.equal(unbroken(writeTime(at, zone, "en-US")).length, 1, `time in ${zone}`);
+    assert.equal(unbroken(writeDateTime(at, zone, "en-US", moment)).length, 2, `date and time in ${zone}`);
+  }
+  assert.deepEqual(unbroken(writeDate("2026-11-20", "UTC", "en-US", moment)), [`Nov${NBSP}20`]);
+  assert.deepEqual(unbroken(writeDate("2026-12-09", "UTC", "en-GB", moment)), [`9${NBSP}Dec`]);
+  assert.deepEqual(unbroken(writeDate("2025-11-20", "UTC", "en-US", moment)), [`Nov${NBSP}20,${NBSP}2025`]);
+  assert.deepEqual(unbroken(writeTime("2026-11-25T00:30:00Z", "UTC", "en-US")), [`12:30${NBSP}AM`]);
+  assert.deepEqual(unbroken(writeDateTime("2026-11-25T12:00:00Z", "UTC", "en-US", moment)), [`Nov${NBSP}25,`, `12:00${NBSP}PM`]);
+  assert.deepEqual(unbroken(writeDayHeading("2026-12-06", "en-US", "2026")), ["Sunday,", `December${NBSP}6`]);
+  assert.deepEqual(unbroken(writeReadTime(readStoredTime("2026-03-08T12:20:00"), "UTC", "en-US")), [`12:20${NBSP}PM`]);
+});
+
+test("the no-break spaces change no word and no stored value", () => {
+  const at = "2026-11-25T14:05:00Z";
+  assert.equal(plain(writeDateTime(at, "UTC", "en-US", Date.parse("2027-01-01T00:00:00Z"))), "Nov 25, 2026, 2:05 PM");
+  assert.equal(writeDate("not a date", "UTC", "en-US", 0), TIME_NOT_AVAILABLE);
+  assert.equal(writeTime("2026-11-25", "UTC", "en-US"), "");
+});
+
+test("day-at-time keeps the day word, \"at\" and the clock together", () => {
+  assert.equal(dayAtTime("today", "00:14"), `today${NBSP}at${NBSP}00:14`);
+  assert.equal(dayAtTime(writeDate("2026-11-20", "UTC", "en-US", Date.parse("2026-12-01")), writeTime("2026-11-20T09:05:00Z", "UTC", "en-US")),
+    `Nov${NBSP}20${NBSP}at${NBSP}9:05${NBSP}AM`);
 });

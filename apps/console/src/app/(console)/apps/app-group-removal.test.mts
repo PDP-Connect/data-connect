@@ -313,7 +313,7 @@ function detail(grants = originalGrants, earlierRead = originalRead, otherReads:
 
 const questionName = "Remove this earlier connection?";
 const removeName = "Remove connection";
-const connectionName = /Nov 12.*last used/;
+const connectionName = /Nov\s12.*last used/;
 function openConfirmation() {
   const row = screen.getByRole("link", { name: connectionName }).parentElement;
   assert.ok(row);
@@ -366,9 +366,9 @@ for (const transition of transitions) {
       removalGate = held?.promise;
       const view = render(detail(transition.before));
       assert.equal(screen.getByRole("link", { name: connectionName }).getAttribute("href"), `/apps/${urlGrant}`);
-      assert.ok(screen.getByRole("link", { name: /Nov 10.*never used/ }));
+      assert.ok(screen.getByRole("link", { name: /Nov\s10.*never used/ }));
       if (transition.before) {
-        assert.equal(screen.getByRole("link", { name: /Nov 11.*never used/ }).getAttribute("href"), `/apps/${peerGrant}`);
+        assert.equal(screen.getByRole("link", { name: /Nov\s11.*never used/ }).getAttribute("href"), `/apps/${peerGrant}`);
       }
       const confirmation = openConfirmation();
       if (status !== "pending") {
@@ -380,11 +380,11 @@ for (const transition of transitions) {
         });
         assert.deepEqual(calls, [{ client_ids: [earlierClient] }]);
         assert.ok(screen.getByRole("link", { name: connectionName }));
-        assert.ok(screen.getByRole("link", { name: /Nov 10.*never used/ }));
+        assert.ok(screen.getByRole("link", { name: /Nov\s10.*never used/ }));
       }
 
       view.rerender(detail([...transition.grants], transition.lastRead, transition.otherReads));
-      if (transition.before) assert.ok(!screen.queryByRole("link", { name: /Nov 11/ }));
+      if (transition.before) assert.ok(!screen.queryByRole("link", { name: /Nov\s11/ }));
       if (status !== "succeeded") {
         const updated = screen.getByRole("alertdialog", { name: questionName });
         assert.equal(

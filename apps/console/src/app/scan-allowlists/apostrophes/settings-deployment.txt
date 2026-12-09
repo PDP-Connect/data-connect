@@ -1,0 +1,19 @@
+# Files in settings-deployment that still break "apostrophes". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx
+apps/console/src/app/(console)/settings/choose-way.ts
+apps/console/src/app/(console)/settings/copy-text.ts
+apps/console/src/app/(console)/settings/diagnostics.tsx
+apps/console/src/app/(console)/settings/on-card.tsx
+apps/console/src/app/(console)/settings/origin-form.tsx
+apps/console/src/app/(console)/settings/packages/package-rows-model.ts
+apps/console/src/app/(console)/settings/people/people-actions.ts
+apps/console/src/app/(console)/settings/prepare-remote-access.ts
+apps/console/src/app/(console)/settings/provider-setup.tsx
+apps/console/src/app/(console)/settings/reachability-consent.tsx
+apps/console/src/app/(console)/settings/reachability-errors.ts
+apps/console/src/app/(console)/settings/recovery-key-actions.ts
+apps/console/src/app/(console)/settings/recovery-key-setting.tsx
+apps/console/src/app/(console)/settings/recovery-key-words.ts
+apps/console/src/app/(console)/settings/remote-access-setting.tsx
+apps/console/src/app/(console)/settings/route-display.ts
+apps/console/src/app/(console)/settings/turn-on.tsx

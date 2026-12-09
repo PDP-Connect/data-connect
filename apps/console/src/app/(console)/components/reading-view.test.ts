@@ -125,7 +125,7 @@ test("undeclared record prose preserves literal Markdown punctuation", () => {
 const whatsappManifest = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/whatsapp/manifest.json", import.meta.url), "utf8")) as { streams: ReadingStream[] };
 const sentAt = "2026-06-05T02:15:22.000Z";
 const whatsappMessage = { id: "msg-1", chat_id: "chat-1", author: "Practice Example", content: "Awesome!", has_attachment: false, sent_at: sentAt };
-const localSentTime = /<time datetime="2026-06-05T02:15:22\.000Z">[^<]*4 Jun 2026[^<]*21:15<\/time>/i;
+const localSentTime = /<time datetime="2026-06-05T02:15:22\.000Z">[^<]*4\u00a0Jun\u00a02026[^<]*21:15<\/time>/i;
 
 test("shipped WhatsApp exports show the sender's own name and local sent times in message rows", () => {
   const manifest = whatsappManifest;

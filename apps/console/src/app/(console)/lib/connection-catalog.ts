@@ -35,6 +35,7 @@ import {
 import type { ConnectorInstallCatalogEntry } from "./connector-install-contract.ts";
 import { type ConnectorReadiness, parseConnectorReadiness } from "./connector-readiness-contract.ts";
 import { isSinglePastedKey } from "./credential-setup-kind.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /**
  * Minimal manifest shape the catalog reads. The real `ConnectorManifest`
@@ -521,7 +522,7 @@ export function buildConnectorCatalog(
     }
     entries.push(entry);
   }
-  entries.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  entries.sort((a, b) => compareNames(a.displayName, b.displayName));
   return entries;
 }
 
@@ -774,7 +775,7 @@ export function buildOwnerConnectorCatalog(
     }
     entries.push(manifestOnlyEntry);
   }
-  entries.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  entries.sort((a, b) => compareNames(a.displayName, b.displayName));
   return entries;
 }
 

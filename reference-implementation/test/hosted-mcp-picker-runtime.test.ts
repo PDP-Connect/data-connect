@@ -838,7 +838,7 @@ test("picker runtime: decision digest matches the AS payload for expiry, selecte
     assert.equal(actual, expected, "browser digest must match the AS recomputation payload");
     const review = mustExist(p.document.querySelector("[data-hosted-mcp-review-scope]"), "visible selection");
     assert.match(review.textContent ?? "", /3 of \d+ fields/);
-    assert.match(review.textContent ?? "", /From Jan 1, 2025.*Through Jan 31, 2025/);
+    assert.match(review.textContent ?? "", /From Jan\u00a01,\u00a02025.*Through Jan\u00a031,\u00a02025/);
   } finally {
     await p.close();
   }

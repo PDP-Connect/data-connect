@@ -1,0 +1,9 @@
+# Files in syncs-history that still break "apostrophes". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/sync-history/[runId]/stream/page.tsx
+apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
+apps/console/src/app/(console)/syncs/[runId]/stream/browser-trouble-words.ts
+apps/console/src/app/(console)/syncs/[runId]/stream/stream-reach-diagnostics.ts
+apps/console/src/app/(console)/syncs/[runId]/stream/stream-viewer.tsx
+apps/console/src/app/(console)/syncs/[runId]/technical-page.tsx
+apps/console/src/app/(console)/syncs/daily-syncs-view.tsx
+apps/console/src/app/(console)/syncs/syncs-view.tsx

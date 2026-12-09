@@ -1,0 +1,15 @@
+# Files in lib that still break "apostrophes". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/lib/collection-report.ts
+apps/console/src/app/(console)/lib/connection-evidence.ts
+apps/console/src/app/(console)/lib/connector-implementation.ts
+apps/console/src/app/(console)/lib/connector-readiness-copy.ts
+apps/console/src/app/(console)/lib/delete-confirmation.ts
+apps/console/src/app/(console)/lib/gap-reason-sentence.ts
+apps/console/src/app/(console)/lib/generic-confirmation-evidence.ts
+apps/console/src/app/(console)/lib/next-action.ts
+apps/console/src/app/(console)/lib/operator-approvals.ts
+apps/console/src/app/(console)/lib/ref-client.ts
+apps/console/src/app/(console)/lib/rs-client.ts
+apps/console/src/app/(console)/lib/source-recovery-state.ts
+apps/console/src/app/(console)/lib/source-setup-presentation.ts
+apps/console/src/app/(console)/lib/source-status-words.ts

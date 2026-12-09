@@ -33,7 +33,7 @@ const REQUEST = { acceptLanguage: "de-DE,de;q=0.9,en;q=0.8", offsetCookie: "-300
 test("the server and the client write the same text for the same language and zone, and hydration does not mismatch", async () => {
   const settings = personDateSettings(REQUEST.acceptLanguage, REQUEST.offsetCookie, REQUEST.zoneCookie);
   const html = renderToString(<PersonDateProvider settings={settings}><Dates /></PersonDateProvider>);
-  assert.equal(html.replace(/<!-- -->/g, ""), "<p>6. Dez. | 6. Dez., 22:30 | Sonntag, 6. Dezember</p>", "the server text, in the request's language and zone");
+  assert.equal(html.replace(/<!-- -->/g, ""), "<p>6.\u00a0Dez. | 6.\u00a0Dez., 22:30 | Sonntag, 6.\u00a0Dezember</p>", "the server text, in the request's language and zone");
 
   // The browser's own language is English (jsdom says en-US) and its zone is not New York's: neither is read.
   const dom = new JSDOM(`<div id="root">${html}</div>`, { url: "https://console.example/" });
@@ -47,7 +47,7 @@ test("the server and the client write the same text for the same language and zo
       root = hydrateRoot(document.getElementById("root") as HTMLElement, <PersonDateProvider settings={settings}><Dates /></PersonDateProvider>, { onRecoverableError: (error) => problems.push(error) });
     });
     assert.deepEqual(problems, [], "hydration reports no mismatch");
-    assert.equal(document.querySelector("p")?.textContent, "6. Dez. | 6. Dez., 22:30 | Sonntag, 6. Dezember");
+    assert.equal(document.querySelector("p")?.textContent, "6.\u00a0Dez. | 6.\u00a0Dez., 22:30 | Sonntag, 6.\u00a0Dezember");
   } finally {
     await act(async () => root?.unmount());
     Object.assign(globalThis, previous);
@@ -60,7 +60,7 @@ test("the same instant is written in each reader's own language, with no country
     const settings = personDateSettings(acceptLanguage, "0", "UTC");
     return renderToString(<PersonDateProvider settings={settings}><Dates at={AFTERNOON} /></PersonDateProvider>).replace(/<!-- -->/g, "").replace(/<\/?p>/g, "");
   };
-  assert.equal(written("en-US"), "Dec 7 | Dec 7, 1:30 PM | Sunday, December 6");
-  assert.equal(written("en-GB"), "7 Dec | 7 Dec, 13:30 | Sunday 6 December");
-  assert.equal(written("de-DE"), "7. Dez. | 7. Dez., 13:30 | Sonntag, 6. Dezember");
+  assert.equal(written("en-US"), "Dec\u00a07 | Dec\u00a07, 1:30\u00a0PM | Sunday, December\u00a06");
+  assert.equal(written("en-GB"), "7\u00a0Dec | 7\u00a0Dec, 13:30 | Sunday 6\u00a0December");
+  assert.equal(written("de-DE"), "7.\u00a0Dez. | 7.\u00a0Dez., 13:30 | Sonntag, 6.\u00a0Dezember");
 });

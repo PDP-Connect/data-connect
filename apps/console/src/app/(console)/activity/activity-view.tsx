@@ -14,6 +14,7 @@ import { dayLabel, historyHref, personHistoryTime, visibleDays, type PersonZone 
 import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
 import { newestFirst } from "../lib/newest-read.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 export function appDayHref(row: NamedAppDay, demo?: string, connection?: string): string {
   return historyHref("/activity/day",{}, { app: row.app.hrefId, day: row.day, ...(connection ? {connection_id:connection} : {}), ...(demo ? { demo: demo==="seven-fifty"?"seven-fifty":"history-reads",fixture:demo } : {}) });
 }
@@ -127,7 +128,7 @@ export function ActivityDays(props: Parameters<typeof activityDayGroups>[0]) {
  * the week; an app that never could read has nothing to filter for.
  */
 export function appFilterOptions(apps: AppAccess[]) {
-  return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
+  return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>compareNames(a.name,b.name)).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
 }
 export function ActivityView({ rows, changes, apps, sources, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;

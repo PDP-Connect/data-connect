@@ -29,14 +29,14 @@ test("the run page loading screen has the Sync history trail and a title block",
   assert.match(html, /Loading this run…/);
 });
 
-// Round 9 (F23): a wrapped trail must not start a line with "/": each separator stays with the item before it.
-test("each trail separator follows its item, so a wrapped line never starts with a slash", () => {
+// Sweep B row 175 replaces round 9 (F23): a separator stays with the item after it, so a line never ends in a "/".
+test("each trail separator leads its item, so a wrapped line never ends with a slash", () => {
   const html = renderToStaticMarkup(createElement(TitledDetailLoadingSkeleton, { breadcrumbs: navTrail("/", ...navTrail("/data-sources"), { href: "/data-sources/add", label: "Add a data source" }), label: "this page" }));
   const nav = /<nav[^>]*aria-label="Breadcrumb"[\s\S]*?<\/nav>/.exec(html)?.[0] ?? "";
   const items = nav.split(/<span class="inline-flex items-center gap-1.5">/).slice(1);
   assert.equal(items.length, 3);
-  assert.doesNotMatch(items[0] ?? "", /^<span[^>]*>\//, "no leading slash on an item");
+  assert.doesNotMatch(items[0] ?? "", /^<span[^>]*>\//, "no leading slash on the first item");
   assert.equal(new JSDOM(items[0]).window.document.querySelector("a")?.textContent, navTrail("/")[0]?.label);
-  assert.match(items[0] ?? "", /<\/a><span[^>]*>\/<\/span>/);
-  assert.doesNotMatch(items[2] ?? "", /\/<\/span><\/span>$/, "the last item has no trailing slash");
+  for (const item of items.slice(1)) assert.match(item, /^<span[^>]*>\/<\/span>/, "a later item starts with its separator");
+  for (const item of items) assert.doesNotMatch(item, /\/<\/span><\/span>$/, "no item ends with a separator");
 });

@@ -9,6 +9,7 @@ import {
 } from "../lib/ref-client.ts";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import type { ExistingSourceSetupLink, UncataloguedSourceSetupLink } from "./existing-source-links.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 function latestImportFacts(coverage: RefConnectorRetainedCountSummary["acquisition_coverage"]): {
   file: string | null;
@@ -101,7 +102,7 @@ async function fetchRetainedCountSummaries(
 export async function existingSourcesForConnector(connectorId: string): Promise<ExistingSourceSetupLink[]> {
   const { rows } = await fetchRetainedCountSummaries([connectorId]);
   const links = rows.filter(isLive).map(toExistingSourceSetupLink);
-  return links.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return links.sort((a, b) => compareNames(a.displayName, b.displayName));
 }
 
 export interface ExistingSourcesByConnectorCatalog {
@@ -147,9 +148,9 @@ export async function existingSourcesByConnectorCatalog(
   }
   for (const connectorId of Object.keys(byConnector)) {
     byConnector[connectorId] = (byConnector[connectorId] as ExistingSourceSetupLink[]).sort((a, b) =>
-      a.displayName.localeCompare(b.displayName)
+      compareNames(a.displayName, b.displayName)
     );
   }
-  uncataloguedSources.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  uncataloguedSources.sort((a, b) => compareNames(a.displayName, b.displayName));
   return { byConnector, truncated, uncataloguedSources };
 }

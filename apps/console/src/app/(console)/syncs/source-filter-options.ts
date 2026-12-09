@@ -3,6 +3,7 @@ import { unstable_rethrow } from "next/navigation";
 // SPDX-License-Identifier: Apache-2.0
 
 import { CONNECTOR_SUMMARY_PAGE_SIZE } from "../components/connector-summary-page.tsx";
+import { compareNames } from "@pdpp/display/plain-words";
 
 interface SourceFilterItem {
   connector_display_name?: string;
@@ -66,7 +67,7 @@ export async function loadSourceFilterOptions<T extends SourceFilterItem>(
   }
   const options = [...byConnectorId.entries()]
     .map(([value, label]) => ({ label, value }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+    .sort((a, b) => compareNames(a.label, b.label));
 
   return {
     note,

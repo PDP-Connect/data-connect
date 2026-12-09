@@ -31,6 +31,7 @@
 import { formatStorageBytes } from "./storage-footprint.ts";
 import type { RefCountState } from "./total-records-label.ts";
 import { formatTotalRecordsLabel } from "./total-records-label.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /**
  * The structural slice of a connector-summary row this model needs. Declared
@@ -188,7 +189,7 @@ export function buildSourceStorageModel(items: readonly SourceStorageInput[]): S
   // Ties (including the all-unmeasured tail) break by label for a stable order.
   rows.sort((a, b) => {
     if (a.bytes === null && b.bytes === null) {
-      return a.label.localeCompare(b.label);
+      return compareNames(a.label, b.label);
     }
     if (a.bytes === null) {
       return 1;
@@ -196,7 +197,7 @@ export function buildSourceStorageModel(items: readonly SourceStorageInput[]): S
     if (b.bytes === null) {
       return -1;
     }
-    return b.bytes - a.bytes || a.label.localeCompare(b.label);
+    return b.bytes - a.bytes || compareNames(a.label, b.label);
   });
 
   return {

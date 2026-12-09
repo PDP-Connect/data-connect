@@ -11,6 +11,7 @@ import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardMo
 
 import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, keyCopy, savedSignInCopy, type SetupLink } from "./connect-copy.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /** How a service connects, from what its connector declares; the list is grouped and ordered by it. */
 export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer";
@@ -243,7 +244,7 @@ export function existingSourceHref(connectorKey: string, connectionId: string): 
 }
 
 function compareByName(a: { displayName: string }, b: { displayName: string }): number {
-  return a.displayName.localeCompare(b.displayName);
+  return compareNames(a.displayName, b.displayName);
 }
 
 /** One alias choice for the list and every route that opens a service. */

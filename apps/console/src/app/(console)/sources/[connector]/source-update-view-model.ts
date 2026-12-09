@@ -5,6 +5,7 @@ import { readServerData } from "../../lib/server-read.ts";
 import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import type { SourceUpdateModel } from "./source-update-section.tsx";
+import { compareNames } from "@pdpp/display/plain-words";
 
 type UpdateRead = () => Promise<ConnectorUpdatesRead>;
 
@@ -42,7 +43,7 @@ export async function buildSourceUpdateModel(
     confirmed: !snapshot.catalogNotFresh,
     connectorKey: target.connector_key,
     currentVersion: current.version,
-    otherSources: [...new Set(otherSources)].sort((a, b) => a.localeCompare(b)),
+    otherSources: [...new Set(otherSources)].sort(compareNames),
     targetDigest: target.digest,
     targetVersion: target.version,
   };

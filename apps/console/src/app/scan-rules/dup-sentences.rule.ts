@@ -3,10 +3,10 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
 import type { ScanRule } from "../../lib/source-scan.ts";
 import { REPO_ROOT, scopeFiles } from "../../lib/source-scan.ts";
 import { COULD_NOT_BE_LOADED } from "../(console)/components/load-failure-words.ts";
+import { copyLiteralsIn, isSampleFile } from "./copy-literals.ts";
 
 /**
  * A sentence the app shows must be written in one file. When the same sentence literal sits in two
@@ -24,50 +24,22 @@ const SCOPE = [
   "reference-implementation/vendor/operator-ui/src",
   "reference-implementation/vendor/display/src",
 ];
-const SAMPLE_MARKER = /(?:^|[._-])(?:demo|practice|fixture|story|scene)(?:[._-]|$)/iu;
-function isSampleFile(file: string): boolean {
-  const basename = file.split("/").pop() ?? "";
-  return SAMPLE_MARKER.test(basename.replace(/([a-z\d])([A-Z])/gu, "$1-$2"));
-}
 const SENTENCE = /^[A-Z][^\n]*[.?!]$/u;
 const MIN_WORDS = 4;
 
 const C = "apps/console/src/app/(console)/";
 const LOAD_FAILURE_HOME = `${C}components/load-failure-words.ts`;
 
-/** Read syntax rather than quote characters: regex literals and comments are not sentences. */
 function sentencesIn(source: string, file: string): Array<{ text: string; line: number }> {
-  const parsed = ts.createSourceFile(
-    file,
-    source,
-    ts.ScriptTarget.Latest,
-    false,
-    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  );
   const found: Array<{ text: string; line: number }> = [];
-
-  function add(raw: string, position: number): void {
+  for (const { text: raw, line } of copyLiteralsIn(source, file)) {
     const text = raw.replace(/\s+/gu, " ").trim();
     if (text === COULD_NOT_BE_LOADED || text.startsWith(`${COULD_NOT_BE_LOADED} `)) {
-      found.push({ text: COULD_NOT_BE_LOADED, line: parsed.getLineAndCharacterOfPosition(position).line + 1 });
+      found.push({ text: COULD_NOT_BE_LOADED, line });
     } else if (SENTENCE.test(text) && text.split(" ").length >= MIN_WORDS) {
-      found.push({ text, line: parsed.getLineAndCharacterOfPosition(position).line + 1 });
+      found.push({ text, line });
     }
   }
-
-  function visit(node: ts.Node): void {
-    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
-      add(node.text, node.getStart(parsed));
-    } else if (ts.isTemplateExpression(node)) {
-      // Preserve interpolation text so two equal authored templates still match.
-      add(node.getText(parsed).slice(1, -1), node.getStart(parsed));
-    } else if (ts.isJsxText(node)) {
-      const raw = node.getFullText(parsed);
-      add(raw, node.getFullStart() + raw.length - raw.trimStart().length);
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(parsed);
   return found;
 }
 
