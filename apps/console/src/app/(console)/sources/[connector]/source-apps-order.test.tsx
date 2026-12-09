@@ -80,16 +80,16 @@ const registration = (name: string, host: string, issued: string): Registration 
   }],
 });
 
-test("more than three apps show the first three and a row to the full list, with no fold", async () => {
+test("more than three apps show the first three and a row to the source-filtered list, with no fold", async () => {
   const registrations = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"].map((name, index) =>
     registration(name, `${name.toLowerCase()}.example`, `2026-11-0${index + 1}T00:00:00Z`));
   const apps = groupGrantAccessByApp(registrations, NOW).filter((candidate) => candidate.state === "reading");
   const { SourceAppsList } = await import("./source-apps.tsx");
   const html = renderToStaticMarkup(React.createElement(SourceAppsList, { language: "en-US", apps, connectionId: "mail", lastReads: [] }));
   assert.doesNotMatch(html, /<details/);
-  assert.match(html, /See all apps/);
-  assert.match(html, /5 apps can read this/);
-  assert.doesNotMatch(html, /All 5 apps/);
-  assert.match(html, /href="\/apps"/);
+  assert.match(html, />All 5 apps</);
+  assert.doesNotMatch(html, /See all apps|apps can read this/);
+  assert.match(html, /href="\/apps\?source=mail"[^>]*>(?:(?!<\/a>)[\s\S])*?>All 5 apps<\/span>/);
+  assert.doesNotMatch(html, /href="\/apps"/);
   assert.equal(html.match(/href="\/apps\//g)?.length, 3);
 });

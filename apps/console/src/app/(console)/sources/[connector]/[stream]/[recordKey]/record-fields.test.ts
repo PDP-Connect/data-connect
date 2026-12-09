@@ -39,10 +39,10 @@ test("date-only schema values use the console date formatter", () => {
   assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z"), 0, "en-US"), "Jan 15");
 });
 
-test("zoned and zoneless event fields show the same day as Explore", () => {
+test("zoned fields use the viewer’s clock and wall times keep their written clock", () => {
   const now = Date.UTC(2026, 11, 12);
   const schema = { format: "date-time" };
-  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago", "en-US"), "Nov 25");
+  assert.equal(recordDateText("2026-11-25T00:30:00", schema, undefined, now, "America/Chicago", "en-US"), "Nov 25, 12:30 AM");
   assert.equal(recordDateText("2026-11-25T00:30:00Z", schema, undefined, now, "America/Chicago", "en-US"), "Nov 24, 6:30 PM");
 });
 
