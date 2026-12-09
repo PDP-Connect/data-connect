@@ -17,7 +17,14 @@ import {
 	resetAndSyncConnectionAction,
 	removeConnectionInPlaceAction,
 } from "./actions.ts";
-import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+import {
+	ACTION_ERROR_COPY,
+	REMOVE_ERASE_LABEL,
+	REMOVE_ERASE_SUBMIT_LABEL,
+	REMOVE_KEEP_CHOICE,
+	removeSourceConsequence,
+	removeSourceLabel,
+} from "./source-detail-copy.ts";
 import { Field } from "../../components/field.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
@@ -47,12 +54,7 @@ interface Props {
 	initialDialog?: "reset" | "disconnect" | "delete";
 }
 
-/** The radio for the safe default; the button that follows it keeps `REMOVE_KEEP_LABEL`. */
-export const REMOVE_KEEP_CHOICE = "Keep its saved records";
-export const REMOVE_ERASE_LABEL = "Also delete its saved records";
-
 export const sourceRemovalCopy = {
-	remove: (name: string) => `Stops syncing ${name}. You choose whether to keep its saved records.`,
 	reset: (name: string, credentialKind?: string | null) =>
 		`Starts over and copies all of ${name} again. Your records and ${keptSecretWord(credentialKind)} are kept while it runs.`,
 	disconnect: (name: string, appNames: readonly string[] | null, language = "en-US") => {
@@ -300,13 +302,13 @@ function RemoveForm({
 	const choice = keepOffered ? picked : "erase";
 	const erasing = choice === "erase";
 	const confirmed = !erasing || neverConnected || typed === displayName;
-	const label = neverConnected ? "Delete it" : keepOffered ? `Remove ${displayName}` : "Delete and erase the records";
+	const label = neverConnected ? "Delete it" : keepOffered ? removeSourceLabel(displayName) : "Delete and erase the records";
 	const sentence = neverConnected
 		? `Takes ${serviceName} off your list. There is nothing to erase.`
 		: keepOffered
-			? sourceRemovalCopy.remove(serviceName)
+			? removeSourceConsequence(serviceName)
 			: sourceRemovalCopy.delete(displayName, dataHome);
-	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? "Delete the records and remove" : label) : REMOVE_KEEP_LABEL;
+	const submitLabel = erasing ? (activeRunId ? "Stop the sync and delete" : keepOffered ? REMOVE_ERASE_SUBMIT_LABEL : label) : REMOVE_KEEP_LABEL;
 	const close = () => {
 		setOpen(false);
 		setRemovalError(null);
