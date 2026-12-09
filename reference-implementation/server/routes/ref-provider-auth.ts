@@ -31,7 +31,7 @@
 // Injectable interfaces allow deterministic test coverage without live provider
 // credentials (see spec requirement: "No live provider credentials").
 
-import { COUNT_LANGUAGE, countWords, formatCount } from "@pdpp/display/plain-words";
+import { COUNT_LANGUAGE, countWords } from "@pdpp/display/plain-words";
 import { buildConnectionSetupPlan, type ProofProvenance } from "../connection-setup-plan.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -989,11 +989,14 @@ async function activateAllAccounts(
 }
 
 function accountsIncompleteMessage(connected: number, total: number): string {
-  const accounts = countWords(total, { one: "account", other: "accounts" }, COUNT_LANGUAGE);
-  return (
-    `Connected ${formatCount(connected, COUNT_LANGUAGE)} of ${accounts}; ` +
-    "the rest could not be saved. Start connecting again to finish them."
+  // "1 of 2 accounts was connected": the verb agrees with the connected count, the noun with the total.
+  const ofTotal = `of ${countWords(total, { one: "account", other: "accounts" }, COUNT_LANGUAGE)}`;
+  const connectedOfTotal = countWords(
+    connected,
+    { one: `${ofTotal} was connected`, other: `${ofTotal} were connected` },
+    COUNT_LANGUAGE
   );
+  return `${connectedOfTotal}; the rest could not be saved. Start connecting again to finish them.`;
 }
 
 // ---------------------------------------------------------------------------
