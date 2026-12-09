@@ -239,17 +239,24 @@ export function connectorReinstallWords(name: string, installedFilesInvalid = fa
 /** A running sync that met a busy save path waits and carries on by itself: it says so and offers nothing to press. */
 export const WAITING_FOR_SAVE = "Waiting for DataConnect to finish saving. This sync carries on by itself.";
 
-function syncingStatus(startedAt: string | null, options: SourceStatusOptions, waitingForSave = false): MatchedStatus {
-  if (waitingForSave) {
-    return { row: 11, words: WAITING_FOR_SAVE, tone: "accent", action: null, sentence: { text: WAITING_FOR_SAVE, slot: null }, problem: false };
-  }
+/**
+ * The sentence for a running sync, on every page that shows it. The page hands in its own instant, language and zone,
+ * so the source page and the sync page write "Started 3 minutes ago" from the same inputs in the same words.
+ */
+export function syncingSentence(startedAt: string | null, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">, waitingForSave = false): string {
+  if (waitingForSave) return WAITING_FOR_SAVE;
   const started = formatWhen(startedAt, options);
+  return `Syncing now.${started ? ` Started ${started}.` : ""}`;
+}
+
+/** A running sync needs nothing from the person, so it is drawn in the neutral tone, not the accent one. */
+function syncingStatus(startedAt: string | null, options: SourceStatusOptions, waitingForSave = false): MatchedStatus {
   return {
     row: 11,
-    words: "Syncing now",
-    tone: "accent",
+    words: waitingForSave ? WAITING_FOR_SAVE : "Syncing now",
+    tone: "plain",
     action: null,
-    sentence: { text: `Syncing now.${started ? ` Started ${started}.` : ""}`, slot: null },
+    sentence: { text: syncingSentence(startedAt, options, waitingForSave), slot: null },
     problem: false,
   };
 }

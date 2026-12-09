@@ -12,14 +12,13 @@ import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import Link from "next/link";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
-import { startedAgo } from "../../history/day-cut.ts";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { resolveSyncCause, startedByHandWords, STOPPED_SYNC, SIGN_IN_PAGE_UNEXPECTED_HEADING, SIGN_IN_PAGE_BROWSER_UNAVAILABLE } from "../../lib/sync-cause.ts";
 import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
-import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
+import { CUT_OFF_BY_CLOSE, syncingSentence, WAITING_FOR_SAVE } from "../../lib/source-status-words.ts";
 import { currentStateAddsToFailure, durationWords, oneSyncHeading, oneSyncSections, runCountPhrase, runCountSentence, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
-export function OneSyncView({ model, offset, language, practice = false }: { model: OneSyncModel; offset: number; language: string; practice?: boolean }) {
+export function OneSyncView({ model, offset, language, now = Date.now(), practice = false }: { model: OneSyncModel; offset: number; language: string; now?: number; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed,language);
   const heading = oneSyncHeading(m, offset, language);
   // The one sentence and tone the source page uses for this state, from the shared status words.
@@ -36,7 +35,7 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
   const ownerHeadline = ownerGap ? (waiting ?? `${NEEDS_YOU}.`) : null;
   const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name }, m.retryArmed === true);
   const sentence = unexpectedSignIn ? SIGN_IN_PAGE_UNEXPECTED_HEADING : m.outcome === "finished" ? ownerHeadline ? ownerHeadline : sections.incomplete ? "Finished. Some records weren't copied." : `Finished.${took ? ` It took ${took}.` : ""}`
-    : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${startedAgo(m.started)}.` : ""}`
+    : m.outcome === "syncing" ? syncingSentence(m.started, { now: new Date(now), offset, language }, answer?.sentence.text === WAITING_FOR_SAVE)
     : m.outcome === "needs_you" ? (waiting ?? `${NEEDS_YOU} to finish signing in.`)
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
     : m.outcome === "stopped" ? (cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? STOPPED_SYNC)
@@ -44,7 +43,7 @@ export function OneSyncView({ model, offset, language, practice = false }: { mod
     : m.total && m.total > 0 ? `Copied ${countWords(m.total, { one: "record", other: "records" }, language)} before the sync failed.`
     : `Failed${took ? ` after ${took}` : ""}.`;
   const storedCount = storedSourceCountSentence(m, language);
-  const tone = ownerGap || m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : m.outcome === "syncing" ? "accent" : "none";
+  const tone = ownerGap || m.outcome === "failed" || m.outcome === "needs_you" ? "attention" : "none";
   return <ThingPage
     mark={<ConnectorMark connectorId={m.connector} name={m.name} />}
     state={<div className="rr-g-stack" data-testid="sync-state">
