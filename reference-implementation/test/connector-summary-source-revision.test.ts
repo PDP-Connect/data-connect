@@ -98,7 +98,7 @@ function seedConnectorAndInstance(connectorInstanceId: string): void {
   ).run(connectorInstanceId, OWNER, CONNECTOR_ID, MANIFEST.display_name, connectorInstanceId, NOW, NOW);
 }
 
-function seedSecondSqliteInstance(connectorInstanceId: string): void {
+function seedSecondSqliteInstance(connectorInstanceId: string, createdAt: string = NOW): void {
   getDb()
     .prepare(
       `INSERT INTO connector_instances(
@@ -106,7 +106,7 @@ function seedSecondSqliteInstance(connectorInstanceId: string): void {
          source_kind, source_binding_key, source_binding_json, created_at, updated_at, revoked_at
        ) VALUES (?, ?, ?, ?, 'active', 'account', ?, '{}', ?, ?, NULL)`
     )
-    .run(connectorInstanceId, OWNER, CONNECTOR_ID, MANIFEST.display_name, connectorInstanceId, NOW, NOW);
+    .run(connectorInstanceId, OWNER, CONNECTOR_ID, MANIFEST.display_name, connectorInstanceId, createdAt, createdAt);
 }
 
 function storageTarget(connectorInstanceId: string) {
@@ -519,7 +519,8 @@ test("SQLite failed publication cannot overwrite newer evidence, and deletion re
     __setConnectorInstanceWritePhaseHookForTest((stage, context) => {
       if (stage === "before_key_acquire" && context.connectorInstanceId === deleteId && !recreated) {
         recreated = true;
-        seedSecondSqliteInstance(deleteId);
+        // The recreated connection is newer than the checkpoint it must not inherit.
+        seedSecondSqliteInstance(deleteId, "2026-08-11T00:00:01.000Z");
       }
     });
     await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, [deleteId]);

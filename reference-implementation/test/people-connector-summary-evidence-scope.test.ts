@@ -162,6 +162,12 @@ eachBackend("stale system discovery preserves a live owner's chunk and still del
   // fence finds B's canonical connection; that is not permission to reset it.
   await __testOnlyRepairWithDiscoveredRow(install(), B_CONNECTION);
   assert.deepEqual(await chunkOf(B_CONNECTION), beforeB);
+  // A checkpoint that began before this connection was created belongs to an
+  // earlier connection with the same id, so it goes; the live one's stays.
+  await query("UPDATE connector_summary_evidence_repair_chunk SET started_at = '2025-12-31' WHERE connector_instance_id = ?", [A_CONNECTION]);
+  await __testOnlyRepairWithDiscoveredRow(install(), A_CONNECTION);
+  assert.deepEqual(await chunkOf(A_CONNECTION), []);
+  await addChunk(A_CONNECTION, 3);
   await __testOnlyRepairWithDiscoveredRow(install(), orphan);
   assert.deepEqual(await chunkOf(orphan), []);
   assert.deepEqual(await chunkOf(A_CONNECTION), beforeA);

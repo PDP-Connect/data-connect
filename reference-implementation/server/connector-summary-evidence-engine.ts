@@ -2168,6 +2168,21 @@ function deleteOrphanedSqliteRepairChunk(db: Db, system: SystemScope, connectorI
   ).run(connectorInstanceId);
 }
 
+/**
+ * A live connection found by system cleanup: drop only a checkpoint that began
+ * before the connection was created. That checkpoint belongs to an earlier
+ * connection with the same id; a checkpoint begun since then is the live
+ * owner's progress and stays.
+ */
+function deletePredecessorSqliteRepairChunk(db: Db, system: SystemScope, connectorInstanceId: string): void {
+  requireSystem(system);
+  db.prepare(
+    `DELETE FROM connector_summary_evidence_repair_chunk
+      WHERE connector_instance_id = ?
+        AND started_at < (SELECT ci.created_at FROM connector_instances ci WHERE ci.connector_instance_id = ?)`
+  ).run(connectorInstanceId, connectorInstanceId);
+}
+
 /** Repair path: drops the scan state of a connection the person owns. */
 function deleteOwnedSqliteRepairChunk(db: Db, scope: PersonScope, connectorInstanceId: string): void {
   const person = sqlitePersonConnectionFilter(scope);
@@ -2808,6 +2823,21 @@ async function deleteOrphanedPostgresRepairChunk(
           SELECT 1 FROM connector_instances ci
            WHERE ci.connector_instance_id = connector_summary_evidence_repair_chunk.connector_instance_id
         )`,
+    [connectorInstanceId]
+  );
+}
+
+/** Same rule as the SQLite version: only a checkpoint older than the live connection goes. */
+async function deletePredecessorPostgresRepairChunk(
+  system: SystemScope,
+  connectorInstanceId: string,
+  client: Db
+): Promise<void> {
+  requireSystem(system);
+  await client.query(
+    `DELETE FROM connector_summary_evidence_repair_chunk
+      WHERE connector_instance_id = $1
+        AND started_at < (SELECT ci.created_at FROM connector_instances ci WHERE ci.connector_instance_id = $1)`,
     [connectorInstanceId]
   );
 }
@@ -4251,9 +4281,11 @@ async function deleteEvidenceIfConnectorInstanceMissing(
               [connectorInstanceId]
             );
             if ((live.rowCount ?? 0) !== 0) {
-              // The canonical delete path removes its old chunk atomically.
-              // Discovery cannot tell whether this now-live id has a newer
-              // owner's checkpoint. Only that owner's repair may touch it.
+              // This id was absent from discovery but exists under the exact
+              // fence, so it may have been deleted and recreated. Keep its
+              // evidence and any checkpoint begun since it was created, but
+              // never resume one from before that identity change.
+              await deletePredecessorPostgresRepairChunk(system, connectorInstanceId, client);
               return false;
             }
             const deleted = await client.query(
@@ -4273,6 +4305,7 @@ async function deleteEvidenceIfConnectorInstanceMissing(
             .prepare("SELECT 1 AS present FROM connector_instances WHERE connector_instance_id = ?")
             .get(connectorInstanceId);
           if (live) {
+            deletePredecessorSqliteRepairChunk(db, system, connectorInstanceId);
             return false;
           }
           const deleted = db
