@@ -164,7 +164,8 @@ test("removed rows show the scheduled date in the reader's zone and why Bring ba
     assert.equal(ready?.querySelector("button")?.textContent, "Bring back");
     const expired = row("Expired removal");
     assert.ok(expired, "the unpurged person is still listed");
-    assert.doesNotMatch(expired.textContent ?? "", /Their data here is deleted on|Bring back|bring them back|Can’t be brought back/);
+    assert.ok([...expired.querySelectorAll("p")].some((line) => line.textContent === "The time to bring them back has ended. Their data here is waiting to be deleted."), "past the deadline, not yet deleted: no date, said plainly");
+    assert.doesNotMatch(expired.textContent ?? "", /Their data here is deleted on|Bring back|you can bring them back|Can’t be brought back/);
     assert.equal(expired.querySelector("button"), null);
   }
 });
