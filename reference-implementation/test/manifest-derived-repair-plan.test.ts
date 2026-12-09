@@ -14,6 +14,8 @@ import { ingestRecord } from "../server/records.ts";
 import { fingerprintSearchFields } from "../server/search-field-fingerprint.ts";
 import { backendStorageIdentity, configureSemanticBackend, makeStubBackend } from "../server/search-semantic.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const CONNECTOR_ID = "derived-plan-probe";
 const INSTANCE_ID = "cin_derived_plan_probe_a";
@@ -81,7 +83,7 @@ function clearQueues() {
   getDb().prepare("DELETE FROM search_index_dirty WHERE connector_id = ?").run(CONNECTOR_ID);
 }
 
-const levelEvidence = () => reconcileConnectorSummaryEvidence(null);
+const levelEvidence = () => reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
 
 const STREAMS: StreamSpec[] = [
   { cursor: "at", lexical: ["subject", "body"], name: "messages", semantic: ["body"] },
@@ -103,7 +105,7 @@ async function withInstalled<T>(body: () => Promise<T>): Promise<T> {
       .run(INSTANCE_ID, CONNECTOR_ID, INSTANCE_ID, now, now);
     assert.deepEqual(queued(), { columns: [], search: [] }, "no instance existed at the first publication");
     // The sweep has given the connection its summary evidence row, level with the manifest generation.
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     clearQueues();
     return await body();
   } finally {
@@ -174,7 +176,7 @@ test("the order of declared fields is not a change", async () => {
 
 test("a connection whose saved state lags an earlier publication queues the full repair, as before the skip", async () => {
   await withInstalled(async () => {
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     // An earlier publication advanced the generation; nothing has absorbed it yet.
     await publish("1.0.1", STREAMS);
     assert.deepEqual(queued(), { columns: [], search: [] }, "a level connection skips");
@@ -188,7 +190,7 @@ test("a connection whose saved state lags an earlier publication queues the full
 
     // Once the sweep's recount brings the evidence level, the skip applies again.
     clearQueues();
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     await publish("1.0.3", STREAMS);
     assert.deepEqual(queued(), { columns: [], search: [] });
   });
@@ -212,7 +214,7 @@ test("a connection with no summary evidence row is not skipped: nothing proves a
 
     // Once the sweep writes the row at the current generation, the skip applies again.
     clearQueues();
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     await publish("1.0.2", STREAMS);
     assert.deepEqual(queued(), { columns: [], search: [] });
   });

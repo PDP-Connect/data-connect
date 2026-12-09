@@ -10,6 +10,7 @@ import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
 import { prepareManualImportRun } from "../server/stores/manual-import-set-store.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createBrowserArtifactFixtures, setBrowserHostCapability } from "./helpers/browser-artifact-fixtures.ts";
 
 // Integration coverage for the owner-session static-secret SETUP-STATUS route —
@@ -886,9 +887,8 @@ test("manual/upload setup status shows committed acquisition-batch counts after 
     assert.equal(subObject(checked.body, "import_receipt").status, "validated");
     assert.equal(subObject(checked.body, "import_receipt").accepted_count, 0);
 
-    const run = await prepareManualImportRun({
+    const run = await prepareManualImportRun(personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session"), {
       connectionId,
-      ownerSubjectId: OWNER_SUBJECT_ID,
       setId: requireString(created.body.batch_id, "created.body.batch_id"),
     });
     assert.ok(run?.start);

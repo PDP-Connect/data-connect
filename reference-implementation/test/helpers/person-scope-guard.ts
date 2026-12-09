@@ -20,10 +20,18 @@
  *   connector_instances); sit in a function that applies the person filter
  *   from server/person-scope.ts, directly or through a helper in the same
  *   file; sit in a function that takes a `SystemScope` (declared
- *   install-wide by its caller).
+ *   install-wide by its caller; the parameter's type is exactly `SystemScope`,
+ *   so a union with `PersonScope` exempts nothing). A registry `.sql` file
+ *   whose SQL has no person filter counts as scoped only when every
+ *   `referenceQueries.<key>` use sits in such a function.
  * - scopeMakers: calls of the scope makers (`personScopeFrom*`,
- *   `systemScope`), so each new place that decides whose data a call reads
+ *   `ownPersonScope`, `systemScope`), so each new place that decides whose data a call reads
  *   is reviewed.
+ * - serverWorkOwnerScopes: calls of `personScopeForConnectionOwner` (work the
+ *   server starts on its own acts as a connection's owner) and of
+ *   `detachFromRequest` (work a request starts that no longer counts as the
+ *   request). These are the one way to act as a person without a request
+ *   from that person, so they are counted apart and each is reviewed.
  *
  * Known limits of a syntax scan: a parameter whose type is a named interface
  * is not opened (only inline types are); SQL assembled from several literals
@@ -41,12 +49,13 @@ import ts from "typescript";
 import { BY_CONNECTION, BY_OWNER_COLUMN } from "../../server/person-scope-tables.ts";
 
 export const RI_ROOT = fileURLToPath(new URL("../../", import.meta.url));
-const SCANNED_DIRECTORIES = ["server", "lib"];
+const SCANNED_DIRECTORIES = ["server", "lib", "runtime"];
 const SCOPE_MODULE = "server/person-scope.ts";
 
 export interface PersonScopeListing {
   readonly rawSubjectParameters: Record<string, number>;
   readonly scopeMakers: Record<string, number>;
+  readonly serverWorkOwnerScopes: Record<string, number>;
   readonly unscopedPersonalSql: Record<string, number>;
 }
 
@@ -54,7 +63,8 @@ const SUBJECT_NAME = /^(?:owner_?subject_?id|subject_?id|data_?owner_?subject_?i
 const SCOPE_TYPE = /\b(?:PersonScope|StorageScope|SystemScope)\b/;
 const STRINGISH_TYPE = /^(?:string|String)(?:\s*\|\s*(?:null|undefined|string))*$/;
 const PERSON_FILTER_HELPERS = new Set(["sqlitePersonConnectionFilter", "postgresPersonConnectionFilter"]);
-const SCOPE_MAKERS = /^(?:personScopeFrom[A-Z]\w*|systemScope)$/;
+const SCOPE_MAKERS = /^(?:personScopeFrom[A-Z]\w*|ownPersonScope|systemScope)$/;
+const SERVER_WORK_OWNER_SCOPES = /^(?:personScopeFor[A-Z]\w*|detachFromRequest)$/;
 // A statement, not a fragment: a predicate or subquery is judged as part of the statement it is put in.
 const STATEMENT_START = /^\s*(?:WITH|SELECT|INSERT|UPDATE|DELETE)\b/i;
 
@@ -154,12 +164,24 @@ function enclosingPath(node: ts.Node): string {
   return names.length === 0 ? "(module)" : names.join(".");
 }
 
-/** Whether a function around the node takes a `SystemScope`: its caller declared the work install-wide. */
+/**
+ * Whether a function around the node takes a `SystemScope`: its caller declared the work install-wide.
+ * The parameter is required and typed exactly `SystemScope` (not optional, no default, no union). A
+ * function in between that takes a `PersonScope` acts for one person, so the node is not install-wide.
+ */
 function insideSystemScope(node: ts.Node): boolean {
   for (let current: ts.Node | undefined = node.parent; current; current = current.parent) {
+    if (!isFunctionLike(current)) {
+      continue;
+    }
+    if (current.parameters.some((parameter) => parameter.type?.getText().includes("PersonScope"))) {
+      return false;
+    }
     if (
-      isFunctionLike(current) &&
-      current.parameters.some((parameter) => parameter.type && /\bSystemScope\b/.test(parameter.type.getText()))
+      current.parameters.some(
+        (parameter) =>
+          parameter.type?.getText().trim() === "SystemScope" && !parameter.questionToken && !parameter.initializer
+      )
     ) {
       return true;
     }
@@ -298,6 +320,29 @@ function parameterViolations(fn: ts.FunctionLikeDeclaration): number {
   return count;
 }
 
+/**
+ * A use of a maker by name: a call, a call through a namespace (`scopes.systemScope(...)`),
+ * a renamed import (`import { systemScope as s }`, counted where it is renamed) or a
+ * reference passed on (`const make = systemScope`). A plain import, an export list and the
+ * maker's own declaration are not uses.
+ */
+function isMakerReference(node: ts.Node): node is ts.Identifier {
+  if (!ts.isIdentifier(node)) {
+    return false;
+  }
+  const parent = node.parent;
+  if (ts.isImportSpecifier(parent)) {
+    return parent.propertyName === node;
+  }
+  if (ts.isExportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent)) {
+    return false;
+  }
+  if ((ts.isFunctionDeclaration(parent) || ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent)) && parent.name === node) {
+    return false;
+  }
+  return true;
+}
+
 function bump(listing: Record<string, number>, key: string, by = 1): void {
   if (by > 0) {
     listing[key] = (listing[key] ?? 0) + by;
@@ -309,6 +354,7 @@ export function scanTypeScript(file: string, source: string): PersonScopeListing
   const rawSubjectParameters: Record<string, number> = {};
   const unscopedPersonalSql: Record<string, number> = {};
   const scopeMakers: Record<string, number> = {};
+  const serverWorkOwnerScopes: Record<string, number> = {};
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const appliers = personFilterFunctions(sourceFile);
   // The scope module is where a checked credential becomes a person: it is the one place a raw id is taken.
@@ -326,32 +372,104 @@ export function scanTypeScript(file: string, source: string): PersonScopeListing
         bump(unscopedPersonalSql, `${file}#${enclosingPath(node)}`);
       }
     }
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && SCOPE_MAKERS.test(node.expression.text)) {
-      bump(scopeMakers, `${file}#${enclosingPath(node)}`);
+    if (isMakerReference(node)) {
+      if (SCOPE_MAKERS.test(node.text)) {
+        bump(scopeMakers, `${file}#${enclosingPath(node)}`);
+      }
+      if (SERVER_WORK_OWNER_SCOPES.test(node.text)) {
+        bump(serverWorkOwnerScopes, `${file}#${enclosingPath(node)}`);
+      }
     }
     ts.forEachChild(node, visit);
   };
   visit(sourceFile);
-  return { rawSubjectParameters, scopeMakers, unscopedPersonalSql };
+  return { rawSubjectParameters, scopeMakers, serverWorkOwnerScopes, unscopedPersonalSql };
 }
 
 function sqlComments(source: string): string {
   return source.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
 }
 
+const QUERIES_PREFIX = "server/queries/";
+const REGISTRY_MODULE = "server/queries/index.ts";
+/** Stands for every registry key: the registry was indexed by a computed key or handed on whole. */
+export const ANY_REGISTRY_KEY = "*";
+
+/** The registry key of a `.sql` file, as server/queries/index.ts names it (kebab-case path to camelCase). */
+export function registryKey(file: string): string {
+  return file
+    .slice(QUERIES_PREFIX.length, -".sql".length)
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((part, index) => {
+      const lower = part.toLowerCase();
+      return index === 0 ? lower : `${lower.charAt(0).toUpperCase()}${lower.slice(1)}`;
+    })
+    .join("");
+}
+
+/**
+ * Where each registry query is used: `referenceQueries.<key>` inside a function
+ * that takes a `SystemScope`, or anywhere else. Any other use of the registry
+ * (a computed key, the registry passed on) is listed under `ANY_REGISTRY_KEY`. A `.sql` file cannot apply the
+ * person filter itself unless its SQL names the owner, so a registry query on a
+ * person's table counts as scoped only when every use is install-wide.
+ */
+export function scanRegistryUses(file: string, source: string): Record<string, { installWide: number; other: number }> {
+  const uses: Record<string, { installWide: number; other: number }> = {};
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const visit = (node: ts.Node) => {
+    if (ts.isIdentifier(node) && node.text === "referenceQueries" && file !== REGISTRY_MODULE) {
+      const parent = node.parent;
+      const keyed = ts.isPropertyAccessExpression(parent) && parent.expression === node;
+      // A renamed import or export (`referenceQueries as q`) hides its uses under another name.
+      // lib/db.ts takes the registry under another name only to export it as `referenceQueries` again.
+      const renamed =
+        (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent)) &&
+        parent.propertyName === node &&
+        parent.name.text !== "referenceQueries" &&
+        file !== "lib/db.ts";
+      const named =
+        !renamed &&
+        (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent) || (ts.isVariableDeclaration(parent) && parent.name === node));
+      if (!keyed && !named) {
+        // `referenceQueries[key]`, or the registry handed on: any query may be used here.
+        (uses[ANY_REGISTRY_KEY] ??= { installWide: 0, other: 0 }).other += 1;
+      }
+    }
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "referenceQueries") {
+      const entry = (uses[node.name.text] ??= { installWide: 0, other: 0 });
+      if (insideSystemScope(node)) {
+        entry.installWide += 1;
+      } else {
+        entry.other += 1;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return uses;
+}
+
 export function scanPersonScope(root = RI_ROOT): PersonScopeListing {
   const rawSubjectParameters: Record<string, number> = {};
   const unscopedPersonalSql: Record<string, number> = {};
   const scopeMakers: Record<string, number> = {};
+  const serverWorkOwnerScopes: Record<string, number> = {};
+  const registryUses: Record<string, { installWide: number; other: number }> = {};
+  const sqlFiles: { file: string; source: string }[] = [];
   for (const directory of SCANNED_DIRECTORIES) {
     for (const path of sourceFiles(join(root, directory)).sort()) {
       const file = relative(root, path).split("\\").join("/");
       const source = readFileSync(path, "utf8");
       if (file.endsWith(".sql")) {
-        if (unfilteredPersonalTables(sqlComments(source)).length > 0) {
-          bump(unscopedPersonalSql, `${file}#(file)`);
-        }
+        sqlFiles.push({ file, source });
         continue;
+      }
+      for (const [key, use] of Object.entries(scanRegistryUses(file, source))) {
+        const entry = (registryUses[key] ??= { installWide: 0, other: 0 });
+        entry.installWide += use.installWide;
+        entry.other += use.other;
       }
       const listing = scanTypeScript(file, source);
       for (const [key, value] of Object.entries(listing.rawSubjectParameters)) {
@@ -363,9 +481,20 @@ export function scanPersonScope(root = RI_ROOT): PersonScopeListing {
       for (const [key, value] of Object.entries(listing.scopeMakers)) {
         bump(scopeMakers, key, value);
       }
+      for (const [key, value] of Object.entries(listing.serverWorkOwnerScopes)) {
+        bump(serverWorkOwnerScopes, key, value);
+      }
     }
   }
-  return { rawSubjectParameters, scopeMakers, unscopedPersonalSql };
+  for (const { file, source } of sqlFiles) {
+    const use = file.startsWith(QUERIES_PREFIX) ? registryUses[registryKey(file)] : undefined;
+    const onlyInstallWide =
+      use !== undefined && use.installWide > 0 && use.other === 0 && !registryUses[ANY_REGISTRY_KEY];
+    if (!onlyInstallWide && unfilteredPersonalTables(sqlComments(source)).length > 0) {
+      bump(unscopedPersonalSql, `${file}#(file)`);
+    }
+  }
+  return { rawSubjectParameters, scopeMakers, serverWorkOwnerScopes, unscopedPersonalSql };
 }
 
 export function totals(listing: PersonScopeListing): Record<keyof PersonScopeListing, number> {
@@ -373,6 +502,7 @@ export function totals(listing: PersonScopeListing): Record<keyof PersonScopeLis
   return {
     rawSubjectParameters: sum(listing.rawSubjectParameters),
     scopeMakers: sum(listing.scopeMakers),
+    serverWorkOwnerScopes: sum(listing.serverWorkOwnerScopes),
     unscopedPersonalSql: sum(listing.unscopedPersonalSql),
   };
 }
@@ -387,6 +517,7 @@ export function baselineJson(listing: PersonScopeListing): string {
     {
       rawSubjectParameters: sorted(listing.rawSubjectParameters),
       scopeMakers: sorted(listing.scopeMakers),
+      serverWorkOwnerScopes: sorted(listing.serverWorkOwnerScopes),
       unscopedPersonalSql: sorted(listing.unscopedPersonalSql),
     },
     null,
