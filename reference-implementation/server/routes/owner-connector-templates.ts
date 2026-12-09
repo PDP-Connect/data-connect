@@ -94,7 +94,7 @@ export interface MountOwnerConnectorTemplatesContext {
   getOwnerTokenSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   listRegisteredConnectorIds: () => Promise<readonly string[]> | readonly string[];
-  listConnectorDefinitionFacts?: (subjectId: string) => Promise<ReadonlyMap<string, ConnectorDefinitionFacts>>;
+  listConnectorDefinitionFacts?: (request: RouteRequest) => Promise<ReadonlyMap<string, ConnectorDefinitionFacts>>;
   projectStorageDisplayName: (
     displayName: string | null | undefined,
     options: { connectorId?: string | null; connectorInstanceId?: string | null }
@@ -489,7 +489,7 @@ export function mountOwnerConnectorTemplates(app: AppLike, ctx: MountOwnerConnec
         const [templates, connections, definitions] = await Promise.all([
           collectConnectorTemplates(ctx),
           connectionsByConnectorKey(ctx, ownerSubjectId),
-          ctx.listConnectorDefinitionFacts?.(ownerSubjectId),
+          ctx.listConnectorDefinitionFacts?.(req),
         ]);
         const readiness = await readinessByConnectorKey(ctx, templates);
         const resolved = await Promise.all(

@@ -8737,8 +8737,8 @@ function buildRsApp(opts: ServerOpts = {}) {
     getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
     getOwnerTokenSubjectId,
     handleError,
-    listConnectorDefinitionFacts: async (subjectId: string) =>
-      listConnectorDefinitionFacts(isLiveAdmin(await createPeopleStore().findBySubject(subjectId))),
+    listConnectorDefinitionFacts: async (req: ReqLike) =>
+      listConnectorDefinitionFacts(isLiveAdmin(await createPeopleStore().findBySubject(getOwnerTokenSubjectId(req)))),
     listRegisteredConnectorIds,
     projectStorageDisplayName,
     readinessResolver: ownerConnectorReadinessResolver,
