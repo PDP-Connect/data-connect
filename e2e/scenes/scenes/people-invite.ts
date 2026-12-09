@@ -49,7 +49,7 @@ export const peopleInviteScenes = [
       {
         actions: [{ name: "Continue", role: "button" }],
         also: ["Name", "Sign-in name", "You’ll type this to sign in.", "Use at least 15 characters. Common passwords are not allowed.", "Show password"],
-        expect: "Your name and password",
+        expect: "Set a password",
         expectedConsole: refusedOnPurpose,
         name: "accept-password",
         path: link,
@@ -65,7 +65,7 @@ export const peopleInviteScenes = [
       },
       {
         also: ["You’re signed in as Sam", "Back to DataConnect", "Sign out"],
-        expect: "This invite is for someone else. Send them the link, or sign out to use it yourself.",
+        expect: "Sign out to accept this invite.",
         expectedConsole: refusedOnPurpose,
         name: "accept-other-person",
         path: link,
@@ -80,7 +80,7 @@ export const peopleInviteScenes = [
       {
         absent: ["download a copy of your data"],
         acceptInvite: maya,
-        also: ["This is the only time this code is shown.", "Copy", "Download as a file", "I saved it"],
+        also: ["If you lose your password and have no device still signed in, you’ll need this code.", "Save this code now. You won’t see it again.", "Copy", "Download as a file", "I saved it"],
         expect: "Save your recovery code",
         expectedConsole: refusedOnPurpose,
         name: "accept-recovery",
