@@ -183,7 +183,7 @@ export function PlainDisclosure({ value, except, providerId }: { value: unknown;
   const sentences = disclosureSentences(value, except, providerId, dates);
   if (sentences.length === 0) return null;
   return (
-    <ul className="grid gap-2">
+    <ul className="grid gap-2" data-prose="">
       {sentences.map((sentence) => (
         <li key={sentence}>{sentence}</li>
       ))}
