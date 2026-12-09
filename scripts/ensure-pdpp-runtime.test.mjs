@@ -5,47 +5,38 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import {
-  npmInstallCommand,
+  pnpmInstallCommand,
   runEnsurePdppRuntime,
 } from "./ensure-pdpp-runtime.js"
 
 function createRuntimeFixture() {
   const root = mkdtempSync(join(tmpdir(), "pdpp-runtime-install-"))
   writeFileSync(join(root, "package.json"), "{}")
-  writeFileSync(join(root, "package-lock.json"), "{}")
+  writeFileSync(join(root, "pnpm-lock.yaml"), "")
+  writeFileSync(join(root, "pnpm-workspace.yaml"), "")
   return root
 }
 
 describe("ensure PDPP runtime dependencies", () => {
-  it("runs npm through Node on Windows when npm_execpath is available", () => {
+  it("falls back to pnpm.cmd through a shell on Windows", () => {
     expect(
-      npmInstallCommand({
+      pnpmInstallCommand({
+        env: {},
         platformName: "win32",
         nodePath: "C:\\hostedtoolcache\\node.exe",
-        npmCliPath: "C:\\hostedtoolcache\\npm\\bin\\npm-cli.js",
       })
     ).toEqual({
-      command: "C:\\hostedtoolcache\\node.exe",
-      args: [
-        "C:\\hostedtoolcache\\npm\\bin\\npm-cli.js",
-        "ci",
-        "--ignore-scripts",
-      ],
-      shell: false,
+      command: "pnpm.cmd",
+      args: ["install", "--frozen-lockfile", "--ignore-scripts"],
+      shell: true,
     })
   })
 
-  it("falls back to npm.cmd on Windows without shell injection inputs", () => {
-    expect(
-      npmInstallCommand({
-        platformName: "win32",
-        nodePath: "C:\\hostedtoolcache\\node.exe",
-        npmCliPath: undefined,
-      })
-    ).toEqual({
-      command: "npm.cmd",
-      args: ["ci", "--ignore-scripts"],
-      shell: true,
+  it("installs from the committed lockfile without running install scripts", () => {
+    expect(pnpmInstallCommand({ env: {}, platformName: "linux" })).toEqual({
+      command: "pnpm",
+      args: ["install", "--frozen-lockfile", "--ignore-scripts"],
+      shell: false,
     })
   })
 
@@ -55,22 +46,22 @@ describe("ensure PDPP runtime dependencies", () => {
       expect(() =>
         runEnsurePdppRuntime({
           root,
-          spawn: () => ({ error: new Error("spawn npm ENOENT") }),
+          spawn: () => ({ error: new Error("spawn pnpm ENOENT") }),
         })
-      ).toThrow("spawn npm ENOENT")
+      ).toThrow("spawn pnpm ENOENT")
 
       expect(() =>
         runEnsurePdppRuntime({
           root,
           spawn: () => ({ status: 1 }),
         })
-      ).toThrow("npm exited with status 1")
+      ).toThrow("pnpm exited with status 1")
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
 
-  it("writes the install stamp after npm restores runtime packages", () => {
+  it("writes the install stamp after pnpm restores runtime packages", () => {
     const root = createRuntimeFixture()
     try {
       let invocation
@@ -86,13 +77,13 @@ describe("ensure PDPP runtime dependencies", () => {
           return { status: 0 }
         },
         platformName: "linux",
-        npmCliPath: undefined,
+        env: {},
       })
 
       expect(status).toBe(0)
       expect(invocation).toEqual([
-        "npm",
-        ["ci", "--ignore-scripts"],
+        "pnpm",
+        ["install", "--frozen-lockfile", "--ignore-scripts"],
         { cwd: root, stdio: "inherit", shell: false },
       ])
       expect(readFileSync(join(root, ".install-stamp"), "utf8")).toMatch(/\S/)

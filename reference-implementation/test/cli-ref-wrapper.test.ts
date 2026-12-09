@@ -3,6 +3,8 @@
 
 import assert from "node:assert/strict";
 import { execFile as execFileCallback } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -14,14 +16,20 @@ const execFile = promisify(execFileCallback);
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI_PATH = join(__dirname, "..", "cli/index.ts");
-const CLI_PACKAGE_LINK_PATH = join(
-  __dirname,
-  "..",
-  "..",
-  "node_modules",
-  "pdpp-reference-implementation",
-  "cli/index.ts"
-);
+const PACKAGE_ROOT = join(__dirname, "..");
+
+// A workspace link reaches the CLI through a symlinked package directory
+// (node_modules/<name> -> the package). pnpm links this package nowhere, so the
+// test makes the same link in a scratch directory.
+function linkPackageEntrypoint(): { entrypoint: string; cleanup: () => void } {
+  const scratch = mkdtempSync(join(tmpdir(), "pdpp-cli-package-link-"));
+  mkdirSync(join(scratch, "node_modules"));
+  symlinkSync(PACKAGE_ROOT, join(scratch, "node_modules", "pdpp-reference-implementation"), "dir");
+  return {
+    entrypoint: join(scratch, "node_modules", "pdpp-reference-implementation", "cli/index.ts"),
+    cleanup: () => rmSync(scratch, { force: true, recursive: true }),
+  };
+}
 
 // ---- unit: legacy alias map -------------------------------------------------
 
@@ -69,12 +77,17 @@ test("pdpp ref --help is served by the @pdpp/cli delegate and advertises login",
 });
 
 test("workspace package entrypoint runs through the real CLI guard", async () => {
-  const { stdout, stderr } = await execFile(process.execPath, [CLI_PACKAGE_LINK_PATH, "ref", "--help"]);
-  assert.equal(stderr, "");
-  // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
-  assert.match(stdout, /ref login/);
-  // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
-  assert.match(stdout, /ref run timeline/);
+  const link = linkPackageEntrypoint();
+  try {
+    const { stdout, stderr } = await execFile(process.execPath, [link.entrypoint, "ref", "--help"]);
+    assert.equal(stderr, "");
+    // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
+    assert.match(stdout, /ref login/);
+    // biome-ignore lint/performance/useTopLevelRegex: test assertion patterns remain colocated with the assertion they explain.
+    assert.match(stdout, /ref run timeline/);
+  } finally {
+    link.cleanup();
+  }
 });
 
 test('pdpp run timeline (legacy alias) emits a deprecation hint pointing at "pdpp ref run timeline"', async () => {

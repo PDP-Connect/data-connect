@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/** Live settings on a disposable console. Run npm run test:e2e.
+/** Live settings on a disposable console. Run pnpm run test:e2e.
  * The harness owns the data directory, servers, and network namespace.
  */
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises"
@@ -198,7 +198,7 @@ test.describe("live settings", () => {
   test.skip(
     process.env.E2E_OWNER_PASSWORD === undefined &&
       process.env.E2E_DATA_DIR === undefined,
-    "Run npm run test:e2e for a disposable console"
+    "Run pnpm run test:e2e for a disposable console"
   )
   test.beforeAll(async () => {
     await assertHarnessOwnership()

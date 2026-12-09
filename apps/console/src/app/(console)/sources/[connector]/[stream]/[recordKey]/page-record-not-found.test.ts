@@ -53,7 +53,6 @@ const BRITTLE_REGEX = /\/\\\(404\\\)\//;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
 const SOURCE_TIME_FALLBACK_RE = /const displayAt = exploreRecordCalendarDate\(display\.value, zone, language, now\) \? display\.value : record\.emitted_at;[\s\S]*?const sourceUpdatedAt = recordEventTime\(displayAt, record\.data, declaredRoles\);\s*const updatedAt = <RecordDate language=\{language\} zone=\{zone\} now=\{now\} value=\{sourceUpdatedAt\} \/>;/;
 const HIDDEN_KIND_GLYPH_RE = /<RecordIdentity[^>]*showGlyph=\{false\}/;
-const SCHEMA_TYPES_TO_INSPECTOR_RE = /<RecordInspector[\s\S]*?fieldSchemaTypes=\{deriveFieldSchemaTypes\(recordMetadata\)\}/;
 const HIDDEN_SOURCE_TIME_FIELD_RE = /<RecordInspector[\s\S]*?hiddenBodyFields=\{semanticTs \? \[semanticTs\.field\] : undefined\}/;
 
 test("record detail page imports the typed ResourceServerHttpError so it can branch on status", async () => {
@@ -99,8 +98,7 @@ test("the record page keeps its date-only origin line, its hidden fields and its
   // Round 4 items 2 and 3: no kind glyph before the record title; one relative Updated time.
   assert.ok(!src.includes("<RecordIdentity"));
   assert.match(src, HIDDEN_SOURCE_TIME_FIELD_RE);
-  // Round 4 item 4: number grouping reads the JSON-Schema type, so the inspector needs it.
-  assert.match(src, SCHEMA_TYPES_TO_INSPECTOR_RE);
+  // The inspector's schema types now have a prop-level oracle in page.withheld-fields.behavior.test.ts.
   assert.match(src, SOURCE_TIME_FALLBACK_RE);
   assert.ok(src.includes("{updatedAt}"));
 });
