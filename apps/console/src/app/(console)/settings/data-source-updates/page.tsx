@@ -36,7 +36,7 @@ export default async function DataSourcePackagesPage() {
     // A date setting that cannot be read falls back to the defaults; it never hides the packages.
     const language = await readPersonLanguage().catch((cause: unknown) => { unstable_rethrow(cause); return personLanguage(undefined); });
     autoUpdateEnabled = read.autoUpdate?.enabled ?? null;
-    rows = buildPackageRows({ ...read, formatDate: (iso) => personDate(Date.parse(iso), zone, language) });
+    rows = buildPackageRows({ ...read, formatDate: (iso) => personDate(iso, zone, language) });
     if (read.catalogUnavailableReason === "transient_busy") catalogNotice = packagesCopy.catalogBusy;
     else if (read.catalogNotFresh || read.catalogUnavailableReason === "registry_unreachable") catalogNotice = packagesCopy.catalogUnavailable;
     else if (read.packageInventoryIncomplete) catalogNotice = packagesCopy.readFailed;

@@ -32,6 +32,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/collection-profile-owner-journey.test.ts",
   "test/accepted-provider-native-consent.test.ts",
   "test/acknowledged-loss-store-postgres.test.ts",
+  "test/connector-auto-update-state-postgres.test.ts",
   // Seeds connections and records as a fixture for the person filter on explore reads, not schema bootstrap.
   "test/person-scope.test.ts",
   // Reads the finished schema to check the person-scope table classification; the template is that same schema.

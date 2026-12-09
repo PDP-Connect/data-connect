@@ -33,7 +33,7 @@ person may still change things, whether the install still exists) are read again
 | Verifying | refused (`pending`) | **No-op: nothing reinstalled, phase, attempts and `previous` untouched**; an admin's update only lifts a block. An unhealthy active install is a repair: it reinstalls and ends verification (the owner decided) | Replaces D; ends verification; D becomes `previous` | same as manual | Verification and rollback continue (a restore is not an update) | none | Removed | First failed sync of a source that worked before: roll back. First success: Verified |
 | Verified | normal Offered rules once a newer D2 is offered | **No-op** | as above | as above | none | none | Removed | none |
 | Rolled back | D never again; retry of D only after the restored F syncs again | No-op | Skipped D is refused by every path; a newer G installs and ends the phase | same | no new swap | none | Removed | F syncs: settled, and the gate opens only for a success on F **after F was activated**; F fails too: no blame, one more try after F syncs |
-| Removed | nothing (no install) | **refused: not installed** | **refused: not installed** | **row fails: not installed; Add is how it comes back** | none | none | n/a | none |
+| Removed | nothing (no install) | n/a (nothing is active) | The person pressed Update on the release they were shown: it installs that release again (refused if a different release is current now) | **row fails: not installed; Add is how it comes back** | none | none | n/a | none |
 
 **Reading the table against the review findings.**
 

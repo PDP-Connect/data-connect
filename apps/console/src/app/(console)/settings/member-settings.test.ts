@@ -30,7 +30,7 @@ mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.me
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => createElement("div", null, children) },
 })
 mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
-  namedExports: { loadOwnerSessionInventory: async () => ({ bearers: [], enabled: true, isAdmin: admin, sessions: [] }) },
+  namedExports: { loadOwnerSessionInventory: async () => ({ bearers: [], enabled: true, isAdmin: admin, sessions: [] }), personMayChangeInstall: async () => admin },
 })
 mock.module(new URL("./owner-password-data.ts", import.meta.url).href, {
   namedExports: {

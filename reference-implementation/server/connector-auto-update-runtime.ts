@@ -76,8 +76,9 @@ export async function settledRunsOfConnector(
     : getDb().prepare(sql).all<RunRow>(connectorId, sinceIso, before);
   return rows.flatMap((row) => {
     const startedAt = new Date(row.started_at);
-    if (Number.isNaN(startedAt.getTime()) || (row.status !== "succeeded" && row.status !== "failed")) return [];
-    return [{ runId: row.run_id, sourceId: row.connector_instance_id, startedAt: startedAt.toISOString(), status: row.status }];
+    if (Number.isNaN(startedAt.getTime())) return [];
+    // The query above returns only succeeded and failed runs.
+    return [{ runId: row.run_id, sourceId: row.connector_instance_id, startedAt: startedAt.toISOString(), status: row.status === "succeeded" ? "succeeded" : "failed" }];
   });
 }
 

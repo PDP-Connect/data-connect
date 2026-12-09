@@ -64,7 +64,7 @@ export async function SourcePackageDetails({ connectorId, language, sourceName, 
       details={buildPackageDetails({
         autoUpdate,
         connectorId,
-        formatDate: (iso) => personDate(Date.parse(iso), zone, language),
+        formatDate: (iso) => personDate(iso, zone, language),
         installed,
         sourceName,
       })}

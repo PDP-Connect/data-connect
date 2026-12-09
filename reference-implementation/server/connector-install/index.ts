@@ -2381,7 +2381,7 @@ export function createConnectorInstallService(options: {
       const reviewFirst = !updateOptions?.unattended && (updateOptions?.bulk === true || updateOptions?.reviewFirst === true);
       // An update that names a release (a page or a queued row that showed it) replaces an install that must still exist.
       // The one that names none is the repair of a package that is not installed, and may install it.
-      const requireInstalled = !updateOptions?.unattended && (updateOptions?.bulk === true || updateOptions?.expectDigest !== undefined);
+      const requireInstalled = !updateOptions?.unattended && updateOptions?.bulk === true;
       return await installEntry(connectorId, candidate, false, undefined, {
         ...updateOptions,
         ...(reviewFirst ? { reviewFirst } : {}),
