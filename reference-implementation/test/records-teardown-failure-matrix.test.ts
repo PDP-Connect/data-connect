@@ -506,10 +506,22 @@ async function assertSharedBlobReclaimedAfterFailedTeardown(backend: Backend): P
     const b = new Set([ids.instanceB]);
     assert.equal(seeded.pairs["A/items"]?.bindings, 1, "A borrows a binding to the first upload");
     assert.equal(seeded.pairs["B/items"]?.bindings, 2, "B is the first uploader and has its own binding");
-    assert.equal(
-      await throwingAttempt(ids, "before-durable-delete", 1, a),
-      "injected failure at before-durable-delete#1"
-    );
+    // SQLite removes the records and bindings together. PostgreSQL commits the
+    // items record tail before starting the separate blob-binding transaction.
+    const failurePoint = backend.name === "postgres" ? "after-durable-delete" : "before-durable-delete";
+    assert.equal(await throwingAttempt(ids, failurePoint, 1, a), `injected failure at ${failurePoint}#1`);
+    if (backend.name === "postgres") {
+      const original = seeded.pairs["A/items"];
+      assert.ok(original && original.records > 0 && original.changes > 0 && original.counter > 0);
+      const interrupted = await readTeardownState(backend.sql, ids);
+      const item = interrupted.pairs["A/items"];
+      assert.ok(item);
+      assert.deepEqual(
+        { records: item.records, changes: item.changes, counter: item.counter, bindings: item.bindings },
+        { records: 0, changes: 0, counter: 0, bindings: 1 },
+        "the retry must rediscover A/items through the surviving blob binding alone"
+      );
+    }
     await deleteAllRecordsForConnector(ids.connector, b);
     const beforeRetry = await readTeardownState(backend.sql, ids);
     assert.equal(beforeRetry.pairs["A/items"]?.bindings, 1);
