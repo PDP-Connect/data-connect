@@ -415,6 +415,43 @@ async function addMember(
 	});
 }
 
+const OTHER_SUBJECT_ID = "owner_other";
+
+/**
+ * Hands one grant (with its token), or one package, to a different person, so the
+ * stored envelope names the new owner as well; used to build the two-person cases.
+ */
+async function reassignOwner(
+	usePostgres: boolean,
+	target: { readonly grantId: string } | { readonly packageId: string },
+	subjectId: string,
+): Promise<void> {
+	const rename = (column: string) => {
+		const from = JSON.stringify(SUBJECT_ID);
+		const to = JSON.stringify(subjectId);
+		return usePostgres
+			? `${column} = REPLACE(${column}::text, '${from}', '${to}')::jsonb`
+			: `${column} = REPLACE(${column}, '${from}', '${to}')`;
+	};
+	const ph = (n: number) => (usePostgres ? `$${n}` : "?");
+	const statements: [string, string][] =
+		"grantId" in target
+			? [
+					[`UPDATE grants SET subject_id = ${ph(1)}, ${rename("grant_json")} WHERE grant_id = ${ph(2)}`, target.grantId],
+					[`UPDATE tokens SET subject_id = ${ph(1)} WHERE grant_id = ${ph(2)}`, target.grantId],
+				]
+			: [
+					[`UPDATE grant_packages SET subject_id = ${ph(1)}, ${rename("package_json")} WHERE package_id = ${ph(2)}`, target.packageId],
+				];
+	for (const [sql, id] of statements) {
+		if (usePostgres) {
+			await postgresQuery(sql, [subjectId, id]);
+		} else {
+			getDb().prepare(sql).run(subjectId, id);
+		}
+	}
+}
+
 function registerCases(label: string, usePostgres: boolean): void {
 	// ------------------------------------------------------------------
 	// The defect itself.
@@ -571,6 +608,42 @@ function registerCases(label: string, usePostgres: boolean): void {
 			"active",
 			"expired",
 		]);
+	});
+
+	// Two people: the list reads a package through the checked person's own
+	// package and the child grants that same person owns. Rows owned by anyone
+	// else neither appear in the list nor change the result.
+	test(`${label}: another person's package and member grants do not enter the owner's lifecycle`, async () => {
+		const ownPackage = `pkg_${label}_two_people_own`;
+		const otherPackage = `pkg_${label}_two_people_other`;
+		// The owner's package: its own member has lapsed.
+		await seedPackage(usePostgres, { expiresAt: PAST_DEADLINE, packageId: ownPackage });
+		// A live member row in the owner's package whose child grant belongs to someone else.
+		const foreignGrant = `grt_${ownPackage}_foreign_child`;
+		await addMember(usePostgres, { expiresAt: FUTURE_DEADLINE, grantId: foreignGrant, packageId: ownPackage });
+		await reassignOwner(usePostgres, { grantId: foreignGrant }, OTHER_SUBJECT_ID);
+		// An independently owned package with a live member.
+		await seedPackage(usePostgres, { expiresAt: FUTURE_DEADLINE, packageId: otherPackage });
+		await reassignOwner(usePostgres, { grantId: `grt_${otherPackage}` }, OTHER_SUBJECT_ID);
+		await reassignOwner(usePostgres, { packageId: otherPackage }, OTHER_SUBJECT_ID);
+
+		const ownerPage = (await listGrantPackagesForOwner({ scope: scopeFor(SUBJECT_ID), limit: 200 })) as {
+			data: readonly { package_id: string; status?: unknown }[];
+		};
+		const ownerIds = ownerPage.data.map((row) => row.package_id);
+		assert.ok(ownerIds.includes(ownPackage), "the owner still sees their own package");
+		assert.ok(!ownerIds.includes(otherPackage), "the other person's package is not in the owner's list");
+		assert.equal(
+			ownerPage.data.find((row) => row.package_id === ownPackage)?.status,
+			"expired",
+			"a live member owned by someone else does not keep the owner's package active",
+		);
+
+		const otherPage = (await listGrantPackagesForOwner({ scope: scopeFor(OTHER_SUBJECT_ID), limit: 200 })) as {
+			data: readonly { package_id: string; status?: unknown }[];
+		};
+		assert.ok(!otherPage.data.some((row) => row.package_id === ownPackage), "the owner's package is not in the other person's list");
+		assert.equal(otherPage.data.find((row) => row.package_id === otherPackage)?.status, "active");
 	});
 
 	test(`${label}: a package whose members have not all lapsed still reports "active"`, async () => {
