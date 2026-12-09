@@ -116,6 +116,7 @@ export function buildSettingsPractice(
 								exposure: "published",
 								address: {
 									url: "https://maple.example.test",
+									expiresAt: null,
 									reach: privateRoute ? "tailnet" : "internet",
 									canChange: !privateRoute,
 									verifiedAt: iso(-60_000),

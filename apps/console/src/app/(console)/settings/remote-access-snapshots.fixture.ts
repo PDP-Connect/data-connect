@@ -51,6 +51,7 @@ export const onAt = (url: string, over: Partial<NonNullable<RouteSnapshot["addre
       verifiedAt: new Date(now - 60_000).toISOString(),
       validUntil: new Date(now + 600_000).toISOString(),
       check: { vantage: "public", streaming: false },
+      expiresAt: null,
       ...over,
     },
   });

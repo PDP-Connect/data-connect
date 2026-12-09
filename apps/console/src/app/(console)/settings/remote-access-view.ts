@@ -58,8 +58,8 @@ export const PASTE_HINT = "Paste it here";
 export const VALUE_PLACEHOLDER = "Type it here";
 
 /** Where an address can be reached from, in the names every page uses; a public check vantage is the internet. */
-const place = (value: string | undefined): string | null =>
-  value === undefined ? null : enumLabel(value === "public" ? "internet" : value);
+const place = (value: string | null | undefined): string | null =>
+  value == null ? null : enumLabel(value === "public" ? "internet" : value);
 
 // --- Polling ---------------------------------------------------------------------------------------
 
