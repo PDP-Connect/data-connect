@@ -5,17 +5,22 @@
  * The one answer to "does this host or address name the device the server runs
  * on". Every gate that decides "local", "loopback" or "this device" calls it.
  *
- * It accepts the exact name `localhost`, an IPv4 address in 127.0.0.0/8, `::1`,
- * and the IPv4-mapped form of 127.0.0.0/8. It reads the value as an address
- * (the WHATWG URL parser, which also folds `127.1` and `0x7f.1` to
- * `127.0.0.1`) and never tests the start or end of a string. So
- * `127.evil.example`, `127.0.0.1.nip.io`, `x.localhost`, `localhost.evil.com`,
- * `0.0.0.0` and `my-laptop.local` are not this device.
+ * It accepts only literals: the exact name `localhost`, a dotted IPv4 address
+ * in 127.0.0.0/8, and `::1` or 127.0.0.0/8 mapped into IPv6 (`::ffff:127.0.0.1`,
+ * the form a dual-stack socket reports), in any IPv6 spelling. It reads the
+ * value as an address and never tests the start or end of a name, so
+ * `127.evil.example`, `127.0.0.1.nip.io`, `x.localhost`, `localhost.`,
+ * `localhost.evil.com`, `0.0.0.0` and `my-laptop.local` are not this device,
+ * whatever they resolve to. Shorthand IPv4 (`127.1`, `0x7f.1`) is refused too:
+ * a URL parser has already folded those to the dotted form.
  *
- * It takes a bare host or address: no port, no scheme. Brackets and a
- * trailing dot are allowed. It has no imports so the server and the console
- * both load it.
+ * It takes a bare host or address: no port, no scheme; IPv6 may be bracketed.
+ * It has no imports so the server and the console (also in the browser) load it.
  */
+const OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)"
+const LOOPBACK_IPV4 = new RegExp(`^127\\.${OCTET}\\.${OCTET}\\.${OCTET}$`)
+const LOOPBACK_MAPPED_IPV6 = /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/
+
 export function isThisDeviceHost(value: string | null | undefined): boolean {
   if (typeof value !== "string") {
     return false
@@ -24,22 +29,18 @@ export function isThisDeviceHost(value: string | null | undefined): boolean {
   if (host.startsWith("[") && host.endsWith("]")) {
     host = host.slice(1, -1)
   }
-  host = host.replace(/\.+$/, "")
   if (host === "localhost") {
     return true
   }
-  if (host === "" || /[\s/?#@\\[\]%]/.test(host)) {
-    return false
+  if (!host.includes(":")) {
+    return LOOPBACK_IPV4.test(host)
   }
+  // The URL parser writes every valid IPv6 spelling in one canonical form, and refuses the rest.
   let canonical: string
   try {
-    canonical = new URL(`http://${host.includes(":") ? `[${host}]` : host}/`).hostname
+    canonical = new URL(`http://[${host}]/`).hostname.slice(1, -1)
   } catch {
     return false
   }
-  if (canonical.startsWith("[") && canonical.endsWith("]")) {
-    const v6 = canonical.slice(1, -1)
-    return v6 === "::1" || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(v6)
-  }
-  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(canonical)
+  return canonical === "::1" || LOOPBACK_MAPPED_IPV6.test(canonical)
 }

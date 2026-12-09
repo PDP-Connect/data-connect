@@ -332,6 +332,10 @@ interface ClientWithRedirectUris {
   readonly metadata?: { redirect_uris?: string[] } | null;
 }
 
+function normalizeLoopbackHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/^\[|\]$/g, "");
+}
+
 function isHttpLoopbackRedirect(url: URL): boolean {
   if (url.protocol !== "http:") {
     return false;
