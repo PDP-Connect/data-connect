@@ -7,11 +7,11 @@
  * Risk: a server started with no owner password turns on remote access. A request the route relays from
  * outside can then reach it looking like a request from this device, and the server answers it as the owner.
  *
- * Oracle: the server row started for real with the reachability library, a provider configured through the
- * real setup flow, and the started server's own remote access state:
- *   - while the server does not ask for the owner's sign-in, a route cannot be reviewed, and the state says no
- *     password is set;
- *   - once it does, the same review passes the password gate, and the state says a password is set.
+ * Oracle: `serverRoutePolicy`, the gates the server row hands the reachability service, and a server install
+ * started for real with no password, read through its own remote access state:
+ *   - while the server does not ask for the owner's sign-in, a route can be neither reviewed nor applied;
+ *   - once it does, the route targets the resource server's loopback port, and a sign-in gone by apply refuses it;
+ *   - the started server's state says no password is set, which the console shows as "set a password first".
  */
 
 import assert from "node:assert/strict";
@@ -22,80 +22,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { ReachabilityError } from "../server/reachability/approvals.ts";
-import { startServerReachability } from "../server/reachability/host.ts";
+import { serverRoutePolicy } from "../server/reachability/host.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
-const KEY_ENV = { PDPP_CREDENTIAL_ENCRYPTION_KEY: "server-password-gate-key-0123456789" };
-
-/** Starts the server row, configures the own-address provider through its real setup, and returns a saved draft. */
-async function configuredServerRow(dataDir: string, ownerSignInOn: () => boolean) {
-  const host = await startServerReachability({
-    bindHost: "127.0.0.1",
-    dataDir,
-    env: KEY_ENV,
-    owner: "server-password-gate-owner",
-    ownerSignInOn,
-    passwordConfigured: false,
-    recoveryRetry: { baseDelayMs: 1, maxDelayMs: 1, random: () => 0, timeoutMs: 1 },
-    rsPort: 7663,
-  });
-  assert.ok(host?.service, "the server row starts");
-  const { service } = host;
-  const provider = (await service.inventory()).providers.find((item) => item.providerId === "own-address");
-  assert.ok(provider && provider.configuration.known !== false, "the own-address provider is offered");
-  const draft = await service.begin(provider.providerId, provider.configuration.revision);
-  const action = draft.configuration.actions.find((item) => item.kind === "provide-value");
-  assert.ok(action?.consent, "own-address asks for the address");
-  const configured = await service.setup(draft.draftId, {
-    actionId: action.id,
-    approval: {
-      consentFactsDigest: action.consent.consentFactsDigest,
-      digest: action.digest,
-      disclosureRevision: action.disclosure.revision,
-      kind: "setup",
-    },
-    expectedRevision: draft.configuration.revision,
-    value: "https://data.example.net",
-  });
-  await service.commit(draft.draftId, configured.revision);
-  return { draftId: draft.draftId, host };
+function policy(signedIn: { on: boolean }) {
+  return serverRoutePolicy({ ownerSignInOn: () => signedIn.on, rsPort: 7663, socketHomeUsable: () => undefined });
 }
 
 const refusedWith = (code: string) => (error: unknown) => error instanceof ReachabilityError && error.code === code;
 
-test("a server that does not ask for the owner's sign-in cannot review a route, and says no password is set", async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "server-password-gate-"));
-  try {
-    const { draftId, host } = await configuredServerRow(dataDir, () => false);
-    try {
-      await assert.rejects(host.service?.review(draftId, { kind: "attached" }) ?? Promise.resolve(), refusedWith("owner_password_required"));
-      assert.equal(await host.passwordSet?.(), false);
-    } finally {
-      host.service?.closeObservers();
-    }
-  } finally {
-    rmSync(dataDir, { force: true, recursive: true });
-  }
+test("a server that does not ask for the owner's sign-in can neither review nor apply a route", async () => {
+  const { currentTarget, prepare } = policy({ on: false });
+  await assert.rejects(prepare(), refusedWith("owner_password_required"));
+  await assert.rejects(currentTarget(), refusedWith("owner_password_required"));
 });
 
-test("a server that asks for the owner's sign-in passes the password gate when a route is reviewed", async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "server-password-gate-"));
-  try {
-    const { draftId, host } = await configuredServerRow(dataDir, () => true);
-    try {
-      const review = await host.service?.review(draftId, { kind: "attached" }).then(
-        () => null,
-        (error: unknown) => error
-      );
-      assert.ok(!refusedWith("owner_password_required")(review), `the password gate passes: ${String(review)}`);
-      assert.equal(await host.passwordSet?.(), true);
-    } finally {
-      host.service?.closeObservers();
-    }
-  } finally {
-    rmSync(dataDir, { force: true, recursive: true });
-  }
+test("a server that asks for the owner's sign-in targets its resource server's loopback port", async () => {
+  const { currentTarget, prepare } = policy({ on: true });
+  await prepare();
+  assert.equal(await currentTarget(), "127.0.0.1:7663");
+});
+
+test("a sign-in that is gone when a reviewed route is applied refuses it at apply", async () => {
+  const signedIn = { on: true };
+  const { currentTarget, prepare } = policy(signedIn);
+  await prepare();
+  assert.equal(await currentTarget(), "127.0.0.1:7663");
+  signedIn.on = false;
+  await assert.rejects(currentTarget(), refusedWith("owner_password_required"));
 });
 
 type Answer = { body: string; status: number };
