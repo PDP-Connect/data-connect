@@ -517,7 +517,8 @@ eachBackend("\"Turned away recently\" keeps 20 rows and 7 days, one row per pers
 
 interface ServiceAccount {
 	readonly sub: string;
-	readonly name: string;
+	/** Absent: the service sends no name, username or email. */
+	readonly name?: string;
 	readonly email?: string;
 	/** Where the groups claim travels. */
 	readonly groups?: { value: unknown; in: "id_token" | "userinfo" };
@@ -793,4 +794,19 @@ eachBackend("\"Turned away recently\" shows only the active service's sign-ins",
 	await recordTurnedAway({ issuer: "https://old-service.admission.test", subject: "sub-old", name: "Old" }, "not_invited", { kind: "invite" });
 	await recordTurnedAway({ issuer: ISSUER, subject: "sub-now", name: "Now" }, "not_invited", { kind: "invite" });
 	assert.deepEqual((await listTurnedAway(ISSUER)).map(({ name }) => name), ["Now"]);
+});
+
+eachBackend("someone the rule lets in with no name from the service is \"New person\" in People, not \"Account\"", async () => {
+	await withServer(async ({ admin, get, post, signInThroughService }) => {
+		await setRule({ kind: "anyone" });
+		const { answer, browser } = await signInThroughService({ sub: "sub-quiet" });
+		const { join: handle } = await answer.json() as { join?: string };
+		assert.ok(handle);
+		assert.equal((await post("/owner/provider/join", { join: handle }, browser)).status, 303);
+		const roster = await (await get("/owner/people?view=management", admin)).json() as {
+			people: Array<{ name: string; joinedThroughService: string | null }>;
+		};
+		const joined = roster.people.filter((person) => person.joinedThroughService !== null);
+		assert.deepEqual(joined.map(({ name }) => name), ["New person"]);
+	});
 });

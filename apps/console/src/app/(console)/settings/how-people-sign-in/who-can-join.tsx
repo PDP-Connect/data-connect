@@ -135,7 +135,8 @@ export function WhoCanJoin() {
           </Field>
         </Disclosure>
         <div className="rr-g-form__submit">
-          <Button disabled={join.busy || (join.choice === "groups" && typed.length === 0)} type="submit">
+          {/* Outlined: the settings form's own Save is the page's one main action (GRAMMAR.md 5). */}
+          <Button disabled={join.busy || (join.choice === "groups" && typed.length === 0)} tone="outlined" type="submit">
             {join.confirmingAnyone ? WHO_CAN_JOIN.anyoneConfirm(service) : WHO_CAN_JOIN.save}
           </Button>
         </div>
