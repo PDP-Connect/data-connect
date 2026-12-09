@@ -14,11 +14,11 @@ import {
 	type ArrivalDecision,
 	decideArrival,
 	groupsUnder,
+	inAnyGroup,
 	type PreviewPerson,
 	ruleInForce,
 	type ServiceGroups,
 	type TurnedAwayReason,
-	wouldJoin,
 } from "../people-admission.ts";
 import type { OidcIdentity } from "../people-oidc.ts";
 import {
@@ -33,7 +33,6 @@ import {
 	JOINING_READY_SQL,
 	NOT_LET_BACK_SQL,
 	storedGroups,
-	UPSERT_LAST_GROUPS_SQL,
 	UPSERT_LINKED_LAST_GROUPS_SQL,
 } from "./people-admission-sql.ts";
 import { ACTIVE_ADMIN, type PersonRecord, sqlAll } from "./people-store.ts";
@@ -116,19 +115,6 @@ export async function recordLastGroups(
 	await sqlAll(`${UPSERT_LINKED_LAST_GROUPS_SQL} RETURNING person_id`, [
 		person.personId, storedGroups(identity.groups), isoNow(), revision, identity.issuer, identity.subject, person.personId,
 	]);
-}
-
-/**
- * Keep what an admin's test sign-in carried (R26 item 3: whether the service sends groups at all), with the
- * registration tested. A draft's are read back only once that registration is the active one.
- */
-export async function recordTestGroups(
-	identity: Pick<OidcIdentity, "issuer" | "groups">,
-	admin: PersonRecord,
-	revision: string,
-): Promise<void> {
-	if (!identity.groups) return;
-	await sqlAll(`${UPSERT_LAST_GROUPS_SQL} RETURNING person_id`, [admin.personId, storedGroups(identity.groups), isoNow(), revision, identity.issuer]);
 }
 
 function whoHash(identity: Pick<OidcIdentity, "issuer" | "subject">): string {
@@ -232,12 +218,13 @@ interface LinkedPersonRow {
 	seen_at: string | null;
 	joined_at: string | null;
 	noticed_at: string | null;
+	join_groups_json: string | null;
 }
 
 /** Every active or paused person linked to the active service, with their last groups and how they joined. */
 async function linkedPeople(revision: string): Promise<LinkedPersonRow[]> {
 	return sqlAll<LinkedPersonRow>(
-		`SELECT p.person_id, p.subject_id, p.name, g.groups_json, g.seen_at, j.joined_at, j.noticed_at
+		`SELECT p.person_id, p.subject_id, p.name, g.groups_json, g.seen_at, j.joined_at, j.noticed_at, j.groups_json AS join_groups_json
 		FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
 		JOIN people p ON p.person_id = i.person_id
@@ -288,17 +275,29 @@ export interface JoinedByRule {
 	readonly name: string;
 	readonly joinedAt: string;
 	readonly noticed: boolean;
-	/** For a group rule: when this person's last sign-in no longer matches it, the time of that sign-in. Display only. */
+	/** For a group rule: when this person's last sign-in showed them out of its groups they joined in, the time of that sign-in. Display only. */
 	readonly noLongerMatchingSince: string | null;
 	readonly ruleGroups: readonly string[];
 }
 
-/** People who joined by the rule, and whether their last groups still match it (R26 items 7 and 12). */
+/**
+ * Whether someone who joined by the rule has left the rule's groups, as far as is known: they joined in one of them,
+ * and their last sign-in sent a list (perhaps empty) with none of them. Someone never seen in them has not left them,
+ * and groups not sent, not readable, or read under another claim say nothing.
+ */
+function leftRuleGroups(rule: AdmissionRule, claim: string, row: LinkedPersonRow): boolean {
+	if (rule.kind !== "groups" || row.join_groups_json === null) return false;
+	const atJoin = groupsUnder(claim, groupsFromStored(row.join_groups_json));
+	const last = lastGroups(row, claim);
+	const answered = last !== null && (last.sent || last.shape === "empty");
+	return atJoin !== null && inAnyGroup(rule.groups, atJoin) && answered && !inAnyGroup(rule.groups, last);
+}
+
+/** People who joined by the rule, and whether they have since left its groups (R26 items 7 and 12). */
 export async function listJoinedByRule(revision: string, issuer: string): Promise<JoinedByRule[]> {
 	const [{ rule, groupsClaim }, rows] = await Promise.all([readAdmission(issuer), linkedPeople(revision)]);
 	return rows.filter((row) => row.joined_at !== null).map((row) => {
-		const groups = lastGroups(row, groupsClaim);
-		const stillMatches = rule.kind !== "groups" || groups === null || wouldJoin(rule, groups);
+		const stillMatches = !leftRuleGroups(rule, groupsClaim, row);
 		return {
 			subjectId: row.subject_id,
 			name: row.name,

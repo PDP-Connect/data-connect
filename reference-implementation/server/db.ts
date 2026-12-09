@@ -1249,7 +1249,9 @@ CREATE TABLE IF NOT EXISTS people_oidc_config (
   tested_session_id_hash TEXT,
   tested_until BIGINT,
   tested_name TEXT,
-  tested_contact TEXT
+  tested_contact TEXT,
+  -- The groups the test sign-in sent, kept apart until Enable links the tested account (R26).
+  tested_groups_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_identities (
@@ -1299,7 +1301,9 @@ CREATE TABLE IF NOT EXISTS people_oidc_last_groups (
 CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
   person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
   joined_at TEXT NOT NULL,
-  noticed_at TEXT
+  noticed_at TEXT,
+  -- The groups their sign-in carried when they joined: what "No longer in" compares with.
+  groups_json TEXT
 );
 
 -- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they
@@ -7195,6 +7199,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   }
   addColumnIfMissing(raw, "people_oidc_config", "tested_name", "TEXT");
   addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_config", "tested_groups_json", "TEXT");
   addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(scope, raw);

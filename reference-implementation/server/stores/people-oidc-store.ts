@@ -7,6 +7,7 @@ import type { OidcIdentity } from "../people-oidc.ts";
 import { requireStorageScope, type StorageScope } from "../person-scope.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
+import { isoNow, storedGroups, UPSERT_LINKED_LAST_GROUPS_SQL } from "./people-admission-sql.ts";
 import { ACTIVE_ADMIN, type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
 import type { FirstPasswordFence } from "./owner-password-verifier-store.ts";
 
@@ -25,6 +26,9 @@ interface ProviderConfig {
 	/** What the service said about the person who passed the test; kept only until the service is turned on. */
 	tested_name: string | null;
 	tested_contact: string | null;
+	/** The groups the test sign-in sent (`storedGroups`). They are the tested account's: kept here, apart from anyone's
+	 * groups at the active service, until Enable links that account to the admin. */
+	tested_groups_json: string | null;
 }
 
 /** What a sign-in service says about a person. Both are already trimmed and chosen (see `profileFromClaims`). */
@@ -135,7 +139,7 @@ export async function saveOidcDraft(actor: string, input: {
 		ON CONFLICT(slot) DO UPDATE SET revision = excluded.revision, issuer = excluded.issuer,
 			client_id = excluded.client_id, sealed_client_secret = excluded.sealed_client_secret,
 			label = excluded.label, tested_person_id = NULL, tested_oidc_subject = NULL, tested_session_id_hash = NULL, tested_until = NULL,
-			tested_name = NULL, tested_contact = NULL
+			tested_name = NULL, tested_contact = NULL, tested_groups_json = NULL
 		RETURNING revision`,
 		[revision, input.issuer, input.clientId, secret, input.label, actor],
 	);
@@ -145,7 +149,7 @@ export async function saveOidcDraft(actor: string, input: {
 export async function beginOidcTest(revision: string): Promise<ProviderConfig | null> {
 	const [draft] = await sqlAll<ProviderConfig>(
 		`UPDATE people_oidc_config SET revision = ?, tested_person_id = NULL, tested_oidc_subject = NULL,
-			tested_session_id_hash = NULL, tested_until = NULL, tested_name = NULL, tested_contact = NULL
+			tested_session_id_hash = NULL, tested_until = NULL, tested_name = NULL, tested_contact = NULL, tested_groups_json = NULL
 		WHERE slot = 'draft' AND revision = ? RETURNING *`,
 		[randomUUID(), revision],
 	);
@@ -162,7 +166,7 @@ export async function recordOidcTest(input: {
 	const { revision, identity, personId, sessionHash } = input;
 	const rows = await sqlAll<{ revision: string }>(
 		`UPDATE people_oidc_config SET tested_person_id = ?, tested_oidc_subject = ?, tested_session_id_hash = ?, tested_until = ?,
-			tested_name = ?, tested_contact = ?
+			tested_name = ?, tested_contact = ?, tested_groups_json = ?
 		WHERE slot = 'draft' AND revision = ? AND issuer = ?
 			AND EXISTS (SELECT 1 FROM people WHERE person_id = ? AND ${activeAdmin})
 			AND NOT EXISTS (
@@ -170,7 +174,11 @@ export async function recordOidcTest(input: {
 					AND client_id = (SELECT d.client_id FROM people_oidc_config d WHERE d.slot = 'draft' AND d.revision = ?)
 			)
 		RETURNING revision`,
-		[personId, identity.subject, sessionHash, input.testedUntil, identity.name, identity.contact, revision, identity.issuer, personId, identity.issuer, identity.subject, personId, revision],
+		[
+			personId, identity.subject, sessionHash, input.testedUntil, identity.name, identity.contact,
+			identity.groups ? storedGroups(identity.groups) : null,
+			revision, identity.issuer, personId, identity.issuer, identity.subject, personId, revision,
+		],
 	);
 	return rows.length === 1;
 }
@@ -336,13 +344,20 @@ export async function enableOidc(people: PeopleStore, input: {
 			// The session's hash stays as the proof of who enabled it, for a repeat whose answer was lost. Without
 			// tested_person_id the active config never reads as "tested" (owner-provider-routes.ts configView).
 			`UPDATE people_oidc_config SET slot = 'active', tested_person_id = NULL, tested_oidc_subject = NULL,
-				tested_until = NULL, tested_name = NULL, tested_contact = NULL WHERE slot = 'draft'`, [],
+				tested_until = NULL, tested_name = NULL, tested_contact = NULL, tested_groups_json = NULL WHERE slot = 'draft'`, [],
 		);
 		// Linking is the first sign-in through the service: take what it said about this person now, through the link
 		// just made (a subject already someone else's link stays theirs, and their name with it).
 		const link = { issuer: draft.issuer, subject: draft.tested_oidc_subject, personId: input.personId, revision: draft.revision };
 		for (const [sql, params] of profileUpdates(link, { contact: draft.tested_contact, name: draft.tested_name })) {
 			yield* providerExec(sql, params);
+		}
+		// The groups that sign-in sent become this admin's, through the same link at the revision now active: never
+		// before, so a test cannot change what the active service showed about anyone.
+		if (draft.tested_groups_json !== null) {
+			yield* providerExec(UPSERT_LINKED_LAST_GROUPS_SQL, [
+				input.personId, draft.tested_groups_json, isoNow(), draft.revision, draft.issuer, draft.tested_oidc_subject, input.personId,
+			]);
 		}
 		return "enabled" as const;
 	});

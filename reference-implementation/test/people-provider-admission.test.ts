@@ -44,13 +44,12 @@ import {
 	listTurnedAway,
 	previewPeople,
 	recordLastGroups,
-	recordTestGroups,
 	recordTurnedAway,
 	seenGroupNames,
 	saveAdmission,
 	TURNED_AWAY_ROWS,
 } from "../server/stores/people-admission-store.ts";
-import { findOidcPersonSubject, listProviderOnlyNames } from "../server/stores/people-oidc-store.ts";
+import { findOidcPersonSubject, listProviderOnlyNames, recordOidcTest } from "../server/stores/people-oidc-store.ts";
 import {
 	changePersonAccess,
 	createPeopleInvite,
@@ -418,7 +417,7 @@ eachBackend("the preview and a real sign-in give the same answer for the same gr
 		assert.ok(result.kind === "joined", name);
 		joined.set(name, result.person);
 	}
-	await recordTestGroups({ issuer: ISSUER, groups: under(list(["friends"], "id_token")) }, admin, REVISION);
+	await recordLastGroups({ issuer: ISSUER, subject: "sub-admin", groups: under(list(["friends"], "id_token")) }, admin, REVISION);
 	const rule = { kind: "groups", groups: ["family"] } as const;
 	const preview = previewRule(rule, await previewPeople(REVISION, ADMIN, "groups"));
 	assert.deepEqual(preview, { you: "not", joins: ["Ana"], not: ["Ben", "Cy"], unknown: [] });
@@ -449,7 +448,7 @@ eachBackend("groups read under another claim name admit nobody: at the sign-in, 
 	await setRule({ kind: "anyone" });
 	const ana = await joinThroughService({ proof: { kind: "rule" }, provider: newcomer("sub-ana", "Ana", list(["family"], "id_token")) });
 	assert.equal(ana.kind, "joined");
-	await recordTestGroups({ issuer: ISSUER, groups: under(list(["family"], "id_token")) }, admin, REVISION);
+	await recordLastGroups({ issuer: ISSUER, subject: "sub-admin", groups: under(list(["family"], "id_token")) }, admin, REVISION);
 	await setRule({ kind: "groups", groups: ["family"] });
 	const family = list(["family"], "id_token");
 	const arriving = (subject: string, claim: string) => ({ issuer: ISSUER, subject, groups: under(family, claim) });
@@ -477,18 +476,21 @@ eachBackend("groups read under another claim name admit nobody: at the sign-in, 
 
 eachBackend("groups a test of another client sent say nothing about the active service until that client is turned on", async () => {
 	const { admin } = await serviceOn();
-	const family = { issuer: ISSUER, groups: under(list(["family"], "id_token")) };
+	const family = { issuer: ISSUER, subject: "sub-admin", groups: under(list(["family"], "id_token")) };
 	// A draft at the same address with another client: the admin tests it, and that service sends groups.
 	await sqlAll(
 		"INSERT INTO people_oidc_config(slot, revision, issuer, client_id, label) VALUES ('draft', ?, ?, ?, ?) RETURNING slot",
 		["draft-revision", ISSUER, "another-client", SERVICE],
 	);
-	await recordTestGroups(family, admin, "draft-revision");
+	assert.ok(await recordOidcTest({
+		revision: "draft-revision", identity: { ...family, name: null, contact: null, email: null },
+		personId: admin.personId, sessionHash: "admission-session", testedUntil: Date.now() + 60_000,
+	}));
 	assert.equal(await adminSeesGroups(REVISION, ADMIN, "groups"), "unknown", "the active client has not shown it sends groups");
 	assert.deepEqual(await seenGroupNames(REVISION, "groups"), []);
 	assert.equal(previewRule({ kind: "groups", groups: ["family"] }, await previewPeople(REVISION, ADMIN, "groups")).you, "unknown");
-	// A test of the active registration itself counts.
-	await recordTestGroups(family, admin, REVISION);
+	// A sign-in through the active registration itself counts.
+	await recordLastGroups(family, admin, REVISION);
 	assert.equal(await adminSeesGroups(REVISION, ADMIN, "groups"), "sent");
 	assert.deepEqual(await seenGroupNames(REVISION, "groups"), ["family"]);
 });

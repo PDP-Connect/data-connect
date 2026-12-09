@@ -3151,10 +3151,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         tested_session_id_hash TEXT,
         tested_until BIGINT,
         tested_name TEXT,
-        tested_contact TEXT
+        tested_contact TEXT,
+        tested_groups_json TEXT
       );
       ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_name TEXT;
       ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_contact TEXT;
+      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_groups_json TEXT;
 
       CREATE TABLE IF NOT EXISTS people_oidc_identities (
         issuer TEXT NOT NULL,
@@ -3193,7 +3195,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
         person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
         joined_at TEXT NOT NULL,
-        noticed_at TEXT
+        noticed_at TEXT,
+        groups_json TEXT
       );
 
       -- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they
