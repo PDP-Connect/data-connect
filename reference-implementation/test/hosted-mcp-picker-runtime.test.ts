@@ -474,6 +474,7 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
         stale.set("grant_duration", other);
         const refused = await fetch(`http://localhost:${second.server.asPort}/oauth/authorize/mcp-package`, { body: stale, method: "POST", redirect: "manual" });
         assert.equal(refused.status, 400, `${choice}: a length changed after the digest was computed is refused`);
+        await refused.text(); // Read the page to its end before the server closes, or the client sees a cut-off response.
         assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
       } finally {
         await second.close();
@@ -555,7 +556,9 @@ test("with scripts on, Pick a date sends the person's zone: the page says the da
     ] as const) {
       const stale = new URLSearchParams(body);
       stale.set(field, value);
-      assert.equal((await fetch(url, { body: stale, method: "POST", redirect: "manual" })).status, 400, `${why} is refused`);
+      const answer = await fetch(url, { body: stale, method: "POST", redirect: "manual" });
+      assert.equal(answer.status, 400, `${why} is refused`);
+      await answer.text();
     }
     const unknown = new URLSearchParams(body);
     unknown.set("grant_expiry_zone", "Mars/Olympus_Mons");
@@ -601,9 +604,11 @@ test("without scripts, Pick a date carries the picked day into the saved review 
     endDate.value = utcDay(-1);
     const yesterday = await post(formBody());
     assert.equal(yesterday.status, 400, "yesterday (UTC) is refused");
+    await yesterday.text();
     endDate.value = utcDay(0);
     const today = await post(formBody());
     assert.equal(today.status, 200, "today (UTC) is accepted and reviewed");
+    await today.text();
     assert.equal(grantRows().length, 0);
 
     const date = utcDay(30);
