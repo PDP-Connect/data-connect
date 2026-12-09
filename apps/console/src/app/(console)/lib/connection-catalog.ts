@@ -35,7 +35,7 @@ import {
 import type { ConnectorDefinition, ConnectorDefinitionOrigin } from "./connector-definition.ts";
 import type { ConnectorInstallCatalogEntry } from "./connector-install-contract.ts";
 import { type ConnectorReadiness, parseConnectorReadiness } from "./connector-readiness-contract.ts";
-import { isSinglePastedKey } from "./credential-setup-kind.ts";
+import { declaresKey, isSinglePastedKey } from "./credential-setup-kind.ts";
 
 /**
  * Minimal manifest shape the catalog reads. The real `ConnectorManifest`
@@ -349,6 +349,8 @@ export interface ConnectorCatalogEntry {
   requiresCredentialStorage?: true;
   /** The declared sign-in details consist of one key or token. */
   singlePastedKey?: true;
+  /** The declared kind of the sign-in details is a key or token (it may ask for more than that one value). */
+  declaresKey?: true;
   /** Optional runbook path surfaced in advanced/details copy. */
   runbookPath: string | null;
   /** Manifest-authored setup description, when the setup modality provides one. */
@@ -404,6 +406,7 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
   helpUrl: string | null;
   requiresCredentialStorage: boolean;
   singlePastedKey: boolean;
+  declaresKey: boolean;
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
@@ -413,6 +416,7 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
     helpUrl: uploadSetup?.helpUrl ?? null,
     requiresCredentialStorage: credentialSetup?.required === true,
     singlePastedKey: credentialSetup !== null && isSinglePastedKey(credentialSetup),
+    declaresKey: credentialSetup !== null && declaresKey(credentialSetup.kind),
   };
 }
 
@@ -501,6 +505,7 @@ export function buildConnectorCatalog(
         : {}),
       runbookPath: plan.runbookPath,
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
+      ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,
@@ -774,6 +779,7 @@ export function buildOwnerConnectorCatalog(
         : {}),
       runbookPath: cleanManifestText(setupPlan.runbook_path),
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
+      ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,

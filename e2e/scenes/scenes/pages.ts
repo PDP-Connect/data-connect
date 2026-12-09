@@ -3,6 +3,7 @@
 
 /** The pages an owner meets most, in the states the scene server can honestly be put in. */
 
+import { gettingReadyCopy, installFailureCopy } from "../../../apps/console/src/app/(console)/sources/add/connect-copy.ts"
 import { defineScene, done, type SceneMessage, type SceneStep } from "../scene-types.ts"
 import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 
@@ -207,6 +208,7 @@ export const pageScenes = [
       actions: [{ name: "Steam", role: "link" }],
       expect: "Steam API Key",
       path: "/data-sources/add?source_q=Steam",
+      press: gettingReadyCopy.add("Steam"),
     }],
     steps: [],
     title: "Add a data source: enter a key after choosing a service on a fresh install",
@@ -233,9 +235,11 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{
       actions: [{ name: "Venmo", role: "link" }],
-      expect: "Couldn't download support for Venmo",
+      also: [installFailureCopy.download, gettingReadyCopy.retry],
+      expect: gettingReadyCopy.failure["download-failed"]("Venmo"),
       name: "failed",
       path: "/data-sources/add",
+      press: gettingReadyCopy.add("Venmo"),
     }],
     steps: [],
     title: "Add a data source: retry a failed first sign-in package download",

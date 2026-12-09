@@ -9,6 +9,8 @@ import type { ConnectorInstallLifecycle } from "../../lib/connector-install-pres
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { getStaticSecretSetup } from "../../lib/ref-client.ts";
 import { type ConnectorManifest, listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
+import { isConfirmedAdmin } from "../../connect/server-address.ts";
+import { loadServerAddress } from "../../connect/load-server-address.ts";
 import { getConnectorInstallSnapshot } from "../connector-updates-read.ts";
 import { canBeAdded, isKeySetup, type KeyStorageReadiness, registeredDefinitionAliases, selectCatalogAlias } from "./add-source-list-model.ts";
 import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
@@ -111,6 +113,11 @@ export async function readAddSourceCatalog({
   };
 }
 
+/** Missing storage is the server's to fix: the server says whether the person asking runs it (read only when it matters). */
+async function storageNeedsConfig(settings: readonly string[]): Promise<KeyStorageReadiness> {
+  return { settings, state: "needs_config", youRunThisServer: isConfirmedAdmin(await loadServerAddress()) };
+}
+
 /** The setup endpoint reports the same server-wide encryption readiness for every key service. */
 async function readKeyStorage(
   catalog: readonly ConnectorCatalogEntry[],
@@ -127,18 +134,18 @@ async function readKeyStorage(
     canBeAdded(entry, lifecycleFor(entry), catalogTransientlyUnavailable)
   );
   if (!sample) {
-    return credentialStorageReady === false ? { state: "needs_config", settings: [] } : undefined;
+    return credentialStorageReady === false ? storageNeedsConfig([]) : undefined;
   }
   try {
     const { deployment_readiness: readiness } = await getStaticSecretSetup(sample.connectorKey);
     if (readiness.state === "ready") return { state: "ready" };
     if (readiness.state === "needs_config") {
-      return { settings: readiness.blockers.map((blocker) => blocker.key), state: "needs_config" };
+      return storageNeedsConfig(readiness.blockers.map((blocker) => blocker.key));
     }
   } catch (error) {
     unstable_rethrow(error);
   }
-  return credentialStorageReady === false ? { state: "needs_config", settings: [] } : { state: "unchecked" };
+  return credentialStorageReady === false ? storageNeedsConfig([]) : { state: "unchecked" };
 }
 
 /** The entry for one service, matching the way the install catalog spells keys. */
