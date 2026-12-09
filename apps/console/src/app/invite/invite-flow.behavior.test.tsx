@@ -962,3 +962,122 @@ test("the recovery step says it is shown once, offers Copy and Download as two b
     }
   );
 });
+
+/** From the invite's first page to a sent join: Continue, a password, Continue. */
+async function join(container: HTMLElement) {
+  await act(async () => button(container, "Continue").click());
+  const passwordField = container.querySelector<HTMLInputElement>('[name="password"]');
+  assert.ok(passwordField, "the password step");
+  passwordField.value = "a synthetic password for the invite";
+  await act(async () => button(container, "Continue").click());
+}
+
+test("a join refused because the person signed in elsewhere shows the signed-in screen at once, while the name lookup waits", async (t) => {
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, STILL_LOADING_DELAY_MS);
+    return deadline.signal;
+  });
+  account.hang = true;
+  try {
+    await withInvite(
+      (path) => path === previewPath
+        ? Response.json(preview)
+        : Response.json({ error: { code: "already_signed_in" } }, { status: 409 }),
+      async (container) => {
+        await join(container);
+        // The lookup has not answered, and the screen is already there, ready to use.
+        assert.equal(container.querySelector("h1")?.textContent, "You’re already signed in");
+        assert.equal(container.querySelector("form"), null);
+        assert.equal(button(container, "Sign out").disabled, false);
+        await act(async () => deadline.abort());
+        assert.equal(container.querySelector("h1")?.textContent, "You’re already signed in", "a lookup that ends without a name leaves it out");
+      }
+    );
+  } finally {
+    account.hang = false;
+  }
+});
+
+test("a join refused because the person signed in elsewhere names them once the lookup answers", async () => {
+  await withInvite(
+    (path) => path === previewPath
+      ? Response.json(preview)
+      : Response.json({ error: { code: "already_signed_in" } }, { status: 409 }),
+    async (container) => {
+      await join(container);
+      await act(async () => new Promise((settle) => setTimeout(settle, 0)));
+      assert.equal(container.querySelector("h1")?.textContent, "You’re signed in as Sam");
+    }
+  );
+});
+
+/**
+ * A join is on its way when a newer link opens. `joinAnswer` is what the join gets back; `first` says whether it lands
+ * before or after the newer link's check answers.
+ */
+async function joinOverlapsNewLink(joinAnswer: () => Response, first: "join" | "new link", check: (container: HTMLElement, dom: JSDOM) => void) {
+  const newToken = "a-newer-invitation-token";
+  let landJoin: (() => void) | undefined;
+  let landNewLink: (() => void) | undefined;
+  await withInvite(
+    (path, body) => {
+      if (path === acceptPath) {
+        return new Promise<Response>((resolve) => {
+          landJoin = () => resolve(joinAnswer());
+        });
+      }
+      assert.equal(path, previewPath);
+      if ((body as { token: string }).token !== newToken) return Response.json(preview);
+      return new Promise<Response>((resolve) => {
+        landNewLink = () => resolve(Response.json({ ...preview, invitedBy: "Rae" }));
+      });
+    },
+    async (container, dom) => {
+      const settle = () => new Promise((done) => dom.window.setTimeout(done, 0));
+      await join(container);
+      assert.ok(landJoin, "the join is on its way");
+      await act(async () => {
+        dom.window.location.hash = `#token=${newToken}`;
+        await settle();
+      });
+      assert.ok(landNewLink, "the newer link is being checked");
+      for (const land of first === "join" ? [landJoin, landNewLink] : [landNewLink, landJoin]) {
+        await act(async () => {
+          land();
+          await settle();
+        });
+      }
+      check(container, dom);
+    }
+  );
+}
+
+for (const first of ["join", "new link"] as const) {
+  for (const [refusal, answer] of [
+    ["an ended invite", () => Response.json({ error: { code: "invite_unavailable" } }, { status: 404 })],
+    ["already signed in", () => Response.json({ error: { code: "already_signed_in" } }, { status: 409 })],
+    ["a failure", () => Response.json({ error: { code: "server_error" } }, { status: 500 })],
+  ] as const) {
+    test(`a join refused (${refusal}) after a newer link opened changes nothing, when the ${first} answers first`, async () => {
+      await joinOverlapsNewLink(answer, first, (container, dom) => {
+        assert.match(container.textContent ?? "", /Rae invited you/, "the newer link's invite stays on the page");
+        assert.doesNotMatch(container.textContent ?? "", expectedCopy4);
+        assert.doesNotMatch(container.textContent ?? "", /signed in|Couldn’t confirm/);
+        assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), "a-newer-invitation-token", "the tab keeps the newer invite");
+      });
+    });
+  }
+  test(`a join that went through leads to its recovery code even after a newer link opened, when the ${first} answers first`, async () => {
+    await joinOverlapsNewLink(
+      () => Response.json({ recoveryCode: "SYNTHETIC-RECOVERY-CODE", signedIn: true, signInName: "maya" }, { status: 201 }),
+      first,
+      (container, dom) => {
+        assert.equal(container.querySelector("h1")?.textContent, "Save your recovery code");
+        assert.match(container.textContent ?? "", /SYNTHETIC-RECOVERY-CODE/);
+        assert.doesNotMatch(container.textContent ?? "", /Rae invited you/);
+        assert.notEqual(dom.window.sessionStorage.getItem("dataconnect-invite-token"), token, "the used invite is not kept");
+      }
+    );
+  });
+}
