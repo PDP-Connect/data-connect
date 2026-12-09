@@ -24,7 +24,7 @@ import { recheckOwnerAccount } from "../../components/owner-account-context.ts";
 import { requestOwnerPasswordWindowAction } from "../owner-password-first-setup-actions.ts";
 import { usePasswordWindow } from "../password-gate.ts";
 import { checkFirstInvite, createInvite } from "./people-actions.ts";
-import type { FirstInviteState } from "./people-model.ts";
+import type { FirstInviteState, InviterNamed } from "./people-model.ts";
 
 type InviteStep =
   | { kind: "closed" }
@@ -52,7 +52,8 @@ export function PeopleInvite({
   const sentInvitation = useRef(false);
   const [step, setStep] = useState<InviteStep>({ kind: "closed" });
   const [checked, setChecked] = useState(false);
-  // An invitation shows who sent it: an admin with no name of their own is asked for it in the step they are on.
+  // An invitation shows who sent it: an admin with no name of their own is asked for it in the step they are on. An
+  // older server sends no yourName and does not require one, so nothing is asked.
   const [named, setNamed] = useState(state.yourName !== null);
   const [message, setMessage] = useState("");
   const [pending, startTransition] = useTransition();
@@ -110,9 +111,7 @@ export function PeopleInvite({
         ok: false as const,
         message: "Couldn’t check. Try again.",
       }));
-      if (result.ok) {
-        nameSaved(yourName);
-      }
+      nameDone(result);
       if (!result.ok) {
         setMessage(result.message);
       } else if (result.invitingAllowed) {
@@ -140,8 +139,8 @@ export function PeopleInvite({
         ok: false as const,
         message: "Couldn’t confirm that the link was made. Close this and check Invitations before trying again.",
       }));
+      nameDone(result);
       if (result.ok) {
-        nameSaved(yourName);
         setStep({ kind: "link", name, link: result.link });
       } else {
         setMessage(result.message);
@@ -154,8 +153,12 @@ export function PeopleInvite({
     return named ? undefined : String(form.get("your-name") ?? "");
   }
 
-  function nameSaved(yourName: string | undefined) {
-    if (yourName !== undefined) {
+  /**
+   * The step's "Your name" part is done even when the rest failed: the name was saved, or one chosen since the dialog
+   * opened was found and the message names it. Stop asking, and let the account menu show it.
+   */
+  function nameDone(result: { ok: boolean } & InviterNamed) {
+    if (result.inviterNamed) {
       setNamed(true);
       recheckOwnerAccount();
     }

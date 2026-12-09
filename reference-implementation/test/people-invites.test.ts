@@ -254,6 +254,33 @@ test("an admin with no name is asked for one before inviting, then the list, the
   await verifyName(chosenAdmin, invited.token, "Admin");
 });
 
+test("the invite step saves a name only while the admin has none, so a name chosen in another tab stays", async () => {
+  const unname = () => sqlAll(
+    "UPDATE people SET name = 'Admin', name_source = 'default' WHERE subject_id = ? RETURNING subject_id",
+    [world.people.A.subject],
+  );
+  const accountName = async () =>
+    (await (await request("/owner/sessions?view=account", undefined, admin)).json() as { name: unknown }).name;
+  try {
+    assert.equal((await unname()).length, 1);
+    // The invite step was opened while unnamed. Another tab then saves a name through the Your name setting.
+    assert.equal((await request("/owner/me/name", { name: "Ada Lovelace" }, admin)).status, 204);
+    const stale = await request("/owner/me/name", { name: "Ada", onlyIfUnnamed: true }, admin);
+    assert.equal(stale.status, 409);
+    assert.deepEqual(await stale.json(), {
+      error: { code: "name_already_chosen", message: 'Your name is already saved as "Ada Lovelace". Invitations show that name.' },
+    });
+    assert.equal(await accountName(), "Ada Lovelace", "the name chosen in the other tab stays");
+
+    // Still unnamed, the same request saves the name.
+    assert.equal((await unname()).length, 1);
+    assert.equal((await request("/owner/me/name", { name: "Ada", onlyIfUnnamed: true }, admin)).status, 204);
+    assert.equal(await accountName(), "Ada");
+  } finally {
+    assert.equal((await request("/owner/me/name", { name: "Ada" }, admin)).status, 204);
+  }
+});
+
 test("each person changes only their own name, and every reader shows it", async () => {
   const people = createPeopleStore();
   const stored = async (subjectId: string) => {

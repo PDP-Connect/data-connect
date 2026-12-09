@@ -38,8 +38,12 @@ export const firstInviteState = z.object({
   invitingAllowed: z.boolean(),
   hasOutsideAddress: z.boolean(),
   signInName: z.string().nullable(),
-  /** The admin's own name, which every invitation shows; null until they choose one, and the invite step asks. */
-  yourName: z.string().nullable(),
+  /**
+   * The admin's own name, which every invitation shows; null until they choose one, and the invite step asks. Absent
+   * from a server older than this console (a hosted install can update the two images apart): that server does not
+   * require the name, so the step does not ask, and People still opens.
+   */
+  yourName: z.string().nullable().optional(),
 });
 
 export type FirstInviteState = z.infer<typeof firstInviteState>;
@@ -55,9 +59,15 @@ export const createdInvitation = z.object({
   hasOutsideAddress: z.boolean(),
 });
 
+/**
+ * `inviterNamed`: the step's "Your name" part is done, whatever happened after it. The name was saved, or one chosen
+ * since the dialog opened was found (the message then names it). The dialog stops asking and the account menu reads
+ * the account again.
+ */
+export type InviterNamed = { inviterNamed?: true };
 export type CheckFirstInviteResult =
-  | ({ ok: true } & z.infer<typeof firstInviteOutcome>)
-  | { ok: false; message: string };
+  | ({ ok: true } & z.infer<typeof firstInviteOutcome> & InviterNamed)
+  | ({ ok: false; message: string } & InviterNamed);
 export type CreateInvitationResult =
-  | ({ ok: true } & z.infer<typeof createdInvitation>)
-  | { ok: false; message: string };
+  | ({ ok: true } & z.infer<typeof createdInvitation> & InviterNamed)
+  | ({ ok: false; message: string } & InviterNamed);

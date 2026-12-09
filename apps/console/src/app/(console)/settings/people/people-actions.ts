@@ -14,6 +14,7 @@ import {
   type CreateInvitationResult,
   createdInvitation,
   firstInviteOutcome,
+  type InviterNamed,
   PEOPLE_PATH,
   type PeopleActionResult,
   type PeopleChange,
@@ -76,19 +77,23 @@ export async function cancelInvite(id: string): Promise<PeopleActionResult> {
 }
 
 /**
- * An invitation shows who sent it, so the invite step asks an admin with no name for theirs (`yourName`) and saves it
- * through the one naming rule before going on. Undefined when the step did not ask.
+ * An invitation shows who sent it, so the invite step asks an admin with no name for theirs (`yourName`, undefined
+ * when the step did not ask) and saves it before the step's own work. The save applies only while they still have no
+ * name: a name chosen since the dialog opened stays. "named" means that part is done, and the step's result carries
+ * `inviterNamed` whatever happens after it.
  */
-async function saveInviterName(yourName: string | undefined): Promise<{ ok: false; message: string } | null> {
+async function saveInviterName(
+  yourName: string | undefined,
+): Promise<{ kind: "not-asked" | "named" } | { kind: "stop"; result: { ok: false; message: string } & InviterNamed }> {
   if (yourName === undefined) {
-    return null;
+    return { kind: "not-asked" };
   }
-  const saved = await saveYourName(yourName);
-  if (!saved.ok) {
-    return saved;
+  const saved = await saveYourName(yourName, { onlyIfUnnamed: true });
+  if (!(saved.ok || saved.alreadyNamed)) {
+    return { kind: "stop", result: { ok: false, message: saved.message } };
   }
   revalidatePath(PEOPLE_PATH);
-  return null;
+  return saved.ok ? { kind: "named" } : { kind: "stop", result: { ok: false, message: saved.message, inviterNamed: true } };
 }
 
 export async function checkFirstInvite(signInName: string, yourName?: string): Promise<CheckFirstInviteResult> {
@@ -98,10 +103,15 @@ export async function checkFirstInvite(signInName: string, yourName?: string): P
       message: "Use 2 to 32 letters, numbers, dots, dashes or underscores, starting with a letter or number.",
     };
   }
-  const unsaved = await saveInviterName(yourName);
-  if (unsaved) {
-    return unsaved;
+  const named = await saveInviterName(yourName);
+  if (named.kind === "stop") {
+    return named.result;
   }
+  const result = await runFirstInviteCheck(signInName);
+  return named.kind === "named" ? { ...result, inviterNamed: true } : result;
+}
+
+async function runFirstInviteCheck(signInName: string): Promise<CheckFirstInviteResult> {
   const response = await postPeople("/owner/people/first-invite", { signInName });
   if (!response.ok) {
     return failure(response, "Couldn't turn on invitations. Try again.");
@@ -121,10 +131,15 @@ export async function createInvite(name: string, yourName?: string): Promise<Cre
     return { ok: false, message: "Enter a name between 1 and 100 characters." };
   }
   await requireDashboardAccess(PEOPLE_PATH);
-  const unsaved = await saveInviterName(yourName);
-  if (unsaved) {
-    return unsaved;
+  const named = await saveInviterName(yourName);
+  if (named.kind === "stop") {
+    return named.result;
   }
+  const result = await makeInvitation(name);
+  return named.kind === "named" ? { ...result, inviterNamed: true } : result;
+}
+
+async function makeInvitation(name: string): Promise<CreateInvitationResult> {
   const target = await peopleInviteTarget();
   if (target.kind === "unavailable") {
     return {

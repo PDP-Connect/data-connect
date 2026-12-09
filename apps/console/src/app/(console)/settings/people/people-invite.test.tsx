@@ -30,7 +30,11 @@ mock.module(new URL("./people-actions.ts", import.meta.url).href, {
   namedExports: {
     checkFirstInvite: async (...args: unknown[]) => {
       sent.push({ action: "check", args });
-      return { ok: true, invitingAllowed: true, signInName: "sam", ownership: { summary: "Everything here is yours." } };
+      // As the real action: a name sent with the step was saved.
+      return {
+        ok: true, invitingAllowed: true, signInName: "sam", ownership: { summary: "Everything here is yours." },
+        ...(args[1] === undefined ? {} : { inviterNamed: true }),
+      };
     },
     createInvite: async (...args: unknown[]) => {
       sent.push({ action: "create", args });
@@ -90,7 +94,7 @@ test("a private-network address makes a link with the same-network note; a publi
   assert.equal(outside.includes("from the same network"), false);
 });
 
-async function renderInvite(state: { invitingAllowed: boolean; yourName: string | null }) {
+async function renderInvite(state: { invitingAllowed: boolean; yourName?: string | null }) {
   const { PeopleInvite } = await import("./people-invite.tsx");
   doc.body.innerHTML = '<div id="root"></div>';
   const container = doc.getElementById("root");
@@ -175,6 +179,20 @@ test("an admin with no name who already passed the check is asked for it with th
 test("an admin with a name is not asked again", async () => {
   sent.length = 0;
   const dialog = await renderInvite({ invitingAllowed: true, yourName: "Sam" });
+  await dialog.click("Invite someone");
+  assert.equal(dialog.yourNameBox(), null);
+  await dialog.type("invite-person-name", "Robin");
+  await dialog.submit("Make invite link");
+  assert.deepEqual(sent, [{ action: "create", args: ["Robin", undefined] }]);
+  await dialog.unmount();
+});
+
+test("an older server's first-invite answer has no yourName: People still opens and the step does not ask", async () => {
+  const { firstInviteState } = await import("./people-model.ts");
+  const parsed = firstInviteState.safeParse({ invitingAllowed: true, hasOutsideAddress: true, signInName: "sam" });
+  assert.ok(parsed.success, "the answer is accepted");
+  sent.length = 0;
+  const dialog = await renderInvite(parsed.data);
   await dialog.click("Invite someone");
   assert.equal(dialog.yourNameBox(), null);
   await dialog.type("invite-person-name", "Robin");

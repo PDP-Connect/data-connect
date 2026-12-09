@@ -303,9 +303,15 @@ export interface PeopleStore {
 	 * never replaces it. False when no live person has that subject (removed, paused, purged or unknown).
 	 * `name` must already pass `personNameFromInput`. With `onlyWhileSoleActivePerson` (sign-in off, where the
 	 * person is the install's only active one) the same statement also requires that nobody else is active, so a
-	 * second person who became active after the route chose this one stops the write.
+	 * second person who became active after the route chose this one stops the write. With `onlyWhileUnnamed`
+	 * (a step that asks only a person with no name, such as the invite step) the same statement also requires that
+	 * they still have none, so a name chosen since, in another tab, stays.
 	 */
-	setOwnName: (scope: PersonScope, name: string, options?: { readonly onlyWhileSoleActivePerson?: boolean }) => Promise<boolean>;
+	setOwnName: (
+		scope: PersonScope,
+		name: string,
+		options?: { readonly onlyWhileSoleActivePerson?: boolean; readonly onlyWhileUnnamed?: boolean },
+	) => Promise<boolean>;
 	/**
 	 * Spend the recovery code and set a new password in one step. Returns false
 	 * when the code does not match (including a code already spent). Ends the
@@ -1081,10 +1087,12 @@ export function createPeopleStore(): PeopleStore {
 			const soleActive = options.onlyWhileSoleActivePerson
 				? " AND (SELECT COUNT(*) FROM people WHERE removed_at IS NULL AND paused_at IS NULL) = 1"
 				: "";
+			// Unnamed is what personDisplayName reads as no name: the install's placeholder.
+			const unnamed = options.onlyWhileUnnamed ? " AND name_source = 'default'" : "";
 			return (
 				(await run(
 					`UPDATE people SET name = ?, name_source = 'typed'
-					WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL${soleActive}`,
+					WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL${soleActive}${unnamed}`,
 					[name, subjectId],
 				)) === 1
 			);

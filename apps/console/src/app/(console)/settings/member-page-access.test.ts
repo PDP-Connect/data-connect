@@ -10,14 +10,16 @@ import { recordFetches } from "../lib/owner-token-admission.harness.ts";
 
 Object.assign(globalThis, { React });
 
+/** The browser's Cookie header: "name=value" pairs joined by "; ". */
 let cookie = "";
 mock.module("server-only", { namedExports: {} });
 mock.module("next/headers", {
   namedExports: {
     cookies: async () => ({
-      get: (name: string) => cookie.startsWith(`${name}=`)
-        ? { name, value: cookie.slice(name.length + 1) }
-        : undefined,
+      get: (name: string) => {
+        const entry = cookie.split("; ").find((pair) => pair.startsWith(`${name}=`));
+        return entry ? { name, value: entry.slice(name.length + 1) } : undefined;
+      },
     }),
     headers: async () => new Headers({ host: "localhost" }),
   },
@@ -114,11 +116,18 @@ test("each server management page opens for the admin and answers Page not found
   assert.ok(member);
 
   await t.test("People and the account menu show the admin's own name; Admin is only the badge", async () => {
-    cookie = admin;
+    // The browser holds the CSRF cookie the server minted on its first account read; the header's read forwards it.
+    const account = await fetch(new URL("/owner/sessions?view=account", world.asUrl), {
+      headers: { Accept: "application/json", Cookie: admin },
+    });
+    assert.equal(account.status, 200);
+    const csrf = account.headers.getSetCookie().find((entry) => entry.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0];
+    assert.ok(csrf, "the server minted the browser's CSRF cookie");
+    cookie = `${admin}; ${csrf}`;
     const { default: People } = await import("./people/page.tsx");
     // The roster's actions read the app router; the page itself is rendered as the server renders it.
     const people = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: {} as never },
-      await People({ searchParams: Promise.resolve({}) }) as React.ReactElement));
+      await People() as React.ReactElement));
     assert.match(people, />Ada<span[^>]*>Admin<\/span>/, "the admin's row: their name, then the role badge");
     assert.equal(people.match(/>Admin</g)?.length, 1, "Admin appears once, as the badge");
 

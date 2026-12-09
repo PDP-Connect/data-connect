@@ -10,7 +10,7 @@
  *   GET  /owner/recover                    the "Forgot password?" page
  *   POST /owner/recover                    recovery code + new password; ends that person's sessions and tokens
  *   POST /owner/recovery-code              signed in + current password: make a new recovery code, shown once
- *   POST /owner/me/name                    signed in (or the only person, with sign-in off): change your own name; takes no person id
+ *   POST /owner/me/name                    signed in (or the only person, with sign-in off): change your own name; takes no person id; with onlyIfUnnamed, only while you have none
  *   GET  /owner/people/first-invite        has the first-invite check passed?
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
  */
@@ -351,7 +351,16 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			return;
 		}
 		const scope = personScopeFromCheckedSubject(current.sub, deps.readOpenPerson ? "read_authority" : "owner_session");
-		if (!(await deps.people.setOwnName(scope, name, { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) }))) {
+		// A step that asks only a person with no name (the invite step) sends `onlyIfUnnamed`, so a form opened before
+		// they chose one, in another tab, cannot replace that choice.
+		const onlyWhileUnnamed = req.body?.onlyIfUnnamed === true;
+		if (!(await deps.people.setOwnName(scope, name, { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson), onlyWhileUnnamed }))) {
+			const chosen = onlyWhileUnnamed ? await deps.people.findBySubject(current.sub) : null;
+			const chosenName = chosen && chosen.removedAt === null && chosen.pausedAt === null ? personDisplayName(chosen) : null;
+			if (chosenName !== null) {
+				error(res, 409, "name_already_chosen", `Your name is already saved as "${chosenName}". Invitations show that name.`);
+				return;
+			}
 			error(res, 403, "person_unavailable", deps.readOpenPerson ? "Turn on sign-in to change your name." : "Sign in again to change your name.");
 			return;
 		}
