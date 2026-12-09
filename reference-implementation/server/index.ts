@@ -479,6 +479,7 @@ import { mountOwnerConnectorInstall } from "./routes/owner-connector-install.ts"
 import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
 import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
+import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
 import { OPERATIONS_FOLDER, ReachabilityOperations } from "./reachability/operations.ts";
 import { mountServiceChallenge } from "./reachability/service-challenge.ts";
 import {
@@ -977,6 +978,8 @@ interface ServerOpts {
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
+  /** Narrow status for the address the Connect page uses, not the owner's host settings. */
+  resolveSameWifiPaused?: (resource: string | null) => Promise<DesktopLanPauseReason | undefined>;
   /**
    * The published origins of the routes this server holds right now. A request that
    * arrives for one of them is answered with that address (see `heldRoutePublicOrigin`).
@@ -5965,6 +5968,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const base = trustedResourceBase();
       return base ? trustedMcpResource(base) : null;
     },
+    ...(opts.resolveSameWifiPaused ? { resolveSameWifiPaused: opts.resolveSameWifiPaused } : {}),
     getOwnerSubjectId,
     isServerAdmin: async (scope: PersonScope) => isLiveAdmin(await readAuthorityPeople.findBySubject(requirePersonScope(scope).personId)),
     ownerPersonScope,
@@ -10126,6 +10130,9 @@ async function startServerOwned(
     publicDynamicClientRegistrationRateLimit: opts.publicDynamicClientRegistrationRateLimit,
     referenceRevision: opts.referenceRevision,
     resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
+    resolveSameWifiPaused: (resource: string | null) => readPausedSameWifiAddress(
+      resource, hasPublicUrl || publishedOrigins().length > 0, reachability?.readPausedLanReason,
+    ),
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     staticSecretCredentialProber,
     streamingClearTimeout: opts.streamingClearTimeout,
