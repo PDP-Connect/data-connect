@@ -820,9 +820,15 @@ async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly pr
 		const now = isoNow();
 		const steps: Array<[string, unknown[]]> = [];
 		const groups = provider.groups ? storedGroups(provider.groups) : null;
-		if (groups !== null) steps.push([UPSERT_LAST_GROUPS_SQL, [personId, groups, now, provider.revision, provider.issuer]]);
-		// A rule join keeps the groups it was made in: "No longer in" means having been in them first.
-		if (proof.kind === "rule") steps.push(["INSERT INTO people_oidc_rule_joins(person_id, joined_at, groups_json) VALUES (?, ?, ?)", [personId, now, groups]]);
+		if (groups !== null) steps.push([UPSERT_LAST_GROUPS_SQL, [personId, provider.subject, groups, now, provider.revision, provider.issuer]]);
+		// A rule join keeps the groups it was made in, with the account and configuration they came from: "No longer
+		// in" means having been in them first, as that same account.
+		if (proof.kind === "rule") {
+			steps.push([
+				"INSERT INTO people_oidc_rule_joins(person_id, joined_at, groups_json, oidc_subject, revision) VALUES (?, ?, ?, ?, ?)",
+				[personId, now, groups, provider.subject, provider.revision],
+			]);
+		}
 		else steps.push(["DELETE FROM people_oidc_not_let_back WHERE issuer = ? AND oidc_subject = ?", [provider.issuer, provider.subject]]);
 		return steps;
 	};

@@ -1293,6 +1293,9 @@ CREATE TABLE IF NOT EXISTS people_oidc_last_groups (
   person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
   issuer TEXT NOT NULL,
   client_id TEXT NOT NULL,
+  -- The service account that signed in, and the configuration that ran it: read back only while both are current.
+  oidc_subject TEXT NOT NULL,
+  revision TEXT NOT NULL,
   groups_json TEXT NOT NULL,
   seen_at TEXT NOT NULL
 );
@@ -1302,8 +1305,11 @@ CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
   person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
   joined_at TEXT NOT NULL,
   noticed_at TEXT,
-  -- The groups their sign-in carried when they joined: what "No longer in" compares with.
-  groups_json TEXT
+  -- The groups their sign-in carried when they joined, from this account under this configuration: what "No longer
+  -- in" compares with, while both are still the person's link.
+  groups_json TEXT,
+  oidc_subject TEXT NOT NULL,
+  revision TEXT NOT NULL
 );
 
 -- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they
@@ -1323,7 +1329,7 @@ CREATE TABLE IF NOT EXISTS people_oidc_turned_away (
   who TEXT PRIMARY KEY,
   issuer TEXT NOT NULL,
   name TEXT,
-  reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'not_let_back')),
+  reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'groups_unreadable', 'not_let_back')),
   rule_groups_json TEXT NOT NULL DEFAULT '[]',
   at TEXT NOT NULL
 );

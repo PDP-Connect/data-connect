@@ -73,10 +73,14 @@ const ADMIN = "admission-admin";
 
 // --- The groups claim, read from the ID token or else from userinfo --------------------------------------------------
 
-const list = (values: string[], from: "id_token" | "userinfo"): ServiceGroups => ({ sent: true, values, from });
+const list = (values: string[], from: "id_token" | "userinfo"): ServiceGroups => ({ sent: true, values, from, complete: true });
+const partial = (values: string[], from: "id_token" | "userinfo"): ServiceGroups => ({ sent: true, values, from, complete: false });
 const none = (shape: "absent" | "empty" | "wrong_type"): ServiceGroups => ({ sent: false, shape });
 /** Groups as a sign-in carries them: read under a claim name, by default the one a rule saved by `setRule` uses. */
 const under = (groups: ServiceGroups, claim = "groups"): GroupsEvidence => ({ claim, groups });
+
+/** More group names than one sign-in keeps; the last is past the cap. */
+const MANY_GROUPS = [...Array.from({ length: MAX_SENT_GROUPS }, (_, index) => `team-${index}`), "family"];
 
 test("groups are read from the ID token, else from userinfo; only a list of text or one text counts", () => {
 	const shapes: Array<[string, unknown, ServiceGroups, ServiceGroups]> = [
@@ -89,6 +93,10 @@ test("groups are read from the ID token, else from userinfo; only a list of text
 		["wrong type: a number", 7, none("wrong_type"), none("wrong_type")],
 		["wrong type: an object", { family: true }, none("wrong_type"), none("wrong_type")],
 		["wrong type: a list with a number", ["family", 7], none("wrong_type"), none("wrong_type")],
+		["a name too long to read", ["family", "x".repeat(MAX_GROUP_NAME_LENGTH + 1)], partial(["family"], "id_token"), partial(["family"], "userinfo")],
+		["only names too long to read", ["x".repeat(MAX_GROUP_NAME_LENGTH + 1)], none("wrong_type"), none("wrong_type")],
+		["more names than are kept", MANY_GROUPS, partial(MANY_GROUPS.slice(0, MAX_SENT_GROUPS), "id_token"), partial(MANY_GROUPS.slice(0, MAX_SENT_GROUPS), "userinfo")],
+		["blank names among others", ["family", " "], list(["family"], "id_token"), list(["family"], "userinfo")],
 	];
 	for (const [shape, value, fromIdToken, fromUserinfo] of shapes) {
 		const claims = value === undefined ? {} : { groups: value };
@@ -120,6 +128,8 @@ const GROUPS: Record<string, unknown> = {
 	absent: undefined,
 	empty: [],
 	"wrong type": { family: true },
+	"cut short, family kept": ["family", "x".repeat(MAX_GROUP_NAME_LENGTH + 1)],
+	"cut short, family not kept": MANY_GROUPS,
 };
 
 function groupsFor(shape: string, where: "id_token" | "userinfo"): ServiceGroups {
@@ -138,6 +148,8 @@ const NEWCOMER: Record<string, Record<string, string>> = {
 		absent: "turned away: not invited",
 		empty: "turned away: not invited",
 		"wrong type": "turned away: not invited",
+		"cut short, family kept": "turned away: not invited",
+		"cut short, family not kept": "turned away: not invited",
 	},
 	group: {
 		"list in family": "join",
@@ -146,7 +158,9 @@ const NEWCOMER: Record<string, Record<string, string>> = {
 		"one text other": "turned away: not in family",
 		absent: "turned away: Hearth sent no groups",
 		empty: "turned away: Hearth sent no groups",
-		"wrong type": "turned away: Hearth sent no groups",
+		"wrong type": "turned away: couldn’t read Hearth’s groups",
+		"cut short, family kept": "join",
+		"cut short, family not kept": "turned away: couldn’t read Hearth’s groups",
 	},
 	anyone: {
 		"list in family": "join",
@@ -156,6 +170,8 @@ const NEWCOMER: Record<string, Record<string, string>> = {
 		absent: "join",
 		empty: "join",
 		"wrong type": "join",
+		"cut short, family kept": "join",
+		"cut short, family not kept": "join",
 	},
 };
 
@@ -193,7 +209,10 @@ test("the admission decision: rule × link × paused, removing, not let back in 
 			}
 		}
 	}
-	assert.equal(rows, 3 * 7 * 2 * 9);
+	assert.equal(rows, 3 * 9 * 2 * 9);
+	// Groups not known at all (the userinfo answer failed, or read under another claim) are turned away too.
+	assert.equal(said(RULES.group!, { link: "none", notLetBack: false, groups: null }), "turned away: couldn’t read Hearth’s groups");
+	assert.equal(said(RULES.anyone!, { link: "none", notLetBack: false, groups: null }), "join");
 });
 
 test("\"Did you mean\" offers a seen name that differs only by letter case or a leading slash", () => {
@@ -218,7 +237,7 @@ test("the preview words name who would join, who would not, and whose groups are
 		"You are in family.",
 		"Maya and Sam are in family.",
 		"Alex is not.",
-		"Kim hasn’t signed in with Hearth since DataConnect began reading groups.",
+		"DataConnect can’t tell yet whether Kim is in family.",
 	]);
 	assert.deepEqual(previewWords({ kind: "anyone" }, preview, SERVICE), ["Everyone who can sign in to Hearth can join."]);
 	assert.deepEqual(previewWords({ kind: "invite" }, preview, SERVICE), []);
@@ -286,7 +305,7 @@ eachBackend("the join after admission is the invitation's join: one function, ca
 		assert.deepEqual(await linkOf(subject), { person_id: result.person.personId, client_id: CLIENT });
 	}
 	const [stored] = await sqlAll<{ groups_json: string }>("SELECT groups_json FROM people_oidc_last_groups WHERE person_id = ?", [byRule.person.personId]);
-	assert.deepEqual(JSON.parse(stored!.groups_json), { claim: "groups", groups: { sent: true, values: ["family"], from: "userinfo" } });
+	assert.deepEqual(JSON.parse(stored!.groups_json), { claim: "groups", groups: { sent: true, values: ["family"], from: "userinfo", complete: true } });
 	const joined = await listJoinedByRule(REVISION, ISSUER);
 	assert.deepEqual(joined.map((join) => join.name), ["Sam Rivera"], "only the rule's join is recorded as one");
 

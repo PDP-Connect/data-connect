@@ -14,7 +14,7 @@ import {
 	type ArrivalDecision,
 	decideArrival,
 	groupsUnder,
-	inAnyGroup,
+	groupStanding,
 	type PreviewPerson,
 	ruleInForce,
 	type ServiceGroups,
@@ -113,7 +113,7 @@ export async function recordLastGroups(
 ): Promise<void> {
 	if (!identity.groups) return;
 	await sqlAll(`${UPSERT_LINKED_LAST_GROUPS_SQL} RETURNING person_id`, [
-		person.personId, storedGroups(identity.groups), isoNow(), revision, identity.issuer, identity.subject, person.personId,
+		person.personId, identity.subject, storedGroups(identity.groups), isoNow(), revision, identity.issuer, identity.subject, person.personId,
 	]);
 }
 
@@ -221,14 +221,20 @@ interface LinkedPersonRow {
 	join_groups_json: string | null;
 }
 
-/** Every active or paused person linked to the active service, with their last groups and how they joined. */
+/**
+ * Every active or paused person linked to the active service, with how they joined. Groups (their last sign-in's, and
+ * those they joined in) come only from the account that is their link now, under this configuration: anything kept
+ * from another account or an earlier configuration reads as not known.
+ */
 async function linkedPeople(revision: string): Promise<LinkedPersonRow[]> {
 	return sqlAll<LinkedPersonRow>(
-		`SELECT p.person_id, p.subject_id, p.name, g.groups_json, g.seen_at, j.joined_at, j.noticed_at, j.groups_json AS join_groups_json
+		`SELECT p.person_id, p.subject_id, p.name, g.groups_json, g.seen_at, j.joined_at, j.noticed_at,
+			CASE WHEN j.oidc_subject = i.oidc_subject AND j.revision = c.revision THEN j.groups_json END AS join_groups_json
 		FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
 		JOIN people p ON p.person_id = i.person_id
-		LEFT JOIN people_oidc_last_groups g ON g.person_id = p.person_id AND g.issuer = c.issuer AND g.client_id = c.client_id
+		LEFT JOIN people_oidc_last_groups g ON g.person_id = p.person_id AND g.oidc_subject = i.oidc_subject
+			AND g.revision = c.revision AND g.issuer = c.issuer AND g.client_id = c.client_id
 		LEFT JOIN people_oidc_rule_joins j ON j.person_id = p.person_id
 		WHERE c.slot = 'active' AND c.revision = ? AND p.removed_at IS NULL
 		ORDER BY p.name, p.person_id`,
@@ -282,15 +288,14 @@ export interface JoinedByRule {
 
 /**
  * Whether someone who joined by the rule has left the rule's groups, as far as is known: they joined in one of them,
- * and their last sign-in sent a list (perhaps empty) with none of them. Someone never seen in them has not left them,
- * and groups not sent, not readable, or read under another claim say nothing.
+ * and their last sign-in sent a whole list (perhaps empty) with none of them (`groupStanding`). Someone never seen in
+ * them has not left them; groups not sent, partial, unreadable, under another claim, or from another account or
+ * configuration say nothing.
  */
 function leftRuleGroups(rule: AdmissionRule, claim: string, row: LinkedPersonRow): boolean {
 	if (rule.kind !== "groups" || row.join_groups_json === null) return false;
 	const atJoin = groupsUnder(claim, groupsFromStored(row.join_groups_json));
-	const last = lastGroups(row, claim);
-	const answered = last !== null && (last.sent || last.shape === "empty");
-	return atJoin !== null && inAnyGroup(rule.groups, atJoin) && answered && !inAnyGroup(rule.groups, last);
+	return groupStanding(rule.groups, atJoin) === "in" && groupStanding(rule.groups, lastGroups(row, claim)) === "out";
 }
 
 /** People who joined by the rule, and whether they have since left its groups (R26 items 7 and 12). */

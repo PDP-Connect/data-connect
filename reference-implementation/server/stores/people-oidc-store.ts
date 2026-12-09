@@ -356,7 +356,8 @@ export async function enableOidc(people: PeopleStore, input: {
 		// before, so a test cannot change what the active service showed about anyone.
 		if (draft.tested_groups_json !== null) {
 			yield* providerExec(UPSERT_LINKED_LAST_GROUPS_SQL, [
-				input.personId, draft.tested_groups_json, isoNow(), draft.revision, draft.issuer, draft.tested_oidc_subject, input.personId,
+				input.personId, draft.tested_oidc_subject, draft.tested_groups_json, isoNow(), draft.revision, draft.issuer,
+				draft.tested_oidc_subject, input.personId,
 			]);
 		}
 		return "enabled" as const;

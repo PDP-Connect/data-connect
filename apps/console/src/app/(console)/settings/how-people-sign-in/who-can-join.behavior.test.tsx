@@ -100,7 +100,7 @@ test("when the service sends no groups, the group choice is unavailable and says
     () => Response.json({ ...admission, groupsSent: "not_sent", turnedAway: [], notLetBack: [] }),
     async (root) => {
       assert.equal(radio(root, "People in a group at Hearth").disabled, true);
-      assert.match(root.textContent ?? "", /Hearth doesn’t send groups when someone signs in\./u);
+      assert.match(root.textContent ?? "", /Hearth sent no groups DataConnect could read when you last signed in with it\./u);
       assert.match(root.textContent ?? "", /Nobody in the last 7 days\./u);
     }
   );
