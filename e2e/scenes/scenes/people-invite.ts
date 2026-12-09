@@ -80,7 +80,7 @@ export const peopleInviteScenes = [
       {
         absent: ["download a copy of your data"],
         acceptInvite: maya,
-        also: ["If you lose your password and have no device still signed in, you’ll need this code.", "Copy", "Download as a file", "I saved it"],
+        also: ["If you lose your password and have no device still signed in, you’ll need this code.", "Save this code now. You won’t see it again.", "Copy", "Download as a file", "I saved it"],
         expect: "Save your recovery code",
         expectedConsole: refusedOnPurpose,
         name: "accept-recovery",

@@ -762,7 +762,7 @@ test("the password rule is stated before any error, and Show reveals the passwor
   );
 });
 
-test("the recovery step gives the approved sentence, offers Copy and Download as two buttons, and uses the product checkbox", async () => {
+test("the recovery step gives the approved sentence, says the code is shown once, offers Copy and Download as two buttons, and uses the product checkbox", async () => {
   await withInvite(
     (path) =>
       path === previewPath
@@ -776,7 +776,7 @@ test("the recovery step gives the approved sentence, offers Copy and Download as
       await act(async () => button(container, "Continue").click());
       const text = container.textContent ?? "";
       assert.match(text, /If you lose your password and have no device still signed in, you’ll need this code\./);
-      assert.doesNotMatch(text, /only time this code is shown/);
+      assert.match(text, /Save this code now\. You won’t see it again\./);
       assert.doesNotMatch(text, /download a copy of your data/i);
       const code = container.querySelector('.rr-g-copy code');
       assert.equal(code?.textContent, "SYNTHETIC-RECOVERY-CODE");
