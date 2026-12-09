@@ -52,7 +52,7 @@ mock.module("../../lib/dashboard-access.ts", {
   },
 });
 mock.module("../../lib/owner-token.ts", {
-  namedExports: { getAsInternalUrl: () => AS_URL, getOwnerToken: async () => "owner-token" },
+  namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), getAsInternalUrl: () => AS_URL, getOwnerToken: async () => "owner-token" },
 });
 mock.module("../../lib/ref-client.ts", {
   namedExports: {
