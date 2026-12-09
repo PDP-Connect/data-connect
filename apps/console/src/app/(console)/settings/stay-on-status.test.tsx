@@ -13,7 +13,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
 import { remoteAccessRowNeedsAttention, remoteAccessWords } from "./remote-access-summary.ts";
 import { StayOnNotice, StayOnNoticeView } from "./stay-on-notice.tsx";
-import { type StayOnState, stayOnOf, stayOnWords } from "./stay-on-status.ts";
+import { type StayOnState, stayOnForDisplay, stayOnOf, stayOnWords } from "./stay-on-status.ts";
 
 const NOON_UTC = Date.parse("2026-12-08T12:00:00.000Z");
 const utc = { language: "en-US", zone: 0, now: NOON_UTC };
@@ -59,6 +59,31 @@ test("a stopped address reads Off since <time> and the old address, with no Copy
   assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: answer(status) }), true);
 });
 
+test("while what may be reachable is unknown, no surface says Off since", () => {
+  const status: StayOnState = { state: "off-since", since: new Date().toISOString(), cause: "address_stopped", oldAddress: "https://old-name.example", routeId: null };
+  const route = { status: "off", intent: "on", exposure: "unknown" };
+  const unknown = { route, exposure: "unknown", stayOn: status };
+  const shown = stayOnForDisplay(unknown);
+  assert.equal(shown?.state, "cleanup-unconfirmed");
+  const words = stayOnWords(shown, utc);
+  assert.notEqual(words?.headline, "Off");
+  assert.match(words?.sentence ?? "", /may still work/u);
+  // Home and Connect (StayOnNotice) and the Settings card read the same display status.
+  const html = renderToStaticMarkup(
+    <PersonDateProvider settings={{ language: "en-US", zone: 0 }}>
+      <StayOnNoticeView status={shown} />
+    </PersonDateProvider>
+  );
+  assert.doesNotMatch(html, /Off since|Remote access is off/u);
+  assert.match(html, /may still work/u);
+  // The Settings row and its warning mark.
+  const row = remoteAccessWords(unknown as never, Date.now(), { language: "en-US", zone: 0 });
+  assert.doesNotMatch(row, /^Off/u);
+  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: unknown }), true);
+  // Once nothing may be reachable, Off since is said again.
+  assert.equal(stayOnForDisplay({ ...unknown, exposure: "none" })?.state, "off-since");
+});
+
 test("Off since names the time in the person's own zone and the day when it was not today", () => {
   const status: StayOnState = { state: "off-since", since: "2026-12-08T23:30:00.000Z", cause: "address_stopped", oldAddress: null, routeId: "r1" };
   // 23:30 UTC is already the 9th at 00:30 one hour east: the day is named.
@@ -67,7 +92,7 @@ test("Off since names the time in the person's own zone and the day when it was 
   assert.match(east?.sentence ?? "", /^Off since 12:30\sAM\./u);
   assert.match(west?.sentence ?? "", /^Off since 6:30\sPM\./u);
   const yesterday = stayOnWords(status, { language: "en-US", zone: 0, now: Date.parse("2026-12-10T09:00:00.000Z") });
-  assert.match(yesterday?.sentence ?? "", /^Off since Dec 8, 11:30\sPM\./u);
+  assert.match(yesterday?.sentence ?? "", /^Off since Dec\s8, 11:30\sPM\./u);
 });
 
 test("an unknown cause reads the plain fallback, never a code", () => {

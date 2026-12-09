@@ -123,7 +123,7 @@ function ThreadBody({
 }) {
 	const aui = useAui();
 	const running = useAuiState((s) => s.thread.isRunning);
-	const follow = useFollowNewest(running);
+	const { content, end, onScroll: onFollowScroll, viewport } = useFollowNewest(running);
 	const epoch = useSyncExternalStore(
 		harness.subscribe,
 		() => harness.epoch,
@@ -160,9 +160,16 @@ function ThreadBody({
 	useEffect(() => {
 		if (epoch > 0) {
 			aui.thread().reset();
-			setOpen(null);
 		}
 	}, [epoch, aui]);
+	// A reset closes the open sheet in the same render, so it never shows over the cleared thread.
+	const [sheetEpoch, setSheetEpoch] = useState(epoch);
+	if (sheetEpoch !== epoch) {
+		setSheetEpoch(epoch);
+		if (epoch > 0) {
+			setOpen(null);
+		}
+	}
 
 	// One stable component type: a new one per render would remount every message, and the row that opened the sheet with it.
 	const messageComponents = useMemo(
@@ -215,9 +222,9 @@ function ThreadBody({
 							"data-scrolled",
 							event.currentTarget.scrollTop > 0,
 						);
-						follow.onScroll();
+						onFollowScroll();
 					}}
-					ref={follow.viewport}
+					ref={viewport}
 				>
 					<p
 						className="rr-g-text-body mb-4 text-muted-foreground"
@@ -238,14 +245,14 @@ function ThreadBody({
 							<p>Chats aren't saved.</p>
 						</div>
 					</ThreadPrimitive.Empty>
-					<div ref={follow.content}>
+					<div ref={content}>
 						<ThreadPrimitive.Messages
 							components={messageComponents}
 						/>
 					</div>
 					<AuiIf condition={(s) => !s.thread.isEmpty}>
 						{/* Room below the last answer, so a new question can sit at the top of the view. */}
-						<div aria-hidden="true" className="h-[50dvh] shrink-0" ref={follow.end} />
+						<div aria-hidden="true" className="h-[50dvh] shrink-0" ref={end} />
 					</AuiIf>
 				</ThreadPrimitive.Viewport>
 				{aboveComposer}

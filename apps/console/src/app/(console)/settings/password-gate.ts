@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { requestReachability } from "./reachability-client.ts";
 type OpenPasswordWindow = () => Promise<{ ok: true } | { ok: false; message: string }>;
 
@@ -14,29 +14,61 @@ export function passwordStatus(state: { passwordSet?: boolean }): PasswordStatus
 export function passwordReturnUrl(pathname: string, search: string, fragment = PASSWORD_SET_FRAGMENT) {
   return `${pathname}${search}${fragment}`;
 }
+/**
+ * Whether the person has just come back from the password window is a fact the browser's address holds,
+ * not something this component computes. The store reads it once, when the page first subscribes, keeps
+ * it (the address is cleared at once so a reload does not repeat it) and tells `onReturn` one time.
+ * The first server render says "not yet", as the browser does before it subscribes.
+ */
+function createReturnStore(fragment: string, onReturn?: () => void) {
+  let returned = false;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      if (!returned && window.location.hash === fragment) {
+        returned = true;
+        window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        onReturn?.();
+        for (const notify of listeners) notify();
+      }
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    read: () => returned,
+  };
+}
 export function usePasswordWindow(open: OpenPasswordWindow, onReturn?: () => void, fragment = PASSWORD_SET_FRAGMENT) {
-  const [returned, setReturned] = useState(false);
-  useEffect(() => {
-    if (window.location.hash !== fragment) return;
-    setReturned(true);
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    onReturn?.();
-  }, []);
+  const [store] = useState(() => createReturnStore(fragment, onReturn));
+  const returned = useSyncExternalStore(store.subscribe, store.read, () => false);
   const openWindow = async () => {
     window.history.replaceState(null, "", passwordReturnUrl(window.location.pathname, window.location.search, fragment));
     return open();
   };
   return { returned, openWindow };
 }
+async function readPasswordStatus(): Promise<PasswordStatus> {
+  const result = await requestReachability("/state");
+  return result.ok && result.data && typeof result.data === "object" ? passwordStatus(result.data) : "unknown";
+}
 export function usePasswordGate(enabled: boolean, open: OpenPasswordWindow) {
   const [status, setStatus] = useState<PasswordStatus>("unknown");
   const [error, setError] = useState<string | null>(null);
   const { returned, openWindow } = usePasswordWindow(open, undefined, CONNECT_PASSWORD_SET_FRAGMENT);
   const checkAgain = useCallback(async () => {
-    const result = await requestReachability("/state");
-    setStatus(result.ok && result.data && typeof result.data === "object" ? passwordStatus(result.data) : "unknown");
+    setStatus(await readPasswordStatus());
   }, []);
-  useEffect(() => { if (enabled) void checkAgain(); }, [enabled, checkAgain]);
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    void readPasswordStatus().then((next) => {
+      if (current) setStatus(next);
+    });
+    return () => {
+      current = false;
+    };
+  }, [enabled]);
   const setPassword = async () => {
     setError(null);
     try {

@@ -251,9 +251,12 @@ function SelectedIdentityCommands({
   );
 }
 
+/** The moment this request is served, read once and used as the page's one clock. */
+const requestTime = (): number => Date.now();
+
 export default async function ConnectPage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
-  const now = Date.now();
+  const now = requestTime();
   let serverAddress: ServerAddress;
   let identities: CimdClientDocument[] = [];
   let registrations: AppAccess[] = [];

@@ -47,7 +47,7 @@ async function connectOnDesktop(serverAddress: ServerAddress) {
 
 test("an admin of a desktop-run server sees the password step and the remote-access panel", async () => {
   const seen = await connectOnDesktop({ ...base });
-  assert.match(seen.text, /Set a password/);
+  assert.match(seen.text, /Choose a password/);
   assert.equal(seen.hostSetupShown, true);
   // The password step and the stay-on notice both read the remote-access state; nothing else of it is read.
   assert.deepEqual([...new Set(seen.adminReads)], ["/api/reachability/state"]);
@@ -55,7 +55,7 @@ test("an admin of a desktop-run server sees the password step and the remote-acc
 
 test("a member of a desktop-run server is shown no host setup and makes no admin-only read", async () => {
   const seen = await connectOnDesktop({ ...base, member: true });
-  assert.doesNotMatch(seen.text, /Set a password|could not check whether a password/);
+  assert.doesNotMatch(seen.text, /Choose a password|could not check whether a password/);
   assert.equal(seen.hostSetupShown, false);
   assert.deepEqual(seen.adminReads, []);
   assert.match(seen.text, /Connect ChatGPT/);
@@ -63,7 +63,7 @@ test("a member of a desktop-run server is shown no host setup and makes no admin
 
 test("a person whose role could not be read is shown no host setup either", async () => {
   const seen = await connectOnDesktop({ ...base, unread: true });
-  assert.doesNotMatch(seen.text, /Set a password|could not check whether a password/);
+  assert.doesNotMatch(seen.text, /Choose a password|could not check whether a password/);
   assert.equal(seen.hostSetupShown, false);
   assert.deepEqual(seen.adminReads, []);
 });

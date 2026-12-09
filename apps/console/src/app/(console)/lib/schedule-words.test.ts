@@ -29,7 +29,7 @@ test("an overdue schedule says what is true: it should check, but the last succe
   };
   const now = new Date("2026-12-10T12:00:00Z");
   const schedule = { effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-30T12:00:00Z", next_due_at: "2026-11-30T13:00:00Z" };
-  assert.equal(words.overdueScheduleSentence?.("Steam", schedule, now, undefined, PERSON), "It should check about every hour, but the last successful sync was Nov 30.");
+  assert.equal(words.overdueScheduleSentence?.("Steam", schedule, now, undefined, PERSON), "It should check about every hour, but the last successful sync was Nov\u00a030.");
   assert.equal(words.overdueScheduleSentence?.("Steam", { ...schedule, last_successful_at: "2026-12-10T11:30:00Z" }, now, undefined, PERSON), null);
   assert.equal(words.overdueScheduleSentence?.("Steam", { ...schedule, last_successful_at: null }, now, undefined, PERSON), null);
   assert.equal(words.overdueScheduleSentence?.("Steam", { ...schedule, effective_mode: "manual" }, now, undefined, PERSON), null);
@@ -40,7 +40,7 @@ test("an overdue schedule falls back to the page's own last-synced time when the
   const { overdueScheduleSentence } = await import("./schedule-words.ts");
   const now = new Date("2026-12-10T12:00:00Z");
   const schedule = { active_run_id: null, effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: null } as never;
-  assert.equal(overdueScheduleSentence("Steam", schedule, now, "2026-11-30T12:00:00Z", PERSON), "It should check about every hour, but the last successful sync was Nov 30.");
+  assert.equal(overdueScheduleSentence("Steam", schedule, now, "2026-11-30T12:00:00Z", PERSON), "It should check about every hour, but the last successful sync was Nov\u00a030.");
   assert.equal(overdueScheduleSentence("Steam", schedule, now, null, PERSON), null);
 });
 
@@ -51,8 +51,8 @@ test("an overdue schedule words the last successful sync in the viewer's own day
   const schedule = { active_run_id: null, effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: "2026-11-30T03:00:00Z" } as never;
   const sentence = (person: { language: string; zone: string | number }, at?: string) =>
     overdueScheduleSentence("Steam", at ? { ...(schedule as object), last_successful_at: at } as never : schedule, now, null, person);
-  assert.equal(sentence({ language: "en-US", zone: "America/Los_Angeles" }), "It should check about every hour, but the last successful sync was Nov 29.");
-  assert.equal(sentence({ language: "en-US", zone: 0 }), "It should check about every hour, but the last successful sync was Nov 30.");
-  assert.equal(sentence({ language: "en-GB", zone: "Asia/Tokyo" }, "2026-11-30T20:00:00Z"), "It should check about every hour, but the last successful sync was 1 Dec.");
-  assert.equal(sentence({ language: "en-GB", zone: 0 }, "2026-11-30T20:00:00Z"), "It should check about every hour, but the last successful sync was 30 Nov.");
+  assert.equal(sentence({ language: "en-US", zone: "America/Los_Angeles" }), "It should check about every hour, but the last successful sync was Nov\u00a029.");
+  assert.equal(sentence({ language: "en-US", zone: 0 }), "It should check about every hour, but the last successful sync was Nov\u00a030.");
+  assert.equal(sentence({ language: "en-GB", zone: "Asia/Tokyo" }, "2026-11-30T20:00:00Z"), "It should check about every hour, but the last successful sync was 1\u00a0Dec.");
+  assert.equal(sentence({ language: "en-GB", zone: 0 }, "2026-11-30T20:00:00Z"), "It should check about every hour, but the last successful sync was 30\u00a0Nov.");
 });

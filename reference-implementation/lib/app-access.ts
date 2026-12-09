@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
+import { isThisDeviceHost } from "../server/this-device-host.ts";
 
 export type {
   RemoveAppAccessInput,
@@ -128,19 +129,11 @@ export function returnHostFrom(redirectUris: unknown, clientIdHost: string | nul
   return hosts.every((host) => host !== null && host === hosts[0]) ? "web_redirect" : "other_redirect";
 }
 
-/** The host a redirect names is this computer: `localhost`, any 127.x.x.x address, or `::1`. */
-export function isLoopbackHost(host: string | null): boolean {
-  if (host === null) {
-    return false;
-  }
-  return host === "localhost" || host === "localhost." || host === "::1" || /^127(\.\d{1,3}){3}$/.test(host);
-}
-
 /** Discard the entire address except the callback pathname, and do not group ambiguous registrations. */
 function loopbackRedirectPath(redirect: unknown): string | null {
   const url = typeof redirect === "string" ? URL.parse(redirect) : null;
   if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password ||
-    !isLoopbackHost(url.hostname.replace(/^\[|\]$/g, "").toLowerCase())) {
+    !isThisDeviceHost(url.hostname)) {
     return null;
   }
   return url.pathname;
@@ -335,7 +328,7 @@ export function projectAppAccess(
         // Every registered redirect must be loopback, in any order; a registration with no redirects falls back to its host.
         returns_to_this_computer: Array.isArray(metadata.redirect_uris) && metadata.redirect_uris.length > 0
           ? allRedirectsLoopback(metadata.redirect_uris)
-          : isLoopbackHost(host),
+          : isThisDeviceHost(host),
         // Set below, from a stored trust signal only: never from the shape of the client ID.
         domain_control_verified: false,
         sources: [],

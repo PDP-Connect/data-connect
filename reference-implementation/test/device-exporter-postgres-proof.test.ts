@@ -1158,7 +1158,14 @@ if (DEDICATED_POSTGRES_URL) {
           changed = true;
           targetTriggerFires += 1;
           await setMessagesManifest((messages) => {
-            messages.schema.properties.updated_at = { format: "date-time", type: "string" };
+            // The saved sort time follows the declared event-time field, so the
+            // drift moves that declaration from `timestamp` to `updated_at`.
+            messages.schema.properties.timestamp = { format: "date-time", type: ["string", "null"] };
+            messages.schema.properties.updated_at = {
+              format: "date-time",
+              type: "string",
+              x_pdpp_role: "event-time",
+            };
             messages.cursor_field = "updated_at";
             messages.consent_time_field = "updated_at";
             messages.primary_key = ["session_id"];

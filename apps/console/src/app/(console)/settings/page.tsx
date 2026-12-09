@@ -8,7 +8,7 @@ import { ListPage } from "../components/page-kinds.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
 import { getProductIdentity } from "@/app/(console)/lib/product-identity.ts"
-import { hasValidLocalOwnerCredentialRevealProofCookie } from "../lib/owner-credential-client.ts"
+import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
 import { RemoteAccessRow } from "./remote-access-row.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
@@ -22,6 +22,7 @@ import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
 import { signedInDevices } from "./signed-in-model.ts"
+import { readPersonLanguage } from "../history/server-day.ts"
 import { isInvitedPerson } from "./invited-person.ts"
 import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
@@ -40,19 +41,19 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const practice = settingsPracticeFor(demo)
   const identity = getProductIdentity()
   const managedDesktopHost = isManagedDesktopHost(practice)
-  // The reveal proof is a cookie check: it starts with the session read instead of after it.
-  const [ownerSessions, revealProof] = practice
-    ? [practice.inventory, practice.revealProof] as const
-    : await Promise.all([loadOwnerSessionInventory(), hasValidLocalOwnerCredentialRevealProofCookie()])
-  const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet] = practice
-    ? [revealProof, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
+  // The desktop-window proof is a cookie check: it starts with the session read instead of after it.
+  const [ownerSessions, desktopWindowProof] = practice
+    ? [practice.inventory, practice.inDesktopApp] as const
+    : await Promise.all([loadOwnerSessionInventory(), hasValidDesktopWindowProofCookie()])
+  const [inDesktopApp, ownerPasswordState, ownerPasswordSet] = practice
+    ? [desktopWindowProof, { source: practice.passwordSource, severalPeople: false }, practice.passwordSet] as const
     : ownerSessions.enabled
-      ? [revealProof, ...await Promise.all([loadOwnerPasswordState(), loadOwnerPasswordSet()])] as const
+      ? [desktopWindowProof, ...await Promise.all([loadOwnerPasswordState(), loadOwnerPasswordSet()])] as const
       : [false, null, false] as const
   const canManageServer = !isInvitedPerson(ownerSessions)
   const ownerPasswordSource = ownerPasswordState?.source
 
-  const signedIn = ownerSessions.enabled ? signedInDevices(ownerSessions.sessions.length) : null
+  const signedIn = ownerSessions.enabled ? signedInDevices(ownerSessions.sessions.length, await readPersonLanguage()) : null
   const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
 
   const updates = practice ? 0 : canManageServer ? (await loadSettingsSummary()).updates : null
@@ -84,12 +85,12 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <Row href="/settings/for-developers" name="For developers" second={developersSecond(canManageServer)} />
           {canManageServer ? <Row href="/settings/people" name="People" second="Who can sign in to this server" /> : null}
         </RowGroup>
-        {managedDesktopHost && hasLocalRevealProof && canManageServer ? (
+        {managedDesktopHost && inDesktopApp && canManageServer ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
             <QuitDesktop readRunning={readRunningSyncs} />
             {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
             <Row name="Recovery code">
-              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={ownerPasswordState?.credentialRevealPeopleAllowed === false} />}
+              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={ownerPasswordState?.severalPeople === true} />}
             </Row>
           </RowGroup>
         ) : null}

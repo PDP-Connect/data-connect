@@ -53,6 +53,9 @@ export {
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,
+  approvalPlace,
+  approvalServerPlace,
+  unreadableReturnPlace,
   approvalIdentity,
   approvalNameVouched,
   appConnectionsLine,
@@ -77,6 +80,7 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "./identity/approval-words.ts";
+export { isThisDeviceHost } from "./identity/this-device-host.ts";
 export {
   APPROVAL_REVIEW_SOURCE_SEARCH_FROM,
   APPROVAL_SOURCE_SEARCH_FROM,

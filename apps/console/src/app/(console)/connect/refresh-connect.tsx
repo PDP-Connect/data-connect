@@ -10,7 +10,7 @@ import type { ConnectModel } from "./load-connect.ts";
 import { useConnectRead, useConnectStatus } from "./use-connect-status.ts";
 import { usePasswordGate } from "../settings/password-gate.ts";
 import { isConfirmedAdmin } from "./server-address.ts";
-const passwordWindowUnavailable = async () => ({ ok: false as const, message: "Open DataConnect on this computer to set a password." });
+const passwordWindowUnavailable = async () => ({ ok: false as const, message: "Open DataConnect on this computer to choose a password." });
 
 type ConnectOutcome = {
   state: "waiting" | "approved" | "refused" | "expired";

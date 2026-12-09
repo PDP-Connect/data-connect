@@ -44,13 +44,13 @@ interface BatchPage {
 }
 
 async function withBatchPage(fn: (page: BatchPage) => Promise<void>): Promise<void> {
-  const server = (await startServer({
+  const server = await startServer({
     asPort: 0,
     dbPath: ":memory:",
     preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
     quiet: true,
     rsPort: 0,
-  }));
+  });
   const asUrl = `http://localhost:${server.asPort}`;
   try {
     const details = [];

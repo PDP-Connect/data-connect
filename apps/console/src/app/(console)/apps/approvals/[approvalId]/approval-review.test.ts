@@ -481,7 +481,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   }
   assert.match(visible, /2 specific records/);
   assert.match(visible, /Fields: Name, Popularity/);
-  assert.match(visible, /Jan 1, 2026/);
+  assert.match(visible, /Jan\u00a01,\u00a02026/);
   assert.ok(visible.includes("What it can read"));
   assert.ok(visible.includes(approvalLabels.duration));
   assert.ok(visible.includes(approvalCopies("This app")), "an app that proved nothing is \"this app\" in the sentences, as it is \"An app\" in the headline");
@@ -550,4 +550,14 @@ test("the registered time on the technical page is worded in the viewer's own da
   assert.match(technicalFor({ language: "en-US", zone: "America/Los_Angeles" }, "2026-11-30T03:00:00Z"), /Registered Nov 29/);
   assert.match(technicalFor({ language: "en-US", zone: 0 }, "2026-11-30T03:00:00Z"), /Registered Nov 30/);
   assert.match(technicalFor({ language: "en-GB", zone: "Asia/Tokyo" }, "2026-11-30T20:00:00Z"), /Registered 1 Dec/);
+});
+
+test("a return place that cannot be read is said in words on the review and shown as sent only under Technical details", () => {
+  const client: PendingApprovalClient = { display_name: "Notes", registered_at: null, return_host: "exa mple.com", verified_domain: null };
+  const review = render(consent(), false, client);
+  assert.ok(review.includes("DataConnect can&#x27;t tell where you go after you approve.") || review.includes("DataConnect can&#39;t tell where you go after you approve."));
+  assert.doesNotMatch(review, /exa mple|No address given/, "the review's words never show the text as sent");
+  const technical = render(consent(), false, client, false, true);
+  assert.match(technical, /<p>Return host as sent: <bdi>exa mple\.com<\/bdi><\/p>/, "under Technical details, as plain text");
+  assert.doesNotMatch(technical, /href="[^"]*exa mple/, "never a link");
 });

@@ -44,17 +44,9 @@ const CONTRACT_SITES = new Map<string, string>([
   ["ProviderInventory.transport", "what kind of connection an address is"],
   ["RouteView.cleanup.state", "whether a turned-off address is confirmed gone"],
   ["RouteWay.reach", "where a way reaches from"],
+  ["RouteStep.reach", "where a setup step's listener can be reached from: the Remote access page names it in an approval"],
   ["RouteSnapshot.address.reach", "where the address of the route can be reached from"],
   ["RouteSnapshot.cleanup.state", "whether a turned-off address is confirmed gone"],
-]);
-
-/**
- * Places the contract declares as free text that a page reads only through enumLabel, showing nothing for a value
- * it has no name for. A place moves to CONTRACT_SITES the day the contract lists its values.
- */
-const OPEN_NAMED = new Set([
-  // What a setup step's listener reaches: the Remote access page names it in an approval (settings/remote-access-view.ts).
-  "RouteStep.reach",
 ]);
 
 /** Every place a way's definition.json declares a watched value; `*` stands for any key at that level. */
@@ -104,7 +96,7 @@ function literalMembers(type: ts.Type, path: string): string[] {
   // An optional or nullable place: an absent value is not a value a page could print.
   if (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null)) return [];
   // A place no page prints may declare free text; it is read, and the page test below proves it is not shown.
-  if (type.flags & ts.TypeFlags.String && (NOT_PRINTED.has(path) || OPEN_NAMED.has(path) || isOpenSetupTransport(path))) return [];
+  if (type.flags & ts.TypeFlags.String && (NOT_PRINTED.has(path) || isOpenSetupTransport(path))) return [];
   assert.fail(`${path}: this test cannot read a type with flags ${type.flags} as a list of values; teach it, or the value will go unchecked`);
 }
 
@@ -222,13 +214,12 @@ const unnamed = (declared: Declared[]) =>
 
 test("every value the contract declares for a way has a name, and every declaration site is known", () => {
   const declared = contractDeclarations();
-  const unknownSites = declared.filter((entry) => !CONTRACT_SITES.has(entry.path) && !NOT_PRINTED.has(entry.path) && !OPEN_NAMED.has(entry.path) && !isOpenSetupTransport(entry.path)).map((entry) => entry.path);
+  const unknownSites = declared.filter((entry) => !CONTRACT_SITES.has(entry.path) && !NOT_PRINTED.has(entry.path) && !isOpenSetupTransport(entry.path)).map((entry) => entry.path);
   assert.deepEqual(unknownSites, [], "the contract declares a value at a place this test does not list: name its values and add the place to CONTRACT_SITES");
-  const missingSites = [...CONTRACT_SITES.keys(), ...NOT_PRINTED, ...OPEN_NAMED].filter((path) => !declared.some((entry) => entry.path === path));
+  const missingSites = [...CONTRACT_SITES.keys(), ...NOT_PRINTED].filter((path) => !declared.some((entry) => entry.path === path));
   assert.deepEqual(missingSites, [], "this test lists a place the contract no longer declares: remove it");
   for (const entry of declared) {
     if (isOpenSetupTransport(entry.path)) assert.deepEqual(entry.values, [], `${entry.path} must remain open setup detail`);
-    else if (OPEN_NAMED.has(entry.path)) assert.deepEqual(entry.values, [], `${entry.path} is listed as free text but declares values: move it to CONTRACT_SITES`);
     else if (!NOT_PRINTED.has(entry.path)) assert.ok(entry.values.length >= 2, `${entry.path} read as ${JSON.stringify(entry.values)}`);
   }
   const openTransport = declared.filter((entry) => isOpenSetupTransport(entry.path));

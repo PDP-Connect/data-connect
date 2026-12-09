@@ -46,6 +46,9 @@ const OPERATOR_UI_PALETTE_DIR = fileURLToPath(
 const RECORDROOM_SHELL_FILE = fileURLToPath(
   new URL("../../../../../../reference-implementation/vendor/brand-react/src/shell-frame.tsx", import.meta.url)
 );
+const SHARED_MARKS_FILE = fileURLToPath(
+  new URL("../../../../../../reference-implementation/vendor/brand-react/src/approval-marks.ts", import.meta.url)
+);
 const RECORDROOM_SHELL_BRIDGE_FILE = `${HERE}recordroom-shell-with-palette.tsx`;
 const DASHBOARD_PALETTE_PROVIDER_FILE = `${HERE}dashboard-palette-provider.tsx`;
 
@@ -92,7 +95,9 @@ const SHELL_JUMP_BUTTON_RE = /<span>Search or jump to…<\/span>/;
 const SHELL_JUMP_KEY_LABEL_RE = /<span className="rr-kbd">\{label\}<\/span>/;
 const SECTION_CHILDREN_RE = /item\.children && item\.section === section/;
 const PRODUCT_IDENTITY_RE = /const identity = DATACONNECT_PRODUCT_IDENTITY/;
-const PRODUCT_MARK_VIEWBOX_RE = /viewBox="120 190 606 452"/;
+// The shell draws the mark from the shared one, and that one owns the viewBox the approval pages use too.
+const PRODUCT_MARK_VIEWBOX_RE = /viewBox=\{NAV_BRAND_MARK\.viewBox\}/;
+const SHARED_MARK_VIEWBOX_RE = /viewBox: "120 190 606 452"/;
 const HOST_BUILD_CRUMB_RE = /\{host\}\s*·\s*\{build\}/;
 
 const TODAY_MENU_HREFS = [
@@ -306,6 +311,7 @@ test("the owner-visible wordmark and mark are DataConnect", async () => {
   assert.equal(src.match(DATACONNECT_MARK_RE)?.length, 3);
   assert.match(src, PRODUCT_IDENTITY_RE);
   assert.match(src, PRODUCT_MARK_VIEWBOX_RE);
+  assert.match(await readFile(SHARED_MARKS_FILE, "utf8"), SHARED_MARK_VIEWBOX_RE);
   // No owner-visible JSX text node renders the internal component name.
   assert.doesNotMatch(src, RECORDROOM_AS_COPY_RE, "Recordroom must not appear as owner-visible copy");
 });

@@ -12,7 +12,7 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 import { removeAppAccess } from "../lib/remove-app-access.ts";
 import { endAppAccess, requirePersistedGrantState } from "../server/auth.ts";
 import { __setCrashPointHookForTest } from "../server/crash-point.ts";
-import { attachGrantLastReads, hasDomainControlEvidence, httpsIdentityHost, isLoopbackHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
+import { attachGrantLastReads, hasDomainControlEvidence, allRedirectsLoopback, httpsIdentityHost, projectAppAccess, type AppAccess, type AppAccessEventRow } from "../lib/app-access.ts";
 import { readAppHistory, readAppReadingProjection } from "../lib/app-history.ts";
 import { createCimdDocument, createHostedMcpGrantPackage } from "../server/auth.ts";
 import { createSqliteConsentDeviceAuthDriver } from "./helpers/sqlite-consent-device-auth-driver.ts";
@@ -819,12 +819,13 @@ test("a service-only row retains reads attributed to any of its accounts",()=>{
  assert.equal(apps[0]?.sources[0]?.all_accounts,true);
 });
 
-test("every loopback spelling of the host counts as this computer, and look-alikes do not", () => {
-  for (const host of ["localhost", "localhost.", "127.0.0.1", "127.1.2.3", "::1"]) {
-    assert.equal(isLoopbackHost(host), true, host);
+test("a redirect to this computer is read by the one this-device rule, and look-alikes are not", () => {
+  const returnsHere = (host: string) => allRedirectsLoopback([`http://${host}/callback`]);
+  for (const host of ["localhost", "127.0.0.1", "127.1.2.3", "[::1]", "[::ffff:127.0.0.1]"]) {
+    assert.equal(returnsHere(host), true, host);
   }
-  for (const host of [null, "", "127.0.0.1.evil.example", "1127.0.0.1", "128.0.0.1", "localhost.evil.example", "example.com"]) {
-    assert.equal(isLoopbackHost(host), false, String(host));
+  for (const host of ["localhost.", "127.0.0.1.evil.example", "1127.0.0.1", "128.0.0.1", "localhost.evil.example", "example.com", "0.0.0.0", "x.localhost"]) {
+    assert.equal(returnsHere(host), false, host);
   }
 });
 

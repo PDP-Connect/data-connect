@@ -135,3 +135,41 @@ eachBackend("repairing one person's connection leaves the other person's evidenc
   assert.notEqual(await rowOf(B_CONNECTION), bBefore, "a repair acting for B repairs B's connection");
   assert.equal(await isDirty(B_CONNECTION), 0);
 });
+
+eachBackend("stale system discovery preserves a live owner's chunk and still deletes an exact orphan", async () => {
+  await addConnection(A_CONNECTION, "person_a");
+  await addConnection(B_CONNECTION, "person_b");
+  const orphan = "cin_summary_orphan";
+  const addChunk = (id: string, resume: number) =>
+    query(
+      `INSERT INTO connector_summary_evidence_repair_chunk(
+         connector_instance_id, resume_after_id, accumulator_json, source_revision, started_at, updated_at)
+       VALUES(?, ?, '{}', '1', '2026-01-01', '2026-01-01')`,
+      [id, resume]
+    );
+  const chunkOf = (id: string) =>
+    query("SELECT * FROM connector_summary_evidence_repair_chunk WHERE connector_instance_id = ?", [id]);
+  await addChunk(A_CONNECTION, 3);
+  await addChunk(B_CONNECTION, 5);
+  await addChunk(orphan, 7);
+  const beforeA = await chunkOf(A_CONNECTION);
+  const beforeB = await chunkOf(B_CONNECTION);
+  assert.equal(beforeA.length, 1);
+  assert.equal(beforeB.length, 1);
+  assert.equal((await chunkOf(orphan)).length, 1);
+
+  // The system had not seen B at discovery. Rechecking under the instance
+  // fence finds B's canonical connection; that is not permission to reset it.
+  await __testOnlyRepairWithDiscoveredRow(install(), B_CONNECTION);
+  assert.deepEqual(await chunkOf(B_CONNECTION), beforeB);
+  // A checkpoint that began before this connection was created belongs to an
+  // earlier connection with the same id, so it goes; the live one's stays.
+  await query("UPDATE connector_summary_evidence_repair_chunk SET started_at = '2025-12-31' WHERE connector_instance_id = ?", [A_CONNECTION]);
+  await __testOnlyRepairWithDiscoveredRow(install(), A_CONNECTION);
+  assert.deepEqual(await chunkOf(A_CONNECTION), []);
+  await addChunk(A_CONNECTION, 3);
+  await __testOnlyRepairWithDiscoveredRow(install(), orphan);
+  assert.deepEqual(await chunkOf(orphan), []);
+  assert.deepEqual(await chunkOf(A_CONNECTION), beforeA);
+  assert.deepEqual(await chunkOf(B_CONNECTION), beforeB);
+});

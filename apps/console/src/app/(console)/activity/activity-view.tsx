@@ -16,6 +16,7 @@ import { DEFAULT_LANGUAGE, dayLabel, historyHref, personHistoryTime, visibleDays
 import { readSourceName, serviceKey, sourceName, type HistorySource } from "../history/source-names.ts";
 import type { NamedAppDay } from "../history/history-apps.ts";
 import { newestFirst } from "../lib/newest-read.ts";
+import { appFilterOptions } from "./app-filter.ts";
 import { connectorRemovalSentence, type ConnectorRemovalDay } from "./connector-removal-activity.ts";
 
 const TIMES = { one: "time", other: "times" };
@@ -144,14 +145,7 @@ export function ActivityDays({ removalsTruncated = false, ...props }: Parameters
     <RowGroups groups={activityDayGroups(props)} />
   </>;
 }
-/**
- * The apps the Activity filter offers: those that can read now and every app that once could. The
- * first page holds one day, so offering only the apps on it would hide an app that read earlier in
- * the week; an app that never could read has nothing to filter for.
- */
-export function appFilterOptions(apps: AppAccess[]) {
-  return [{value:"",label:"All apps"},...apps.filter(app=>app.state==="reading" || app.state==="stopped" && !app.neverRead).sort((a,b)=>a.name.localeCompare(b.name,"en",{numeric:true})).map(app => ({value:app.hrefId,label:`${app.name}${apps.some(other=>other !== app && other.name === app.name) ? ` (${app.place})` : ""}`}))];
-}
+export { appFilterOptions } from "./app-filter.ts";
 export function ActivityView({ rows, changes, apps, sources, removals, removalsTruncated, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore, signInHelp }: {
   /** Admin help links the reader made or that were for them (settings/sign-in-help). */
   signInHelp?: ReactNode;

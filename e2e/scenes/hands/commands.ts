@@ -15,6 +15,8 @@ import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { sceneDir } from "../stack.ts"
 import type { Dials } from "../world/dials.ts"
+import type { WorldFacts } from "../world/facts.ts"
+import type { SeeControl } from "./see.ts"
 import { controlSocket, isRunning, listWorlds, newWorldId, readState, RUNS_HOME, type WorldState, worldHome } from "./registry.ts"
 
 export const HANDS_EXIT = { action: 7, no_world: 5, stale: 6 } as const
@@ -80,7 +82,26 @@ walk --all [--attempts 3] [--jobs 1] --out <dir>
   Example: scenes up one-of-each-kind --dial catalogue=ok`,
 }
 
-export function call(id: string, path: string, body: unknown = {}): Promise<{ status: number; body: any }> {
+type HandsScreen = {
+  readonly controls: readonly SeeControl[]
+  readonly observation: number
+  readonly picture: string | null
+  readonly screen: string
+  readonly url: string
+}
+
+interface HandsReplies {
+  "/act": HandsScreen & { readonly change: string }
+  "/dial": { readonly change: string; readonly dials: Dials; readonly screen: string }
+  "/down": { readonly id: string; readonly stopping: boolean }
+  "/facts": WorldFacts
+  "/see": HandsScreen & { readonly pictures: { readonly marked: string; readonly plain: string } | null }
+}
+
+export type HandsReply<Path extends string> = Path extends keyof HandsReplies ? HandsReplies[Path] : unknown
+type HandsFailure = { readonly error?: { readonly code?: string; readonly hint?: string; readonly message?: string } }
+
+export function call<Path extends string>(id: string, path: Path, body: unknown = {}): Promise<{ status: number; body: HandsReply<Path> & HandsFailure }> {
   return new Promise((done, failed) => {
     const req = request({ headers: { "content-type": "application/json" }, method: "POST", path, socketPath: controlSocket(id), timeout: 600_000 }, res => {
       let text = ""
@@ -91,7 +112,7 @@ export function call(id: string, path: string, body: unknown = {}): Promise<{ st
         try {
           done({ body: JSON.parse(text), status: res.statusCode ?? 0 })
         } catch {
-          done({ body: { error: { code: "environment", hint: `See ${join(worldHome(id), "host.log")}`, message: text.slice(0, 300) } }, status: 500 })
+          done({ body: { error: { code: "environment", hint: `See ${join(worldHome(id), "host.log")}`, message: text.slice(0, 300) } } as HandsReply<Path> & HandsFailure, status: 500 })
         }
       })
     })
@@ -108,7 +129,7 @@ function runningWorld(cli: Cli, id: string | undefined): WorldState {
   return state
 }
 
-async function ask(cli: Cli, id: string, path: string, body?: unknown): Promise<any> {
+async function ask<Path extends string>(cli: Cli, id: string, path: Path, body?: unknown): Promise<HandsReply<Path>> {
   const answer = await call(id, path, body).catch(error => cli.fail("no_world", `World ${id} does not answer: ${(error as Error).message}`, "scenes ls"))
   if (answer.status >= 400) {
     const error = answer.body?.error ?? {}

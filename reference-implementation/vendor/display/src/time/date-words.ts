@@ -25,6 +25,38 @@ function dateFormatter(language: string, timeZone: string, options: Intl.DateTim
   return formatter;
 }
 
+const NO_BREAK_SPACE = "\u00a0";
+/** A plain space or tab, or the narrow no-break space some ICU versions put before AM/PM: all become the one no-break space, so the text is the same wherever it is written. */
+const BREAKABLE_OR_NARROW_SPACE = /[ \t\u202f\u2009]/gu;
+const DATE_PART_TYPES = new Set<string>(["month", "day", "year", "era"]);
+const TIME_PART_TYPES = new Set<string>(["hour", "minute", "second", "dayPeriod", "timeZoneName"]);
+
+function partGroup(type: string): "date" | "time" | undefined {
+  return DATE_PART_TYPES.has(type) ? "date" : TIME_PART_TYPES.has(type) ? "time" : undefined;
+}
+
+/**
+ * The formatter's text, with the spaces inside one date ("Nov 20", "9 Dec", "Nov 20, 2026") and inside one clock
+ * ("9:41 AM") made non-breaking. The space between a date and its clock, and around a weekday, stays a break point,
+ * so a narrow window wraps between those words and never inside one of them. Only the writer does this.
+ */
+function writeGrouped(formatter: Intl.DateTimeFormat, ms: number): string {
+  const parts = formatter.formatToParts(ms);
+  return parts.map((part, index) => {
+    if (part.type !== "literal") return part.value;
+    const before = parts.slice(0, index).reverse().find(other => other.type !== "literal");
+    const after = parts.slice(index + 1).find(other => other.type !== "literal");
+    if (!before || !after) return part.value;
+    const group = partGroup(before.type);
+    return group && group === partGroup(after.type) ? part.value.replace(BREAKABLE_OR_NARROW_SPACE, NO_BREAK_SPACE) : part.value;
+  }).join("");
+}
+
+/** A day word and its clock as one phrase, "today at 00:14": they wrap together, with the words before and after free to wrap. */
+export function dayAtTime(day: string, clock: string): string {
+  return `${day}${NO_BREAK_SPACE}at${NO_BREAK_SPACE}${clock}`;
+}
+
 /** Ordering key only. A written clock sorts by its written parts. */
 export function storedTimeSortKey(value: PersonTimeValue): number | null {
   const time = readStoredTime(value);
@@ -73,8 +105,13 @@ export const TIME_ZONE_COOKIE = "dc-time-zone";
 
 export type PersonClock = { offset: number; timeZone?: string };
 
+/** A zone name's shape only: no runtime is asked, so a name this browser's tables lack still counts as written. */
+export function isTimeZoneName(value: string | undefined): value is string {
+  return Boolean(value) && /^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value!) && value!.length <= 128;
+}
+
 export function personTimeZone(value: string | undefined): string | undefined {
-  if (!value || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value) || value.length > 128) return undefined;
+  if (!isTimeZoneName(value)) return undefined;
   try {
     return new Intl.DateTimeFormat("en-GB", { timeZone: value }).resolvedOptions().timeZone;
   } catch (error) {
@@ -186,9 +223,9 @@ export function personDayDistance(at: string | number, _instant: number, now: nu
 }
 
 function formatDay(dayMs: number, language: string, withYear: boolean): string {
-  return dateFormatter(language, "UTC", {
+  return writeGrouped(dateFormatter(language, "UTC", {
     day: "numeric", month: "short", year: withYear ? "numeric" : undefined,
-  }).format(dayMs);
+  }), dayMs);
 }
 
 /** In this locale: abbreviated month + day, plus the year when it differs from the person's current year,
@@ -221,9 +258,9 @@ export function personDayHeading(day: string, language: string, currentYear: str
 
 export function formatReadDayHeading(read: ReadTime, language: string, currentYear: string): string {
   if (read.kind !== "calendar-day") return TIME_NOT_AVAILABLE;
-  return dateFormatter(language, "UTC", {
+  return writeGrouped(dateFormatter(language, "UTC", {
     day: "numeric", month: "long", weekday: "long", year: read.day.slice(0, 4) === currentYear ? undefined : "numeric",
-  }).format(read.dayMs);
+  }), read.dayMs);
 }
 
 function clockFrame(read: Extract<ReadTime, { kind: "wall-time" | "instant" }>, zone: PersonZone) {
@@ -239,7 +276,7 @@ export function formatReadTime(read: ReadTime, zone: PersonZone, language: strin
   if (read.kind === "calendar-day") return "";
   if (read.kind === "unreadable") return TIME_NOT_AVAILABLE;
   const frame = clockFrame(read, zone);
-  return frame ? dateFormatter(language, frame.timeZone, { hour, minute: "2-digit" }).format(frame.ms) : TIME_NOT_AVAILABLE;
+  return frame ? writeGrouped(dateFormatter(language, frame.timeZone, { hour, minute: "2-digit" }), frame.ms) : TIME_NOT_AVAILABLE;
 }
 
 /** A date with no time of day is written as a date. A wall time needs neither zone nor clock. */
@@ -255,9 +292,9 @@ export function formatReadDateTime(read: ReadTime, zone: PersonZone, language: s
   if (!frame || (read.kind === "instant" && !current)) return TIME_NOT_AVAILABLE;
   const day = dayOfReadTime(read, zone);
   const year = day?.slice(0, 4) === current?.slice(0, 4) ? undefined : "numeric";
-  return dateFormatter(language, frame.timeZone, {
+  return writeGrouped(dateFormatter(language, frame.timeZone, {
     day: "numeric", hour: "numeric", minute: "2-digit", month: "short", year,
-  }).format(frame.ms);
+  }), frame.ms);
 }
 
 /** A fixed-offset zone's name, e.g. “UTC-8” or “UTC+5:30”. A named zone gets its own short name from the formatter. */
@@ -276,6 +313,7 @@ export function personInstantTitle(ms: number, zone: PersonZone, language: strin
   const frame = instantFrame(ms, zone);
   if (!frame) return TIME_NOT_AVAILABLE;
   const parts = { day: "numeric", hour: "numeric", minute: "2-digit", month: "short", second: "2-digit", weekday: "short", year: "numeric" } as const;
-  if (typeof zone === "string") return dateFormatter(language, zone, { ...parts, timeZoneName: "short" }).format(ms);
-  return `${dateFormatter(language, "UTC", parts).format(frame.ms)} ${fixedOffsetName(zone)}`;
+  // The date, the clock with its seconds and the zone name each hold together; the breaks between the weekday, date and clock stay.
+  if (typeof zone === "string") return writeGrouped(dateFormatter(language, zone, { ...parts, timeZoneName: "short" }), ms);
+  return `${writeGrouped(dateFormatter(language, "UTC", parts), frame.ms)}${NO_BREAK_SPACE}${fixedOffsetName(zone)}`;
 }

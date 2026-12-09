@@ -8,6 +8,7 @@ import type { AppAccess } from "../app-access.ts";
 import { matchesSource } from "../app-reading.ts";
 import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import Link from "next/link";
+import { useState } from "react";
 import { appDayHref, ReadDayLines } from "../../activity/activity-view.tsx";
 import { dayLabel } from "../../history/day-cut.ts";
 import type { NamedAppDay } from "../../history/history-apps.ts";
@@ -22,7 +23,7 @@ export function RecentReading({
   rows,
   records = [],
   recordsFailed = false,
-  now = Date.now(),
+  now,
   sources,
   offset,
   language,
@@ -43,6 +44,8 @@ export function RecentReading({
   demo?: string;
   app?: Pick<AppAccess,"state"|"lastRead"|"hrefId">;
 }) {
+  // One reading of the clock for this view, unless the page sent the moment it was read.
+  const [shownAt] = useState(() => Date.now());
   if (!(rows.length || records.length || recordsFailed)) {
     return <RowGroup label="What it has read lately"><EmptyRows note={recentReadingEmptyLine(app)} /></RowGroup>;
   }
@@ -55,7 +58,7 @@ export function RecentReading({
       action={rows.length && !recordsFailed ? activityLink : undefined}
       label="What it has read lately"
     >
-      <AppReadRecordRows language={language} records={records} now={now} zone={timeZone ?? offset} />
+      <AppReadRecordRows language={language} records={records} now={now ?? shownAt} zone={timeZone ?? offset} />
       {rows.slice(0, 5).map((row) => (
         <Row
           href={appDayHref(row, demo)}

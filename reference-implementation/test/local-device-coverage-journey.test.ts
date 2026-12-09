@@ -28,11 +28,6 @@
 // Records, cursors and the terminal verdict all come from the child, through
 // the runner. The test seeds none of them.
 
-// The local-collector bin reaches the untyped installer core. This names the
-// local collector's own shim for it, which the reference-implementation program
-// does not otherwise include.
-/// <reference path="../../packages/local-collector/src/managed/installer-core.d.ts" />
-
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";

@@ -14,6 +14,9 @@ import type { RouteSnapshot } from "@tnunamak/gozar";
  */
 export type StayOnStatus =
   | { state: "off"; routeId: null }
+  /** The startup check of an address left on is running, in any phase: settling, reading the saved way, waiting
+   * for this computer's window, opening. Not a failed check: that one rules nothing out and says so. */
+  | { state: "checking"; routeId: null }
   | { state: "returning"; since: string | null; routeId: null }
   | { state: "on"; address: string; changedFrom: string | null; routeId: null }
   | { state: "needs-you"; reason: "approval-changed" | "setup"; routeId: null }
@@ -42,7 +45,19 @@ export function provenOn(snapshot: RouteSnapshot | null, now = Date.now()): bool
   return Date.parse(snapshot.address.validUntil) > now;
 }
 
+/**
+ * "Off since" is said only when nothing may still be reachable. While what may be reachable is unknown, the
+ * status is the one that says the address may still work.
+ */
+export function offOnlyWhenKnown(status: StayOnStatus, exposure: RouteSnapshot["exposure"] | undefined): StayOnStatus {
+  return status.state === "off-since" && exposure === "unknown" ? { routeId: null, state: "cleanup-unconfirmed" } : status;
+}
+
 export function stayOnStatus(snapshot: RouteSnapshot | null, memory: AddressMemory, now = Date.now()): StayOnStatus {
+  return offOnlyWhenKnown(terminalOrLive(snapshot, memory, now), snapshot?.exposure);
+}
+
+function terminalOrLive(snapshot: RouteSnapshot | null, memory: AddressMemory, now: number): StayOnStatus {
   const routeId = null;
   if (!snapshot) return { routeId, state: "off" };
   if (snapshot.status === "cleanup-unconfirmed") return { routeId, state: "cleanup-unconfirmed" };

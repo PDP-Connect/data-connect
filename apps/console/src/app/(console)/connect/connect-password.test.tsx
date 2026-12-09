@@ -14,19 +14,20 @@ function render(password: "set" | "missing" | "unknown" | undefined, returned = 
   return renderToStaticMarkup(<ConnectView apps={[]} appId="claude-code" serverAddress={address} passwordGate={password === undefined ? undefined : { status: password, returned, setPassword: () => {}, checkAgain: () => {} }} />);
 }
 test("desktop password branches control the command", () => {
-  assert.doesNotMatch(render("set"), /Set a password/);
+  assert.doesNotMatch(render("set"), /Choose a password/);
   assert.match(render("set"), /aria-label="Command"/);
-  assert.match(render("missing"), /Set a password/);
+  assert.match(render("missing"), /Choose a password/);
   assert.doesNotMatch(render("missing"), /aria-label="Command"/);
+  assert.match(render("missing"), /An app may ask for this password when you sign in\. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess\./);
   assert.match(render("unknown"), /DataConnect could not check whether a password is set\./);
   assert.match(render("unknown"), /Check again/);
   assert.match(render("unknown"), /aria-label="Command"/);
-  assert.doesNotMatch(render(undefined), /Set a password/);
+  assert.doesNotMatch(render(undefined), /Choose a password/);
   assert.match(render(undefined), /aria-label="Command"/);
   assert.match(render("set", true), /data-state="done"/);
   for (const assistant of assistants) {
     const html = renderToStaticMarkup(<ConnectView apps={[]} appId={assistant.id} serverAddress={address} passwordGate={{ status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} }} />);
-    assert.match(html, /Set a password/);
+    assert.match(html, /Choose a password/);
     assert.doesNotMatch(html, /aria-label="(?:Command|Server address)"/);
   }
   const local = renderToStaticMarkup(<ConnectView apps={[]} appId="claude-code" serverAddress={{ kind: "this-computer", address: "http://localhost:7664", mcpUrl: "http://localhost:7664/mcp" }} passwordGate={{ status: "missing", returned: false, setPassword: () => {}, checkAgain: () => {} }} />);
