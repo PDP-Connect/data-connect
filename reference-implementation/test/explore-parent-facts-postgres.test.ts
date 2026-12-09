@@ -58,8 +58,10 @@ test("the PostgreSQL projection binds entries, snapshot and owner in that order"
 test("SQLite names the declared parent without mixing connections", () => {
   const db = new DatabaseSync(":memory:");
   try {
-    db.exec("CREATE TABLE connectors (connector_id TEXT, manifest TEXT); CREATE TABLE records (id INTEGER, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT, deleted INTEGER); CREATE TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT)");
+    db.exec("CREATE TABLE connectors (connector_id TEXT, manifest TEXT); CREATE TABLE records (id INTEGER, connector_instance_id TEXT, stream TEXT, record_key TEXT, record_json TEXT, deleted INTEGER); CREATE TABLE connector_instances (connector_instance_id TEXT, owner_subject_id TEXT); CREATE TABLE people (subject_id TEXT)");
     db.exec("INSERT INTO connector_instances VALUES ('a','owner-a'),('b','owner-b'),('c','owner-a')");
+    // Two owners are two people: the person filter reads how many people the server has had.
+    db.exec("INSERT INTO people VALUES ('owner-a'),('owner-b')");
     db.prepare("INSERT INTO connectors VALUES (?,?)").run("fixture", manifest);
     const insert = db.prepare("INSERT INTO records VALUES (?,?,?,?,?,?)");
     for (const [id, connection, stream, key, data, deleted] of stored) {
