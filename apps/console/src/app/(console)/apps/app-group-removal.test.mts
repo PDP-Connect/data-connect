@@ -25,12 +25,13 @@ const { render, fireEvent, cleanup, waitFor, screen, within } = await import("@t
 mock.module("next/navigation", { namedExports: { useRouter: () => ({ refresh() { return 0; } }), usePathname: () => "/apps" } });
 let calls: { client_ids: string[] }[] = [];
 let failRemoval = false;
+let failMessage = "No.";
 let removalGate: Promise<void> | undefined;
 mock.module("./remove-app-action.ts", {
   namedExports: {
     removeAppAction: (input: { client_ids: string[] }) => {
       calls.push(input);
-      const result = failRemoval ? { ok: false, message: "No." } : { ok: true, message: null };
+      const result = failRemoval ? { ok: false, message: failMessage } : { ok: true, message: null };
       return removalGate ? removalGate.then(() => result) : Promise.resolve(result);
     },
   },
@@ -41,6 +42,7 @@ afterEach(() => {
   cleanup();
   calls = [];
   failRemoval = false;
+  failMessage = "No.";
   removalGate = undefined;
 });
 after(() => dom.window.close());
@@ -435,4 +437,32 @@ test("a new grant on the same details link brings back Remove connection", async
   view.rerender(detail([...originalGrants, storedGrant(earlierClient, "grt_earlier_d", "12")]));
   assert.equal(screen.getByRole("link", { name: connectionName }).getAttribute("href"), `/apps/${urlGrant}`);
   assert.ok(screen.getByRole("button", { name: removeName }));
+});
+
+// Sweep D row 40: "Access could not be removed." says a cause it knows, or that it does not know; never raw text.
+async function failRemovalOf(message: string) {
+  failRemoval = true;
+  failMessage = message;
+  render(React.createElement(AppPage, { app: group }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove all" }));
+  const question = await screen.findByRole("alertdialog");
+  fireEvent.click(within(question).getByRole("button", { name: "Remove all" }));
+  await screen.findByText("Access could not be removed.");
+}
+
+test("a failed removal with no known cause says DataConnect does not know why, with the working Try again", async () => {
+  await failRemovalOf("fetch failed: ECONNREFUSED 10.0.0.5:3000 /_internal/grants");
+  assert.ok(screen.getByText("DataConnect doesn’t know why."));
+  assert.equal(screen.queryByText(/ECONNREFUSED|10\.0\.0\.5|_internal/), null, "no raw error text");
+  failRemoval = false;
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => assert.ok(!screen.queryByText("Access could not be removed.")));
+  assert.deepEqual(calls.at(-1), { client_ids: group.clientIds });
+});
+
+test("a failed removal that left some access in place says so", async () => {
+  await failRemovalOf("Some access could not be removed. Try again.");
+  assert.ok(screen.getByText("Some of this access is still in place."));
+  assert.equal(screen.queryByText("DataConnect doesn’t know why."), null);
+  assert.ok(screen.getByRole("button", { name: "Try again" }));
 });
