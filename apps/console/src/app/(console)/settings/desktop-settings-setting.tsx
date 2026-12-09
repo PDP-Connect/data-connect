@@ -160,8 +160,8 @@ export function DesktopSettingsSetting({
         </p>
       ) : null}
       {loadState === "failed" ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="pdpp-caption text-muted-foreground">DataConnect couldn’t read these settings.</p>
+        <div className="rr-g-buttons">
+          <p className="rr-g-text-small text-muted-foreground">DataConnect couldn’t read these settings.</p>
           <Button onClick={readAgain} tone="outlined" type="button">Try again</Button>
         </div>
       ) : null}
@@ -200,8 +200,8 @@ export function DesktopSettingsSetting({
           </span>
         </label>
         {autostartNotReported ? (
-          <div className="flex flex-wrap items-center gap-3 pl-7" data-testid="autostart-unknown">
-            <p className="pdpp-caption text-muted-foreground">DataConnect couldn’t read this setting.</p>
+          <div className="rr-g-buttons" data-testid="autostart-unknown">
+            <p className="rr-g-text-small text-muted-foreground">DataConnect couldn’t read this setting.</p>
             <Button onClick={readAgain} tone="outlined" type="button">Try again</Button>
           </div>
         ) : null}
