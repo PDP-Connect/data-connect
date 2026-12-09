@@ -49,26 +49,26 @@ async function freshDb(t: TestContext): Promise<void> {
   });
 }
 
-function installService() {
+function installService(ids: readonly string[] = ["github"]) {
   return createConnectorInstallService({
     assertUninstallAllowed: () => Promise.resolve(),
     catalogLoader: () =>
-      Promise.resolve([
-        {
-          bindings: { browser: "optional" },
+      Promise.resolve(
+        ids.map((id) => ({
+          bindings: { browser: "optional" as const },
           config_digest: `sha256:${"b".repeat(64)}`,
-          connector_id: "github",
-          connector_key: "github",
+          connector_id: id,
+          connector_key: id,
           digest: DIGEST,
-          tier: "supported",
+          tier: "supported" as const,
           version: "1.0.0",
-        },
-      ]),
+        }))
+      ),
     dataDir,
-    installArtifact: (root) => {
+    installArtifact: (root, entry) => {
       mkdirSync(join(root, "profile"), { recursive: true });
       mkdirSync(join(root, "dist"), { recursive: true });
-      writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify(MANIFEST));
+      writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ ...MANIFEST, connector_id: entry.connector_id }));
       writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
       writeFileSync(join(root, "provenance.json"), "{}\n");
     },
@@ -132,4 +132,22 @@ test("an uninstalled connector is refused by the answer as runNow refuses it", a
   await service.uninstall("github");
   assert.deepEqual(await answer(c), { admitted: false, reason: "connector_not_installed", until: null });
   await assert.rejects(runGithub(c), /Connector is not installed/);
+});
+
+// A page of connections that holds more installs than one call verifies has no answer for the rest: `null`, never
+// "admitted". The console reads `null` as unknown and offers no start for it (`manualStartWithheld`), so a source whose
+// install was left unchecked cannot show a Sync now that the controller would refuse.
+test("past the verification budget a connection has no answer, and the ones within it still do", async (t) => {
+  await freshDb(t);
+  const ids = Array.from({ length: 34 }, (_, index) => `budget${String(index).padStart(2, "0")}`);
+  const service = installService(ids);
+  for (const id of ids) {
+    await service.install(id, DIGEST);
+  }
+  const c = controller();
+  const items = ids.map((id) => ({ connectorId: id, connectorInstanceId: `cin_${id}`, manifest: { ...MANIFEST, connector_id: id } }));
+  const answers = await c.manualStartAdmissions?.(items);
+  const given = ids.map((id) => answers?.get(`cin_${id}`));
+  assert.equal(given.filter((value) => value?.admitted === true).length, 32, "the first 32 installs are verified and admitted");
+  assert.deepEqual(given.slice(32), [null, null], "the rest have no answer, not an admission");
 });

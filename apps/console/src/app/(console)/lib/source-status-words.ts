@@ -20,7 +20,7 @@ import type { RefConnectorRunSummary, RefConnectorSummary, RefRequiredAction, Re
 import type { StreamManifestEntry } from "@pdpp/display";
 import { midSentenceKind, sourceRecordLabelInSentence } from "./source-record-label.ts";
 import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not-copied-words.ts";
-import { summarizeOutboxStallRemediation } from "./connection-evidence.ts";
+import { manualStartRefusalSentence, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
 
@@ -150,34 +150,43 @@ function ownerAction(source: RefConnectorSummary): RefRequiredAction | null {
 
 /**
  * The server refused a manual start (`manual_start.admitted === false`: a provider-pressure cooldown, a run already
- * going, a connector it cannot run). It is that fact and no other: no stop, hint or retry schedule decides it, and a
- * missing answer is unknown, not refused. Every surface reads this one definition to show or hide "Sync now".
+ * going, a connector it cannot run). It is that fact and no other: no stop, hint or retry schedule decides it.
  */
 export function manualStartRefused(source: Pick<RefConnectorSummary, "manual_start">): boolean {
   return source.manual_start?.admitted === false;
 }
 
 /**
- * What happens next when the server has refused a manual start and no retry is coming: its own reason, and the time it
- * gives. A row that has lost its sync button to the refusal would otherwise end on the stop and nothing after it.
- * Reasons this page has no plain words for add nothing.
+ * The server gave no answer (`manual_start: null`): a connection it did not ask (a device that pushes its own data, a
+ * paused or inactive one), an install whose check was left for later because one page checks only so many installs,
+ * or a read that failed. That is a state of its own, neither "admitted" nor "refused": nothing says a start would work,
+ * so nothing offers one. An answer field that is absent (sample data, an older server) is not this: nothing asked.
  */
-export function manualStartRefusalWords(source: Pick<RefConnectorSummary, "manual_start">, now: Date): string | null {
-  const answer = source.manual_start;
-  if (answer?.admitted !== false) return null;
-  if (answer.reason === "run_already_active") return "A sync is already running.";
-  if (answer.reason !== "provider_pressure_cooldown") return null;
-  const until = answer.until ? new Date(answer.until) : null;
-  return until && until.getTime() > now.getTime() ? `DataConnect can sync it again ${formatRelative(until, now.getTime())}.` : "DataConnect can’t start a sync yet.";
+export function manualStartUnknown(source: Pick<RefConnectorSummary, "manual_start">): boolean {
+  return source.manual_start === null;
+}
+
+/**
+ * Nothing may promise a manual start: the server refused one, or could not say. Every surface that starts an ordinary
+ * sync reads this one definition. The server still checks again when the person presses.
+ */
+export function manualStartWithheld(source: Pick<RefConnectorSummary, "manual_start">): boolean {
+  return manualStartRefused(source) || manualStartUnknown(source);
+}
+
+/** The words for a start that is not on offer: the server's own refusal (its reason and its time), or that it cannot say yet. Null when a start is on offer. */
+export function manualStartWithheldWords(source: RefConnectorSummary, now: Date): string | null {
+  if (manualStartRefused(source)) return manualStartRefusalSentence(source.manual_start, now);
+  return manualStartUnknown(source) && canActOnSource(source) ? firstSyncWords.startUnknown : null;
 }
 
 /**
  * The one rule for "this source can be started by hand now": the kind of source and its lifecycle (structure), and the
- * server's own admission answer. The server decides admission; nothing here infers it from a stop, a hint or a schedule,
- * and an absent answer is unknown, which refuses nothing.
+ * server's own admission answer. Only an answer that admits (or sample data with no answer field) offers a start;
+ * a refusal and a missing answer both withhold it. Nothing here infers admission from a stop, a hint or a schedule.
  */
 export function canStartSync(source: RefConnectorSummary): boolean {
-  return canActOnSource(source) && !manualStartRefused(source);
+  return canActOnSource(source) && !manualStartWithheld(source);
 }
 
 /**
@@ -639,7 +648,7 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   // No count: the run's stored figure is not this sync's own total, and beside the page's list total it reads as a contradiction.
   const stopped = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
   // With no retry coming and the sync button taken away by the server's refusal, the row ends on what the server said.
-  const refusal = retryByItself ? null : manualStartRefusalWords(source, now);
+  const refusal = retryByItself ? null : manualStartWithheldWords(source, now);
   const sentence = refusal ? `${stopped} ${refusal}` : stopped;
   // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
   // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
@@ -677,7 +686,7 @@ function endedRunAnswer(source: RefConnectorSummary, name: string, options: Sour
 
 /** The server's refusal as a trailing sentence, or nothing: for a row that ends on a stop with no sync to offer. */
 function refusalTail(source: RefConnectorSummary, options: SourceStatusOptions): string {
-  const refusal = manualStartRefusalWords(source, options.now);
+  const refusal = manualStartWithheldWords(source, options.now);
   return refusal ? ` ${refusal}` : "";
 }
 
@@ -1055,7 +1064,7 @@ export function sourceAnswer(source: RefConnectorSummary, options: SourceStatusO
   void keepsOwnerStep; // presentation-only: it never reaches the answer
   // Whether a manual start works is the server's answer alone (`manual_start`): whatever the newest run was, while it
   // refuses no control that starts a sync is shown (a "Sync now" or a first-sync retry the server would turn down is worse than none); a repair is not a sync and stays.
-  const action = manualStartRefused(source) && rest.action && STARTS_ORDINARY_SYNC.has(rest.action.kind) ? null : rest.action;
+  const action = manualStartWithheld(source) && rest.action && STARTS_ORDINARY_SYNC.has(rest.action.kind) ? null : rest.action;
   const answer = { ...rest, action, needsYou: sourceNeedsYou({ needsOwner, action }) };
   if (!cutOffByClose(source) || stop !== "unexplained") return answer;
   // The cause is known. Name the step only when the page offers it: a sync button, or a file import for a manual source.
@@ -1102,6 +1111,8 @@ export function sourceStateSentence(source: RefConnectorSummary, options: Source
 
 /** Copy for the verdict and next action after adding a data source. */
 export const firstSyncWords = {
+  /** Said where a retry is not offered because the server could not say whether a start would work. */
+  startUnknown: "DataConnect can’t tell yet whether a sync can start.",
   ready: (name: string | null) => name ? `${name} records were copied.` : "Records were copied.",
   partial: (name: string | null) => name ? `Some ${name} records were copied.` : "Some records were copied.",
   nothingCopied: (name: string | null) => name ? `Nothing was copied from ${name}.` : "Nothing was copied.",
