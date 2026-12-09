@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react"
 import { useState } from "react"
 import { Button } from "../components/button.tsx"
 import { Field } from "../components/field.tsx"
@@ -85,7 +86,7 @@ export function ProviderLinkSetting({
               <input name="_csrf" type="hidden" value={load.csrfToken} />
               <p>Type your password to unlink {load.label}. You will sign in with your password instead.</p>
               <Field id="provider-unlink-password" label="Your password">
-                <input autoComplete="current-password" autoFocus={passwordRefused} id="provider-unlink-password" name="currentPassword" required type="password" />
+                <IcInput autoComplete="current-password" autoFocus={passwordRefused} id="provider-unlink-password" name="currentPassword" required type="password" />
               </Field>
               {underField ? <p role="alert">{underField}</p> : null}
               <div className="rr-g-form__submit">
@@ -108,7 +109,7 @@ export function ProviderLinkSetting({
           <input name="_csrf" type="hidden" value={load.csrfToken} />
           <p>Type your password to link {load.label}.</p>
           <Field id="provider-link-password" label="Your password">
-            <input autoComplete="current-password" autoFocus={passwordRefused} id="provider-link-password" name="currentPassword" required type="password" />
+            <IcInput autoComplete="current-password" autoFocus={passwordRefused} id="provider-link-password" name="currentPassword" required type="password" />
           </Field>
           {underField ? <p role="alert">{underField}</p> : null}
           <div className="rr-g-form__submit">
