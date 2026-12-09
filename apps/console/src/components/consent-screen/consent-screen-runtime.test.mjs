@@ -1703,8 +1703,10 @@ test("a custom date preview uses the saved end instant in the owner's time zone"
 });
 
 test("an approval review uses the same date style for the data limit and the access end", async () => {
-  mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T12:00:00Z") });
+  const savedZone = process.env.TZ;
   try {
+    process.env.TZ = "UTC";
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-03T12:00:00Z") });
     const view = renderReview("review", (model) => model, (facts, model) => ({
       ...facts,
       expiresAt: "2027-03-04T12:00:00Z",
@@ -1719,6 +1721,8 @@ test("an approval review uses the same date style for the data limit and the acc
     assert.doesNotMatch(screen, /Mar 4, 2027/);
   } finally {
     mock.timers.reset();
+    if (savedZone === undefined) delete process.env.TZ;
+    else process.env.TZ = savedZone;
   }
 });
 
