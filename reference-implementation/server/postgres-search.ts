@@ -12,6 +12,7 @@
  */
 
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { type PersonScope, postgresPersonConnectionFilter, requirePersonScope } from "./person-scope.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
   isPostgresSemanticGlobalHnswUsable,
@@ -564,11 +565,12 @@ export async function postgresLexicalRecordsCountNonDeleted({
   return Number(result.rows[0]?.n || 0);
 }
 
-export async function postgresLexicalCountIndexableTextValues({
+export async function postgresLexicalCountIndexableTextValues(scope: PersonScope, {
   connectorInstanceId,
   stream,
   declaredFields,
 }: Required<Pick<ConnectorStreamScope, "connectorInstanceId" | "stream">> & { declaredFields?: readonly string[] }) {
+  const person = postgresPersonConnectionFilter(scope, 4, "records.connector_instance_id");
   const fields = declaredFields || [];
   if (fields.length === 0) {
     return 0;
@@ -580,10 +582,11 @@ export async function postgresLexicalCountIndexableTextValues({
        ON records.connector_instance_id = $1
       AND records.stream = $2
       AND records.deleted = FALSE
+      AND ${person.sql}
       AND jsonb_typeof(records.record_json -> declared_fields.field) = 'string'
       AND (records.record_json ->> declared_fields.field) <> ''
      GROUP BY declared_fields.field_ordinal, declared_fields.field`,
-    [connectorInstanceId, stream, fields]
+    [connectorInstanceId, stream, fields, person.param]
   );
   return sumCountRows(result.rows);
 }
@@ -705,7 +708,7 @@ export async function postgresLexicalRecordsPageNonDeleted({
   return result.rows;
 }
 
-export async function postgresLexicalSearch({
+export async function postgresLexicalSearch(scope: PersonScope, {
   connectorId,
   connectorInstanceId = defaultConnectorInstanceId(connectorId),
   stream,
@@ -719,6 +722,7 @@ export async function postgresLexicalSearch({
   limit?: number;
   recordKeys?: readonly string[] | null;
 }) {
+  requirePersonScope(scope);
   const fields = Array.isArray(searchableFields) && searchableFields.length > 0 ? searchableFields : null;
   const params: unknown[] = [connectorInstanceId, stream, q, Math.min(Math.max(Number(limit) || 25, 1), 100)];
   let fieldParam: number | null = null;
@@ -734,6 +738,8 @@ export async function postgresLexicalSearch({
     params.push(recordKeys);
     recordClause = `AND lsi.record_key = ANY($${params.length}::text[])`;
   }
+  const person = postgresPersonConnectionFilter(scope, params.length + 1, "lsi.connector_instance_id");
+  params.push(person.param);
   const fieldClause = (alias = "lsi") =>
     fieldParam === null ? "" : `AND ${alias}.field = ANY($${fieldParam}::text[])`;
   const broadCandidateWindow = !Array.isArray(recordKeys);
@@ -746,6 +752,7 @@ export async function postgresLexicalSearch({
        FROM lexical_search_index lsi
        WHERE lsi.connector_instance_id = $1
          AND lsi.stream = $2
+         AND ${person.sql}
          ${fieldClause("lsi")}
          AND lsi.document @@ plainto_tsquery('simple', $3)
        LIMIT $${candidateLimitParam}
@@ -778,6 +785,7 @@ export async function postgresLexicalSearch({
       AND r.record_key = lsi.record_key
      WHERE lsi.connector_instance_id = $1
        AND lsi.stream = $2
+       AND ${person.sql}
        ${fieldClause("lsi")}
        ${recordClause}
        AND document @@ plainto_tsquery('simple', $3)

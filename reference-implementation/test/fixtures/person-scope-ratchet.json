@@ -541,6 +541,7 @@
     "server/routes/rs-read.ts#scanBlobBindingMatches.resolveAddressableForStream": 1,
     "server/search-index-reconcile.ts#runScopeBackfills": 2,
     "server/search-semantic.ts#runSemanticSearch": 1,
+    "server/search.ts#runLexicalSearch": 1,
     "server/source-descriptor.ts#getOwnerTokenSubjectId": 1
   },
   "serverWorkOwnerScopes": {
@@ -743,7 +744,6 @@
     "server/postgres-search.ts#postgresGetSemanticProgress": 1,
     "server/postgres-search.ts#postgresGetSemanticRecord": 1,
     "server/postgres-search.ts#postgresLatestSemanticProgressUpdate": 1,
-    "server/postgres-search.ts#postgresLexicalCountIndexableTextValues": 1,
     "server/postgres-search.ts#postgresLexicalIndexCountByStream": 1,
     "server/postgres-search.ts#postgresLexicalIndexDeleteByConnectorStreamWithClient": 2,
     "server/postgres-search.ts#postgresLexicalIndexDeleteWithClient": 1,
@@ -764,7 +764,6 @@
     "server/postgres-search.ts#postgresLexicalRecordsMaxVersion": 1,
     "server/postgres-search.ts#postgresLexicalRecordsPageAfterVersion": 1,
     "server/postgres-search.ts#postgresLexicalRecordsPageNonDeleted": 1,
-    "server/postgres-search.ts#postgresLexicalSearch": 2,
     "server/postgres-search.ts#postgresListAllSemanticMetaIdentities": 1,
     "server/postgres-search.ts#postgresListExistingSemanticIdentitiesForRecords": 1,
     "server/postgres-search.ts#postgresListExistingSemanticKeysForRecords": 1,
@@ -1087,9 +1086,6 @@
     "server/routes/as-agent-connect.ts#createAgentConnectAttemptStore.pruneExpiredTombstones": 1,
     "server/routes/as-agent-connect.ts#createAgentConnectAttemptStore.revokeTokenIfNoLiveSibling": 1,
     "server/routes/as-agent-connect.ts#createAgentConnectAttemptStore.tokenIsActive": 1,
-    "server/search.ts#buildCandidateRecordKeys": 1,
-    "server/search.ts#buildPostgresCandidateRecordKeys": 1,
-    "server/search.ts#querySqliteFtsPlanEntry": 1,
     "server/search.ts#resolveLexicalBackfillConnectorInstanceIds": 1,
     "server/storage-backend.ts#createPostgresStorageBackend.listRowsForAggregation": 1,
     "server/stores/acquisition-batch-store.ts#createPostgresAcquisitionBatchStore.get": 1,

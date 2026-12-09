@@ -65,6 +65,13 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { assertGrantedManifestReadAuthority, assertOwnerSearchFilterAuthority } from "./manifest-read-authority.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import {
+  type PersonScope,
+  personScopeFromBearer,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  sqlitePersonConnectionFilter,
+} from "./person-scope.ts";
 import { fingerprintSearchFields } from "./search-field-fingerprint.ts";
 import {
   postgresLexicalCandidateLimit,
@@ -2184,7 +2191,7 @@ function deriveLexicalSearchInvocationContext({
 // snapshot helpers. The operation owns the public-contract slice (allowlist,
 // advertisement gate, mode planning, cursor format, slice math, envelope,
 // disclosure data); this adapter keeps the native backend semantics together.
-function createLexicalSearchNativeDependencies({
+function createLexicalSearchNativeDependencies(scope: PersonScope, {
   advertisement,
   ownerSubjectId,
   tokenInfo,
@@ -2226,7 +2233,7 @@ function createLexicalSearchNativeDependencies({
               })),
             }
           : typedGrant;
-      return buildSearchPlanForGrant({
+      return buildSearchPlanForGrant(scope, {
         compiledFilter,
         connectorId: effectiveConnectorId ?? null,
         connectorInstanceId,
@@ -2236,7 +2243,7 @@ function createLexicalSearchNativeDependencies({
       });
     },
     buildSnapshot: (args) =>
-      buildSnapshot(args as { q: string; perConnectorPlans: LexicalConnectorPlan[]; isOwner: boolean }),
+      buildSnapshot(scope, args as { q: string; perConnectorPlans: LexicalConnectorPlan[]; isOwner: boolean }),
     formatRecordUrl: ({ stream, recordKey, connectorId, isOwner: ownerActor }) => {
       const recordPath = `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(recordKey)}`;
       return ownerActor ? `${recordPath}?connector_id=${encodeURIComponent(connectorId)}` : recordPath;
@@ -2256,8 +2263,6 @@ function createLexicalSearchNativeDependencies({
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as LexicalManifest;
       const connectorId = (baseManifest.storage_binding?.connector_id || baseManifest.connector_id) as string;
-      const ownerSubjectIdForGrant =
-        tokenInfo.grant?.subject?.id || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
       const grantStreams = clientActor?.grant?.streams || [];
       const authorizedInstanceIds = [...new Set(grantStreams.flatMap((stream) => stream.instance_ids || []))];
       const resolveLexicalFanInBindings = resolveFanInBindings as unknown as (args: {
@@ -2271,7 +2276,7 @@ function createLexicalSearchNativeDependencies({
         authorizedInstanceIds,
         connectorId,
         connectorInstanceIdHint: grantResolved.storageBinding?.connector_instance_id || null,
-        ownerSubjectId: ownerSubjectIdForGrant,
+        ownerSubjectId: scope.personId,
         requestConnectionId: connectionId,
       });
       return bindings.map((b) => ({
@@ -2393,7 +2398,8 @@ export async function runLexicalSearch({
     isOwner,
     tokenInfo,
   });
-  const dependencies = createLexicalSearchNativeDependencies({
+  const scope = personScopeFromBearer(tokenInfo);
+  const dependencies = createLexicalSearchNativeDependencies(scope, {
     advertisement,
     buildOwnerReadGrantForManifest,
     ownerSubjectId: ownerSubjectId ?? OWNER_AUTH_DEFAULT_SUBJECT_ID,
@@ -2567,7 +2573,7 @@ export function __filterLexicalCandidateRecordKeysForTest(
   return allowedCandidateRecordKeysFromRows(rows, { compiledFilters: [], manifestStream, streamGrant });
 }
 
-async function buildPostgresCandidateRecordKeys({
+async function buildPostgresCandidateRecordKeys(scope: PersonScope, {
   connectorInstanceId,
   streamName,
   streamGrant,
@@ -2584,8 +2590,9 @@ async function buildPostgresCandidateRecordKeys({
     return null;
   }
 
-  const where = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE"];
-  const binds = [connectorInstanceId, streamName];
+  const person = postgresPersonConnectionFilter(scope, 3, "records.connector_instance_id");
+  const where = ["connector_instance_id = $1", "stream = $2", "deleted = FALSE", person.sql];
+  const binds = [connectorInstanceId, streamName, person.param];
   if (Array.isArray(streamGrant.resources) && streamGrant.resources.length > 0) {
     const placeholders = streamGrant.resources.map((_, index) => `$${binds.length + index + 1}`);
     where.push(`record_key IN (${placeholders.join(", ")})`);
@@ -2609,7 +2616,7 @@ async function buildPostgresCandidateRecordKeys({
   });
 }
 
-function buildCandidateRecordKeys({
+function buildCandidateRecordKeys(scope: PersonScope, {
   connectorInstanceId,
   streamName,
   streamGrant,
@@ -2627,8 +2634,9 @@ function buildCandidateRecordKeys({
     return null;
   }
 
-  const where = ["connector_instance_id = ?", "stream = ?", "deleted = 0"];
-  const binds = [connectorInstanceId, streamName];
+  const person = sqlitePersonConnectionFilter(scope, "records.connector_instance_id");
+  const where = ["connector_instance_id = ?", "stream = ?", "deleted = 0", person.sql];
+  const binds = [connectorInstanceId, streamName, ...person.binds];
   if (Array.isArray(streamGrant.resources) && streamGrant.resources.length > 0) {
     where.push(`record_key IN (${streamGrant.resources.map(() => "?").join(", ")})`);
     binds.push(...streamGrant.resources);
@@ -2707,7 +2715,7 @@ function decideSearchPlanStreamEligibility({
   };
 }
 
-function applySearchPlanCandidateScan({
+function applySearchPlanCandidateScan(scope: PersonScope, {
   planEntry,
   connectorInstanceId,
   streamGrant,
@@ -2727,7 +2735,7 @@ function applySearchPlanCandidateScan({
 
   const candidateRecordKeys = isPostgresStorageBackend()
     ? null
-    : buildCandidateRecordKeys({
+    : buildCandidateRecordKeys(scope, {
         compiledFilters,
         connectorInstanceId,
         manifestStream,
@@ -2743,7 +2751,7 @@ function applySearchPlanCandidateScan({
   };
 }
 
-function buildSearchPlanEntryForGrant({
+function buildSearchPlanEntryForGrant(scope: PersonScope, {
   manifestStream,
   grantStreams,
   streamsFilter,
@@ -2767,14 +2775,14 @@ function buildSearchPlanEntryForGrant({
     return null;
   }
 
-  return applySearchPlanCandidateScan({
+  return applySearchPlanCandidateScan(scope, {
     ...eligibility,
     connectorInstanceId: resolvedConnectorInstanceId,
     manifestStream,
   });
 }
 
-export function buildSearchPlanForGrant({
+export function buildSearchPlanForGrant(scope: PersonScope, {
   manifest,
   grant,
   streamsFilter,
@@ -2789,6 +2797,7 @@ export function buildSearchPlanForGrant({
   connectorId?: string | null;
   connectorInstanceId?: string | null;
 }): LexicalQueryPlanEntry[] {
+  requirePersonScope(scope);
   assertGrantedManifestReadAuthority(manifest, grant, null);
   assertOwnerSearchFilterAuthority(manifest, streamsFilter);
   if (!grant.streams) {
@@ -2802,7 +2811,7 @@ export function buildSearchPlanForGrant({
     : null;
   const plan: LexicalQueryPlanEntry[] = [];
   for (const manifestStream of manifest.streams) {
-    const planEntry = buildSearchPlanEntryForGrant({
+    const planEntry = buildSearchPlanEntryForGrant(scope, {
       compiledFilter,
       grantStreams: grant.streams,
       manifestStream,
@@ -2891,7 +2900,7 @@ function postgresEffectiveCandidateWindowLimit(): number {
  * the fan-in actually searched (grant-safe by construction: the fan-out already
  * resolved authorized bindings/streams/fields upstream).
  */
-async function buildSnapshot({
+async function buildSnapshot(scope: PersonScope, {
   q,
   perConnectorPlans,
   isOwner,
@@ -2912,7 +2921,7 @@ async function buildSnapshot({
       planEntries: LexicalQueryPlanEntry[];
       manifest: LexicalManifest;
     }) =>
-      runFtsQueryForConnector({
+      runFtsQueryForConnector(scope, {
         allowsSnippets,
         connectorId: (connectorId || manifest.connector_id) as string,
         ...(planEntries[0]?.connectorInstanceId ||
@@ -3080,7 +3089,7 @@ function computeSnapshotRecallMeta(perConnectorResults: LexicalSearchResult[]): 
  * could have more matching rows beyond it, so the honest answer is "may be
  * truncated" even if post-filtering then drops some of those rows.
  */
-async function runFtsQueryForConnector({
+async function runFtsQueryForConnector(scope: PersonScope, {
   connectorId,
   connectorInstanceId,
   planEntries,
@@ -3096,8 +3105,8 @@ async function runFtsQueryForConnector({
   const resolvedConnectorInstanceId = resolveLexicalConnectorInstanceId(connectorId, connectorInstanceId);
   const branchArgs = { allowsSnippets, connectorId, planEntries, q, resolvedConnectorInstanceId };
   return await (isPostgresStorageBackend()
-    ? runFtsQueryForConnectorPostgres(branchArgs)
-    : runFtsQueryForConnectorSqlite(branchArgs));
+    ? runFtsQueryForConnectorPostgres(scope, branchArgs)
+    : runFtsQueryForConnectorSqlite(scope, branchArgs));
 }
 
 // Both FTS backends can return several field matches for a record. Keep the
@@ -3208,7 +3217,7 @@ function makeCollapsedFtsHit({
   };
 }
 
-async function resolvePostgresPlanEntryCandidateRecordKeys({
+async function resolvePostgresPlanEntryCandidateRecordKeys(scope: PersonScope, {
   connectorInstanceId,
   entry,
 }: {
@@ -3221,14 +3230,14 @@ async function resolvePostgresPlanEntryCandidateRecordKeys({
   if (!entry.postgresCandidateFilter) {
     return null;
   }
-  return await buildPostgresCandidateRecordKeys({
+  return await buildPostgresCandidateRecordKeys(scope, {
     connectorInstanceId,
     streamName: entry.streamName,
     ...entry.postgresCandidateFilter,
   });
 }
 
-async function queryPostgresFtsPlanEntry({
+async function queryPostgresFtsPlanEntry(scope: PersonScope, {
   connectorId,
   connectorInstanceId,
   entry,
@@ -3241,11 +3250,11 @@ async function queryPostgresFtsPlanEntry({
   q: string;
   candidateWindowLimit: number;
 }): Promise<LexicalPostgresQueryResult | null> {
-  const candidateRecordKeys = await resolvePostgresPlanEntryCandidateRecordKeys({ connectorInstanceId, entry });
+  const candidateRecordKeys = await resolvePostgresPlanEntryCandidateRecordKeys(scope, { connectorInstanceId, entry });
   if (Array.isArray(candidateRecordKeys) && candidateRecordKeys.length === 0) {
     return null;
   }
-  const rows = await postgresLexicalSearch({
+  const rows = await postgresLexicalSearch(scope, {
     connectorId,
     connectorInstanceId,
     // Request the inner candidate-CTE size; `postgresLexicalSearch` clamps
@@ -3269,7 +3278,7 @@ async function queryPostgresFtsPlanEntry({
 // grant-scoped plan entries (candidate record keys / postgres candidate filter
 // are computed upstream) and returns the same
 // `{ hits, rankedCandidateCount, truncated, candidateWindowLimit }` shape.
-async function runFtsQueryForConnectorPostgres({
+async function runFtsQueryForConnectorPostgres(scope: PersonScope, {
   connectorId,
   resolvedConnectorInstanceId,
   planEntries,
@@ -3288,7 +3297,7 @@ async function runFtsQueryForConnectorPostgres({
   const queryResults = await Promise.all(
     planEntries.map(async (entry) => ({
       entry,
-      queryResult: await queryPostgresFtsPlanEntry({
+      queryResult: await queryPostgresFtsPlanEntry(scope, {
         candidateWindowLimit,
         connectorId,
         connectorInstanceId: resolvedConnectorInstanceId,
@@ -3324,7 +3333,7 @@ async function runFtsQueryForConnectorPostgres({
   return { candidateWindowLimit, hits, rankedCandidateCount: hits.length, truncated };
 }
 
-function querySqliteFtsPlanEntry({
+function querySqliteFtsPlanEntry(scope: PersonScope, {
   connectorInstanceId,
   entry,
   field,
@@ -3340,6 +3349,7 @@ function querySqliteFtsPlanEntry({
   // bm25(lexical_search_index) returns smaller values for better matches
   // (negative-leaning). The public score exposes that implementation-relative
   // ordering honestly rather than normalizing it.
+  const person = sqlitePersonConnectionFilter(scope, "lsi.connector_instance_id");
   const snippetExpr = allowsSnippets ? `snippet(lexical_search_index, 5, '<mark>', '</mark>', '…', 48)` : "NULL";
   const recordKeyConstraint = Array.isArray(entry.candidateRecordKeys)
     ? `AND r.record_key IN (${entry.candidateRecordKeys.map(() => "?").join(",")})`
@@ -3366,6 +3376,7 @@ function querySqliteFtsPlanEntry({
           AND lsi.field        = ?
           AND lsi.text MATCH   ?
           AND r.deleted = 0
+          AND ${person.sql}
           ${recordKeyConstraint}
         ORDER BY score ASC
         LIMIT ${SQLITE_LEXICAL_CANDIDATE_WINDOW_LIMIT}
@@ -3376,6 +3387,7 @@ function querySqliteFtsPlanEntry({
     entry.streamName,
     field,
     ftsQuery,
+    ...person.binds,
     ...(entry.candidateRecordKeys || []),
   ])) {
     rows.push(row);
@@ -3386,7 +3398,7 @@ function querySqliteFtsPlanEntry({
 // SQLite backend branch of `runFtsQueryForConnector`. Consumes the already
 // grant-scoped plan entries and returns the same
 // `{ hits, rankedCandidateCount, truncated, candidateWindowLimit }` shape.
-function runFtsQueryForConnectorSqlite({
+function runFtsQueryForConnectorSqlite(scope: PersonScope, {
   connectorId,
   resolvedConnectorInstanceId,
   planEntries,
@@ -3418,7 +3430,7 @@ function runFtsQueryForConnectorSqlite({
       continue;
     }
     for (const field of entry.searchableFields) {
-      const rows = querySqliteFtsPlanEntry({
+      const rows = querySqliteFtsPlanEntry(scope, {
         allowsSnippets,
         connectorInstanceId: resolvedConnectorInstanceId,
         entry,
