@@ -31,6 +31,7 @@
 // Injectable interfaces allow deterministic test coverage without live provider
 // credentials (see spec requirement: "No live provider credentials").
 
+import { COUNT_LANGUAGE, countWords } from "@pdpp/display/plain-words";
 import { buildConnectionSetupPlan, type ProofProvenance } from "../connection-setup-plan.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -281,7 +282,8 @@ interface ConnectorManifestLike {
 export interface MountRefProviderAuthContext {
   canonicalConnectorKey: (value: string | null | undefined) => string | null;
   configuredProviderAuthConnectorKeys?: readonly string[];
-  createRequestConnectorInstanceStore: () => ConnectorInstanceStore;
+  /** The connection store a sign-in writes through; a connection it activates takes `release`'s default schedule. */
+  createRequestConnectorInstanceStore: (release: ProviderSignInRelease) => ConnectorInstanceStore;
   createTraceContext: (input?: { scenarioId?: string }) => TraceContext;
   emitSpineEvent: (event: Record<string, unknown>) => Promise<unknown>;
   ensureRequestId: (res: RouteResponse) => string;
@@ -398,21 +400,23 @@ async function activateConnectorInstanceForAccount(
     sourceKind: "account",
     updatedAt: now,
   };
-  // A connection that is already active stays active, with its stored tokens, until the new tokens are saved:
-  // a reconnect that fails leaves the working connection as it was. Any other connection is written as a draft
-  // first, so the tokens have a connection to belong to.
+  const storeTokensFor = (connectorInstanceId: string) =>
+    exchanger.storeTokens({ connectorId, connectorInstanceId, now, ownerSubjectId, release, sourceBinding, tokens });
   const existing = await store.getByBinding({ connectorId, ownerSubjectId, sourceBindingKey, sourceKind: "account" });
-  const target =
-    existing?.status === "active" ? existing : await store.upsert({ ...sharedRecord, status: "draft" });
-  await exchanger.storeTokens({
-    connectorId,
-    connectorInstanceId: target.connectorInstanceId,
-    now,
-    ownerSubjectId,
-    release,
-    sourceBinding,
-    tokens,
-  });
+  if (existing?.status === "active") {
+    // Reconnect. The connection stays active throughout, and the token write is its last write: the account's
+    // name and details are refreshed first (the same account, so harmless on their own), then the new tokens
+    // replace the old ones in one write. If the app stops or the write fails before it, the connection keeps
+    // its working tokens and the sign-in reports that it failed.
+    const refreshed = await store.upsert({ ...sharedRecord, status: "active" });
+    await storeTokensFor(refreshed.connectorInstanceId);
+    return refreshed;
+  }
+  // A new connection is written as a draft first, so the tokens have a connection to belong to, then activated.
+  // Stopped between the token write and activation, it is a draft that no page lists and nothing runs; the next
+  // sign-in for this account writes the same draft again and activates it.
+  const draft = await store.upsert({ ...sharedRecord, status: "draft" });
+  await storeTokensFor(draft.connectorInstanceId);
   return store.upsert({ ...sharedRecord, status: "active" });
 }
 
@@ -823,10 +827,18 @@ function validateCallbackStateAndCode(
   return Promise.resolve({ code, connectorId, now, ownerSubjectId, pending, stateToken });
 }
 
+// The provider's return consumed this sign-in: each answer below says to start a new one.
+const RELEASE_CHANGED_MESSAGE =
+  "This connector or its app settings changed while you were signing in, so nothing was saved. Start connecting it again.";
+const RELEASE_UNREADABLE_MESSAGE =
+  "This connector or its app settings could not be read, so nothing was saved. Start connecting it again.";
+
 /**
  * The release and app settings the provider's return continues with: those the sign-in started with, read again
- * now. A sign-in that started before the connector was updated, its chosen copy changed, or its app settings
- * changed is stopped here, before any request to the provider and before any connection is written.
+ * now. The callback asks twice: when the provider returns, before any request to the provider, and again after
+ * the provider's answers, just before the first connection write, with no request to the provider in between. A
+ * sign-in whose connector was updated, whose chosen copy changed, or whose app settings changed since it started
+ * is stopped, and nothing is written.
  */
 async function resolveStartedRelease(
   ctx: MountRefProviderAuthContext,
@@ -834,7 +846,27 @@ async function resolveStartedRelease(
   validated: ValidatedCallbackState
 ): Promise<ProviderSignInRelease | "rejected"> {
   const { connectorId, ownerSubjectId, pending } = validated;
-  const release = await ctx.resolveSignInRelease(connectorId).catch(() => null);
+  let release: ProviderSignInRelease | null;
+  try {
+    release = await ctx.resolveSignInRelease(connectorId);
+  } catch (err) {
+    // No release any more (uninstalled) says so in its own words; any other failure, including an install that
+    // cannot be read or no longer verifies, is a read that did not complete, not a change.
+    const code = (err as { code?: unknown } | null)?.code;
+    const refusal =
+      code === "provider_auth_release_required"
+        ? { code, message: (err as Error).message, reason: "release_required", status: 409 }
+        : { code: "provider_auth_release_unreadable", message: RELEASE_UNREADABLE_MESSAGE, reason: "release_unreadable", status: 503 };
+    await emitCallbackAudit(ctx, res, {
+      connectorId,
+      error: errWithCode(refusal.code),
+      failureReason: refusal.reason,
+      outcome: "failed",
+      ownerSubjectId,
+    });
+    ctx.pdppError(res, refusal.status, refusal.code, refusal.message);
+    return "rejected";
+  }
   if (release && release.fence === pending.releaseFence) {
     return release;
   }
@@ -845,12 +877,7 @@ async function resolveStartedRelease(
     outcome: "failed",
     ownerSubjectId,
   });
-  ctx.pdppError(
-    res,
-    409,
-    "provider_auth_release_changed",
-    "This connector or its app settings changed while you were signing in. Nothing was saved. Connect it again."
-  );
+  ctx.pdppError(res, 409, "provider_auth_release_changed", RELEASE_CHANGED_MESSAGE);
   return "rejected";
 }
 
@@ -927,28 +954,49 @@ async function exchangeCodeAndRunInventory(
   return { accounts, tokens };
 }
 
+/**
+ * Connects each account on its own: an account either finishes, or is left as it was before (a working connection
+ * keeps its tokens; a new one stays an unlisted draft that the next sign-in finishes). One account's failure
+ * does not undo or stop another's, and the answer says how many were connected.
+ */
 async function activateAllAccounts(
   ctx: MountRefProviderAuthContext,
   validated: ValidatedCallbackState,
   release: ProviderSignInRelease,
   tokens: ProviderAuthTokens,
   accounts: ProviderAccount[]
-): Promise<ConnectorInstance[]> {
-  const store = ctx.createRequestConnectorInstanceStore();
+): Promise<{ activated: ConnectorInstance[]; failures: unknown[] }> {
+  const store = ctx.createRequestConnectorInstanceStore(release);
   const activated: ConnectorInstance[] = [];
+  const failures: unknown[] = [];
   for (const account of accounts) {
-    // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
-    const instance = await activateConnectorInstanceForAccount(store, ctx.exchanger, {
-      account,
-      connectorId: validated.connectorId,
-      now: validated.now,
-      ownerSubjectId: validated.ownerSubjectId,
-      release,
-      tokens,
-    });
-    activated.push(instance);
+    try {
+      // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
+      const instance = await activateConnectorInstanceForAccount(store, ctx.exchanger, {
+        account,
+        connectorId: validated.connectorId,
+        now: validated.now,
+        ownerSubjectId: validated.ownerSubjectId,
+        release,
+        tokens,
+      });
+      activated.push(instance);
+    } catch (err) {
+      failures.push(err);
+    }
   }
-  return activated;
+  return { activated, failures };
+}
+
+function accountsIncompleteMessage(connected: number, total: number): string {
+  // "1 of 2 accounts was connected": the verb agrees with the connected count, the noun with the total.
+  const ofTotal = `of ${countWords(total, { one: "account", other: "accounts" }, COUNT_LANGUAGE)}`;
+  const connectedOfTotal = countWords(
+    connected,
+    { one: `${ofTotal} was connected`, other: `${ofTotal} were connected` },
+    COUNT_LANGUAGE
+  );
+  return `${connectedOfTotal}; the rest could not be saved. Start connecting again to finish them.`;
 }
 
 // ---------------------------------------------------------------------------
@@ -993,7 +1041,37 @@ export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProvider
         return;
       }
 
-      const activatedInstances = await activateAllAccounts(ctx, validated, release, exchanged.tokens, exchanged.accounts);
+      // The provider's answers took network time: confirm the release and settings again before writing.
+      if ((await resolveStartedRelease(ctx, res, validated)) === "rejected") {
+        return;
+      }
+      const { activated: activatedInstances, failures } = await activateAllAccounts(
+        ctx,
+        validated,
+        release,
+        exchanged.tokens,
+        exchanged.accounts
+      );
+      if (failures.length > 0 && activatedInstances.length === 0) {
+        throw failures[0];
+      }
+      if (failures.length > 0) {
+        await emitCallbackAudit(ctx, res, {
+          accountIds: activatedInstances.map((i) => i.connectorInstanceId),
+          connectorId: resolvedConnectorId,
+          error: failures[0],
+          failureReason: "accounts_incomplete",
+          outcome: "failed",
+          ownerSubjectId: resolvedOwnerSubjectId,
+        });
+        ctx.pdppError(
+          res,
+          500,
+          "provider_auth_accounts_incomplete",
+          accountsIncompleteMessage(activatedInstances.length, exchanged.accounts.length)
+        );
+        return;
+      }
 
       await emitCallbackAudit(ctx, res, {
         accountIds: activatedInstances.map((i) => i.connectorInstanceId),

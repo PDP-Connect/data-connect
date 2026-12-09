@@ -3244,11 +3244,15 @@ function adapterIdentityGroup(manifest: ConnectorManifest): string {
 
 /**
  * Reads a manifest's declared app settings (`capabilities.auth.deployment_config`) once, through the store-first,
- * environment-fallback resolver (createDeploymentConfigResolver), as the provider-auth adapter asks for them.
+ * environment-fallback resolver (createDeploymentConfigResolver), as the provider-auth adapter asks for them. The
+ * saved group is read in one query, so the values are one save's, never part of two.
  */
 async function readProviderAppSettings(manifest: ConnectorManifest): Promise<ReadonlyMap<string, string | null>> {
   const identityGroup = adapterIdentityGroup(manifest);
-  const resolver = createDeploymentConfigResolver({ store: createRequestProviderAppConfigStore() });
+  const saved = identityGroup ? await createRequestProviderAppConfigStore().readGroup(identityGroup) : new Map();
+  const resolver = createDeploymentConfigResolver({
+    store: { get: ({ logicalKey }) => Promise.resolve(saved.get(logicalKey) ?? null) },
+  });
   const values = new Map<string, string | null>();
   for (const entry of connectionConfigDeploymentFieldsFromManifest(manifest)) {
     values.set(
@@ -3303,11 +3307,18 @@ async function resolveProviderAuthDeploymentEnv(
  * before any address is built or any request is sent.
  */
 async function resolveProviderSignInRelease(connectorId: string): Promise<ProviderSignInRelease | null> {
+  // A release that cannot be read or no longer verifies is reported as unreadable, not as "not installed".
   const release = await inspectConnectorRelease(
     connectorId,
     createFileLocalConnectorSourceStore(),
     createConnectorInstallStore()
-  ).catch(() => ({ status: "none" }) as const);
+  ).catch(() => {
+    throw new GenericProviderAuthDispatchError(
+      "provider_auth_release_unreadable",
+      "This connector's installed copy could not be read. Try again; if it keeps failing, install it again.",
+      503
+    );
+  });
   if (release.status !== "active") {
     if (await getConnectorManifest(connectorId)) {
       throw new GenericProviderAuthDispatchError(
@@ -4143,8 +4154,10 @@ export async function activateDraftConnection(
 }
 
 function createActivationScheduleAttacher(controller: unknown) {
+  // `releaseManifest`: the release the activation was accepted with; without one, the connector's current manifest.
   return async (
-    instance: { connectorId?: string; connectorInstanceId?: string; status?: string } | null | undefined
+    instance: { connectorId?: string; connectorInstanceId?: string; status?: string } | null | undefined,
+    releaseManifest?: unknown
   ) => {
     if (instance?.status !== "active") {
       return null;
@@ -4152,7 +4165,7 @@ function createActivationScheduleAttacher(controller: unknown) {
     if (!controller) {
       throw new Error("Cannot attach activation schedule without a connector controller");
     }
-    const manifest = await resolveRegisteredConnectorManifest(instance.connectorId as string);
+    const manifest = releaseManifest ?? (await resolveRegisteredConnectorManifest(instance.connectorId as string));
     return await (attachActivationScheduleIfAutomatic as (args: Record<string, unknown>) => Promise<unknown>)({
       connectorId: instance.connectorId,
       connectorInstanceId: instance.connectorInstanceId,
@@ -7075,7 +7088,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     // store — this allowlist is the fallback for a manifest declaring NONE,
     // which no registered connector currently does.
     configuredProviderAuthConnectorKeys: opts.configuredProviderAuthConnectorKeys ?? [],
-    createRequestConnectorInstanceStore: () => {
+    createRequestConnectorInstanceStore: (release: ProviderSignInRelease) => {
       const store = createRequestConnectorInstanceStore();
       return {
         getByBinding: async (binding: Parameters<typeof store.getByBinding>[0]) => await store.getByBinding(binding),
@@ -7083,7 +7096,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
           const instance = await store.upsert(
             record as Parameters<ReturnType<typeof createRequestConnectorInstanceStore>["upsert"]>[0]
           );
-          await attachActivationScheduleForConnection(instance);
+          await attachActivationScheduleForConnection(instance, release.manifest);
           return instance;
         },
       };

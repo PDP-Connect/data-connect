@@ -20,11 +20,14 @@
  */
 
 import assert from "node:assert/strict";
+import { appendFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { __setProviderAppConfigReadHookForTest } from "../server/stores/provider-app-config-store.ts";
 import { installReleasesForServer, reinstallReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 
@@ -66,8 +69,14 @@ function redirected(key: string, version: string, authChanges: Json): Json {
   return manifest;
 }
 
-/** Records every request that leaves the machine and answers only the installed release's provider endpoints. */
-function recordOutbound(): { calls: { body: string; url: string }[]; restore: () => void } {
+/**
+ * Records every request that leaves the machine and answers only the installed release's provider endpoints.
+ * `beforeAccountAnswer`, when given, runs while the provider's account address is being asked, before it answers:
+ * the last provider request of a sign-in, after the code exchange and before any connection is written.
+ */
+function recordOutbound(
+  beforeAccountAnswer?: () => Promise<void>
+): { calls: { body: string; url: string }[]; restore: () => void } {
   const original = globalThis.fetch;
   const calls: { body: string; url: string }[] = [];
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -84,6 +93,7 @@ function recordOutbound(): { calls: { body: string; url: string }[]; restore: ()
       );
     }
     if (url.startsWith("https://www.googleapis.com/oauth2/v2/userinfo")) {
+      await beforeAccountAnswer?.();
       return new Response(JSON.stringify({ email: "owner@example.test", id: "provider-account-1" }), { status: 200 });
     }
     return new Response("{}", { status: 500 });
@@ -383,5 +393,109 @@ test("a sign-in started before the app settings change does not finish with the 
     assert.equal(saved.status, 200, saved.text);
     assert.ok(address);
     await assertSignInStopped(t, await returnFromProvider(asUrl, address), outbound);
+  });
+});
+
+/**
+ * Runs a sign-in whose connector or app settings change while the provider is answering, after the provider's
+ * return was accepted and before any connection is written.
+ */
+async function signInChangedMidway(
+  t: import("node:test").TestContext,
+  change: (asUrl: string) => Promise<void>
+): Promise<void> {
+  let asUrlForChange = "";
+  const outbound = recordOutbound(() => change(asUrlForChange));
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    asUrlForChange = asUrl;
+    const { address, started } = await startSignIn(asUrl, "google-calendar");
+    assert.equal(started.status, 201, started.text);
+    assert.ok(address);
+    const finished = await returnFromProvider(asUrl, address);
+    await t.test("no connection is written", () => {
+      assert.deepEqual(createSqliteConnectorInstanceStore().listByOwner("owner_local"), []);
+    });
+    await t.test("the answer says to start connecting again", () => {
+      assert.equal(finished.status, 409, finished.text.slice(0, 300));
+      assert.equal((finished.body.error as Json | undefined)?.code, "provider_auth_release_changed");
+    });
+  });
+}
+
+test("a sign-in whose app settings change while the provider answers writes no connection", async (t) => {
+  await signInChangedMidway(t, async (asUrl) => {
+    const saved = await json(
+      `${asUrl}/_ref/provider-app-config`,
+      post({ identity_group: "shared-google-oauth-app", values: { client_secret: "owner-rotated-secret-77d0" } })
+    );
+    assert.equal(saved.status, 200, saved.text);
+  });
+});
+
+test("a sign-in whose connector is updated while the provider answers writes no connection", async (t) => {
+  await signInChangedMidway(t, async () => {
+    const update = calendarRelease();
+    update.version = "99.0.0";
+    await reinstallReleasesForServer([update]);
+  });
+});
+
+test("a sign-in uses one save of the app settings, even when a save lands while it reads them", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  t.after(() => __setProviderAppConfigReadHookForTest(null));
+  await withInstalledCalendar(async (asUrl) => {
+    const save = async (values: Json) => {
+      const saved = await json(`${asUrl}/_ref/provider-app-config`, post({ identity_group: "shared-google-oauth-app", values }));
+      assert.equal(saved.status, 200, saved.text);
+    };
+    // The owner saves a new client id and secret together just after the sign-in first reads the saved settings.
+    __setProviderAppConfigReadHookForTest(async ({ identityGroup }: { identityGroup: string }) => {
+      if (identityGroup !== "shared-google-oauth-app") return;
+      __setProviderAppConfigReadHookForTest(null);
+      await save({ client_id: "owner-new-client-id-3b9f", client_secret: "owner-new-client-secret-c4e8" });
+    });
+    const { address, started } = await startSignIn(asUrl, "google-calendar");
+    assert.equal(started.status, 201, started.text);
+    assert.equal(address?.searchParams.get("client_id"), SAVED_CLIENT_ID);
+    // Then saves the first pair again, so the saved settings are the ones the sign-in started with.
+    await save({ client_id: SAVED_CLIENT_ID, client_secret: SAVED_CLIENT_SECRET });
+    assert.ok(address);
+    const finished = await returnFromProvider(asUrl, address);
+    assert.equal(finished.status, 201, finished.text.slice(0, 300));
+    const exchange = new URLSearchParams(outbound.calls[0]?.body ?? "");
+    assert.deepEqual(
+      [exchange.get("client_id"), exchange.get("client_secret")],
+      [SAVED_CLIENT_ID, SAVED_CLIENT_SECRET],
+      "the code is exchanged with one saved pair, the one whose client id the sign-in opened with"
+    );
+  });
+});
+
+test("a sign-in whose installed connector cannot be read when the provider returns says so and writes nothing", async (t) => {
+  const outbound = recordOutbound();
+  t.after(outbound.restore);
+  await withInstalledCalendar(async (asUrl) => {
+    const { address, started } = await startSignIn(asUrl, "google-calendar");
+    assert.equal(started.status, 201, started.text);
+    const installed = String(process.env.PDPP_CONNECTOR_PRELOAD_DIR);
+    const entrypoints = readdirSync(installed, { recursive: true })
+      .map(String)
+      .filter((file) => file.endsWith(join("dist", "collection-profile.mjs")));
+    assert.ok(entrypoints.length > 0, "the installed copy has an entrypoint");
+    for (const file of entrypoints) appendFileSync(join(installed, file), "// changed on disk\n");
+    assert.ok(address);
+    const finished = await returnFromProvider(asUrl, address);
+    await t.test("nothing is sent to the provider", () => {
+      assert.deepEqual(outbound.calls, []);
+    });
+    await t.test("no connection is written", () => {
+      assert.deepEqual(createSqliteConnectorInstanceStore().listByOwner("owner_local"), []);
+    });
+    await t.test("the answer says the connector could not be read", () => {
+      assert.equal(finished.status, 503, finished.text.slice(0, 300));
+      assert.equal((finished.body.error as Json | undefined)?.code, "provider_auth_release_unreadable");
+    });
   });
 });
