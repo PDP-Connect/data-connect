@@ -4,6 +4,8 @@
 // dependency wrote about a way (its label, its needs, its description) reaches the page; those stay
 // in Technical details.
 
+import type { Observation } from "@tnunamak/gozar";
+
 /** `{assistant}` in a line is the assistant the person is connecting, or "your assistant". */
 export type WayText = {
   /** The row's name in the list. */
@@ -59,14 +61,27 @@ export const WAY_TEXT: Readonly<Record<string, WayText>> = {
 /**
  * Said above the list when the address is for an assistant on the internet and no way that keeps the same
  * address is ready on this computer. `assistant` is the assistant's name from the page's own data. `way` is
- * the name of a way in this computer's list that keeps its address and is not ready yet, or null when the
- * list has none; the second sentence is then left out.
+ * a way in this computer's list that keeps its address and is not ready yet, by name, and whether its data
+ * says it needs an account that is free; or null when the list has none, and the second sentence is left out.
  */
-export const stableAddressNeeded = (assistant: string, way: string | null): string =>
-  `${assistant} needs an address that stays the same.${way ? ` One way to get one: ${way}.` : ""}`;
+export const stableAddressNeeded = (assistant: string, way: { name: string; freeAccount: boolean } | null): string =>
+  `${assistant} needs an address that stays the same.${way ? ` One way to get one: ${way.name}${way.freeAccount ? ", with a free account" : ""}.` : ""}`;
 
-/** True when the way's address can stop working within minutes. */
-export const isQuickTest = (providerId: string): boolean => WAY_TEXT[providerId]?.quickTest === true;
+export type AddressStability = "stable" | "ephemeral";
+type WayAddress = { providerId?: string | null; addressStability?: Observation<AddressStability> };
+
+/** Use the reported address kind when known. Otherwise keep the legacy quick-test answer. */
+export function wayAddressStability({ providerId, addressStability }: WayAddress): AddressStability {
+  if (addressStability?.known === true) return addressStability.value;
+  return providerId && WAY_TEXT[providerId]?.quickTest === true ? "ephemeral" : "stable";
+}
+
+/** An unknown port leaves the note undecided. A known port settles whether there is a note. */
+export function addressPortNote(hasPort: boolean | undefined, note?: string | null): string | null | undefined {
+  if (hasPort === undefined) return undefined;
+  return hasPort && note?.trim() ? note : null;
+}
+
 /** The way's name inside a sentence. A way with no text of ours is "the service", never the dependency's own label. */
 export const serviceName = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "the service";
 /** The way's name in the list, or null when this console has no words for it. */
@@ -75,3 +90,9 @@ export const wayTitle = (providerId: string): string | null => WAY_TEXT[provider
 export const serviceHeading = (providerId: string): string => WAY_TEXT[providerId]?.service ?? "The service";
 /** Who may read what passes through, as the subject of a sentence. */
 export const readerName = (providerId: string): string => WAY_TEXT[providerId]?.reader ?? serviceHeading(providerId);
+
+export const SETUP_APPROVAL_DETAILS = "Everything this approval covers";
+export const PARTIAL_SETUP_APPROVAL_DETAILS = "What is known so far about this approval";
+export const READER_UNSTATED = "This way does not say who can read what passes through.";
+export const SETUP_INPUT_SOURCE = "Where to get it";
+export const TRAFFIC_READERS_LABEL = "Who can read the traffic";

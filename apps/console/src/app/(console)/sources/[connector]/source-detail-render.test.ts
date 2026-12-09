@@ -9,10 +9,12 @@ import * as navigation from "next/navigation";
 import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { recountRenderCounts } from "../../../../../../../reference-implementation/test/fixtures/recount-render-counts.ts";
 import { hasPrimaryOwnerLocalDeviceRemediation } from "../../lib/source-actionability.ts";
 import { sourceStateSentence, sourceStatusWords, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import { AGREEMENT_STATES, agreementPractice } from "./agreement-practice.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
+import * as practice from "./source-page-practice.ts";
 
 const NO_SEND_FAILURE = /could not send/;
 const NOW = new Date("2026-11-24T12:00:00.000Z");
@@ -154,6 +156,28 @@ mock.module(new URL("./source-update-view-model.ts", import.meta.url).href, {
   namedExports: { buildSourceUpdateModel: () => null },
 });
 
+const longAccountName = "avery.long.account.for.workspace@engineering.example.test";
+mock.module(new URL("./source-page-practice.ts", import.meta.url).href, {
+  namedExports: {
+    ...practice,
+    buildSourcePracticeModel: (state: string) => {
+      if (state !== "heading-account-wrap") return practice.buildSourcePracticeModel(state);
+      const model = practice.buildSourcePracticeModel("other-accounts");
+      const device = buildRecoveryDemoModel(1).sourceInstances[0];
+      assert.ok(model && device);
+      return {
+        ...model,
+        source: { ...model.source, display_name: longAccountName },
+        sourceInstances: [device, {
+          ...device,
+          connector_instance_id: "cin_heading_second",
+          source_instance_id: "src_heading_second",
+        }],
+      };
+    },
+  },
+});
+
 const renderedPage = (async () => {
   const { default: ConnectorPage } = await import("../../data-sources/[connector]/page.tsx");
   return ConnectorPage;
@@ -164,6 +188,18 @@ async function renderDemo(demo: string): Promise<JSDOM> {
   const page = await ConnectorPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo }) });
   return new JSDOM(renderToStaticMarkup(page));
 }
+
+test("the source route keeps its full account under the service title and breaks after punctuation", async () => {
+  const { window } = await renderDemo("heading-account-wrap");
+  const header = window.document.querySelector("header.rr-g-page__head");
+  assert.equal(header?.querySelector("h1")?.textContent, "Northwind");
+  const account = [...(header?.querySelectorAll("p") ?? [])].find((line) => line.textContent === longAccountName);
+  assert.ok(account, "the full account is visible under the service title");
+  assert.deepEqual(
+    [...account.querySelectorAll("wbr")].map((point) => point.previousSibling?.textContent?.slice(-1)),
+    [".", ".", ".", ".", "@", ".", "."],
+  );
+});
 
 function visibleOutsideDetails(dom: JSDOM): string {
   const document = dom.window.document.cloneNode(true) as Document;
@@ -636,9 +672,22 @@ test("empty kinds collapse and missing measurement never claims permanent loss",
   assert.doesNotMatch(visibleOutsideDetails(await renderDemo("partly-some-lost")), /Some are not copied/, "a row says what is held; the gap is on the main line once");
 });
 
+test("the title is the source's name; the account is named under it only when two connections of the source exist", async () => {
+  const one = (await renderDemo("long-account-name")).window.document;
+  assert.equal(one.querySelector("h1")?.textContent, "Northwind", "the title is the source's own name, not the connection's label");
+  assert.equal(one.querySelector(".rr-g-page__source-account"), null, "one connection: nothing under the title");
+  assert.doesNotMatch(one.querySelector("header")?.textContent ?? "", /deliberately long account/);
+  const two = (await renderDemo("two-accounts")).window.document;
+  assert.equal(two.querySelector("h1")?.textContent, "Northwind");
+  assert.equal(two.querySelector(".rr-g-page__source-account")?.textContent, "Work", "two connections: the account is the line under the title");
+  const count = two.querySelector(".rr-g-page__count");
+  assert.ok(count, "the count has a line of its own");
+  assert.equal(two.querySelector("h1")?.contains(count), false, "the count is not squeezed beside the title");
+  assert.match(count?.textContent ?? "", /records?$/);
+});
+
 test("short service names stay in sentences and other accounts exclude this source", async () => {
   const document = (await renderDemo("long-account-name")).window.document;
-  assert.match(document.querySelector("h1")?.textContent ?? "", /deliberately long account/);
   const schedule = [...document.querySelectorAll("section")].find((node) => node.querySelector("h2")?.textContent === "Schedule");
   assert.doesNotMatch(schedule?.textContent ?? "", /deliberately/);
   const others = (await renderDemo("own-account")).window.document;
@@ -973,7 +1022,7 @@ test("newest records distinguish an unavailable feed from a confirmed empty feed
     const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
     assert.match(doc.body.textContent ?? "", /Newest records/);
     if (failed) {
-      assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /newest records[\s\S]*Reload/);
+      assert.match(doc.querySelector('[role="alert"]')?.textContent ?? "", /newest records[\s\S]*Try again/);
     } else {
       assert.match(doc.body.textContent ?? "", /No records yet/);
       assert.doesNotMatch(doc.body.textContent ?? "", /Could not load the newest records/);
@@ -1111,4 +1160,19 @@ test("the Details sentence names a kind as its heading does, keeping the service
     assert.match(page.window.document.querySelector("h1")?.textContent ?? "", /^USAA/);
     assert.deepEqual(detailSentences(page), [`${count} USAA ${noun} could not be copied.`]);
   }
+});
+
+test("a source's page keeps its last count and words it as being recounted while the recount is pending", async () => {
+  const { ConnectorPageView } = await import("./source-page.tsx");
+  const base = buildRecoveryDemoModel(16, false);
+  const count = (input: Pick<typeof base.source, "total_records" | "total_records_state">) => {
+    const model = { ...base, source: { ...base.source, stream_records: [], ...input } };
+    const doc = new JSDOM(renderToStaticMarkup(createElement(ConnectorPageView, { language: "en-US", model, now: NOW.toISOString(), updateDemo: null }))).window.document;
+    return doc.querySelector(".rr-g-page__count")?.textContent ?? null;
+  };
+  assert.equal(count({ total_records: 3, total_records_state: "stale" }), "3 records (being recounted)");
+  assert.equal(count({ total_records: 1, total_records_state: "stale" }), "1 record (being recounted)");
+  assert.equal(count({ total_records: 3, total_records_state: "known" }), "3 records");
+  assert.equal(count(recountRenderCounts.measuredZero), "0 records (being recounted)", "a kept zero is still a kept number");
+  assert.equal(count(recountRenderCounts.unobserved), null, "a count never observed shows no count");
 });

@@ -89,3 +89,43 @@ test("the catalog response carries each way fact exactly as the library declares
     }
   }
 });
+
+test("the inventory projection preserves declared way facts and omits absent facts", () => {
+  const fields = {
+    displayName: { known: true, value: "Public address" },
+    addressStability: { known: true, value: "stable" },
+    needsAccount: { known: true, value: true },
+    portInAddress: { known: false, reason: "decided-at-start" },
+    portNote: "Made-up note the way wrote about its port.",
+    accountFree: { known: true, value: false },
+  } as const;
+  const unobserved = { known: false, reason: "not-observed" } as const;
+  const available = { state: "available", reason: "ready" } as const;
+  const provider = {
+    label: "Public address",
+    reach: "internet",
+    transport: "https",
+    availability: { session: available, attached: available, durable: available },
+    configuration: { revision: "revision-1", scopeId: "scope-1", actions: [], inputRequirements: [], credentials: {}, values: {} },
+    copy: { human: { name: unobserved, address: unobserved, summary: unobserved, setup: unobserved } },
+    idleTimeoutMs: unobserved,
+    facts: [],
+    prerequisites: [],
+  } satisfies Omit<Parameters<typeof projectInventory>[0]["providers"][number], "providerId">;
+  const catalog = {
+    schemaVersion: 1,
+    catalogRevision: "catalog-1",
+    observedAt: "2026-12-08T00:00:00.000Z",
+    providers: [{ ...provider, providerId: "declared", ...fields }, { ...provider, providerId: "absent" }],
+  };
+  const project = (providers: typeof catalog.providers) =>
+    projectInventory({ ...catalog, providers });
+  const [declared] = project(catalog.providers.slice(0, 1)).providers;
+  for (const [key, value] of Object.entries(fields)) {
+    assert.deepEqual(Reflect.get(declared!, key), value, key);
+  }
+  const [absent] = project(catalog.providers.slice(1)).providers;
+  for (const key of Object.keys(fields)) {
+    assert.equal(Object.hasOwn(absent!, key), false, key);
+  }
+});

@@ -172,6 +172,7 @@ export default async function StreamPage({
   let latestSourceRun: RefConnectorRunSummary | null = null;
   let streamCollectionFacts: StreamCollectionFacts | null = null;
   let declaredFieldTypes: DeclaredFieldTypes = {};
+  let fieldSchemas: Record<string, unknown> = {};
   let attachments: readonly DeclaredAttachment[] = [];
   let fieldSchemaTypes: Readonly<Record<string, string>> = {};
   // Declared field roles drive the row's honest title and money preview.
@@ -228,6 +229,10 @@ export default async function StreamPage({
     streamLabel = sourceRecordLabel(streamName, connectorManifest?.streams);
     const maybeStream = connectorManifest?.streams?.find((s) => s.name === streamName);
     streamManifest = (maybeStream ?? null) as StreamManifest | null;
+    fieldSchemas = {
+      ...Object.fromEntries(Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, field]) => [name, field.schema])),
+      ...(streamManifest?.schema as { properties?: Record<string, unknown> } | undefined)?.properties,
+    };
     streamRecordTotal =
       typeof streamMetadata?.record_count === "number" && Number.isFinite(streamMetadata.record_count)
         ? Math.max(0, Math.floor(streamMetadata.record_count))
@@ -303,7 +308,7 @@ export default async function StreamPage({
   // the existing empty-cell handling holds.
   const cellText = (record: StreamRecord, column: string): string => {
     const value = record.data?.[column];
-    const formatted = formatRecordFieldValue(value, column, declaredFieldTypes[column], fieldSchemaTypes[column], record.data);
+    const formatted = formatRecordFieldValue(value, column, declaredFieldTypes[column], fieldSchemaTypes[column], record.data, language);
     if (formatted) {
       return formatted.text;
     }
@@ -316,7 +321,7 @@ export default async function StreamPage({
   const recordPreviewFor = (record: StreamRecord) => {
     const data = record.data ?? {};
     const { kind } = classifyRecordKind(streamName, data, declaredFieldTypes, undefined, declaredRoles);
-    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments);
+    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments, language, fieldSchemas);
   };
 
   // A shown record with no text of its own reads "No text". A stream that declares no content fields is never judged.
@@ -436,6 +441,7 @@ export default async function StreamPage({
                         columns={columns}
                         declaredFieldTypes={declaredFieldTypes}
                         fieldSchemaTypes={fieldSchemaTypes}
+                        language={language}
                         record={r}
                       />
                     </div>
@@ -656,18 +662,20 @@ function RecordCard({
   columns,
   declaredFieldTypes,
   fieldSchemaTypes,
+  language,
 }: {
   record: StreamRecord;
   columns: string[];
   declaredFieldTypes: DeclaredFieldTypes;
   fieldSchemaTypes: Readonly<Record<string, string>>;
+  language: string;
 }) {
   return (
     <div>
       <dl className="pdpp-caption rr-g-auto-grid grid gap-x-3 gap-y-1">
         {columns.map((c) => {
           const raw = record.data?.[c];
-          const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data);
+          const formatted = formatRecordFieldValue(raw, c, declaredFieldTypes[c], fieldSchemaTypes[c], record.data, language);
           const structured = formatted ? null : formatStructuredCell(raw);
           const dateValue = isDateValue(raw) ? raw : null;
           let v: string;

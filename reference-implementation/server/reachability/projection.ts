@@ -4,6 +4,7 @@ import type {
   ConsentDisclosures,
   ConfigurationDraft as Draft,
   Fact,
+  Observation,
   Configuration as ProviderConfiguration,
   ProviderInventory,
   RouteView as Route,
@@ -14,6 +15,22 @@ import type {
 
 type RuntimeConsentReview = Awaited<ReturnType<typeof import("@tnunamak/gozar").reviewRouteConsent>>;
 type ProviderList = Awaited<ReturnType<typeof import("@tnunamak/gozar").listProviders>>;
+
+// gozar#118 adds these facts. The installed version can still omit them.
+type AddressAndAccountFacts = {
+  inventory: {
+    accountFree?: Observation<boolean>;
+    portInAddress?: Observation<boolean>;
+    portNote?: string | null;
+  };
+  address: {
+    portInAddress?: boolean | null;
+    portNote?: string | null;
+  };
+};
+type OptionalWayFacts = "addressStability" | "displayName" | "needsAccount";
+type InventoryProvider = Omit<ProviderInventory, OptionalWayFacts> &
+  Partial<Pick<ProviderInventory, OptionalWayFacts>> & AddressAndAccountFacts["inventory"];
 
 function consentValue(value: ConsentDisclosures): unknown {
   if (!value || typeof value !== "object") {
@@ -77,6 +94,14 @@ function disclosure(input: SetupAction["disclosure"]) {
     text: input.text,
   };
 }
+function projectObtainSource(value: string | null | undefined) {
+  if (!value) return {};
+  const url = URL.parse(value);
+  return url?.protocol === "https:" && !url.username && !url.password
+    ? { obtainUrl: url.href }
+    : { hasRejectedObtainUrl: true };
+}
+
 export function projectAction(action: SetupAction) {
   const snapshot = action.consent;
   const scope = snapshot?.scope;
@@ -126,7 +151,7 @@ export function projectAction(action: SetupAction) {
     instructions: action.instructions,
     kind: action.kind,
     label: action.label,
-    obtainUrl: action.obtainUrl,
+    ...projectObtainSource(action.obtainUrl),
     required: action.required,
     secretLabel: action.secretLabel,
     step: action.step ? {
@@ -146,7 +171,7 @@ export function projectAction(action: SetupAction) {
     valuePlaceholder: action.valuePlaceholder,
   };
 }
-function observation<T>(input: { known: true; value: T } | { known: false; reason: string }) {
+function observation<T>(input: Observation<T>) {
   return input.known ? { known: true as const, value: input.value } : { known: false as const, reason: input.reason };
 }
 export function projectSetupOperation(operation: SetupOperation) {
@@ -183,7 +208,7 @@ export function projectConfiguration(config: ProviderConfiguration) {
       id: field.id,
       kind: field.kind,
       label: field.label,
-      obtainUrl: field.obtainUrl,
+      ...projectObtainSource(field.obtainUrl),
       required: field.required,
       secret: field.secret,
       validation: field.validation,
@@ -250,15 +275,18 @@ export function projectCandidate(candidate: RouteCandidate) {
     providerId: candidate.providerId,
   };
 }
-export function projectInventory(list: ProviderList) {
+export function projectInventory(list: Omit<ProviderList, "providers"> & { providers: InventoryProvider[] }) {
   return {
     catalogRevision: list.catalogRevision,
     observedAt: list.observedAt,
-    providers: list.providers.map((provider: ProviderInventory) => ({
+    providers: list.providers.map((provider) => ({
       // Way facts, as the library declares them; the page chooses the words.
-      addressStability: observation(provider.addressStability),
-      displayName: observation(provider.displayName),
-      needsAccount: observation(provider.needsAccount),
+      ...(provider.addressStability === undefined ? {} : { addressStability: observation(provider.addressStability) }),
+      ...(provider.displayName === undefined ? {} : { displayName: observation(provider.displayName) }),
+      ...(provider.needsAccount === undefined ? {} : { needsAccount: observation(provider.needsAccount) }),
+      ...(provider.accountFree === undefined ? {} : { accountFree: observation(provider.accountFree) }),
+      ...(provider.portInAddress === undefined ? {} : { portInAddress: observation(provider.portInAddress) }),
+      ...(provider.portNote === undefined ? {} : { portNote: provider.portNote }),
       availability: Object.fromEntries(
         Object.entries(provider.availability as Record<string, { state: string; reason: string }>).map(
           ([usage, availability]) => [usage, { reason: availability.reason, state: availability.state }]
@@ -317,6 +345,8 @@ export function projectRoute(
   presentation?: ReturnType<typeof import("./presentation.ts").routePresentation>
 ) {
   const proof = route.verification;
+  const address: (Route["properties"]["address"] & AddressAndAccountFacts["address"]) | undefined = route.properties?.address;
+  const { portInAddress, portNote } = address ?? {};
   return {
     presentation,
     actions: route.actions,
@@ -343,6 +373,12 @@ export function projectRoute(
     approvedConsentFactsDigest: journaled?.approvedConsentFactsDigest ?? null,
     origin: route.origin,
     ownership: route.ownership,
+    ...(portInAddress === undefined && portNote === undefined ? {} : {
+      properties: { address: {
+        ...(portInAddress === undefined ? {} : { portInAddress }),
+        ...(portNote === undefined ? {} : { portNote }),
+      } },
+    }),
     published: route.published,
     routeState: route.routeState,
     state: route.state,

@@ -169,6 +169,7 @@ import {
   getManifestForStorageBinding,
   introspect,
   issueOAuthAuthorizationCodeForDeviceCode,
+  pendingOAuthReturnHost,
   issueOAuthAuthorizationCodeForPackageDeviceCode,
   listActiveTokensForOwnerClient,
   listCimdDocuments,
@@ -180,7 +181,6 @@ import {
   registerDynamicClient,
   requireGrantContractAgainstManifest,
   requireResolvedPersistedGrantState,
-  getRegisteredClient,
   resolveOAuthClient,
   endAppAccess,
   revokeGrant,
@@ -211,6 +211,7 @@ import {
 } from "./connection-identity.ts";
 import { type ConnectorManifestLike, connectionConfigEntriesFromManifest } from "./connection-setup-plan.ts";
 import {
+  assertConnectorInstanceWriteSettings,
   type ConnectorInstanceWriteOwnership,
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
@@ -243,7 +244,7 @@ import {
   readLocalCollectorArtifactDigest,
   readLocalCollectorRelease,
 } from "./local-collector-profiles.ts";
-import { getLatestConnectorRunSummary, getManifestRefreshPolicy } from "./connector-run-evidence.ts";
+import { getLatestConnectorRunSummary, getManifestRefreshPolicy, getSavingStop } from "./connector-run-evidence.ts";
 import {
   buildConnectorAwareFreshness,
   buildConnectorDiscoveryItem,
@@ -445,7 +446,6 @@ import {
   mountAsAgentConnectToken,
 } from "./routes/as-agent-connect.ts";
 import { mountAsAuthorize } from "./routes/as-authorize.ts";
-import { redirectHost } from "../lib/app-access.ts";
 import { mountAsConsent } from "./routes/as-consent.ts";
 import { createConsentSourceNameLookup, type ConsentPickerCapabilities } from "./routes/as-consent-ui-helpers.ts";
 import { mountAsDcr } from "./routes/as-dcr.ts";
@@ -4433,7 +4433,7 @@ async function persistContentAddressedBlob({
       recordKey,
       stream,
     });
-  });
+  }, undefined, { phase: "ingest-blob", purpose: "record_save" });
 }
 
 async function persistContentAddressedBlobWithinFence({
@@ -7316,7 +7316,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
     resolveIssuer: resolveAsIssuer,
-    resolveReturnHost: async (clientId: string) => redirectHost((await getRegisteredClient(clientId))?.metadata.redirect_uris),
+    resolveReturnHost: async (clientId: string, deviceCode: string | null) =>
+      deviceCode ? (await pendingOAuthReturnHost(deviceCode, clientId)) ?? null : null,
     // A page render names sources from registered manifests only. The picker's
     // catalog fallback refreshes the signed registry over the network, which can
     // hold a page for about a minute; an unnamed source shows its declared name.
@@ -9047,6 +9048,7 @@ async function startServerOwned(
   const connectorEnvironmentPolicy = resolveConnectorEnvironmentPolicy(opts);
   setConnectorSummaryReconcileObservationSink(createConnectorSummaryReconcileObservationSink(logger));
   const nativeConfig = validateNativeConfiguration(opts);
+  assertConnectorInstanceWriteSettings();
   const storageBackend = (
     resolveStorageBackend as (...args: unknown[]) => {
       backend: string;
@@ -11199,6 +11201,7 @@ export function createReferenceSchedulerManager({
             ownerToken: opts.ownerToken,
             priorityClass: opts.priorityClass,
             recoveryOnly: opts.recoveryOnly === true,
+            ...(opts.savingResumeTry ? { savingResumeTry: opts.savingResumeTry } : {}),
             rsUrl: opts.rsUrl,
             triggerKind: opts.triggerKind,
           } as import("../runtime/controller.ts").RunNowOptions);
@@ -11337,6 +11340,11 @@ export function createReferenceSchedulerManager({
       // the back-off gate clear a stale failure streak when a genuine success
       // has occurred since, so automation resumes. Returns null on no success or
       // probe error (never fabricates a success that would suppress back-off).
+      // The newest run is read inside the scheduled person's own runs.
+      getSavingStop: (connectorId, connectorInstanceId, scheduledOwnerSubjectId) =>
+        getSavingStop(connectorId, connectorInstanceId, async (sourceId, instanceId) =>
+          (await listSpineCorrelations("run", { connectorInstanceId: instanceId, limit: 1, sourceId, sourceKind: "connector", subjectId: scheduledOwnerSubjectId })).summaries[0]
+        ),
       getLastSuccessfulRunAt: async (connectorId, connectorInstanceId, scheduledOwnerSubjectId) => {
         try {
           const summary = await getLatestConnectorRunSummary(connectorId, scheduledOwnerSubjectId, "succeeded", connectorInstanceId);

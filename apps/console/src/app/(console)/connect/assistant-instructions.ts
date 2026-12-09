@@ -5,6 +5,7 @@
 export const assistantInstructions = [
   {
     name: "ChatGPT",
+    copyKind: "address",
     checkedAt: "2026-11-26",
     help: "https://help.openai.com/en/articles/12584461-developer-mode-and-full-mcp-connectors-in-chatgpt-beta",
     steps: [
@@ -15,6 +16,7 @@ export const assistantInstructions = [
   },
   {
     name: "Claude",
+    copyKind: "address",
     checkedAt: "2026-11-26",
     help: "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
     steps: [
@@ -25,12 +27,14 @@ export const assistantInstructions = [
   },
   {
     name: "Claude Code",
+    copyKind: "command",
     checkedAt: "2026-11-25",
     help: "https://code.claude.com/docs/en/mcp",
     steps: ["Run the command below in your terminal, then open Claude Code and use “/mcp” to sign in."],
   },
   {
     name: "Another app",
+    copyKind: "address",
     checkedAt: "2026-11-25",
     help: null,
     steps: ["Give your app the address above. Follow its help page to add a remote server."],

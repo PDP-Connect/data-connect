@@ -16,7 +16,9 @@ test("the hosted sign-in page for several people explains recovery inline", asyn
     const html = await response.text();
     assert.equal(html.match(/Forgot password\?/gu)?.length, 1);
     assert.match(html, /Forgot password\? <a href="\/owner\/recover">Use your recovery code<\/a> to choose a new password/u);
-    assert.match(html, /Need an invite\? Ask them too\./u);
+    assert.match(html, /Need an invite\? Ask the person who manages this DataConnect\./u);
+    // Admin help is not built yet, so the page must not offer it.
+    assert.doesNotMatch(html, /turned on help|ask them\./iu);
     assert.doesNotMatch(html, /Ask whoever installed DataConnect/u);
   } finally {
     await world.close();

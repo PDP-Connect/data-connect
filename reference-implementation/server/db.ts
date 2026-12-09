@@ -24,6 +24,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
@@ -1951,6 +1952,9 @@ CREATE TABLE IF NOT EXISTS records (
   record_key    TEXT NOT NULL,
   record_json   TEXT NOT NULL,
   emitted_at    TEXT NOT NULL,
+  -- When this server first copied the record: this server's clock at the first copy (never the envelope's emitted_at), set
+  -- once on insert and never updated. NULL for rows copied before the column existed.
+  first_copied_at TEXT,
   -- The record's SEMANTIC time (when the thing happened): the manifest
   -- consent_time_field / cursor_field value from record_json, coerced to ISO
   -- (epoch-aware), falling back to emitted_at when no semantic field is declared
@@ -2534,6 +2538,10 @@ CREATE TABLE IF NOT EXISTS retained_size_connection (
   record_rejection_count       INTEGER NOT NULL DEFAULT 0,
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
+  measured_at                   TEXT,
+  measured_bytes                INTEGER,
+  -- The row's generation when measured_at/measured_bytes were published. A later write moves generation past it.
+  measured_generation           INTEGER NOT NULL DEFAULT 0,
   -- Bytes of the blob rows this connection stored, each blob once (blob_bytes above counts a blob once per record
   -- bound to it). A person's total storage sums this column.
   blob_owned_bytes              INTEGER NOT NULL DEFAULT 0,
@@ -2590,6 +2598,14 @@ CREATE TABLE IF NOT EXISTS retained_size_record_family (
   dirty                         INTEGER NOT NULL DEFAULT 1,
   computed_at                   TEXT,
   PRIMARY KEY(connector_instance_id, stream, record_family)
+);
+
+-- One row. A full rebuild replaces every row it measures, so the row generations restart; this counter does not.
+-- A refresh pass reads it before it reads anything and publishes only if it is unchanged, so a pass that began
+-- before a rebuild can never publish into the rows the rebuild wrote.
+CREATE TABLE IF NOT EXISTS retained_size_epoch (
+  id    INTEGER PRIMARY KEY CHECK (id = 1),
+  epoch INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS retained_size_top_rows (
@@ -3433,6 +3449,10 @@ function ensureRetainedSizeStoredFigureColumns(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "retained_size_connection", "blob_owned_bytes", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "retained_size_connection", "generation", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "retained_size_connection", "initialised", "INTEGER NOT NULL DEFAULT 0");
+  // Do not infer a full measurement from inherited mutable figures or a timestamp.
+  addColumnIfMissing(raw, "retained_size_connection", "measured_at", "TEXT");
+  addColumnIfMissing(raw, "retained_size_connection", "measured_bytes", "INTEGER");
+  addColumnIfMissing(raw, "retained_size_connection", "measured_generation", "INTEGER NOT NULL DEFAULT 0");
   for (const column of ["earliest_ingested_at", "latest_ingested_at", "earliest_record_time", "latest_record_time", "consent_time_field"]) {
     addColumnIfMissing(raw, "retained_size_stream", column, "TEXT");
   }
@@ -7229,6 +7249,8 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   }
   migrateLocalDeviceConnectorInstances(raw, opts);
   migrateRecordSemanticTimeColumn(raw);
+  // Deliberately nullable: existing writes do not prove when a record was first copied.
+  addColumnIfMissing(raw, "records", "first_copied_at", "TEXT");
   raw.exec(`
 DROP INDEX IF EXISTS idx_records_lookup;
 DROP INDEX IF EXISTS idx_records_version;
@@ -7237,6 +7259,10 @@ DROP INDEX IF EXISTS idx_blob_bindings_record;
 CREATE INDEX IF NOT EXISTS idx_records_lookup ON records(connector_instance_id, stream, record_key);
 CREATE INDEX IF NOT EXISTS idx_records_version ON records(connector_instance_id, stream, version);
 CREATE INDEX IF NOT EXISTS idx_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC);
+CREATE INDEX IF NOT EXISTS idx_records_placement_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC)
+  WHERE COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_records_placement_missing ON records(connector_instance_id, stream)
+  WHERE deleted = 0 AND COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NULL;
 CREATE INDEX IF NOT EXISTS idx_records_canonical_count ON records(connector_instance_id, deleted, stream, emitted_at);
 CREATE INDEX IF NOT EXISTS idx_record_changes_record ON record_changes(connector_instance_id, stream, record_key, version);
 CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connector_instance_id, stream, emitted_at);
@@ -7576,6 +7602,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
+    raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
+      typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);
 
     // SQLite connection settings are not part of a serialized database. The

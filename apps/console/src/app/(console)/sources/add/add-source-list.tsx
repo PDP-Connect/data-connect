@@ -21,24 +21,31 @@ import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
 import { RetrySourceSetup } from "./retry-source-setup.tsx";
 import { SourceSetupLink } from "./source-setup-link.tsx";
 import { useDeveloperMode } from "./use-developer-mode.ts";
-import { groupAddSourceWays } from "./add-source-service-rows.ts";
+import { extraLabelsForAddSourceRows, groupAddSourceWays, matchingAddSourceWayTitle } from "./add-source-service-rows.ts";
 
-function ServiceRow({ row, wayTitle }: { row: AddSourceRow; wayTitle?: string }) {
-  const { action, block } = row;
+function ServiceRow({ row, wayTitle, extraLabel }: { row: AddSourceRow; wayTitle?: string | undefined; extraLabel?: string | undefined }) {
+  const { action, block, collisionWay } = row;
   const blockLinks = block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
   const isSimpleLink = action && !block && row.accountCount === 0;
+  const accessibleName = extraLabel ? `${collisionWay?.accessibleName ?? row.displayName}, ${extraLabel}` : collisionWay?.accessibleName;
   return (
-    <li className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
+    <li aria-label={isSimpleLink ? undefined : accessibleName} className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
       <Row
+        aria-label={isSimpleLink ? accessibleName : undefined}
         action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}
         href={isSimpleLink ? action.href : undefined}
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
         name={row.displayName}
         prefetch={false}
-        second={row.method || wayTitle || row.accountCount > 0 ? (
+        second={collisionWay || row.method || wayTitle || extraLabel || row.accountCount > 0 ? (
           <>
-            {row.method ? <span className="block">{row.method}</span> : null}
-            {wayTitle && wayTitle !== row.method ? <span className="block">{wayTitle}</span> : null}
+            {collisionWay ? <>
+              <span className="block">{collisionWay.title}</span>
+            </> : <>
+              {row.method ? <span className="block">{row.method}</span> : null}
+              {wayTitle && wayTitle !== row.method ? <span className="block">{wayTitle}</span> : null}
+            </>}
+            {extraLabel ? <span className="block">{extraLabel}</span> : null}
             {row.accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
           </>
         ) : undefined}
@@ -59,12 +66,16 @@ function ServiceRow({ row, wayTitle }: { row: AddSourceRow; wayTitle?: string })
   );
 }
 
-function ServiceWays({ name, ways, search }: { name: string; ways: readonly AddSourceRow[]; search: string }) {
+function ServiceWays({ name, ways, search, extraLabels }: {
+  name: string;
+  ways: readonly AddSourceRow[];
+  search: string;
+  extraLabels: ReadonlyMap<string, string>;
+}) {
   const first = ways[0];
   if (!first) return null;
   if (ways.length === 1) {
-    const title = first.way?.title;
-    return <ServiceRow row={first} wayTitle={search && title?.toLowerCase().includes(search) ? title : undefined} />;
+    return <ServiceRow row={first} wayTitle={matchingAddSourceWayTitle(first, search)} extraLabel={extraLabels.get(first.connectorKey)} />;
   }
   const supported = ways.filter((way) => way.publicTier === "supported" && way.action && !way.block);
   const pick = supported.length === 1 ? supported[0] : undefined;
@@ -78,6 +89,7 @@ function ServiceWays({ name, ways, search }: { name: string; ways: readonly AddS
       <ul>
         {ordered.map((way) => {
           const title = way.way?.title ?? way.displayName;
+          const extraLabel = extraLabels.get(way.connectorKey);
           const blockLinks = way.block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
           const second = [
             way === pick ? "Recommended" : null,
@@ -90,7 +102,7 @@ function ServiceWays({ name, ways, search }: { name: string; ways: readonly AddS
                 href={way.action && !way.block ? way.action.href : undefined}
                 name={title}
                 prefetch={false}
-                second={second}
+                second={extraLabel ? <>{second}<span className="block">{extraLabel}</span></> : second}
               >
                 {blockLinks.length || way.block?.checkAgain ? (
                   <div className="rr-g-stack">
@@ -160,12 +172,16 @@ export function AddSourceList({
   const shownServiceIds = new Set(shownRows.flatMap((row) => row.serviceId ? [row.serviceId] : []));
   const shownBlocked = result.kind === "rows" ? result.blocked : [];
   const joinsService = (row: AddSourceRow) => row.serviceId && shownServiceIds.has(row.serviceId);
+  const allServicesBlocked = !searchNeedle && shownRows.length === 0 && shownBlocked.length > 0;
   const groups = groupAddSourceWays([...shownRows, ...shownBlocked.filter(joinsService)]);
-  const separateBlocked = groupAddSourceWays(shownBlocked.filter((row) => !joinsService(row)));
+  const separateBlocked = !model.catalogLoading && (searchNeedle || allServicesBlocked)
+    ? groupAddSourceWays(shownBlocked.filter((row) => !joinsService(row)))
+    : [];
+  const extraLabels = extraLabelsForAddSourceRows([...groups, ...separateBlocked], searchNeedle);
   const computerRows = groups.filter((group) => group.ways.every((row) => row.group === "computer"));
   const mainRows = groups.filter((group) => group.ways.some((row) => row.group !== "computer"));
-  const allServicesBlocked =
-    !searchText.trim() && result.kind === "rows" && result.rows.length === 0 && result.blocked.length > 0;
+  const renderGroup = (group: (typeof groups)[number]) =>
+    <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} extraLabels={extraLabels} />;
   return (
     <div className={`grid gap-4 ${LIST_WIDTH}`}>
       {model.catalogLoading ? (
@@ -209,21 +225,21 @@ export function AddSourceList({
         <>
           {mainRows.length ? (
             <ul className={LIST_COLUMNS} data-testid="add-source-list">
-              {mainRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
+              {mainRows.map(renderGroup)}
             </ul>
           ) : null}
           {computerRows.length && !mainRows.length ? (
             <>
               <p className="rr-g-second">{ADD_SOURCE_COPY.computerSetupNote}</p>
               <ul className={LIST_COLUMNS} data-testid="add-source-list">
-                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
+                {computerRows.map(renderGroup)}
               </ul>
             </>
           ) : null}
           {computerRows.length && mainRows.length ? (
             <RowGroup label={ADD_SOURCE_COPY.computerSetup} note={ADD_SOURCE_COPY.computerSetupNote}>
               <ul className={LIST_COLUMNS} data-testid="add-source-computer">
-                {computerRows.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
+                {computerRows.map(renderGroup)}
               </ul>
             </RowGroup>
           ) : null}
@@ -233,14 +249,14 @@ export function AddSourceList({
               <SourceSetupLink link={ADD_SOURCE_COPY.dataSourceUpdates} tone="outlined" />
             </div>
           ) : null}
-          {separateBlocked.length && !model.catalogLoading && (searchNeedle || allServicesBlocked) ? (
+          {separateBlocked.length ? (
             <RowGroup
               action={allServicesBlocked ? <SourceSetupLink link={ADD_SOURCE_COPY.backToSources} tone="plain" /> : undefined}
               label={ADD_SOURCE_COPY.unavailable}
               note={allServicesBlocked ? ADD_SOURCE_COPY.unavailableNote : undefined}
             >
               <ul className={LIST_COLUMNS}>
-                {separateBlocked.map((group) => <ServiceWays key={group.id} name={group.name} ways={group.ways} search={searchNeedle} />)}
+                {separateBlocked.map(renderGroup)}
               </ul>
             </RowGroup>
           ) : null}

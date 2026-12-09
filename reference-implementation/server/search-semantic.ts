@@ -60,6 +60,7 @@ import {
   parseSearchSemanticParams,
   SearchSemanticRequestError,
 } from "../operations/rs-search-semantic/index.ts";
+import { resolveClientBindingConnectorId } from "../operations/search-binding-connector-id.ts";
 import {
   listActiveOwnerBindingsForConnectors,
   resolveCanonicalConnectorInstanceIdsForBindings,
@@ -2869,7 +2870,7 @@ async function rebuildSemanticIndexForStream({
             )
           ,
             undefined,
-            { phase: "semantic-backfill" }
+            { background: true, phase: "semantic-backfill" }
           )
         );
       } else {
@@ -2883,7 +2884,7 @@ async function rebuildSemanticIndexForStream({
             });
           },
           undefined,
-          { phase: "semantic-backfill" }
+          { background: true, phase: "semantic-backfill" }
         );
       }
       await semanticRepairPhase("after-field-batch-publish", repairScope);
@@ -3527,7 +3528,7 @@ async function prunePhysicalVecInventory(scope: SemanticRepairScope): Promise<vo
         }
         assertSemanticRepairBackend(scope);
       });
-    });
+    }, undefined, { purpose: "other" });
     afterOrdinal = page.at(-1)?.inventory_ordinal ?? afterOrdinal;
     await yieldImmediate();
   }
@@ -3614,7 +3615,7 @@ async function pruneSemanticIndexCandidates(scope: SemanticRepairScope): Promise
           }
         });
       }
-    });
+    }, undefined, { purpose: "other" });
     after = page.at(-1) as SemanticIndexCandidate;
     await yieldImmediate();
   }
@@ -3680,7 +3681,7 @@ async function pruneRemovedSemanticStream({
       ]);
       deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
     });
-  });
+  }, undefined, { purpose: "other" });
 }
 
 /** Read-only two-way identity proof. Counts, cursors and progress are not certificates. */
@@ -4085,7 +4086,7 @@ async function rebuildSemanticBackfillInstance({
         deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
       });
     }
-  });
+  }, undefined, { purpose: "other" });
   log(
     `[PDPP] Semantic index rebuild completed for ${connectorId} stream='${stream}' ` +
       `(records=${recordsToScan}, indexed=${indexed})`
@@ -4150,7 +4151,7 @@ async function deleteSemanticNonParticipatingStream({
           deleteBackfillProgress({ connectorId, connectorInstanceId, stream });
         });
       }
-    });
+    }, undefined, { purpose: "other" });
   }
 }
 
@@ -5086,7 +5087,8 @@ export async function runSemanticSearch({
     resolveClientBindings: async (clientActor, { connectionId }) => {
       const grantResolved = await resolveGrantManifest(tokenInfo);
       const baseManifest = grantResolved.manifest as SemanticSearchManifest;
-      const connectorId = (baseManifest.storage_binding?.connector_id || baseManifest.connector_id) as string;
+      // The grant's connector, by the same rule each binding is planned with.
+      const connectorId = resolveClientBindingConnectorId({ manifest: baseManifest });
       const ownerSubjectIdForGrant =
         (tokenInfo.grant?.subject?.id as string | undefined) || tokenInfo.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID;
       const grantStreams = clientActor?.grant?.streams || [];
@@ -5099,7 +5101,7 @@ export async function runSemanticSearch({
       ];
       const resolveSemanticFanInBindings = resolveFanInBindings as unknown as (args: {
         authorizedInstanceIds: string[];
-        connectorId: string;
+        connectorId: string | null;
         connectorInstanceIdHint: string | null;
         ownerSubjectId: string;
         requestConnectionId: string | null;
@@ -5117,7 +5119,7 @@ export async function runSemanticSearch({
           ...baseManifest,
           storage_binding: {
             ...(baseManifest.storage_binding || {}),
-            connector_id: b.connectorId || connectorId,
+            connector_id: b.connectorId || connectorId || undefined,
             connector_instance_id: b.connectorInstanceId,
           },
         },

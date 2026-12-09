@@ -5,6 +5,7 @@ import test, { mock } from "node:test";
 import * as React from "react";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
+mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => false } });
 // The skip cookie is absent: a person who never skipped setup opens Home.
 mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 

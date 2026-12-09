@@ -1,6 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { attachmentFields, attachmentsText, type DeclaredAttachment, parseTimestampValue } from "@pdpp/display";
+import { attachmentFields, attachmentsText, type DeclaredAttachment, formattedRecordText, isPageCode, parseTimestampValue } from "@pdpp/display";
+// #1245 owns the display package's index; the role-name type is read from its file until that lands.
+import { undeclaredActorPresentation } from "../../explore/explore-presentation.ts";
+import type { DeclaredFieldRoleName } from "../../../../../../../reference-implementation/vendor/display/src/record/declared-field-roles.ts";
 
 /**
  * The reading view: a record whose children are text somebody wrote, read in order.
@@ -12,7 +15,7 @@ import { attachmentFields, attachmentsText, type DeclaredAttachment, parseTimest
  *   - the order: the child stream's `cursor_field`, the field the resource server sorts a list by;
  *   - who the actor values are: the actor field's `x_pdpp_actor_values`, lists of actor values by class:
  *     `self` (the owner: "You"), `service` (the data source: its own name), `other` (shown as written)
- *     and `step` (system or tool rows, not shown by themselves). Without it no author is named;
+ *     and `step` (system or tool rows, not shown by themselves). Without it readable sender names are shown as words;
  *   - when it was written: the child field declaring `x_pdpp_role: event-time`;
  *   - the path: a boolean child field declaring `x_pdpp_role: reading-path`. A child where it is false is
  *     an alternative (a regenerated reply) and is left out. A source that emits alternatives and does not
@@ -73,15 +76,16 @@ export interface ReadingEdge {
   /** The text encoding the manifest declares for the body, when it declares one. */
   bodyEncoding?: string;
   /** Explicitly declared CommonMark body; bare strings are literal. */
-  bodyMarkdown?: true;
+  bodyMediaType?: unknown;
   /** Which class each actor value is (the owner, the service, other, a step), when the manifest declares it. */
   actorValues?: Record<string, ActorClass>;
+  actorValuesDeclared?: true;
   attachments?: readonly DeclaredAttachment[];
   /** The boolean child field that is true on the path to read, when the manifest declares one. */
   pathField?: string;
 }
 
-function fieldWithRole(stream: ReadingStream, role: string): string | undefined {
+function fieldWithRole(stream: ReadingStream, role: DeclaredFieldRoleName): string | undefined {
   return Object.entries(stream.schema?.properties ?? {}).find(([, property]) => property?.x_pdpp_role === role)?.[0];
 }
 
@@ -100,7 +104,8 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
     return null;
   }
   const pathField = fieldWithRole(child, "reading-path");
-  const actorValues = declaredActorValues(child.schema?.properties?.[actorField]?.x_pdpp_actor_values);
+  const actorProperty = child.schema?.properties?.[actorField];
+  const actorValues = declaredActorValues(actorProperty?.x_pdpp_actor_values);
   const properties = child.schema?.properties ?? {};
   const attachments = attachmentFields(properties);
   const isEventTime = (field: string) => properties[field]?.x_pdpp_role === "event-time" && properties[field]?.format === "date-time";
@@ -111,10 +116,10 @@ function edgeFor(child: ReadingStream, parentStream: string): ReadingEdge | null
   return {
     actorField,
     ...(attachments.length ? { attachments } : {}),
-    ...(actorValues ? { actorValues } : {}),
+    ...(actorValues ? { actorValues } : actorProperty && Object.hasOwn(actorProperty, "x_pdpp_actor_values") ? { actorValuesDeclared: true as const } : {}),
     ...(typeof encoding === "string" ? { bodyEncoding: encoding } : {}),
     bodyField,
-    ...(body?.contentMediaType === "text/markdown" ? { bodyMarkdown: true as const } : {}),
+    ...(body?.contentMediaType !== undefined ? { bodyMediaType: body.contentMediaType } : {}),
     childStream: child.name,
     ...(eventTimeField ? { eventTimeField } : {}),
     foreignKey: relation.foreign_key,
@@ -166,12 +171,6 @@ export function readingParentOf(
   return null;
 }
 
-/** A kind's list name as one thing, for a link back to it: "Your conversations" becomes "conversation". */
-export function singularKind(label: string): string {
-  const plain = label.replace(/^your\s+/i, "").trim().toLowerCase();
-  return /s$/.test(plain) && !/ss$/.test(plain) ? plain.slice(0, -1) : plain;
-}
-
 // Only these code units are ever written as \uXXXX escapes by the safe-escape encoding.
 const SAFE_ESCAPE = /\\u([0-9A-F]{4})/g;
 function isEscapedUnit(unit: number): boolean {
@@ -197,13 +196,16 @@ export function decodeDeclaredText(text: string, encoding: string | undefined): 
 /** The owner, the data source, or another actor whose declared value is shown as written. */
 export type ReadingAuthor = { who: "self" } | { who: "service" } | { who: "other"; name: string };
 
-/** Who an actor value is, by the classes the manifest declares. Null when it names nobody: not listed, or a step. */
-export function readingAuthorOf(actorValues: Record<string, ActorClass> | undefined, actor: unknown): ReadingAuthor | null {
-  const actorClass = typeof actor === "string" ? actorValues?.[actor] : undefined;
-  if (actorClass === "other" && typeof actor === "string") {
-    return { name: actor, who: "other" };
+/** One decision for the sender label and the visibility of an undeclared actor field. */
+export function readingActorDecision(actorValues: Record<string, ActorClass> | undefined, actor: string, actorValuesDeclared = false): { by: ReadingAuthor | null; hide: boolean; undeclared: boolean } {
+  if (!actorValues && !actorValuesDeclared) {
+    const { name, hide } = undeclaredActorPresentation(actor);
+    return { by: name ? { who: "other", name } : null, hide, undeclared: true };
   }
-  return actorClass === "self" || actorClass === "service" ? { who: actorClass } : null;
+  const actorClass = actorValues?.[actor];
+  const by: ReadingAuthor | null = actorClass === "other" ? { name: actor, who: "other" }
+    : actorClass === "self" || actorClass === "service" ? { who: actorClass } : null;
+  return { by, hide: false, undeclared: false };
 }
 
 /** How an author is named to the reader: the owner "You", the service by the source's name, another as written. */
@@ -213,23 +215,23 @@ export function readingAuthorLabel(by: ReadingAuthor, sourceName: string): strin
 
 /** A message to read, or a run of steps between messages that is not read unless opened. */
 export type ReadingItem =
-  | { kind: "message"; id: string; /** Who wrote it, when the manifest says which actor values are whom. */ by: ReadingAuthor | null; text: string; markdown?: true; eventAt?: string }
+  | { kind: "message"; id: string; /** The display author, when one can be named. */ by: ReadingAuthor | null; text: string; markdown?: true; eventAt?: string }
   | { kind: "steps"; id: string; steps: { id: string; text: string }[] };
 
 /**
  * The records with something to read. A record with no text is not a row. A record whose actor the
- * manifest declares a `step` joins the run of steps around it; messages name their author only when
- * the manifest declares what the actor value is.
+ * manifest declares a `step` joins the run of steps around it; undeclared sender values do not form steps.
  */
 export function readingEntries(
   records: readonly { id: string; data: Record<string, unknown> }[],
   edge: ReadingEdge,
 ): ReadingItem[] {
   const items: ReadingItem[] = [];
+  const bodySchema = { contentMediaType: edge.bodyMediaType };
   for (const record of records) {
     const raw = record.data[edge.bodyField];
     const body = typeof raw === "string" ? decodeDeclaredText(raw, edge.bodyEncoding) : "";
-    const hasBody = Boolean(body.trim());
+    const hasBody = Boolean(body.trim()) && !isPageCode(body, bodySchema);
     const text = hasBody ? body : attachmentsText(record.data, edge.attachments ?? []) ?? "";
     if (!text) {
       continue;
@@ -244,10 +246,10 @@ export function readingEntries(
         items.push({ id: record.id, kind: "steps", steps: [{ id: record.id, text }] });
       }
     } else {
-      const by = readingAuthorOf(edge.actorValues, actor);
+      const by = typeof actor === "string" ? readingActorDecision(edge.actorValues, actor, edge.actorValuesDeclared).by : null;
       const rawTime = edge.eventTimeField ? record.data[edge.eventTimeField] : undefined;
       const time = typeof rawTime === "string" ? parseTimestampValue(rawTime) : null;
-      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(hasBody && edge.bodyMarkdown ? { markdown: true as const } : {}) });
+      items.push({ by, id: record.id, kind: "message", text, ...(time?.kind === "instant" ? { eventAt: time.dateTime } : {}), ...(hasBody && formattedRecordText(body, edge.bodyMediaType) ? { markdown: true as const } : {}) });
     }
   }
   return items;

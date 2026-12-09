@@ -600,3 +600,17 @@ test("a request counts only as a plain call whose answer is bound with const and
 	// An answer asserted inline holds no name and is not cited: bind it with const.
 	assert.equal(sends(`assert.equal((await ${fetchIt}).status, 1);`), false);
 });
+
+test("pages about running the server are the admin's; a person keeps their own script access page", () => {
+	for (const path of [
+		"/settings/people",
+		"/settings/data-source-updates",
+		"/settings/how-people-sign-in",
+		"/settings/remote-access",
+		"/server-checks",
+		"/server-checks/technical",
+		"/server-checks/sign-in-apps-for-data-sources",
+		"/server-checks/access-for-scripts-and-tools/technical",
+	]) assert.equal(manifest.entries[`console page ${path}`]?.class, "admin", path);
+	assert.equal(manifest.entries["console page /server-checks/access-for-scripts-and-tools"]?.class, "person");
+});

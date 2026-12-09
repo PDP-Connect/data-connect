@@ -1703,7 +1703,7 @@ async function persistFailedEvidence(
         }
         writeTransaction(() => persistFailedEvidenceSqlite(connectorInstanceId, failedRow));
       },
-      ownership
+      ownership, { purpose: "other" }
     );
     return true;
   } catch {
@@ -2299,7 +2299,7 @@ async function repairCandidateSqlite(connectorInstanceId: string): Promise<Repai
           upsertSqliteEvidenceRow(db, built);
         }
         return { deferred, failed: false, persisted: true, row: built };
-      })
+      }), undefined, { purpose: "other" }
     );
   } catch (err) {
     // `PostgresStatementTimeoutError` cannot occur on this branch —
@@ -2765,7 +2765,7 @@ async function scanPostgresCanonicalStreamsPage(
         { lockConnectorInstanceId: connectorInstanceId }
       );
       return { outOfAllowanceAtAdmission, page };
-    });
+    }, undefined, { purpose: "other" });
   } catch (err) {
     // `SET LOCAL statement_timeout` remains active for the receipt upsert
     // after the bounded page read. Translate a cancellation from any
@@ -3142,7 +3142,7 @@ async function repairCandidatePostgres(
           return { deferred, failed: false, persisted: true, row: built };
         },
         { lockConnectorInstanceId: connectorInstanceId }
-      )
+      ), undefined, { purpose: "other" }
     );
   } catch (err) {
     logRepairFailure(connectorInstanceId, reasonCodeForRepairFailure(err, REASON_CODES.RECORD_SNAPSHOT_FAILED), err);
@@ -4028,7 +4028,7 @@ async function deleteEvidenceIfConnectorInstanceMissing(connectorInstanceId: str
           return deleted.changes > 0;
         })
       );
-    });
+    }, undefined, { purpose: "other" });
   } catch {
     // A failed fence acquisition leaves the disposable evidence row in place;
     // the next scoped observation will retry the exact recheck.

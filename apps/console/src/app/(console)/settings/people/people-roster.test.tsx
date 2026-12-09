@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PeopleRosterModel } from "./people-model.ts";
+import { type PeopleRosterModel, peopleRoster } from "./people-model.ts";
 
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 
@@ -78,4 +78,49 @@ test("people roster renders identity, sign-in method, space and separate invitat
   assert.ok(document.body.textContent?.includes("512 B"));
   assert.ok(document.body.textContent?.includes("Bring back"));
   assert.equal(document.querySelector('button[aria-label="More actions for Sam Rivera"]'), null);
+});
+
+test("the Remove step says what stops now and that the data is kept for 7 days", async () => {
+  const { confirmationWords } = await import("./people-roster.tsx");
+  assert.equal(
+    confirmationWords("remove", "Maya Rivera"),
+    "Their data sources stop syncing, and their apps and anything else they connected lose access now. Their data here is deleted in 7 days. Until then you can bring them back."
+  );
+  assert.match(confirmationWords("pause", "Maya Rivera"), /^Maya Rivera can’t sign in, their sources stop syncing/);
+});
+
+test("a person whose size is not known yet shows no figure and no waiting word", async () => {
+  const { PeopleRoster } = await import("./people-roster.tsx");
+  // The server sends null until every one of a person's data sources has been measured.
+  const parsed = peopleRoster.parse({
+    people: [
+      {
+        id: "owner",
+        current: true,
+        canRestore: false,
+        name: "Sam Rivera",
+        signInName: "sam",
+        signInContact: null,
+        signInMethod: "Password",
+        role: "admin",
+        state: "active",
+        storageBytes: null,
+      },
+    ],
+    invites: [],
+  });
+  const { document } = new JSDOM(
+    renderToStaticMarkup(
+      <PeopleRoster
+        cancelInvite={async () => ({ ok: true })}
+        changePerson={async () => ({ ok: true })}
+        inviteAction={<button type="button">Invite someone</button>}
+        roster={{ ...parsed, now: 1_000_000 }}
+      />
+    )
+  ).window;
+  const row = document.querySelector("li")?.textContent ?? "";
+  assert.ok(row.includes("Sam Rivera") && row.includes("sam"), "the row still shows who they are");
+  assert.ok(!/calculating|measuring|counting|\bGB\b|\bMB\b|\bB\b/i.test(row), "no size and no waiting word");
+  assert.equal([...document.querySelectorAll("li p")].at(-1)?.textContent, "", "the empty cell stays so the columns line up");
 });

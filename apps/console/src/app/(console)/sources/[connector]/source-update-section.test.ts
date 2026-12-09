@@ -68,9 +68,11 @@ function updateRead(overrides: Partial<ConnectorUpdatesRead> = {}): ConnectorUpd
 test("the update read uses connector identity and names only other data sources", async () => {
   const model = await buildSourceUpdateModel("claude_code", "Claude Code workstation", async () => updateRead());
   assert.deepEqual(model, {
+    confirmed: true,
     connectorKey: "claude-code",
     currentVersion: "1.4.0",
     otherSources: ["Claude Code personal", "Claude Code work"],
+    targetDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     targetVersion: "1.5.0",
   });
 });
@@ -106,9 +108,11 @@ test("Update is outlined and the shared-source copy names both other sources", a
   const SourceUpdateSlot = await sourceUpdateSection;
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
     demoModel: {
+      confirmed: true,
       connectorKey: "claude-code",
       currentVersion: "1.4.0",
       otherSources: ["Claude Code personal", "Claude Code work"],
+      targetDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       targetVersion: "1.5.0",
     },
     displayName: "Claude Code workstation",
@@ -119,7 +123,7 @@ test("Update is outlined and the shared-source copy names both other sources", a
   assert.match(html, /<button[^>]*aria-label="Update Claude Code workstation"[^>]*class="[^"]*pdpp-btn--ghost[^"]*"[^>]*>Update<\/button>/);
 });
 
-test("a failed update read shows an unavailable alert", async () => {
+test("a failed update read shows nothing on the source page: it is never a reason to reload", async () => {
   const SourceUpdateSlot = await sourceUpdateSection;
   const model = await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); });
   const html = renderToStaticMarkup(createElement(SourceUpdateSlot, {
@@ -128,7 +132,8 @@ test("a failed update read shows an unavailable alert", async () => {
     version: "1.4.0",
   }));
   // DIRECTION.md, one data source Version: the version line must not claim newness without proof.
-  assert.match(html, /Could not check for data source updates/);
+  assert.equal(html, "");
+  assert.doesNotMatch(html, /reload|refresh|Could not check/i);
   assert.doesNotMatch(html, /newest/);
   assert.doesNotMatch(html, /Version 1\.5\.0 is ready/);
 });
@@ -187,4 +192,30 @@ test("with no update available, or no way to check, the page promises no fix and
   const unavailable = await buildSourceUpdateModel("claude-code", "Current", async () => { throw Object.assign(new Error("offline"), { name: "ReferenceServerUnreachableError" }); });
   const unavailableHtml = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: unavailable, displayName: "Northwind", mayFix: true, version: null }));
   assert.doesNotMatch(unavailableHtml, /may fix|Update Northwind/);
+});
+
+test("an offer read from a kept catalog says the newest version is not confirmed, and never says ready", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const kept = await buildSourceUpdateModel("claude-code", "Claude Code workstation", async () =>
+    updateRead({ snapshot: { ...SNAPSHOT, catalogNotFresh: { fetchedAt: "2026-12-01T00:00:00Z" } } })
+  );
+  assert.ok(kept && kept !== "unavailable");
+  assert.equal(kept.confirmed, false);
+  for (const mayFix of [false, true]) {
+    const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: kept, displayName: "Northwind", mayFix, version: null }));
+    assert.match(html, /could not confirm the newest update for Northwind/);
+    assert.doesNotMatch(html, /1\.5\.0|version/i, "this page says no version numbers");
+    assert.match(html, /checks again before updating/);
+    assert.doesNotMatch(html, /is ready|available and may fix this/);
+  }
+});
+
+test("an offer read from a fresh catalog is ready and is confirmed", async () => {
+  const SourceUpdateSlot = await sourceUpdateSection;
+  const fresh = await buildSourceUpdateModel("claude-code", "Claude Code workstation", async () => updateRead());
+  assert.ok(fresh && fresh !== "unavailable");
+  assert.equal(fresh.confirmed, true);
+  const html = renderToStaticMarkup(createElement(SourceUpdateSlot, { demoModel: fresh, displayName: "Northwind", version: null }));
+  assert.match(html, /An update for Northwind is ready\./);
+  assert.doesNotMatch(html, /could not confirm/);
 });
