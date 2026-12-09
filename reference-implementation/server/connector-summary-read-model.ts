@@ -49,6 +49,7 @@ import {
   postgresPersonConnectionFilter,
   requireStorageScope,
   requireSystemScope,
+  systemScope,
   type SystemScope,
   sqlitePersonConnectionFilter,
 } from "./person-scope.ts";
@@ -314,14 +315,15 @@ function evidenceColumnsSql(revisionExpr: string): string {
 }
 
 /**
- * The person's own evidence reads, and the one write (`markDirty`) that is
- * still keyed by a connection id alone: its callers hold no person scope yet.
+ * The person's own evidence reads and the one dirty write keyed by connection id.
+ * Scope is required; callers that do not yet hold a PersonScope use
+ * `markConnectorSummaryEvidenceDirty` (the backward-compat shim backed by the
+ * install-wide store) until their own conversion lands.
  */
-function createConnectorSummaryStore() {
+function createConnectorSummaryStore(scope: PersonScope) {
   if (isPostgresStorageBackend()) {
     return {
       async listEvidence(
-        scope: PersonScope,
         {
           connectorInstanceId,
           connectorInstanceIds,
@@ -369,6 +371,7 @@ function createConnectorSummaryStore() {
         // is `NaN`, which Postgres's bigint column rejects, so nullish binds
         // SQL `NULL`.
         const boundSourceEventSeq = normalizeSourceEventSeq(sourceEventSeq);
+        const person = postgresPersonConnectionFilter(scope, 4);
         await postgresQuery(
           `UPDATE connector_summary_evidence
               SET dirty = 1,
@@ -377,15 +380,15 @@ function createConnectorSummaryStore() {
                   canonical_evidence_revision = canonical_evidence_revision + 1,
                   list_summary_projection_reason_code = 'canonical_evidence_dirty',
                   source_event_seq = COALESCE($3, source_event_seq)
-            WHERE connector_instance_id = $1`,
-          [connectorInstanceId, sanitized, boundSourceEventSeq]
+            WHERE connector_instance_id = $1
+              AND ${person.sql}`,
+          [connectorInstanceId, sanitized, boundSourceEventSeq, person.param]
         );
       },
     };
   }
   return {
     listEvidence(
-      scope: PersonScope,
       {
         connectorInstanceId,
         connectorInstanceIds,
@@ -426,6 +429,7 @@ function createConnectorSummaryStore() {
       sanitized?: string | null;
       sourceEventSeq?: unknown;
     }) {
+      const person = sqlitePersonConnectionFilter(scope);
       getDb()
         .prepare(
           `UPDATE connector_summary_evidence
@@ -435,9 +439,10 @@ function createConnectorSummaryStore() {
                   canonical_evidence_revision = canonical_evidence_revision + 1,
                   list_summary_projection_reason_code = 'canonical_evidence_dirty',
                   source_event_seq = COALESCE(?, source_event_seq)
-            WHERE connector_instance_id = ?`
+            WHERE connector_instance_id = ?
+              AND ${person.sql}`
         )
-        .run(sanitized, normalizeSourceEventSeq(sourceEventSeq), connectorInstanceId);
+        .run(sanitized, normalizeSourceEventSeq(sourceEventSeq), connectorInstanceId, ...person.binds);
     },
   };
 }
@@ -563,6 +568,28 @@ function createInstallWideSummaryStore(system: SystemScope) {
                   canonical_evidence_revision = canonical_evidence_revision + 1,
                   list_summary_projection_reason_code = 'canonical_evidence_dirty'`,
           [sanitized]
+        );
+      },
+      async markOneDirty({
+        connectorInstanceId,
+        sanitized,
+        sourceEventSeq,
+      }: {
+        connectorInstanceId: string;
+        sanitized?: string | null;
+        sourceEventSeq?: unknown;
+      }) {
+        const boundSourceEventSeq = normalizeSourceEventSeq(sourceEventSeq);
+        await postgresQuery(
+          `UPDATE connector_summary_evidence
+              SET dirty = 1,
+                  state = 'stale',
+                  last_error = $2,
+                  canonical_evidence_revision = canonical_evidence_revision + 1,
+                  list_summary_projection_reason_code = 'canonical_evidence_dirty',
+                  source_event_seq = COALESCE($3, source_event_seq)
+            WHERE connector_instance_id = $1`,
+          [connectorInstanceId, sanitized, boundSourceEventSeq]
         );
       },
       async markAllDiscoveryFailed({
@@ -743,6 +770,28 @@ function createInstallWideSummaryStore(system: SystemScope) {
         )
         .run(sanitized);
     },
+    markOneDirty({
+      connectorInstanceId,
+      sanitized,
+      sourceEventSeq,
+    }: {
+      connectorInstanceId: string;
+      sanitized?: string | null;
+      sourceEventSeq?: unknown;
+    }) {
+      getDb()
+        .prepare(
+          `UPDATE connector_summary_evidence
+              SET dirty = 1,
+                  state = 'stale',
+                  last_error = ?,
+                  canonical_evidence_revision = canonical_evidence_revision + 1,
+                  list_summary_projection_reason_code = 'canonical_evidence_dirty',
+                  source_event_seq = COALESCE(?, source_event_seq)
+            WHERE connector_instance_id = ?`
+        )
+        .run(sanitized, normalizeSourceEventSeq(sourceEventSeq), connectorInstanceId);
+    },
     markAllDiscoveryFailed({
       sanitized,
       connectorInstanceIds,
@@ -827,8 +876,8 @@ export async function listConnectorSummaryEvidence(
     connectorInstanceIds?: readonly string[] | null | undefined;
   } = {}
 ) {
-  const store = createConnectorSummaryStore();
-  const rows = await store.listEvidence(scope, { connectorInstanceId, connectorInstanceIds });
+  const store = createConnectorSummaryStore(scope);
+  const rows = await store.listEvidence({ connectorInstanceId, connectorInstanceIds });
   return (rows as Row[]).map(shapeEvidenceRow);
 }
 
@@ -1054,14 +1103,47 @@ export function shapeEvidenceRow(row: Row) {
 // ---------------------------------------------------------------------------
 
 /**
- * Mark one connection's evidence dirty. Best-effort: a marker failure is
- * non-fatal because the canonical state (connector_instances + retained_size_*)
- * is untouched and a subsequent reconcile/rebuild repairs the row. Same
- * dirty-on-failure contract as the retained-size projection.
+ * Mark one connection's evidence dirty — scoped form. Best-effort: a marker
+ * failure is non-fatal because the canonical state (connector_instances +
+ * retained_size_*) is untouched and a subsequent reconcile/rebuild repairs the
+ * row. Same dirty-on-failure contract as the retained-size projection.
  *
  * `sourceEventSeq`, when provided, records the monotonic seq of the event that
  * dirtied the row so a later reconcile can detect it is acting on the freshest
  * cause. It is advisory metadata, never load-bearing for correctness.
+ *
+ * Callers that do not yet hold a PersonScope use the unscoped shim
+ * `markConnectorSummaryEvidenceDirty` until their own conversion lands.
+ */
+export async function markConnectorSummaryEvidenceDirtyForPerson(
+  scope: PersonScope,
+  {
+    connectorInstanceId,
+    reason,
+    sourceEventSeq,
+  }: {
+    connectorInstanceId?: string | null;
+    reason?: unknown;
+    sourceEventSeq?: unknown;
+  } = {}
+) {
+  if (!connectorInstanceId) {
+    return;
+  }
+  const sanitized = reason ? sanitizeProjectionError(reason) : null;
+  try {
+    const store = createConnectorSummaryStore(scope);
+    await store.markDirty({ connectorInstanceId, sanitized, sourceEventSeq });
+  } catch {
+    // Best-effort marker; rebuild/reconcile will repair.
+  }
+}
+
+/**
+ * Backward-compat shim: mark one connection's evidence dirty without a person
+ * scope. Routes through the install-wide store (SystemScope) so the scoped
+ * `createConnectorSummaryStore.markDirty` is never called without a scope.
+ * Callers should migrate to `markConnectorSummaryEvidenceDirtyForPerson`.
  */
 export async function markConnectorSummaryEvidenceDirty({
   connectorInstanceId,
@@ -1077,8 +1159,10 @@ export async function markConnectorSummaryEvidenceDirty({
   }
   const sanitized = reason ? sanitizeProjectionError(reason) : null;
   try {
-    const store = createConnectorSummaryStore();
-    await store.markDirty({ connectorInstanceId, sanitized, sourceEventSeq });
+    const store = createInstallWideSummaryStore(
+      systemScope("summary evidence dirty-mark backward compat — migrate caller to markConnectorSummaryEvidenceDirtyForPerson")
+    );
+    await store.markOneDirty({ connectorInstanceId, sanitized, sourceEventSeq });
   } catch {
     // Best-effort marker; rebuild/reconcile will repair.
   }
