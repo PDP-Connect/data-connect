@@ -451,9 +451,11 @@ export function InviteFlow() {
     case "unavailable":
       return (
         <TaskPage intro="Ask the person who invited you for a new one." title="This invite can’t be used any more">
-          <Link href="/owner/login" prefetch={false}>
-            Sign in
-          </Link>
+          <div className="rr-g-buttons">
+            <Link className={buttonClass({ tone: "outlined" })} href="/owner/login" prefetch={false}>
+              Sign in
+            </Link>
+          </div>
         </TaskPage>
       );
     case "preview-failed":

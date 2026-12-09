@@ -93,3 +93,13 @@ test("near deadlines use the actual time zone at expiry and a seven-day cutoff",
   assert.equal(render("2026-03-07T14:00:00Z"), "");
   assert.equal(render("2026-03-08T15:00:00Z", false), "");
 });
+
+test("a connection's name joins the question with only its first word lowered, so the date keeps its capital", async () => {
+  const { removeConnectionQuestion } = await import("./app-access-words.ts");
+  assert.equal(removeConnectionQuestion("Concert Finder", "Connected Dec 9"), "Remove Concert Finder’s connected Dec 9?");
+  assert.equal(removeConnectionQuestion("Concert Finder", "Connected Dec 9, 2025"), "Remove Concert Finder’s connected Dec 9, 2025?");
+  assert.equal(removeConnectionQuestion("Concert Finder", "Connection"), "Remove Concert Finder’s connection?");
+  const page = await readFile(new URL("./[grantId]/app-page.tsx", import.meta.url), "utf8");
+  assert.match(page, /removeConnectionQuestion\(app\.name, name\)/);
+  assert.doesNotMatch(page, /name\.toLowerCase\(\)/);
+});

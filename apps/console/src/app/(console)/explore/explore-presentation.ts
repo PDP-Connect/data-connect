@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { countWords, formatCount } from "@pdpp/display/plain-words";
-import { humanRecordTitle, humanizeFieldLabel, streamSingularLabel } from "@pdpp/display";
+import { humanRecordTitle, humanizeFieldLabel, type StreamManifestEntry, streamDisplayLabel, streamSingularLabel } from "@pdpp/display";
 import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
 import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
 import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
+import { midSentenceKind } from "../lib/source-record-label.ts";
 import { recordCalendarDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
@@ -146,8 +147,40 @@ export function exploreRecordTitle(entry: TitleInput & TitleDates): string {
   return resolveRecordTitle(entry, entry).title;
 }
 
-export function exploreKindLabel(stream: string): string {
-  return humanizeFieldLabel(stream);
+/** A kind in words: the manifest's own label when it declares one, else the stream name made readable. */
+export function exploreKindLabel(stream: string, declared?: string | undefined): string {
+  return (typeof declared === "string" ? declared.trim() : "") || humanizeFieldLabel(stream);
+}
+
+/** The labels a manifest declares for its kinds, read by the one reader every surface uses. A kind with none is left out. */
+export function declaredKindLabels(streams: readonly Pick<StreamManifestEntry, "display" | "name">[] | undefined): Record<string, string> {
+  const labels: Record<string, string> = {};
+  for (const stream of streams ?? []) {
+    const label = streamDisplayLabel(stream.name, stream as StreamManifestEntry).trim();
+    if (label && label !== stream.name) labels[stream.name] = label;
+  }
+  return labels;
+}
+
+/** Names a kind for one account; without an account it answers only when every account that has the kind says it the same way. */
+export type KindLabeler = (stream: string, connectionId?: string | null) => string;
+
+export function kindLabeler(connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "streamLabels" | "streams">[]): KindLabeler {
+  return (stream, connectionId) => {
+    if (connectionId) return exploreKindLabel(stream, connections.find((connection) => connection.connectionId === connectionId)?.streamLabels?.[stream]);
+    const said = new Set(connections.filter((connection) => connection.streams.includes(stream)).map((connection) => connection.streamLabels?.[stream]));
+    const [only] = said;
+    return exploreKindLabel(stream, said.size === 1 ? only : undefined);
+  };
+}
+
+/**
+ * The number beside the chosen kind in the sidebar: the same exact total the heading prints. Without one it
+ * says the count is only what has loaded so far, never a bare number that could pass for the total.
+ */
+export function exploreKindFacetCount(args: { loaded: number; total: number | null; language: string }): string | null {
+  if (args.total !== null) return formatCount(args.total, args.language);
+  return args.loaded > 0 ? `${formatCount(args.loaded, args.language)} so far` : null;
 }
 
 export interface ExploreDataSourceRow {
@@ -166,7 +199,7 @@ export function exploreDataSourceRows(
     kinds: (groupByConnection.get(connection.connectionId)?.streams ?? []).map((kind) => ({
       count: kind.loadedCount,
       excluded: kind.excluded,
-      label: exploreKindLabel(kind.stream),
+      label: exploreKindLabel(kind.stream, connection.streamLabels?.[kind.stream]),
       selected: kind.selected,
       stream: kind.stream,
     })),
@@ -235,7 +268,7 @@ export function exploreCountLine(args: {
  * Kinds come first, then sources; a chosen exclusion reads "Not …". Names are the ones the rows show.
  */
 export function exploreScopeWords(args: {
-  connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "displayName">[];
+  connections: readonly Pick<ExplorerConnectionFacet, "connectionId" | "displayName" | "streamLabels" | "streams">[];
   excludeConnectionIds: readonly string[];
   excludeStreams: readonly string[];
   selectedConnectionIds: readonly string[];
@@ -243,10 +276,11 @@ export function exploreScopeWords(args: {
 }): string | null {
   const sourceNames = (ids: readonly string[]) =>
     ids.map((id) => args.connections.find((connection) => connection.connectionId === id)?.displayName ?? "Another data source").join(", ");
+  const kindOf = kindLabeler(args.connections.filter((connection) => (args.selectedConnectionIds.length ? args.selectedConnectionIds : args.connections.map((c) => c.connectionId)).includes(connection.connectionId)));
   const parts = [
-    args.selectedStreams.map(exploreKindLabel).join(", "),
+    args.selectedStreams.map((stream) => kindOf(stream)).join(", "),
     sourceNames(args.selectedConnectionIds),
-    args.excludeStreams.length > 0 ? `Not ${args.excludeStreams.map(exploreKindLabel).join(", ")}` : "",
+    args.excludeStreams.length > 0 ? `Not ${args.excludeStreams.map((stream) => kindOf(stream)).join(", ")}` : "",
     args.excludeConnectionIds.length > 0 ? `Not ${sourceNames(args.excludeConnectionIds)}` : "",
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : null;
@@ -290,6 +324,7 @@ export function groupDateFallbackRuns<T extends FallbackSource>(
   bucket: (entry: T) => string = () => "",
   language = DEFAULT_LANGUAGE,
   sourceName: (entry: T) => string | null = entry => entry.sourceName ?? entry.connectionDisplayName ?? "this data source",
+  kindOf: KindLabeler = (stream) => exploreKindLabel(stream),
 ): FeedRowItem<T>[] {
   const items: FeedRowItem<T>[] = [];
   let open: T[] = [];
@@ -297,7 +332,10 @@ export function groupDateFallbackRuns<T extends FallbackSource>(
     const first = open[0];
     if (first && open.length > 1) {
       const source = sourceName(first);
-      const label = `${formatCount(open.length, language)} ${exploreKindLabel(first.stream).toLowerCase()}`;
+      const kind = kindOf(first.stream, first.connectionId);
+      const sourceDisplayName = source ?? first.sourceName ?? first.connectionDisplayName;
+      const noun = midSentenceKind(kind, sourceDisplayName ? { displayName: sourceDisplayName } : undefined) ?? kind;
+      const label = `${formatCount(open.length, language)} ${noun}`;
       items.push({
         label: source === null ? label : `${label} from ${source}`,
         run: open,

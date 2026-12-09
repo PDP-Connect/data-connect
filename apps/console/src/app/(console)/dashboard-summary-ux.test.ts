@@ -21,7 +21,7 @@ const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*retu
 const NO_RETIRED_READS = /getFleetHealthVerdict|getGrantPackageCount|listWebPushSubscriptions/;
 const STATUS_ATTRS = /data-source-id=\{[^}]+\} data-status-row=\{[^}]+\}/;
 const SOURCE_STATUS_PRIMITIVE = /<SourceStatusText/;
-const ERROR_WORDS = /\{message\}[\s\S]*Try again/;
+const ERROR_WORDS = /function ReadFailure[\s\S]*<TryAgainLink[\s\S]*\{message\}/;
 const SYNC_CONTROL = /SyncNowButton|runConnectorNowAction/;
 
 test("Home uses the existing reads, limits, and soft-failure boundary", async () => {
@@ -59,7 +59,7 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   assert.doesNotMatch(overview, SYNC_CONTROL);
   assert.match(overview, /<NeedsYou entries=\{data.needs.map\(homeNeedEntry\)\}/);
   // Home source actions lead to the source; the shared list handles button emphasis.
-  assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
+  assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? need.reviewLabel \?\? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
   // Lead decision (deputy-fixes-1 E2): the packages list is linked from /apps, not Home.
   assert.doesNotMatch(overview, /Packages/);
 });

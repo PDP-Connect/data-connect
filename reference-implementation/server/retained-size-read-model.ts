@@ -740,6 +740,36 @@ export async function listRetainedSizeStreams({ connectorInstanceId, connectorId
 }
 
 /**
+ * Which of a connection's offered streams are known to hold no copied records.
+ *
+ * Known means the connection's counts were read and are current: its connection row exists and is not being
+ * recounted. Then a stream with no row holds nothing, and a stream row that is current and counts zero holds nothing.
+ * Without a current connection row, or for a stream whose own row is being recounted, the count is unread, so the
+ * stream is left out: an unread count never reads as zero.
+ */
+export async function listKnownEmptyStreams({
+  connectorInstanceId,
+  streamNames,
+}: {
+  connectorInstanceId: string | null;
+  streamNames: readonly string[];
+}): Promise<string[]> {
+  if (!connectorInstanceId) {
+    return [];
+  }
+  const [connection] = await listRetainedSizeConnections({ connectorInstanceId });
+  if (!connection || connection.dirty || !connection.computed_at) {
+    return [];
+  }
+  const rows = await listRetainedSizeStreams({ connectorInstanceId });
+  const byName = new Map(rows.map((row) => [String(row.stream), row]));
+  return streamNames.filter((name) => {
+    const row = byName.get(name);
+    return row ? !row.dirty && Number(row.record_count) === 0 : true;
+  });
+}
+
+/**
  * Dual-backend row fetch for the stream grain, keyed by exact instance id
  * (same shape as listRetainedSizeConnectionsByInstanceIds's fetch, one
  * column wider). Callers own id dedup, the empty guard, and grouping.

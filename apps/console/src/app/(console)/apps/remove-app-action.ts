@@ -16,9 +16,10 @@ export async function removeAppAction(input: RemoveAppAccessInput) {
     return {
       ok: result.failed_count === 0,
       failedGrantIds: result.failed_grant_ids,
+      failureReason: result.failed_count ? "partial" as const : null,
       message: result.failed_count ? "Some access could not be removed. Try again." : null,
     };
   } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : APP_ACCESS_REMOVAL_FAILED };
+    return { ok: false, failureReason: "unknown" as const, message: error instanceof Error ? error.message : APP_ACCESS_REMOVAL_FAILED };
   }
 }

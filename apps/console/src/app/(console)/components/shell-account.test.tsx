@@ -4,12 +4,15 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { act } from "react";
+import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SAVED_VIEWS_STORAGE_KEY, savedViewsStorageKey } from "../explore/explore-saved-views.ts";
 import { useOwnerPreferencesScope } from "./owner-account-context.ts";
 import { OwnerAccountGate, OwnerAccountProvider, OwnerAccountScopeBoundary, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
 import { OWNER_ACCOUNT_RECHECK_EVENT } from "./owner-account-recheck.ts";
+
+// The shared UI package is compiled outside this app's tsconfig, so its JSX reads a global React.
+Object.assign(globalThis, { React });
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -529,6 +532,21 @@ test("a new name asked for while a read is on its way is read again after that r
   await act(async () => replies.shift()?.(Response.json({ ...mayaAnswer, name: "Maya Lopez" })));
   assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Maya Lopez", "Maya Lopez"]);
   assert.equal(replies.length, 0);
+});
+
+test("while the session is still being checked there is no Try again; a failed check offers one as a shared button", async () => {
+  let answer!: (response: Response) => void;
+  mount(() => new Promise<Response>((resolve) => { answer = resolve; }));
+  assert.match(host?.textContent ?? "", /Checking your session/);
+  assert.equal(host?.querySelector("button"), null, "nothing has failed, so there is nothing to retry");
+  assert.doesNotMatch(host?.textContent ?? "", /Try again/);
+  await act(async () => { answer(Response.json({ ...mayaAnswer, preferencesScope: "" })); });
+  await flush();
+  assert.match(host?.textContent ?? "", /Your session could not be verified/);
+  const retry = host?.querySelector("button");
+  assert.equal(retry?.textContent, "Try again");
+  assert.equal(retry?.getAttribute("data-slot"), "button", "the shared Button, not a bare control");
+  assert.ok(host?.querySelector(".border-destructive\\/30"), "inside the shared notice");
 });
 
 // jsdom has no layout: give each name box 100 px and each character on show 10 px, so "fits" is decided by the page's own measuring.

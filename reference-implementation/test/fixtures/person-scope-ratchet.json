@@ -455,6 +455,7 @@
     "server/index.ts#buildAsApp.resumeApproval": 1,
     "server/index.ts#buildAsApp.runNow.controller\n          .awaitRun(options.r…(callback)": 1,
     "server/index.ts#buildRsApp.callerSeesAdminTopics": 1,
+    "server/index.ts#buildRsApp.removeDefinition": 1,
     "server/index.ts#createReferenceSchedulerManager.restart.getForwardEvidenceDebt": 1,
     "server/index.ts#getVisibleStreamFreshness": 2,
     "server/index.ts#startServerOwned": 3,
