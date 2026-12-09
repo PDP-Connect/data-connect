@@ -20,7 +20,7 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -65,10 +65,10 @@ let store: ReturnType<typeof createFileConnectorInstallStore>;
 const installOptions: Array<ConnectorInstallOptions | undefined> = [];
 const updateOptions: Array<ConnectorInstallOptions | undefined> = [];
 
-function writeFixture(root: string, version: string): void {
+function writeFixture(root: string, connectorId: string, version: string): void {
 	mkdirSync(join(root, "profile"), { recursive: true });
 	mkdirSync(join(root, "dist"), { recursive: true });
-	writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: CONNECTOR, version }));
+	writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: connectorId, version }));
 	writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
 	writeFileSync(join(root, "provenance.json"), "{}\n");
 }
@@ -111,7 +111,7 @@ before(async () => {
 			{ ...entry, connector_id: EXPERIMENTAL, connector_key: EXPERIMENTAL, digest: `sha256:${"e".repeat(64)}`, latest: true, tier: "experimental", version: "0.1.0" },
 		],
 		dataDir,
-		installArtifact: (root, target) => writeFixture(root, target.version ?? "0.0.0"),
+		installArtifact: (root, target) => writeFixture(root, target.connector_id, target.version ?? "0.0.0"),
 		registerManifest: () => Promise.resolve(),
 		store,
 	});
@@ -220,14 +220,72 @@ test("changing an installed version is an admin's, by update, Reinstall or add",
 	assert.deepEqual(updateOptions, [{ expectDigest: CURRENT_DIGEST }], "an admin's update carries no restriction");
 });
 
-test("a person who is not an admin installs only what the catalog offers to add", async () => {
-	const experimental = async () => (await real.status()).find((record) => record.connectorId === EXPERIMENTAL);
-	for (const route of ["update", "install-for-add"]) {
-		const refused = await post("B", route, true, { connector_id: EXPERIMENTAL, digest: `sha256:${"e".repeat(64)}` });
-		assert.equal(refused.status, 409, `B's ${route} of an experimental release answered ${refused.status}: ${refused.text}`);
-		assert.match(refused.text, /connector_add_not_offered/);
-		assert.equal(await experimental(), undefined, "nothing was installed");
+/** The stored install record as it is, verified or not (status() lists only verified ones). */
+async function stored(connectorId: string) {
+	const record = await store.getActive(connectorId);
+	return record ? { activatedAt: record.activatedAt, digest: record.digest, version: record.version } : null;
+}
+
+/** Files on disk that no longer match what was installed, as after a failed disk or a hand edit. */
+async function damage(connectorId: string): Promise<void> {
+	const record = await store.getActive(connectorId);
+	assert.ok(record, `control: ${connectorId} is installed`);
+	chmodSync(join(record.root, record.entrypointPath), 0o644);
+	writeFileSync(join(record.root, record.entrypointPath), "export const changed = true;\n");
+}
+
+const EXPERIMENTAL_DIGEST = `sha256:${"e".repeat(64)}`;
+
+// The "Experimental data sources" switch lives in each browser and any person can turn it on, so it only changes what
+// the Add page lists. What a person who is not an admin can install is the server's catalog check, on every route.
+test("a person who is not an admin cannot install an experimental release by add, Reinstall or repair", async () => {
+	assert.equal(await stored(EXPERIMENTAL), null, "control: not installed");
+	const add = await post("B", "install-for-add", true, { connector_id: EXPERIMENTAL, digest: EXPERIMENTAL_DIGEST });
+	assert.equal(add.status, 409, `B's add answered ${add.status}: ${add.text}`);
+	assert.match(add.text, /connector_add_not_offered/);
+	assert.equal(await stored(EXPERIMENTAL), null, "the add installed nothing");
+
+	const reinstall = await post("B", "update", true, { connector_id: EXPERIMENTAL });
+	assert.equal(reinstall.status, 409, `B's Reinstall answered ${reinstall.status}: ${reinstall.text}`);
+	assert.match(reinstall.text, /connector_add_not_offered/);
+	assert.equal(await stored(EXPERIMENTAL), null, "the Reinstall installed nothing");
+
+	const byAdmin = await post("A", "update", true, { connector_id: EXPERIMENTAL });
+	assert.equal(byAdmin.status, 200, `control: A installs the experimental release (${byAdmin.status}: ${byAdmin.text})`);
+	await damage(EXPERIMENTAL);
+	const before = await stored(EXPERIMENTAL);
+	const repair = await post("B", "update", true, { connector_id: EXPERIMENTAL });
+	assert.equal(repair.status, 409, `B's repair answered ${repair.status}: ${repair.text}`);
+	assert.match(repair.text, /connector_add_not_offered/);
+	assert.deepEqual(await stored(EXPERIMENTAL), before, "the repair changed nothing");
+	await store.deactivate(EXPERIMENTAL);
+});
+
+test("a person's repair never moves the version", async () => {
+	assert.equal((await stored(CONNECTOR))?.digest, CURRENT_DIGEST, "control: the current release is installed");
+	await damage(CONNECTOR);
+	assert.equal((await real.status()).some((record) => record.connectorId === CONNECTOR), false, "control: its files no longer verify");
+	const repaired = await post("B", "update", true, { connector_id: CONNECTOR });
+	assert.equal(repaired.status, 200, `B's repair of the same release answered ${repaired.status}: ${repaired.text}`);
+	assert.deepEqual(
+		{ digest: (await stored(CONNECTOR))?.digest, version: (await stored(CONNECTOR))?.version },
+		{ digest: CURRENT_DIGEST, version: "2.0.0" },
+		"the repair put back the same version",
+	);
+	assert.equal(await activeDigest(), CURRENT_DIGEST, "and its files verify again");
+
+	assert.equal((await post("A", "install", true, { connector_id: CONNECTOR, digest: OLD_DIGEST })).status, 201, "control: A pins the older version");
+	await damage(CONNECTOR);
+	const before = await stored(CONNECTOR);
+	for (const [route, body] of [
+		["update", { connector_id: CONNECTOR }],
+		["install-for-add", { connector_id: CONNECTOR, digest: CURRENT_DIGEST }],
+	] as const) {
+		const refused = await post("B", route, true, body);
+		assert.ok([403, 409].includes(refused.status), `B's repair by ${route} toward the newer version answered ${refused.status}: ${refused.text}`);
+		assert.deepEqual(await stored(CONNECTOR), before, `B's ${route} changed nothing`);
 	}
+	assert.equal((await post("A", "update", true, { connector_id: CONNECTOR, digest: CURRENT_DIGEST })).status, 200, "control: A updates");
 });
 
 test("a malformed digest is refused before the service", async () => {
