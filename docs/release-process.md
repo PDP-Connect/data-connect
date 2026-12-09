@@ -52,10 +52,10 @@ Re-run the failed automatic workflow in Actions, or dispatch `desktop-release.ym
 Existing manual commands remain available:
 
 ```bash
-npm run release:github -- --version <version> --dry-run
-npm run release:github -- --version <version>
-npm run release:versions
-npm run release:github -- --version <version> --check-version
+pnpm run release:github --version <version> --dry-run
+pnpm run release:github --version <version>
+pnpm run release:versions
+pnpm run release:github --version <version> --check-version
 ```
 
 `release:github` requires a clean target branch (default `main`), bumps and commits `tauri.conf.json`, pushes it, and creates the release. Human-created releases still trigger `release.yml` through `release: created`. Unlike the automatic path, that manual command publishes the release before assets finish. Manual release and automatic release creation should not run concurrently; they can reserve the same version.

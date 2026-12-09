@@ -356,7 +356,7 @@ test("failed backlog reads remain unavailable and never fabricate zero or caught
     health({ detail_gap_backlog: null, unknown_reasons: ["detail_gap_backlog_read_failed"] }),
   );
   assert.deepEqual(panel.progress, { pending: null, pendingOther: null, recovered: null, terminal: null });
-  assert.equal(panel.primarySentence, "Couldn't check for waiting work. Reload to try again.");
+  assert.equal(panel.primarySentence, "Couldn't check for waiting work.");
   assert.doesNotMatch(JSON.stringify(panel), /caught up|0 items/i);
 });
 

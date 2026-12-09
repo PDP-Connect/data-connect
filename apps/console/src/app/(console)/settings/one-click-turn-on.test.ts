@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import { type Action, type FactLine, MAX_PREPARATION_RESTARTS, PreparationStopped, hasEffects, operationOutcome, prepareTurnOn, shortFactLines } from "./prepare-remote-access.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError } from "./reachability-errors.ts";
+import { ownAddressCompleteSetup, ownAddressDraft } from "./own-address-shapes.fixture.ts";
 import { trialConsentAction } from "./real-gozar-shapes.fixture.ts";
 
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, {
@@ -160,6 +161,45 @@ test("the chain waits while the service's own setup is open", async () => {
   const result = await prepareTurnOn(request, choice);
   assert.equal(result.kind, "setup-pending");
   assert.ok(!urls().includes("/drafts/d-1/commit"));
+});
+
+// "Your own address" as the host answered on a real install: the owner gave the address and approved
+// the setup step, the setup is complete, and the draft still lists that step. The host keeps one setup
+// per service and hands that same finished setup back for any step, so stopping on the step again
+// left the page at "Ready to turn on" with nothing to press.
+const ownAddress = (setup: Record<string, unknown> | null) => {
+  const draftId = ownAddressDraft.draftId;
+  const operationId = ownAddressCompleteSetup.operationId;
+  const services = [{
+    providerId: "own-address", providerLabel: "Your own HTTPS address", draftId, usage: "session", committed: false,
+    setup: setup ? { operationId, actionId: "own-address-setup", expectedConfigurationRevision: ownAddressDraft.configuration.revision } : null,
+  }];
+  const recorded = recorder({
+    "/catalog": ok({ ...catalog, providers: [{ ...provider, providerId: "own-address" }] }),
+    "/state": ok({ routes: [], reasons: {}, starting: false, services }),
+    [`/drafts/${draftId}`]: ok(ownAddressDraft),
+    [`/setup-operations/${operationId}`]: ok(setup),
+    [`/drafts/${draftId}/commit`]: ok(ownAddressDraft.configuration),
+    [`/drafts/${draftId}/review`]: ok(review("rev-1", "digest-1")),
+  });
+  return { ...recorded, draftId, operationId, run: () => prepareTurnOn(recorded.request, { providerId: "own-address", usage: "session" }) };
+};
+
+test("your own address: once its setup is complete, the chain commits and prepares Turn on", async () => {
+  const { run, urls, draftId, operationId } = ownAddress(ownAddressCompleteSetup);
+  const result = await run();
+  assert.equal(result.kind, "ready");
+  assert.deepEqual(urls(), ["/catalog", "/state", `/drafts/${draftId}`, `/setup-operations/${operationId}`, `/drafts/${draftId}/commit`, `/drafts/${draftId}/review`]);
+});
+
+test("your own address: before its setup finishes, the chain still waits; with no setup, it stops at the setup step", async () => {
+  const waiting = ownAddress({ ...ownAddressCompleteSetup, state: "authorization-required" });
+  assert.equal((await waiting.run()).kind, "setup-pending");
+  assert.ok(!waiting.urls().includes(`/drafts/${waiting.draftId}/commit`));
+  const fresh = ownAddress(null);
+  const first = await fresh.run();
+  assert.equal(first.kind === "sign-in" && first.action.id, "own-address-setup");
+  assert.ok(!fresh.urls().includes(`/drafts/${fresh.draftId}/commit`));
 });
 
 test("a blocked setup that holds nothing is cancelled, and the chain goes on", async () => {
@@ -375,6 +415,8 @@ test("one line per kind: the sign-in line, the payload reading, the deal fragmen
   for (const kind of ["access", "traffic", "deal"] as const) {
     assert.equal(shortFactLines(lines.filter((line) => line.kind !== kind)), null, `no ${kind} line`);
   }
+  const withLimit = shortFactLines([...lines, { kind: "deal", text: "Has a time limit." }]);
+  assert.equal(withLimit?.shown.at(-1)?.text, "Free. The address changes each time, turns off by itself, and has a time limit.");
   // Two deal fragments stay two sentences; a lone fragment keeps its own sentence.
   const two = shortFactLines([...lines.slice(0, 4), { kind: "deal", text: "We can't tell what this costs." }]);
   assert.ok(two, "a shorter deal kind still reduces");
@@ -678,18 +720,18 @@ test("Cancel records a stop, says Turning off, and shows Off only after cleanup 
     assert.deepEqual(stop.body, { action: "stop", acknowledgeDisconnect: true });
     assert.equal(stops, 1);
     assert.match(text(), /Off · Only this computer can open DataConnect\./);
-    assert.doesNotMatch(text(), /Needs your action/);
+    assert.doesNotMatch(text(), /Needs you/);
   });
 });
 
-test("Cancel with cleanup not confirmed is Needs your action, never Off, and Try again resumes the same operation", async () => {
+test("Cancel with cleanup not confirmed is Needs you, never Off, and Try again resumes the same operation", async () => {
   const handler = host({
     "/state": turningOn(),
     "/operations/op-1/reconcile": ok({ cleanup: { state: "unconfirmed" } }),
   });
   await withScreen(handler, async ({ calls, press, text }) => {
     await press(/^Cancel$/);
-    assert.match(text(), /Needs your action/);
+    assert.match(text(), /Needs you/);
     assert.match(text(), /Couldn't confirm remote access is off\. This address may still work\./);
     assert.doesNotMatch(text(), /Off · Only this computer/);
     await press(/^Check and turn off$/);
@@ -699,11 +741,11 @@ test("Cancel with cleanup not confirmed is Needs your action, never Off, and Try
   });
 });
 
-test("Cancel that the host refuses is Needs your action, never Off", async () => {
+test("Cancel that the host refuses is Needs you, never Off", async () => {
   const handler = host({ "/state": turningOn(), "/operations/op-1/reconcile": fail("brand_new_server_code") });
   await withScreen(handler, async ({ press, text }) => {
     await press(/^Cancel$/);
-    assert.match(text(), /Needs your action/);
+    assert.match(text(), /Needs you/);
     assert.match(text(), /This address may still work/);
   });
 });
@@ -717,12 +759,12 @@ test("a failure before any effect says remote access did not turn on and offers 
   });
 });
 
-test("a failure after an effect, or an uncertain one, is Needs your action and never Off", async () => {
+test("a failure after an effect, or an uncertain one, is Needs you and never Off", async () => {
   const uncertain = { operationId: "op-1", stage: "unknown-possibly-live", kind: "start", failureCode: null, handle: null, recovery: { available: true, reason: "route_reconciliation_required" } };
   const afterEffect = { operationId: "op-1", stage: "settled", kind: "start", failureCode: "verification_failed", handle: { id: "r" }, recovery: null };
   for (const operation of [uncertain, afterEffect]) {
     await withScreen(host({ "/state": ok({ ...idleState, operations: [operation] }) }), async ({ text }) => {
-      assert.match(text(), /Needs your action/);
+      assert.match(text(), /Needs you/);
       assert.doesNotMatch(text(), /did not turn on|Off · Only this computer/);
       // An address that may still be on offers Turn off; a failure after an effect keeps Check and turn off.
       assert.match(text(), operation === uncertain ? /Turn off/ : /Check and turn off/);
@@ -747,7 +789,7 @@ test("a refused start whose cleanup the host confirmed says it did not turn on, 
     await settle();
     assert.ok(answered);
     assert.match(text(), /Remote access did not turn on/);
-    assert.doesNotMatch(text(), /Needs your action|We lost track of the address/);
+    assert.doesNotMatch(text(), /Needs you|We lost track of the address/);
   });
 });
 
@@ -992,7 +1034,7 @@ test("a review that expires between the console's check and the approve is refus
     serverNow = 120_000; // the host clock passed the expiry; the console has not noticed
     await press(/^Turn on remote access$/);
     assert.deepEqual(approvals(calls).map((call) => call.body?.reviewId), ["rev-1", "rev-2"]);
-    assert.doesNotMatch(text(), /couldn.t turn on|Needs your action/);
+    assert.doesNotMatch(text(), /couldn.t turn on|Needs you/);
     assert.match(text(), /Turning on/);
   });
 });

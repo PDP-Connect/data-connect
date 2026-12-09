@@ -1,3 +1,5 @@
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
 import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
@@ -33,9 +35,9 @@ import { sourceRecordCount } from "../lib/source-record-count.ts";
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { FusedSourceStatus, StreamManifestEntry } from "@pdpp/display";
+import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
-  formatConnectorNameForDisplay,
   isSetupInProgressSource,
   isFallbackConnectionLabel,
   streamDisplayLabel,
@@ -330,11 +332,11 @@ export function formatConnectorHeaderCount({
   totalRecords: number;
   totalRecordsState?: RefCountState;
 }): string {
-  const streamLabel = `${streamCount} stream${streamCount === 1 ? "" : "s"}`;
+  const streamLabel = countWords(streamCount, { one: "stream", other: "streams" }, "en-US");
   const recordsLabel = formatTotalRecordsLabel(totalRecords, totalRecordsState, "records");
   const base = `${recordsLabel} · ${streamLabel}`;
   if (pendingOnDevices > 0) {
-    return `${base} · +${pendingOnDevices.toLocaleString()} pending on devices`;
+    return `${base} · +${formatCount(pendingOnDevices, "en-US")} pending on devices`;
   }
   return base;
 }
@@ -347,17 +349,17 @@ export function formatConnectorHeaderCount({
  * needed anyway. `totalRecordsState` `undefined` (a reference predating this
  * field) preserves the exact prior >0 numeric behavior.
  */
-export function reactivateRecordCopy(totalRecords: number, totalRecordsState?: RefCountState): string {
+export function reactivateRecordCopy(totalRecords: number, totalRecordsState?: RefCountState, language = "en-US"): string {
   return isTotalRecordsAuthoritative(totalRecordsState) && totalRecords > 0
-    ? `${totalRecords.toLocaleString()} saved ${totalRecords === 1 ? "record is" : "records are"}`
+    ? countWords(totalRecords, { one: "saved record is", other: "saved records are" }, language)
     : "saved records are";
 }
 
-export function formatSourceRowRecords(totalRecords: number, state?: RefCountState): string {
+export function formatSourceRowRecords(totalRecords: number, state?: RefCountState, language = "en-US"): string {
   if (state === "stale") {
-    return `${totalRecords.toLocaleString()} (not checked lately)`;
+    return `${formatCount(totalRecords, language)} (not checked lately)`;
   }
-  return isTotalRecordsAuthoritative(state) ? totalRecords.toLocaleString() : "—";
+  return isTotalRecordsAuthoritative(state) ? formatCount(totalRecords, language) : "—";
 }
 
 export { formatSourceRowSchedule };
@@ -448,28 +450,15 @@ function deriveAuthLine(
   return "session / stored credential";
 }
 
-// Known run-status vocabulary (mirrors syncs-model.ts's HEALTHY/FAILED/NEUTRAL
-// sets). A real label for the statuses this reference actually emits; anything
-// outside this set falls back to the underscore-to-space substitution rather
-// than guessing a translation for a status this map has never seen.
-const RUN_STATUS_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  cancelled: "cancelled",
-  completed: "succeeded",
-  deferred: "deferred",
-  error: "failed",
-  failed: "failed",
-  rejected: "rejected",
-  succeeded: "succeeded",
-  succeeded_with_gaps: "succeeded with gaps",
-  success: "succeeded",
-});
-
 /** Format a run summary as a short "status · when" line. */
 function formatLastRun(run: RefConnectorRunSummary | null): string | null {
   if (!run) {
     return null;
   }
-  const status = RUN_STATUS_LABELS[run.status] ?? run.status.replace(/_/g, " ");
+  const status = isFinishedWellRunStatus(run.status) ? "succeeded"
+    : isFinishedWithGapsRunStatus(run.status) ? "succeeded with gaps"
+    : isFailedRunStatus(run.status) ? "failed"
+    : run.status.replace(/_/g, " ");
   // `last_at` is the most recent event timestamp on the run summary.
   return `${status} · ${run.last_at}`;
 }
@@ -569,15 +558,14 @@ function streamNamesForSource(
  * account line for EVERY source) did not. Routed through the same
  * centralized `formatTotalRecordsLabel` primitive as every other renderer.
  */
-function formatSourceListFacts(summary: RefConnectorSummary, streamCountOverride: number | null = null): string {
+function formatSourceListFacts(summary: RefConnectorSummary, language: string, streamCountOverride: number | null = null): string {
   const projected = sourceRecordCount(summary);
-  const recordCount = projected.count ?? summary.total_records;
-  const recordNoun = recordCount === 1 ? "record" : "records";
-  const recordsLabel = formatTotalRecordsLabel(recordCount, projected.state, recordNoun);
+  const recordsLabel = projected.count === null
+    ? formatTotalRecordsLabel(summary.total_records, summary.total_records_state, summary.total_records === 1 ? "record" : "records")
+    : countWords(projected.count, { one: "record", other: "records" }, language);
   const streamCountRaw = streamCountOverride ?? summary.stream_count ?? summary.streams.length;
   const streamCount = Number.isFinite(streamCountRaw) ? Math.max(0, Math.floor(streamCountRaw)) : 0;
-  const streamNoun = streamCount === 1 ? "stream" : "streams";
-  const facts = `${recordsLabel} · ${streamCount.toLocaleString()} ${streamNoun}`;
+  const facts = `${recordsLabel} · ${countWords(streamCount, { one: "stream", other: "streams" }, language)}`;
   // A schedule the runtime refuses to run (manifest policy: not
   // background-safe) stays `enabled` forever and never fires, so the row's
   // status — driven by run history alone — keeps rendering whatever the last
@@ -659,6 +647,8 @@ export function toSourceInstanceView(
   } = {}
 ): SourceInstanceView {
   const connectorId = summary.connector_id;
+  const language = options.language ?? "en-US";
+  const recordTotal = sourceRecordCount(summary);
   const connectionId = summary.connection_id;
   const connectorInstanceId = summary.connector_instance_id ?? null;
   const actionability = projectSourceActionability(summary);
@@ -689,18 +679,19 @@ export function toSourceInstanceView(
   const streamRecordsByStream = new Map((summary.stream_records ?? []).map((entry) => [entry.stream, entry]));
   const sourceStreamNames = streamNamesForSource(summary, collectionFactsByStream, streamRecordsByStream);
 
-  const hasFallbackLabel = isFallbackConnectionLabel({
+  const manifest = options.manifests?.find((candidate) => manifestMatchesConnectorId(candidate, connectorId));
+  // An archived entry has no account name and its saved name is its connector key: one rule names it.
+  const service = archived
+    ? archivedSourceName(manifest)
+    : dataSourceServiceName(manifest ?? { display_name: summary.connector_display_name }, connectorId);
+  const hasFallbackLabel = !archived && isFallbackConnectionLabel({
     connectorId,
     displayName: summary.display_name,
-    name: summary.connector_display_name,
+    name: service,
   });
-  const kind = formatConnectorNameForDisplay({
-    connectorId,
-    displayName: summary.connector_display_name,
-    name: summary.connector_display_name,
-  });
+  const kind = service;
   const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
-  const displayName = sourceConnectionDisplayName(summary, accountLabel);
+  const displayName = sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -708,17 +699,14 @@ export function toSourceInstanceView(
     const fallbackName = deriveSourceDisplayNameFallback({
       connectorId,
       displayName: summary.display_name,
-      name: summary.connector_display_name,
+      name: service,
     });
-    accountLine = `${fallbackName} · ${formatSourceListFacts(summary, summary.streams.length)}`;
+    accountLine = `${fallbackName} · ${formatSourceListFacts(summary, language, summary.streams.length)}`;
   } else {
-    accountLine = formatSourceListFacts(summary, summary.streams.length);
+    accountLine = formatSourceListFacts(summary, language, summary.streams.length);
   }
   const { primaryVerdictAction } = actionability;
-  const manifest = options.manifests
-    ? options.manifests.find((candidate) => manifestMatchesConnectorId(candidate, connectorId))
-    : undefined;
-  const statusWordsNow = sourceStatusWords(summary, { now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
@@ -774,7 +762,7 @@ export function toSourceInstanceView(
       // of the two concrete authoritative-zero-rendering sites the verdict
       // named on this surface (the list account line above is the first).
       value: isTotalRecordsAuthoritative(summary.total_records_state)
-        ? summary.total_records.toLocaleString()
+        ? formatCount(summary.total_records, language)
         : formatTotalRecordsLabel(summary.total_records, summary.total_records_state, "records"),
     },
     { k: "added", mono: true, value: summary.last_successful_run?.first_at ?? null },
@@ -819,10 +807,10 @@ export function toSourceInstanceView(
     status,
     statusWords: statusWordsNow,
     scheduleLabel: formatSourceRowSchedule(summary.schedule),
-    recordsLabel: formatSourceRowRecords(sourceRecordCount(summary).count ?? 0, sourceRecordCount(summary).state),
+    recordsLabel: formatSourceRowRecords(recordTotal.count ?? 0, recordTotal.state, language),
     streams,
-    totalRecords: sourceRecordCount(summary).count ?? 0,
-    totalRecordsState: sourceRecordCount(summary).state,
+    totalRecords: recordTotal.count ?? 0,
+    totalRecordsState: recordTotal.state,
   };
 }
 

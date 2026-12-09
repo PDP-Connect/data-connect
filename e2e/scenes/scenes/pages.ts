@@ -3,6 +3,7 @@
 
 /** The pages an owner meets most, in the states the scene server can honestly be put in. */
 
+import { gettingReadyCopy, installFailureCopy } from "../../../apps/console/src/app/(console)/sources/add/connect-copy.ts"
 import { defineScene, done, type SceneMessage, type SceneStep } from "../scene-types.ts"
 import { failedDone, steam, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 
@@ -53,15 +54,11 @@ export const pageScenes = [
       { absent: ["Set up DataConnect"], also: [{ in: "Apps that can read your data", text: "Connect your assistant" }], expect: "No app can read your data yet.", heading: "Today", path: "/" },
       {
         absent: ["Set up DataConnect", "No app can read your data yet.", "No data sources yet", "Your newest records will appear here."],
-        also: [
-          { in: "Needs you", text: "Checking what needs your attention…" },
-          { in: "New in your data", text: "Checking recent records…" },
-          { in: "Data sources", text: "Checking data sources…" },
-          { in: "Apps that can read your data", text: "Checking app access…" },
-        ],
-        captureFault: "loading-after-eight-seconds",
+        also: ["Reload"],
+        beforeRecovery: "Checking today’s overview…",
+        captureFault: "loading-after-deadline",
         delayRead: "^/_ref/(?:approvals|connectors)(?:\\?|$)",
-        expect: "Checking today’s overview…",
+        expect: "This page didn’t finish loading.",
         heading: "Today",
         name: "home-heading-first",
         path: "/",
@@ -211,6 +208,7 @@ export const pageScenes = [
       actions: [{ name: "Steam", role: "link" }],
       expect: "Steam API Key",
       path: "/data-sources/add?source_q=Steam",
+      press: gettingReadyCopy.add("Steam"),
     }],
     steps: [],
     title: "Add a data source: enter a key after choosing a service on a fresh install",
@@ -220,7 +218,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { expect: "Venmo", name: "fresh", path: "/data-sources/add" },
-      { expect: "Installing support for Venmo", holdFirstAction: true, name: "installing", path: "/data-sources/add/venmo" },
+      { expect: "Adding Venmo", holdFirstAction: true, name: "installing", path: "/data-sources/add/venmo", press: "Add Venmo" },
       {
         actions: [{ name: "Venmo", role: "link" }],
         expect: "Connect Venmo",
@@ -237,9 +235,11 @@ export const pageScenes = [
     journey: "add-source",
     pages: [{
       actions: [{ name: "Venmo", role: "link" }],
-      expect: "Couldn't download support for Venmo",
+      also: [installFailureCopy.download, gettingReadyCopy.retry],
+      expect: gettingReadyCopy.failure["download-failed"]("Venmo"),
       name: "failed",
       path: "/data-sources/add",
+      press: gettingReadyCopy.add("Venmo"),
     }],
     steps: [],
     title: "Add a data source: retry a failed first sign-in package download",
@@ -261,7 +261,7 @@ export const pageScenes = [
     journey: "add-source",
     pages: [
       { expect: "Import a file", name: "picker", path: "/data-sources/add?source_q=Strava" },
-      { expect: "Installing", holdFirstAction: true, name: "installing", path: "/data-sources/add/strava" },
+      { expect: "Adding Strava", holdFirstAction: true, name: "installing", path: "/data-sources/add/strava", press: "Add Strava" },
       {
         actions: [{ name: "Strava Import a file", role: "link" }],
         expect: "DataConnect does not sign in to Strava.",

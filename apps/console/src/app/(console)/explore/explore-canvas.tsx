@@ -48,6 +48,7 @@ import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
+import { newRecordsBadge } from "../components/views/home-copy.ts";
 import { Search } from "lucide-react";
 import {
   IcDialog,
@@ -1451,6 +1452,7 @@ function FeedControls({
   showTimeSort: boolean;
   warnings: readonly ExplorerWarning[];
 }) {
+  const restartedMessage = warnings.find((warning) => warning.code === "explore_restarted")?.message ?? null;
   return (
     <div className="rr-x-controls">
       <div className="rr-x-searchrow">
@@ -1495,6 +1497,8 @@ function FeedControls({
       </div>
 
       {warnings.some(warning => ["partial_fan_in", "partial_fan_in_error", "peek_unreachable"].includes(warning.code)) ? <StateMark tone="attention">Some records could not be loaded.</StateMark> : null}
+      {/* The page restarted Explore from the top because its old position no longer applied (page.tsx); say so once. */}
+      {restartedMessage ? <StateMark>{restartedMessage}</StateMark> : null}
 
     </div>
   );
@@ -1983,7 +1987,7 @@ function buildRemoveLastChipAction(
       streams: s.streams.filter((v) => v !== lastChip.value),
       until: s.until,
     });
-    title = `Remove kind filter: ${lastChip.value}`;
+    title = `Remove type filter: ${lastChip.value}`;
   } else if (lastChip.property === "date") {
     href = buildHref(explorePath, {
       connectionIds: s.connectionIds,
@@ -2060,7 +2064,7 @@ function buildZeroEscapeActions(
   if (s.streams.length > 0) {
     actions.push({
       count: "all streams",
-      description: "Remove kind filter — search across all data types",
+      description: "Remove type filter — search across all types of data",
       href: buildHref(explorePath, {
         connectionIds: s.connectionIds,
         excludeConnectionIds: s.excludeConnectionIds,
@@ -2071,7 +2075,7 @@ function buildZeroEscapeActions(
         until: s.until,
       }),
       key: "all-streams",
-      title: "Search all kinds",
+      title: "Search all types of data",
     });
   }
   if (hasFilters) {
@@ -3390,7 +3394,7 @@ export function ExploreCanvas({
         )
       : null;
   const fullListScopeNote = unsupportedFullStreamState
-    ? "The full list opens the whole kind; text search, date range, and local filters stay in Explore."
+    ? "The full list opens every record of this type; text search, date range, and local filters stay in Explore."
     : null;
   const recordIdJumpFeedback = useMemo(() => {
     const needle = lastRecordIdSearch?.trim();
@@ -3594,7 +3598,8 @@ export function ExploreCanvas({
           showTimeSort={showTimeSort}
           streamCounts={streamCountsMap}
           streamSuggestions={streamSuggestions}
-          warnings={feedStateOnly ? [] : data.warnings}
+          // A view with nothing to show still says it restarted from the top; other warnings belong to a feed.
+          warnings={feedStateOnly ? data.warnings.filter((warning) => warning.code === "explore_restarted") : data.warnings}
         />
 
         {/* ── Descriptor-driven search header (escape ramps + recall-honest sort) ── */}
@@ -3615,7 +3620,7 @@ export function ExploreCanvas({
             live head (drops anchor + cursor). We do NOT auto-insert rows. */}
         {!(feedStateOnly || data.fromSearch) && data.newSinceAnchor !== null && data.newSinceAnchor > 0 ? (
           <button className="rr-x-new-pill" onClick={() => navigate({ clearCursor: true })} type="button">
-            {data.newSinceAnchor.toLocaleString()} new
+            {newRecordsBadge(data.newSinceAnchor)} new
           </button>
         ) : null}
 

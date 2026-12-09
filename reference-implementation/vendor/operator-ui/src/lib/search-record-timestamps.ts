@@ -1,9 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { parseTimestampValue, type DeclaredFieldRoles } from "@pdpp/display";
-
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+import type { DeclaredFieldRoles } from "@pdpp/display";
+import { readStoredTime } from "@pdpp/display/date-words";
 
 export interface SearchTimestampMetadata {
   consent_time_field?: string | null;
@@ -14,6 +13,12 @@ export interface SearchTimestampMetadata {
 
 export interface SearchDisplayTimestamp {
   emittedAt: string;
+  /**
+   * The canonical source field name behind a semantic `value` (for example
+   * `diagnosed_at`), or `null` on the `emitted_at` fallback. Use this, never
+   * `label`, to decide whether the field may be shown.
+   */
+  field: string | null;
   /**
    * True when `value` is a declared semantic/authored timestamp (from
    * `consent_time_field` / `cursor_field`); false when it fell back to
@@ -50,16 +55,12 @@ function humanizeFieldName(field: string): string {
 const EPOCH_MS_THRESHOLD = 1e12;
 
 /**
- * Coerce a manifest-declared timestamp field value to a clean ISO-8601 string.
- * Connectors emit timestamps in different shapes — an ISO string (most), or a
- * Unix epoch NUMBER (e.g. ChatGPT `create_time` / `update_time` are float
- * seconds). Both must resolve to a displayable, sortable instant. Returns null
- * for anything that is not a finite date so the caller falls back to emitted_at.
+ * Keep a readable stored string as written. A numeric Unix epoch is already
+ * an instant and is serialized to ISO. Unreadable values defer to emitted_at.
  */
 function coerceTimestampValue(value: unknown): string | null {
   if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
+    return readStoredTime(value).kind === "unreadable" ? null : value;
   }
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
     const ms = value >= EPOCH_MS_THRESHOLD ? value : value * 1000;
@@ -102,12 +103,13 @@ export function pickSearchDisplayTimestamp({
   if (semantic) {
     return {
       emittedAt,
+      field: semantic.field,
       isSemantic: true,
       label: humanizeFieldName(semantic.field),
       value: semantic.value,
     };
   }
-  return { emittedAt, isSemantic: false, label: "emitted", value: emittedAt };
+  return { emittedAt, field: null, isSemantic: false, label: "emitted", value: emittedAt };
 }
 
 /** The declared event time is more precise than a calendar-only index value. */
@@ -116,15 +118,15 @@ export function recordEventTime(
   data: Record<string, unknown>,
   roles: DeclaredFieldRoles | undefined
 ): string {
-  if (!DATE_ONLY.test(semanticTime) || !roles) {
+  if (readStoredTime(semanticTime).kind !== "calendar-day" || !roles) {
     return semanticTime;
   }
   for (const [field, role] of Object.entries(roles)) {
     if (role !== "event-time") continue;
-    const value = coerceTimestampValue(data[field]);
-    if (value && parseTimestampValue(value)?.kind === "instant") {
-      return value;
-    }
+    const raw = data[field];
+    const value = typeof raw === "string" ? raw : coerceTimestampValue(raw);
+    const time = readStoredTime(value);
+    if (value !== null && (time.kind === "instant" || time.kind === "wall-time")) return value;
   }
   return semanticTime;
 }

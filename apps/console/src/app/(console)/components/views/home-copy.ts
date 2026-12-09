@@ -4,6 +4,9 @@
 export const ADD_SOURCE_INTRO =
 	"DataConnect keeps a copy of your own data on a computer you choose.";
 
+/** The same step for someone invited to a server another person runs: they did not choose the computer. */
+export const INVITED_ADD_SOURCE_INTRO = "DataConnect keeps a copy of your own data on this server.";
+
 export const HOME_REVIEW = "Review";
 
 export function homeOldestLine(when: string): string {
@@ -22,10 +25,10 @@ export function homeAllApps(count: number | null): string {
 
 export function homeMoreRecords(
 	count: number,
-	name: string,
+	name: string | null,
 	partial: boolean,
 ): string {
-	return `and ${partial ? "at least " : ""}${count.toLocaleString("en-US")} more from ${name}`;
+	return `and ${partial ? "at least " : ""}${count.toLocaleString("en-US")} more${name ? ` from ${name}` : ""}`;
 }
 
 /** The one quiet line for needs that began more than a week ago; they stay listed on the Data sources page. */
@@ -47,10 +50,19 @@ export function homeAppReadLine(app: string, sources: readonly string[], when: s
 	return `${app} read ${what} ${when}.`;
 }
 
-/** "127 new records today from 6 data sources." Home reads one page of records, so a page that may be cut short is a floor: "At least 33 new records…". */
+/** Explore displays an exact count up to this limit. */
+export const NEW_RECORDS_COUNT_CAP = 1000;
+
+/** The small "N new" badge: the exact number, or "1,000+" past the cap. */
+export function newRecordsBadge(count: number): string {
+	return count > NEW_RECORDS_COUNT_CAP ? `${NEW_RECORDS_COUNT_CAP.toLocaleString("en-US")}+` : count.toLocaleString("en-US");
+}
+
+/** Home reads one small page. When more rows may exist, only the record floor is known. */
 export function homeRecordsTodayLine(records: number, sources: number, partial: boolean): string {
 	const count = `${records.toLocaleString("en-US")} new record${records === 1 ? "" : "s"}`;
-	return `${partial ? "At least " : ""}${count} today from ${sources.toLocaleString("en-US")} data source${sources === 1 ? "" : "s"}.`;
+	if (partial) return `At least ${count} today.`;
+	return `${count} today from ${sources.toLocaleString("en-US")} data source${sources === 1 ? "" : "s"}.`;
 }
 
 export function homeLastSyncedLine(when: string): string {

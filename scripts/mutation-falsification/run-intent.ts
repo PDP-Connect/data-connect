@@ -22,6 +22,7 @@ import {
   exercisedCandidates,
   type ExecutionInputs,
   freezeIntent,
+  importsEscapingCohortRoot,
   isTestPath,
   type LineRange,
   NO_CONFIGURATION_READ,
@@ -125,7 +126,7 @@ const executionInputs: ExecutionInputs = {
     readFileSync("node_modules/@stryker-mutator/core/package.json", "utf8")
   ).version,
   runtimeVersion: process.version,
-  lockfileDigests: [{ path: "package-lock.json", digest: digestOfFile("package-lock.json") }],
+  lockfileDigests: [{ path: "pnpm-lock.yaml", digest: digestOfFile("pnpm-lock.yaml") }],
 }
 
 /**
@@ -232,6 +233,15 @@ const selectedTestsPath = optionalArgument("selected-tests")
 if (bound !== undefined && selectedTestsPath === undefined) {
   throw new Error("an attempt bound limits the tests each trial runs, so it needs --selected-tests")
 }
+// An empty selected-tests file cannot say whether nothing was requested or
+// everything requested was withheld; only the outcome can. Without it the
+// configuration would run its raw glob, which includes the withheld tests.
+if (selectedTestsPath !== undefined && optionalArgument("selection-outcome") === undefined) {
+  throw new Error(
+    "--selected-tests needs --selection-outcome: an empty list cannot say whether no test was " +
+      "requested or every requested test was withheld, and the runner would then fall back to its whole suite"
+  )
+}
 
 let intent = fullIntent
 if (selectedTestsPath !== undefined) {
@@ -247,9 +257,15 @@ if (selectedTestsPath !== undefined) {
   // baseline it could never inform, since it exercises no file this batch
   // mutates. The names are printed so the narrowing is visible in the log
   // rather than applied silently.
-  const withheld: string[] = []
+  //
+  // `withhold` is the only place this is decided. Every path below -- changed
+  // tests, the whole-suite fallback, a bounded sample -- takes its tests from its
+  // result, so no path can run a test another path withheld, and every path
+  // reports the names.
+  const withheld = new Set<string>()
+  const withheldNestedRunner = new Set<string>()
   const withheldReadingMutated: string[] = []
-  const withheldNestedRunner: string[] = []
+  const leftOutOfSample = new Set<string>()
   // A nested package's `test` script is read from disk here rather than guessed,
   // so the signal is the package's own declaration.
   const hasOwnTestScript = (packageJsonPath: string): boolean => {
@@ -264,24 +280,51 @@ if (selectedTestsPath !== undefined) {
       return false
     }
   }
-  const runnable = selectCohortTests(diff, cohort).filter((test) => {
-    const testSource = readModule(test)
-    if (testSource === undefined) {
+  const withhold = (candidates: readonly string[]): string[] =>
+    candidates.filter((test) => {
+      const testSource = readModule(test)
+      if (testSource === undefined) {
+        return true
+      }
+      // The test's own text, or a test helper it imports, climbs above the root.
+      if (escapesCohortRoot(test, testSource) || importsEscapingCohortRoot(test, readModule)) {
+        withheld.add(test)
+        return false
+      }
+      // A test a nested package runs its own way cannot run under this cohort's
+      // single command, and is not in the cohort's suite either. Withheld on the
+      // same terms as the two below: it can inform no mutant it cannot execute.
+      if (ownedByNestedTestRunner(test, cohort.root, hasOwnTestScript)) {
+        withheldNestedRunner.add(test)
+        return false
+      }
       return true
+    })
+
+  // What the selection asked for, before any withholding. With no changed test
+  // the cohort's own command would run its whole suite, so that suite is what is
+  // asked for: it is withheld from, bounded and written out like a list of
+  // changed tests. Leaving it to the configuration's glob would run the very
+  // tests withheld here. The configuration exports the glob so it has one source.
+  const changedTests = selectCohortTests(diff, cohort)
+  let requestedTests: readonly string[] = changedTests
+  let requestedWholeSuite = false
+  if (changedTests.length === 0 && fullIntent.applicability === "applicable") {
+    const configModule = await import(pathToFileURL(resolve(configPath)).href)
+    const patterns: unknown = configModule.wholeCohortTests
+    if (Array.isArray(patterns) && patterns.every((pattern) => typeof pattern === "string")) {
+      requestedTests = [...new Set(patterns.flatMap((pattern) => globSync(pattern, { cwd: cohort.root })))]
+        .map((path) => path.split(sep).join("/"))
+        .sort()
+      requestedWholeSuite = true
+    } else if (bound !== undefined) {
+      throw new Error(
+        `${configPath} must export \`wholeCohortTests\`, the globs its command falls back to ` +
+          `when no test is selected, so the attempt bound can count the tests a trial runs`
+      )
     }
-    if (escapesCohortRoot(test, testSource)) {
-      withheld.push(test)
-      return false
-    }
-    // A test a nested package runs its own way cannot run under this cohort's
-    // single command, and is not in the cohort's suite either. Withheld on the
-    // same terms as the two below: it can inform no mutant it cannot execute.
-    if (ownedByNestedTestRunner(test, cohort.root, hasOwnTestScript)) {
-      withheldNestedRunner.push(test)
-      return false
-    }
-    return true
-  })
+  }
+  const runnable = withhold(requestedTests)
 
   // A revision larger than one attempt can finish mutates a bounded sample.
   // The sample is frozen into the intent, so the receipt states it.
@@ -293,32 +336,9 @@ if (selectedTestsPath !== undefined) {
   let exhaustedInventory = 0
   let notAttempted: NotAttempted | undefined
   if (bound !== undefined && fullIntent.applicability === "applicable") {
-    // The bound has to count the tests a trial will really run. An empty
-    // selection does not mean "no tests": the configuration then runs its whole
-    // cohort suite, so that suite is the inventory the bound applies to. The
-    // configuration exports it, so the glob has one source.
-    let inventory = runnable
-    let inventoryBeforeWithholding = selectCohortTests(diff, cohort).length
-    if (inventoryBeforeWithholding === 0) {
-      const configModule = await import(pathToFileURL(resolve(configPath)).href)
-      const patterns: unknown = configModule.wholeCohortTests
-      if (!Array.isArray(patterns) || !patterns.every((pattern) => typeof pattern === "string")) {
-        throw new Error(
-          `${configPath} must export \`wholeCohortTests\`, the globs its command falls back to ` +
-            `when no test is selected, so the attempt bound can count the tests a trial runs`
-        )
-      }
-      const suite = [...new Set(patterns.flatMap((pattern) => globSync(pattern, { cwd: cohort.root })))]
-        .map((path) => path.split(sep).join("/"))
-        .sort()
-      inventoryBeforeWithholding = suite.length
-      inventory = suite.filter((test) => {
-        const testSource = readModule(test)
-        return (
-          testSource === undefined ||
-          !(escapesCohortRoot(test, testSource) || ownedByNestedTestRunner(test, cohort.root, hasOwnTestScript))
-        )
-      })
+    const inventory = runnable
+    const inventoryBeforeWithholding = requestedTests.length
+    if (requestedWholeSuite) {
       process.stdout.write(
         `no test changed in this revision; the attempt bound counts the cohort's whole suite ` +
           `(${inventory.length} runnable test files)\n`
@@ -331,7 +351,11 @@ if (selectedTestsPath !== undefined) {
     // the final filter below runs, and every mutant in it a false survivor.
     const sampleable = inventory.filter((test) => {
       const testSource = readModule(test)
-      return testSource === undefined || !readsMutatedSource(test, testSource, fullIntent.mutate)
+      if (testSource !== undefined && readsMutatedSource(test, testSource, fullIntent.mutate)) {
+        leftOutOfSample.add(test)
+        return false
+      }
+      return true
     })
     // An inventory that withholding emptied has nothing to sample, however large
     // the change is: sampling it would throw before any outcome is recorded, and
@@ -412,9 +436,14 @@ if (selectedTestsPath !== undefined) {
     }
     return true
   })
-  if (withheld.length > 0) {
+  if (withheld.size > 0) {
     process.stdout.write(
-      `withheld from the mutation baseline, reads above the cohort root: ${withheld.join(", ")}\n`
+      `withheld from the mutation baseline, reads above the cohort root (itself or through a test helper it imports): ${[...withheld].join(", ")}\n`
+    )
+  }
+  if (leftOutOfSample.size > 0) {
+    process.stdout.write(
+      `left out of the bounded sample, asserts on the source text of a file this revision changes: ${[...leftOutOfSample].join(", ")}\n`
     )
   }
   if (withheldReadingMutated.length > 0) {
@@ -422,9 +451,9 @@ if (selectedTestsPath !== undefined) {
       `withheld from the mutation baseline, asserts on the source text of a mutated file: ${withheldReadingMutated.join(", ")}\n`
     )
   }
-  if (withheldNestedRunner.length > 0) {
+  if (withheldNestedRunner.size > 0) {
     process.stdout.write(
-      `withheld from the mutation baseline, run by a nested package's own test script: ${withheldNestedRunner.join(", ")}\n`
+      `withheld from the mutation baseline, run by a nested package's own test script: ${[...withheldNestedRunner].join(", ")}\n`
     )
   }
   writeFileSync(selectedTestsPath, tests.length === 0 ? "" : `${tests.join("\n")}\n`)
@@ -434,12 +463,9 @@ if (selectedTestsPath !== undefined) {
   // filters above: a revision whose only changed tests were all withheld
   // requested tests and has none left, which is not the same as one that
   // changed no test.
-  const requested = Math.max(selectCohortTests(diff, cohort).length, candidates.length, exhaustedInventory)
+  const requested = requestedTests.length
   const outcome = notAttempted?.reason ?? classifySelection(requested, tests.length)
-  const outcomePath = optionalArgument("selection-outcome")
-  if (outcomePath !== undefined) {
-    writeFileSync(outcomePath, `${outcome}\n`)
-  }
+  writeFileSync(argument("selection-outcome"), `${outcome}\n`)
   if (outcome === "none_runnable") {
     process.stdout.write(
       `every selected test was withheld; the ${cohortName} cohort will not be run on its whole suite\n`

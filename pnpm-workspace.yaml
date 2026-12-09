@@ -1,0 +1,35 @@
+packages:
+  - packages/*
+  - apps/console
+  - reference-implementation
+  - reference-implementation/vendor/*
+
+linkWorkspacePackages: deep
+preferWorkspacePackages: true
+
+overrides:
+  "@huggingface/transformers>sharp": ^0.35.4
+  qs: ^6.16.1
+  "@pdpp/reference-contract": file:reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz
+
+childConcurrency: 1
+
+# pnpm 11+ re-runs an install before every `pnpm run` / `pnpm exec` whose
+# node_modules it judges out of date. Scripts here call pnpm run and exec many
+# times (and the root postinstall needs devDependencies), so a hidden install
+# in the middle of a script is a surprise, and in the Docker build it ran the
+# root postinstall against a production-only install. npm never did this; the
+# explicit `pnpm install` steps stay the only installs.
+verifyDepsBeforeRun: false
+
+allowBuilds:
+  "@pdpp/polyfill-connectors@file:reference-implementation/vendor/pdpp-polyfill-connectors-0.0.1.tgz": true
+  esbuild: false
+  onnxruntime-node: false
+  protobufjs: false
+
+permissions:
+  "@reduxjs/toolkit":
+    skills: false
+  ultracite:
+    skills: false

@@ -209,9 +209,11 @@ test("a library that cannot be listed blocks starts, and a later successful list
   svc.observeHostConfinement(confined)
   await assert.rejects(svc.recoverFromLibrary(), codeOf("recovery_timed_out"))
   assert.equal(svc.state().recovery.blockedBy, "recovery_timed_out")
+  assert.equal(svc.mayCarryOutsideRequests(), true, "an unlisted library may still publish")
   readable = true
   await svc.recoverFromLibrary()
   assert.equal(svc.state().recovery.blockedBy, null)
+  assert.equal(svc.mayCarryOutsideRequests(), false, "a listing that holds nothing")
   assert.equal(svc.state().lifecycle.phase, "inactive")
 })
 

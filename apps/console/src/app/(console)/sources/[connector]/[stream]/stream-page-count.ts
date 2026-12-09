@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords, formatCount } from "@pdpp/display/plain-words";
+
 /**
  * The count line over a records table. One page that holds everything reads "2 records";
  * a page number only appears when there is more than one page to tell apart.
@@ -12,28 +14,26 @@ export function formatStreamPageCount(input: {
   pageNumber: number;
   shown: number;
   totalHeld: number | null;
-}): string | null {
+}, language = "en-US"): string | null {
   const onlyPage = input.pageNumber === 1 && !input.hasMore;
   if (onlyPage && !input.filtered) return null;
   if (onlyPage) {
-    const noun = input.filtered ? "matching record" : "record";
-    return `${input.shown.toLocaleString()} ${noun}${input.shown === 1 ? "" : "s"}`;
+    return countWords(input.shown, { one: "matching record", other: "matching records" }, language);
   }
-  const pagePrefix = `Page ${input.pageNumber} · ${input.shown}`;
+  const pagePrefix = `Page ${formatCount(input.pageNumber, language)} · ${formatCount(input.shown, language)}`;
   if (input.filtered) {
     if (input.matchingCount !== null) {
-      const matchingNoun = input.matchingCount === 1 ? "matching record" : "matching records";
-      const matchingPrefix = `${pagePrefix} of ${input.matchingCount.toLocaleString()} ${matchingNoun}`;
+      const matchingPrefix = `${pagePrefix} of ${countWords(input.matchingCount, { one: "matching record", other: "matching records" }, language)}`;
       return input.totalHeld === null
         ? matchingPrefix
-        : `${matchingPrefix} · ${input.totalHeld.toLocaleString()} total held`;
+        : `${matchingPrefix} · ${formatCount(input.totalHeld, language)} total held`;
     }
     const filteredPrefix = `${pagePrefix} for current filters`;
     return input.totalHeld === null
       ? `${filteredPrefix}${input.hasMore ? " · more available" : ""}`
-      : `${filteredPrefix} · ${input.totalHeld.toLocaleString()} total held`;
+      : `${filteredPrefix} · ${formatCount(input.totalHeld, language)} total held`;
   }
   return input.totalHeld === null
     ? `${pagePrefix}${input.hasMore ? " · more available" : ""}`
-    : `${pagePrefix} of ${input.totalHeld.toLocaleString()}`;
+    : `${pagePrefix} of ${formatCount(input.totalHeld, language)}`;
 }

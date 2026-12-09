@@ -1,10 +1,10 @@
 **Legal Disclaimer**
 
-This repository contains open-source utility software published by the Vana Foundation.
+This repository contains open-source utility software developed by the PDP-Connect Contributors as part of PDP-Connect, a Lab of LF Decentralized Trust. For website terms of use, trademark policy and other project policies, see https://lfprojects.org.
 
 **No Managed or Hosted Service**
 
-The Vana Foundation does not operate, host, supervise, or manage deployments of this software. This repository provides source code only.
+The PDP-Connect project does not operate, host, supervise, or manage deployments of this software. This repository provides source code only.
 
 **Deployment and Compliance Responsibility**
 

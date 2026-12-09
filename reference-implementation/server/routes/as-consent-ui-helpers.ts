@@ -15,14 +15,28 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import { isThisDeviceHost } from "../this-device-host.ts";
+import { knownRedirectHost } from "../../lib/app-access.ts";
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
   connectionAccountLabels,
+  isApprovalOfferedKind,
   approvalAppName,
   approvalBreadth,
   approvalConfirmation,
+  approvalCheckDates,
+  approvalChooseEndDate,
+  approvalConfirmFirst,
   approvalCopies,
+  approvalDurationChoiceLabels,
   approvalDurationChoiceLength,
+  approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalBrowserZone,
+  approvalEndDayBounds,
+  approvalEndDayPrefill,
+  approvalEndOfDay,
   approvalEnd,
   humanizeFieldLabel,
   approvalDuration,
@@ -34,7 +48,7 @@ import {
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,
-  approvalReturnTo,
+  approvalIdentity,
   approvalReviewNote,
   approvalSelectionLimits,
   approvalSummaryLine,
@@ -42,10 +56,15 @@ import {
   HOSTED_SINGLE_USE_TTL_MS,
   approvalTypeLabel,
   recordIdentifierDisclosure,
-  unverifiedAppWarning,
 } from "@pdpp/display";
+import { approvalSections } from "../../vendor/display/src/identity/approval-words.ts";
 import { createHash } from "node:crypto";
 import {
+  GRANT_END_DATE_FIELD,
+  GRANT_EXPIRY_MAX_DAYS,
+  GRANT_EXPIRY_ZONE_FIELD,
+  grantExpiryDateBounds,
+  HOSTED_MCP_CUSTOM_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_DURATION_ID,
   HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
   HOSTED_MCP_GRANT_DURATION_CHOICES,
@@ -71,18 +90,18 @@ import {
 import { isConnectorKey } from "../connector-key.ts";
 import { base64UrlSha256 } from "../oauth-substrate/primitives.ts";
 
+/** Every value the length radios post, in the order they are shown: the fixed lengths, then "Pick a date". */
+const GRANT_DURATION_IDS = [...HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => choice.id), HOSTED_MCP_CUSTOM_GRANT_DURATION_ID];
+
 // Hosted-UI rendering surface (injected to avoid importing .js directly).
 
 export interface ConsentUiRenderer {
   escapeHtml: (input: unknown) => string;
   renderActionRow: (
-    actions: Array<{
-      label: string;
-      variant: string;
-      method: string;
-      action: string;
-      hidden: Array<{ name: string; value: string }>;
-    }>
+    actions: Array<{ label: string; variant: string } & (
+      | { href: string }
+      | { method: string; action: string; hidden: Array<{ name: string; value: string }> }
+    )>
   ) => string;
   renderHostedDocument: (opts: { title: string; providerName: string; body: string; consoleStyle?: boolean }) => string;
   renderKeyValueList: (items: Array<{ label: string; value?: unknown; html?: string }>) => string;
@@ -331,32 +350,15 @@ interface ClientWithRedirectUris {
   readonly metadata?: { redirect_uris?: string[] } | null;
 }
 
-const IPV4_OCTET_RE = /^\d{1,3}$/;
-
 function normalizeLoopbackHost(hostname: string): string {
   return hostname.toLowerCase().replace(/^\[|\]$/g, "");
-}
-
-function isIpv4LoopbackHost(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length !== 4 || parts[0] !== "127") {
-    return false;
-  }
-  return parts.every((part) => {
-    if (!IPV4_OCTET_RE.test(part)) {
-      return false;
-    }
-    const n = Number(part);
-    return Number.isInteger(n) && n >= 0 && n <= 255;
-  });
 }
 
 function isHttpLoopbackRedirect(url: URL): boolean {
   if (url.protocol !== "http:") {
     return false;
   }
-  const host = normalizeLoopbackHost(url.hostname);
-  return host === "localhost" || host === "::1" || isIpv4LoopbackHost(host);
+  return isThisDeviceHost(url.hostname);
 }
 
 function parseRedirectUri(value: string): URL | null {
@@ -916,14 +918,14 @@ export async function buildHostedMcpConsentChallengeModel(
     client: {
       // Null, not the app's own name: see the field's doc comment. A client
       // that proved no domain gets no domain line at all.
-      domain: clientDisplay?.domainLabel ?? null,
+      domain: clientDisplay?.verifiedDomain ?? null,
       id: client?.client_id ?? "",
       logo,
       monogram: clientDisplay?.monogram ?? "AP",
       nameNotice: clientDisplay?.nameNotice ?? null,
       name: clientName,
       policyLinks: clientDisplay?.policyLinks ?? [],
-      returnTo: hostLabelFromClientId(redirectUri) ?? null,
+      returnTo: knownRedirectHost([redirectUri]),
       // Three tiers, each naming what the server actually checked
       // (`resolveClientTrust`'s `basis`). Untrusted is the DEFAULT, so a
       // client that proved nothing can never fall through into a badge that
@@ -936,7 +938,7 @@ export async function buildHostedMcpConsentChallengeModel(
       //   verified   — `operator_registered`: an operator of this server
       //                explicitly registered the client. Trusted with no
       //                verified domain is exactly that basis.
-      trust: clientDisplay?.isUnverified !== false ? "unverified" : clientDisplay.verifiedDomain ? "domain" : "verified",
+      trust: clientDisplay?.isUnverified !== false ? "unverified" : clientDisplay.setUpOnServer || !clientDisplay.verifiedDomain ? "verified" : "domain",
     },
     grantExpiry: {
       defaultId: HOSTED_MCP_DEFAULT_GRANT_EXPIRY_ID,
@@ -1028,12 +1030,12 @@ async function buildConnectorPickerRows(
   const connectorMetaToken = ownerFacingConnectorKey(connectorId, caps);
   const connectorLabel = ownerFacingConnectorLabel(manifest.display_name || manifest.name, connectorMetaToken);
   const sourceKind = resolveHostedMcpSourceDescriptor(manifest)?.kind ?? null;
-  const manifestStreams = Array.isArray(manifest.streams) ? manifest.streams : [];
-  // The manifest list stays the full grantable catalog for the checkbox rows
-  // (`HostedMcpPickerRow.streams`): a held connection may pre-authorize a
-  // stream that has no data yet, and hiding it here would silently shrink
-  // what a continuous grant can ever cover. Only the owner-facing "available"
-  // COUNT must reflect real holdings — see `listStreamsWithRecords` below.
+  // Every type of data the manifest declares that an approval page offers (`isApprovalOfferedKind`, the rule the
+  // app's picker also reads). It stays the grantable catalog for the checkbox rows
+  // (`HostedMcpPickerRow.streams`): a held connection may pre-authorize a stream that has no data yet, and hiding it
+  // here would silently shrink what a continuous grant can ever cover. Only the owner-facing "available" COUNT must
+  // reflect real holdings — see `listStreamsWithRecords` below.
+  const manifestStreams = (Array.isArray(manifest.streams) ? manifest.streams : []).filter((stream) => isApprovalOfferedKind(stream.name));
   const streamSummaries = manifestStreams.map((stream) => ({
     description: typeof stream.description === "string" ? stream.description : null,
     ...(stream.display ? { display: stream.display } : {}),
@@ -1213,7 +1215,7 @@ function buildPickerRowMeta({
   // "Data types", not "streams": `stream` is a protocol noun the owner never
   // agreed to learn, and it means nothing on a screen about sharing data.
   if (streamCount > 0) {
-    parts.push(streamCount === 1 ? "1 type of data" : `${streamCount} types of data`);
+    parts.push(countWords(streamCount, { one: "type of data", other: "types of data" }, "en-US"));
   }
   // The connector key used to be appended here whenever it differed from the
   // display label — so a row read "5 data types · chase-bank". That is a
@@ -1328,11 +1330,11 @@ function buildStreamPreview(streams: Array<{ name: string; description: string |
   }
   const MAX_SHOWN = 4;
   if (labels.length <= MAX_SHOWN) {
-    return labels.join(", ");
+    return joinList(labels, "en-US");
   }
   const shown = labels.slice(0, MAX_SHOWN);
   const remaining = labels.length - shown.length;
-  return `${shown.join(", ")}, and ${remaining} more`;
+  return joinList([...shown, `${formatCount(remaining, "en-US")} more`], "en-US");
 }
 
 export async function listHostedMcpPickerRows(
@@ -1380,6 +1382,8 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
         }),
         surface: "human",
       }),
+      // A way on from a request that can no longer be answered; the header's mark links to the same Home.
+      ui.renderActionRow([{ href: "/", label: approvalLabels.home, variant: "primary" }]),
     ].join("\n"),
     consoleStyle: true,
     providerName,
@@ -1428,19 +1432,20 @@ export function renderPurposeLines(app: string, requests: ReadonlyArray<{ declar
 }
 
 export function renderSingleConsentIdentity(
-  client: Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "domainLabel">,
+  client: Pick<ConsentClientDisplay, "displayName" | "isUnverified" | "verifiedDomain" | "nameNotice" | "setUpOnServer">,
   ui: ConsentUiRenderer,
   claims: string,
-  returnTo = "",
+  returnHost?: string | null,
 ): string {
-  const trust = client.isUnverified
-    ? [client.domainLabel]
-    : client.verifiedDomain
-      ? [client.verifiedDomain, "Verified domain"]
-      : ["Verified by this server"];
-  const facts = [returnTo, ...trust].filter(Boolean).join(" · ");
-  const factsLine = facts ? `<p class="hosted-ui-client-trust"><bdi>${ui.escapeHtml(facts)}</bdi></p>` : "";
-  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><p><bdi>${ui.escapeHtml(client.displayName)}</bdi></p>${factsLine}${renderClientNameNotice(client, ui)}${client.isUnverified ? `<p class="hosted-ui-approval-attention">${unverifiedAppWarning}</p>` : ""}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
+  const identity = approvalIdentity({
+    name: client.nameNotice ? null : client.displayName,
+    verifiedHost: client.isUnverified ? null : client.verifiedDomain,
+    setUpOnServer: client.setUpOnServer === true || (!client.isUnverified && !client.verifiedDomain),
+    returnHost: returnHost ?? null,
+  });
+  const factsLine = identity.address ? `<p class="hosted-ui-client-trust"><bdi>${ui.escapeHtml(identity.address)}</bdi></p>` : "";
+  const warning = identity.warning ? `<p class="hosted-ui-approval-attention">${identity.warning}</p>` : "";
+  return `<section class="hosted-ui-surface hosted-ui-consent-identity"><h2 class="pdpp-title">${approvalLabels.identity}</h2><p><bdi>${ui.escapeHtml(identity.title)}</bdi></p>${factsLine}${warning}${claims ? `<div class="hosted-ui-authorship" data-authorship="client" aria-label="What the app says">${claims}</div>` : ""}</section>`;
 }
 
 export { approvalDuration as consentAccessWords } from "@pdpp/display";
@@ -1530,8 +1535,33 @@ function batchSummaryLine(cards: PendingConsentCard[], expiresAt: string | null)
   return approvalSummaryLine(cards.length, durations.size === 1 && only ? only : approvalDurationWords.unknown);
 }
 
+/**
+ * The tick that confirms a reviewed decision, then the reason a greyed Allow gives while it is not ticked,
+ * in plain words directly above the two buttons. The script greys Allow on the same fact the form's `required`
+ * already enforces; without scripts the browser's check stands, and the server still refuses an unconfirmed post.
+ */
 function renderReviewedConfirmation(): string {
-  return `<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> ${approvalConfirmation}</label>`;
+  return `<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> ${approvalConfirmation}</label>
+<script>
+(() => {
+  // The buttons come after this line in the page, so wire up once it has been read.
+  const wire = () => {
+    const box = document.querySelector('input[name="confirm_reviewed_decision"]');
+    const allow = document.querySelector('#hosted-ui-final-review button[type="submit"]');
+    const reason = document.querySelector("[data-approval-confirm-reason]");
+    if (!box || !allow) return;
+    const sync = () => {
+      allow.disabled = !box.checked;
+      if (reason) reason.hidden = box.checked;
+    };
+    box.addEventListener("change", sync);
+    sync();
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
+  else wire();
+})();
+</script>
+<p data-approval-confirm-reason>${approvalConfirmFirst}</p>`;
 }
 
 interface PendingClientClaims {
@@ -1553,6 +1583,7 @@ export interface PendingGrantRequest {
     client_display?: PendingGrantRequestClientDisplay | null;
     client_id?: string | null;
     registration_mode?: string | null;
+    set_up_on_server?: boolean | undefined;
   } | null;
   selection?: {
     client_claims?: PendingClientClaims | null;
@@ -1687,7 +1718,6 @@ export interface PendingGrant {
   userCode?: string | null;
   resolvedStreams?: StreamItem[] | null;
   returnHost?: string | null | undefined;
-  returnHostUnreadable?: boolean;
 }
 
 export type ConsentSourceName = string | { name: string | null; accountLabel?: string | undefined; iconSvg?: string } | null;
@@ -1806,7 +1836,7 @@ interface PendingConsentCumulativeRisk {
 type ConsentAuthorship = "protocol" | "manifest" | "client";
 
 const AUTHORSHIP_EYEBROW: Record<ConsentAuthorship, string> = {
-  client: "They claim — not verified by your server",
+  client: "The app says",
   manifest: "Your server describes",
   protocol: "Your server enforces",
 };
@@ -1844,6 +1874,7 @@ export interface ConsentClientDisplay {
   // that the application is trustworthy, and the copy must not imply more
   // than was proven.
   verifiedDomain: string | null;
+  setUpOnServer?: boolean;
   // A short text/CSS monogram placeholder for client identity — the spec
   // (client-display:676) prohibits fetching/rendering a remote client-supplied
   // logo for an unverified client; this is the safe fallback, never a URL.
@@ -2011,7 +2042,18 @@ export function buildConsentClientDisplay(
     selfDescribedName,
     titleName: identity,
     verifiedDomain: trust.verifiedDomain,
+    setUpOnServer: trust.isTrusted && client.set_up_on_server === true,
   };
+}
+
+/** The review artifact owns the client identity. Server-setup evidence stays on the matching request. */
+function buildReviewedClientDisplay(
+  reviewed: NonNullable<PendingGrantRequest["client"]>,
+  submitted: PendingGrantRequest["client"],
+  ui: ConsentUiRenderer,
+): ConsentClientDisplay {
+  const setUpOnServer = submitted?.client_id === reviewed.client_id && submitted?.set_up_on_server === true;
+  return buildConsentClientDisplay({ ...reviewed, set_up_on_server: setUpOnServer }, ui);
 }
 
 /**
@@ -2435,7 +2477,7 @@ function buildBatchConsentSummaryScript(): string {
   const form = document.getElementById("hosted-ui-batch-per-source-form");
   const empty = document.querySelector("[data-hosted-consent-summary]");
   if (!form || !empty) return;
-  const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
+  const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   for (const limit of document.querySelectorAll("[data-approval-field-limit], [data-approval-date-limit]")) {
     limit.dataset.initial = limit.textContent;
   }
@@ -2619,7 +2661,7 @@ function renderReviewedBatchConsentHtml(
       })
     )
     .join("\n");
-  const clientDisplay = buildConsentClientDisplay(review.client, ui);
+  const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const sources = batchSummarySources(cards, sourceNames);
   const title = approvalHeadline(clientDisplay.displayName, sources.map(source => source.service || source.name));
   const actions = [
@@ -2628,11 +2670,12 @@ function renderReviewedBatchConsentHtml(
   ].join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
-    renderConsentCode(pending, clientDisplay.displayName, ui),
-    renderConsentKinds(sources, ui),
-    renderBatchDuration(cards, review.expires_at, sources, ui),
-    renderAfterYouAllow(renderBatchCopies(clientDisplay.displayName, cards, sources, ui), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+    ...approvalSections({
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
+      duration: renderBatchDuration(cards, review.expires_at, sources, ui),
+      after: renderAfterYouAllow(renderBatchCopies(clientDisplay.displayName, cards, sources, ui), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+      read: renderConsentKinds(sources, ui),
+    }),
     renderConsentActionPair(actions, renderReviewedConfirmation(), batchSummaryLine(cards, review.expires_at)),
     renderConsentDetails(ui.renderSurface({
       ariaLabel: "Reviewed batch decision",
@@ -2780,15 +2823,15 @@ function renderBatchConsentHtml(
     .join("\n");
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
-    renderConsentCode(pending, clientDisplay.displayName, ui),
-    sourceSelection,
-    renderConsentKinds(sources, ui, Boolean(sourceFormId)),
-    duration,
-    renderAfterYouAllow(copies),
+    ...approvalSections({
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
+      duration,
+      after: renderAfterYouAllow(copies),
+      read: [sourceSelection, renderConsentKinds(sources, ui, Boolean(sourceFormId))].join("\n"),
+    }),
     actions,
     sourceFormId && !approveAllSuppressed
-      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderConsentKinds(sources.map(({ index: _index, ...source }) => source), ui)}${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
+      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(clientDisplay.displayName, cards, sources, ui)}${renderConsentKinds(sourcesWithoutIndex(sources), ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
       : "",
     renderConsentDetails(batchDetails),
     renderConsentPolicyLinks(clientDisplay, ui),
@@ -2802,6 +2845,14 @@ function renderBatchConsentHtml(
     consoleStyle: true,
     providerName,
     title,
+  });
+}
+
+function sourcesWithoutIndex(sources: ConsentSummarySource[]): ConsentSummarySource[] {
+  return sources.map(source => {
+    const copy = { ...source };
+    delete copy.index;
+    return copy;
   });
 }
 
@@ -2872,18 +2923,24 @@ export function renderHostedMcpDecisionReview(
 ): string {
   const { client, duration, hidden, keep, returnTo, sources } = input;
   const title = approvalHeadline(client.displayName, sources.map(source => source.service || source.name));
-  const actions = ui.renderActionRow([
-    { action: "/oauth/authorize/mcp-package/confirm", hidden, label: approvalLabels.allow, method: "POST", variant: "primary" },
+  // Allow is the final review form, so the person's tick goes with it and greys it until ticked (as on /consent).
+  const allow = `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/oauth/authorize/mcp-package/confirm" aria-label="Confirm reviewed decision">
+${hiddenInputs(hidden, ui)}
+<button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
+</form>`;
+  const deny = ui.renderActionRow([
     { action: "/oauth/authorize/mcp-package/cancel", hidden, label: approvalLabels.deny, method: "POST", variant: "ghost" },
   ]);
   return ui.renderHostedDocument({
     body: [
       renderConsentIntro(client, title, ui),
-      renderSingleConsentIdentity(client, ui, "", approvalReturnTo(hostLabelFromClientId(returnTo))),
-      renderConsentKinds(sources, ui),
-      renderApprovalDuration(duration, ui),
-      renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)], keep)),
-      renderConsentActionPair(actions),
+      ...approvalSections({
+        identity: renderSingleConsentIdentity(client, ui, "", knownRedirectHost([returnTo])),
+        duration: renderApprovalDuration(duration, ui),
+        after: renderAfterYouAllow(renderApprovalCopies(client.displayName, ui, [buildHostedMcpRetentionSentence(client.displayName)], keep)),
+        read: renderConsentKinds(sources, ui),
+      }),
+      renderConsentActionPair([allow, deny].join("\n"), renderReviewedConfirmation()),
     ].join("\n"),
     consoleStyle: true,
     providerName,
@@ -2953,7 +3010,7 @@ function renderReviewedSingleConsentHtml(
   sourceNames?: ConsentSourceName[],
   technical = false
 ): string {
-  const clientDisplay = buildConsentClientDisplay(review.client, ui);
+  const clientDisplay = buildReviewedClientDisplay(review.client, pending.request.client, ui);
   const service = pending.consentDisplay?.sourceName || (URL.canParse(review.source.id) ? review.source.id : humanizeStreamLabel(review.source.id));
   const title = approvalHeadline(clientDisplay.displayName, [service]);
   const groups = singleSourceGroups(review.resolved_streams, service, pending.consentDisplay, sourceNames, review.source.id, ui);
@@ -2968,12 +3025,12 @@ function renderReviewedSingleConsentHtml(
   });
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
-    renderConsentCode(pending, clientDisplay.displayName, ui),
-    renderReviewedSourceProvenance(review, ui),
-    renderConsentKinds(groups, ui),
-    renderApprovalDuration(duration, ui),
-    renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+    ...approvalSections({
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...review, declared: true }], ui) + buildClientClaimsBlock(review.client_claims, ui), pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui), renderReviewedSourceProvenance(review, ui)].join("\n"),
+      duration: renderApprovalDuration(duration, ui),
+      after: renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, review.retention)]), renderFinalHeldDataDisclosure(clientDisplay.displayName, ui)),
+      read: renderConsentKinds(groups, ui),
+    }),
     renderConsentPolicyLinks(clientDisplay, ui),
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
@@ -3132,11 +3189,12 @@ export function renderPendingGrantConsentHtml(
 
   const body = [
     renderConsentIntro(clientDisplay, title, ui),
-    renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...selection, declared: true }], ui) + clientClaimsBlock, approvalReturnTo(pending.returnHost, pending.returnHostUnreadable)),
-    renderConsentCode(pending, clientDisplay.displayName, ui),
-    renderConsentKinds(groups, ui),
-    renderApprovalDuration(duration, ui),
-    renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)])),
+    ...approvalSections({
+      identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay.displayName, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay.displayName, ui)].join("\n"),
+      duration: renderApprovalDuration(duration, ui),
+      after: renderAfterYouAllow(renderApprovalCopies(clientDisplay.displayName, ui, [approvalRetention(clientDisplay.displayName, selection.retention)])),
+      read: renderConsentKinds(groups, ui),
+    }),
     renderConsentPolicyLinks(clientDisplay, ui),
     actions,
     renderSingleConsentTechnical(ui.renderSurface({
@@ -3216,7 +3274,6 @@ function renderStreamScopeControls(
   if (!(canNarrowFields || scope.timeField)) {
     return "";
   }
-  const totalFields = scope.requiredFields.length + scope.optionalFields.length;
   const label = humanizeStreamLabel(streamName).toLowerCase();
 
   const fieldControls = canNarrowFields
@@ -3260,7 +3317,8 @@ function renderStreamScopeControls(
       </fieldset>`
     : "";
 
-  const summary = canNarrowFields ? `All ${totalFields} fields · all dates` : "All dates";
+  // With every field included the line says so in one word; a count of fields appears only once some are left out.
+  const summary = canNarrowFields ? "Everything · all dates" : "All dates";
 
   const timeLabel = scope.timeField && stream ? consentFieldText(stream, scope.timeField).label : humanizeStreamLabel(scope.timeField || "");
   return `<details class="hosted-ui-scope" data-hosted-mcp-stream-scope data-stream="${ui.escapeHtml(streamName)}" data-time-label="${ui.escapeHtml(timeLabel)}" data-required-fields="${ui.escapeHtml(
@@ -3293,29 +3351,6 @@ function renderHostedMcpClientIdentityBlock(
   ui: ConsentUiRenderer,
   includePolicyLinks = true
 ): string {
-  // Trust status as a neutral fact, not a warning badge. spec-core.md:675 has
-  // two limbs — render a positive signal distinctly when one exists, and
-  // treat a client with none as unverified. Both are now reachable: a client
-  // that published a valid metadata document at its own https client_id has
-  // proven control of that domain, which is what makes the unverified state
-  // meaningful for everyone else. A badge that cannot vary carries no
-  // information and reads as an accusation against an app that has done
-  // nothing wrong.
-  //
-  // The verified line names the DOMAIN, not the app. Domain control proves who
-  // published the metadata; it says nothing about whether the application is
-  // honest or safe. "Verified app" would be the more flattering phrasing and
-  // the more dangerous one, because an owner would act on it.
-  const unverifiedDomain = clientDisplay.domainLabel || "Website";
-  const trustLine = clientDisplay.isUnverified
-    ? `<p class="hosted-ui-client-trust" data-trust="unverified" role="status"><bdi>${ui.escapeHtml(
-        unverifiedDomain === "Website" ? "Website not verified" : `${unverifiedDomain} (not verified)`
-      )}</bdi></p>`
-    : clientDisplay.verifiedDomain
-      ? `<p class="hosted-ui-client-trust" data-trust="domain-verified" role="status"><span class="hosted-ui-trust-verified">Verified domain</span> · <bdi>${ui.escapeHtml(
-          clientDisplay.verifiedDomain
-        )}</bdi></p>`
-      : `<p class="hosted-ui-client-trust" data-trust="registered" role="status"><span class="hosted-ui-trust-verified">Verified by this server</span></p>`;
   const domainLine = clientDisplay.domainLabel
     ? `<span class="hosted-ui-client-identity-domain"><bdi>${ui.escapeHtml(clientDisplay.domainLabel)}</bdi></span>`
     : "";
@@ -3327,7 +3362,7 @@ function renderHostedMcpClientIdentityBlock(
     clientDisplay.monogram
   )}</bdi></span><span class="hosted-ui-client-identity-body"><span class="hosted-ui-client-identity-name"><bdi>${ui.escapeHtml(
     clientDisplay.displayName
-  )}</bdi></span>${domainLine}</span></div>${trustLine}`;
+  )}</bdi></span>${domainLine}</span></div>`;
   const policyLinksHtml =
     clientDisplay.policyLinks.length > 0
       ? `<p class="hosted-ui-client-policy-links">${clientDisplay.policyLinks
@@ -3635,6 +3670,7 @@ export async function renderHostedMcpSourceSelection(
               ? `<a class="hosted-ui-button" data-variant="primary" href="${ui.escapeHtml(opts.connectionsUrl)}">Connect a source</a>`
               : ""
           }
+          <a class="hosted-ui-button" data-variant="ghost" href="/">${approvalLabels.home}</a>
         </div>`;
 
   // ─── The approval artifact ────────────────────────────────────────────
@@ -3664,12 +3700,18 @@ export async function renderHostedMcpSourceSelection(
   // `decision=cancel`; formaction keeps it on the same form without nesting.
   // The no-script fallback cannot know the owner's time zone. The page script
   // replaces these lengths with prospective local end dates when it can.
-  const noScriptLength = `<noscript> Access lasts ${HOSTED_MCP_GRANT_DURATION_CHOICES.map(
-    (choice) => `<span data-length-for="${ui.escapeHtml(choice.id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[choice.id])}</span>`
+  const noScriptLength = `<noscript> Access lasts ${GRANT_DURATION_IDS.map(
+    (id) => `<span data-length-for="${ui.escapeHtml(id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[id])}</span>`
   ).join("")}.</noscript>`;
+  // The tick ends the scrolling part of the page, after every fact, directly above the bar. It stays out of the bar so
+  // the pinned bar keeps its size, and out of the form's grid so the bar still follows the scroller; while it is not
+  // ticked the bar's own line says to tick it.
+  const confirmTick = rows.length
+    ? `<label class="hosted-ui-source-toggle" data-hosted-mcp-picker-confirm hidden><input type="checkbox" name="confirm_reviewed_decision" value="1" /> ${approvalConfirmation}</label>`
+    : "";
   const submit = rows.length
     ? `<div class="hosted-ui-consent-pair hosted-ui-decision-actions" data-approval-bar="flow">
-          <p data-approval-summary data-hosted-mcp-picker-selection-note><a href="#hosted-mcp-sources" data-hosted-mcp-jump>${approvalPickerNeedsSource}</a>${noScriptLength}</p>
+          <p data-approval-summary data-hosted-mcp-picker-selection-note>${approvalPickerNeedsSource}${noScriptLength}</p>
           <button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>
         </div>`
@@ -3745,10 +3787,27 @@ export async function renderHostedMcpSourceSelection(
             </span>
           </label>`;
   }).join("");
+  // "Pick a date" posts the day in its own field; the server turns it into the end of that day, within the same
+  // bounds the date field shows. Without scripts the day ends in UTC (these bounds and this label); the page script
+  // sends the person's zone in the hidden field and moves the bounds and the label to it. The field stays visible
+  // where a browser cannot hide it, and is ignored unless "Pick a date" is chosen.
+  const endDateBounds = grantExpiryDateBounds();
+  const customOption = `<label class="hosted-ui-access-mode-option">
+            <input type="radio" name="grant_duration" value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" data-access-mode="continuous" data-grant-expiry="" data-length="${ui.escapeHtml(approvalDurationChoiceLength.custom)}" data-duration-ms="" />
+            <span class="hosted-ui-access-mode-body">
+              <span class="hosted-ui-access-mode-label"><bdi>${ui.escapeHtml(approvalDurationChoiceLabels.custom)}</bdi></span>
+            </span>
+          </label>`;
+  // The day sits in the "Pick a date" row, so choosing it adds no line above the facts that follow.
+  const customRow = `<div class="hosted-ui-custom-length">${customOption}
+          <input type="date" class="hosted-ui-end-date" name="${GRANT_END_DATE_FIELD}" value="" min="${endDateBounds.min}" max="${endDateBounds.max}" aria-label="${ui.escapeHtml(approvalEndDateLabelUtc)}" title="${ui.escapeHtml(approvalEndDateLabelUtc)}" />
+          <input type="hidden" name="${GRANT_EXPIRY_ZONE_FIELD}" value="" data-hosted-mcp-end-zone />
+        </div>`;
   const accessModeControl = rows.length
     ? `
         <fieldset class="hosted-ui-access-mode" data-hosted-mcp-grant-duration aria-labelledby="picker-duration-heading">
           ${durationOptions}
+          ${customRow}
         </fieldset>
       `
     : "";
@@ -3791,11 +3850,6 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-picker-error {
   margin: 0 0 1rem;
 }
-[data-hosted-mcp-picker-selection-note] a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
 .hosted-ui-picker-duration .hosted-ui-access-mode {
   padding-block: 0;
   border: 0;
@@ -3810,7 +3864,16 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-picker-duration .hosted-ui-access-mode-option input {
   margin: 0;
 }
-${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${choice.id}"]:checked) [data-length-for="${choice.id}"] { display: inline; }`).join("\n")}
+${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${id}"]:checked) [data-length-for="${id}"] { display: inline; }`).join("\n")}
+.hosted-ui-picker-duration .hosted-ui-custom-length {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.75rem;
+}
+[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}"]:not(:checked)) .hosted-ui-end-date {
+  display: none;
+}
 .hosted-ui-picker-scroll .hosted-ui-approval-copies > p:first-child,
 .hosted-ui-picker-scroll h2.pdpp-title {
   margin-top: 0;
@@ -4045,12 +4108,51 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const reviewScope = form.querySelector("[data-hosted-mcp-review-scope]");
   const allow = form.querySelector('button[name="decision"][value="allow"]');
   const summary = form.querySelector("[data-hosted-mcp-picker-selection-note]");
+  // With scripts, Allow here approves at once, so it carries the person's tick. Without them the tick stays hidden
+  // and the review page that follows asks for it.
+  const confirmBox = form.querySelector("[data-hosted-mcp-picker-confirm] input");
+  if (confirmBox) {
+    confirmBox.closest("[data-hosted-mcp-picker-confirm]").hidden = false;
+    confirmBox.required = true;
+  }
+  const confirmFirst = ${JSON.stringify(approvalConfirmFirst)};
   const lengthSentence = form.querySelector("[data-hosted-approval-duration]");
   ${approvalBarPinned.toString()}
   ${approvalEnd.toString()}
+  ${approvalEndOfDay.toString()}
+  ${approvalEndDayBounds.toString()}
+  ${approvalEndDayPrefill.toString()}
   const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
+  const checkDates = ${JSON.stringify(approvalCheckDates)};
+  const chooseEndDate = ${JSON.stringify(approvalChooseEndDate)};
+  // "Pick a date": the day the person picked, within the bounds of the person's own calendar.
+  const endDate = form.querySelector('input[name="${GRANT_END_DATE_FIELD}"]');
+  const endZone = form.querySelector("[data-hosted-mcp-end-zone]");
+  const maxEndDays = ${GRANT_EXPIRY_MAX_DAYS};
+  const endDateLabels = ${JSON.stringify({ utc: approvalEndDateLabelUtc, zone: approvalEndDateLabel })};
+  // The browser's named zone, checked the way the server checks it; "" (the day ends in UTC) when it has none.
+  ${approvalBrowserZone.toString()}
+  const personZone = approvalBrowserZone;
+  // Today through five years in the person's zone: the same days the server accepts for that zone.
+  const applyEndBounds = () => {
+    if (!endDate) return;
+    const zone = personZone();
+    const bounds = approvalEndDayBounds(Date.now(), zone || "UTC", maxEndDays);
+    endDate.min = bounds.min;
+    endDate.max = bounds.max;
+    const label = zone ? endDateLabels.zone : endDateLabels.utc;
+    endDate.setAttribute("aria-label", label);
+    endDate.title = label;
+  };
+  applyEndBounds();
+  const customChosen = () => form.querySelector('input[name="grant_duration"]:checked')?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}";
+  const pickedEndDate = () => {
+    const value = endDate ? endDate.value.trim() : "";
+    return /^\\d{4}-\\d{2}-\\d{2}$/.test(value) && value >= endDate.min && value <= endDate.max ? value : "";
+  };
   const words = ${JSON.stringify(approvalSummaryWords)};
-  const formatDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
+  const formatSourceCount = ${formatCount.toString()};
+  const formatDate = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short", timeZone: "UTC", year: "numeric" });
   const displayDate = value => formatDate.format(new Date(value));
   const addRow = (container, text, className) => {
     const row = document.createElement("div");
@@ -4063,29 +4165,10 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   };
 
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
-  let currentSelection = { count: 0, hasSelection: false };
+  // What the person has chosen, and the one reason Allow is greyed ("" when it is not). The button, the line above
+  // it and the submit check all read this one result; the server still decides what may be approved.
+  let currentSelection = { count: 0, reason: needsSource };
 
-  // With nothing ticked the note is the way to the list: the list can sit below the fold. The click
-  // is cancelled only once there is a list to go to; without one the link keeps its ordinary jump.
-  // Focus goes to the first source the person can tick, or to the list heading when there is none.
-  const jumpToSources = (event) => {
-    const list = document.getElementById("hosted-mcp-sources");
-    if (!list) return;
-    event.preventDefault();
-    list.scrollIntoView?.({ block: "start" });
-    // Not a choice inside a disabled fieldset (:disabled), nor one that is hidden or collapsed.
-    const choice = sourceBoxes().find((box) => box.matches(":not(:disabled)") && (typeof box.checkVisibility === "function" ? box.checkVisibility() : !box.closest("[hidden]")));
-    (choice || list.querySelector("h2") || list).focus?.({ preventScroll: true });
-  };
-  const showNeedsSource = () => {
-    if (!summary) return;
-    const link = document.createElement("a");
-    link.href = "#hosted-mcp-sources";
-    link.setAttribute("data-hosted-mcp-jump", "");
-    link.textContent = needsSource;
-    link.addEventListener("click", jumpToSources);
-    summary.replaceChildren(link);
-  };
 
   const durationSentenceFor = (chosen) => {
     const length = chosen?.dataset.length || "";
@@ -4093,6 +4176,11 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     const durationMs = Number(chosen.dataset.durationMs);
     let timeZone = "";
     try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch {}
+    if (chosen.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}") {
+      // A picked day ends at the end of that day in the zone the page sends, or in UTC when it sends none.
+      const picked = pickedEndDate();
+      return picked ? approvalEndOfDay(picked, !personZone()) : "";
+    }
     if (!timeZone || !(durationMs > 0)) return length.replace(/^./u, letter => letter.toUpperCase()) + ".";
     const now = Date.now();
     const end = approvalEnd(now + durationMs, { now, timeZone });
@@ -4109,11 +4197,10 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     }
     if (summary) {
       const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
-      if (currentSelection.hasSelection && sentence) {
-        summary.textContent = currentSelection.count + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase());
-      } else {
-        showNeedsSource();
-      }
+      // While Allow is greyed this line is its reason, as plain words directly above the two buttons;
+      // it follows the same selection that greys Allow.
+      summary.textContent = currentSelection.reason
+        || formatSourceCount(currentSelection.count, "en-US") + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + (sentence ? words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase()) : "");
     }
   };
 
@@ -4172,12 +4259,15 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     }
     selected.sort((a, b) => (a.sourceKey < b.sourceKey ? -1 : a.sourceKey > b.sourceKey ? 1 : 0));
     const durationInput = form.querySelector('input[name="grant_duration"]:checked');
-    return {
+    // The zone is part of a picked day, and only of a picked day: the server digests it only then.
+    const zone = customChosen() ? personZone() : "";
+    return Object.assign({
       accessMode: durationInput ? durationInput.dataset.accessMode : "continuous",
       clientId,
-      grantExpiry: durationInput ? durationInput.dataset.grantExpiry : "",
+      // The server digests the posted day itself as the expiry for "Pick a date".
+      grantExpiry: customChosen() ? pickedEndDate() : durationInput ? durationInput.dataset.grantExpiry : "",
       sources: selected,
-    };
+    }, zone ? { grantExpiryZone: zone } : {});
   };
 
   // Must produce byte-identical JSON to the server's canonicalization:
@@ -4196,12 +4286,53 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     return btoa(binary).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/, "");
   };
 
+  // A date limit the server would refuse: not a whole YYYY-MM-DD date, or a start after the end.
+  const hasInvalidRange = (decision) => decision.sources.some(source => source.streams.some(stream => {
+    const range = stream.timeRange;
+    if (!range) return false;
+    // readStreamDecision turns a whole date into a full timestamp and leaves anything else as typed.
+    const whole = /^\\d{4}-\\d{2}-\\d{2}T/;
+    if ((range.since && !whole.test(range.since)) || (range.until && !whole.test(range.until))) return true;
+    return Boolean(range.since && range.until && Date.parse(range.since) > Date.parse(range.until));
+  }));
+  const blockedReason = (decision) => {
+    if (!decision.sources.some(source => source.streams.length > 0)) return needsSource;
+    if (customChosen() && !pickedEndDate()) return chooseEndDate;
+    if (hasInvalidRange(decision)) return checkDates;
+    if (confirmBox && !confirmBox.checked) return confirmFirst;
+    return "";
+  };
+
+  // Each change starts a new digest. Until it is ready the field is empty, so a press in between waits for it (see
+  // the submit handler) instead of sending the digest of a choice the person has since changed.
+  let digestRun = 0;
+  // The tick confirms the choice it was given for. Any later change to that choice (a type, a field, a date, the
+  // length) unticks it, so a tick never stands for choices the person has not looked at since.
+  let tickedFor = "";
+  // The choice the page last showed, ticked and hashed. A submit of any other choice (a zone that changed while the
+  // page kept focus) is held for a fresh look.
+  let shownFor = "";
   const refreshDecision = async () => {
+    const run = ++digestRun;
+    applyEndBounds();
     const decision = readDecision();
-    const total = decision.sources.reduce((sum, source) => sum + source.streams.length, 0);
-    const hasSelection = total > 0;
-    if (allow) allow.disabled = !hasSelection;
-    currentSelection = { count: decision.sources.length, hasSelection };
+    const chosen = JSON.stringify(canonicalize(decision));
+    shownFor = chosen;
+    // The posted zone is the one this digest covers.
+    if (endZone) endZone.value = decision.grantExpiryZone || "";
+    if (confirmBox) {
+      if (!confirmBox.checked) tickedFor = "";
+      else if (!tickedFor) tickedFor = chosen;
+      else if (tickedFor !== chosen) {
+        confirmBox.checked = false;
+        tickedFor = "";
+      }
+    }
+    const hasSelection = decision.sources.some(source => source.streams.length > 0);
+    const reason = blockedReason(decision);
+    if (allow) allow.disabled = Boolean(reason);
+    currentSelection = { count: decision.sources.length, reason };
+    if (decisionField) decisionField.value = "";
     refreshDurationPreview();
     if (reviewScope) {
       reviewScope.replaceChildren();
@@ -4246,9 +4377,9 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     try {
       const json = JSON.stringify(canonicalize(decision));
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json));
-      decisionField.value = "sha256:" + toBase64Url(digest);
+      if (run === digestRun) decisionField.value = "sha256:" + toBase64Url(digest);
     } catch {
-      decisionField.value = "";
+      if (run === digestRun) decisionField.value = "";
     }
   };
 
@@ -4265,14 +4396,19 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
     if (typeof ResizeObserver === "function") new ResizeObserver(pinBar).observe(bar);
   }
 
-  form.addEventListener("change", () => {
+  form.addEventListener("change", (event) => {
+    // Choosing "Pick a date" with no day yet starts from the same day the app's page starts from.
+    if (endDate && !endDate.value && event.target?.value === "${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}" && customChosen()) {
+      endDate.value = approvalEndDayPrefill(Date.now(), personZone());
+    }
     // The decision moved, so the one-shot submit retry is owed again.
     delete form.dataset.decisionRetried;
     refreshDecision();
   });
   setInterval(refreshDurationPreview, 60_000);
-  addEventListener("focus", refreshDurationPreview);
-  document.addEventListener("visibilitychange", refreshDurationPreview);
+  // Coming back to the page re-reads the zone too: a new zone is a new choice, so it unticks the confirmation.
+  addEventListener("focus", refreshDecision);
+  document.addEventListener("visibilitychange", refreshDecision);
 
   // Enter in a field (the search box, a date) must never decide. Browsers
   // submit a form on Enter through its first submit button, which is Allow;
@@ -4307,6 +4443,21 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
       event.preventDefault();
       incomplete.open = true;
       setError("Choose data from each selected source, or clear the source.");
+      return;
+    }
+    const decision = readDecision();
+    // Read now, the choice may differ from the one shown (the zone can change with no event): refresh, which unticks
+    // the confirmation, and ask again instead of posting the earlier zone and digest.
+    if (JSON.stringify(canonicalize(decision)) !== shownFor) {
+      event.preventDefault();
+      refreshDecision();
+      setError(blockedReason(readDecision()) || confirmFirst);
+      return;
+    }
+    const reason = blockedReason(decision);
+    if (reason) {
+      event.preventDefault();
+      setError(reason);
       return;
     }
     // The digest is computed asynchronously (SubtleCrypto), so hold the
@@ -4366,12 +4517,23 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
   const introduction = [
     clientDisplay ? renderConsentIntro(clientDisplay, pickerTitle, ui) : renderConsentPageIntro(pickerTitle, ui),
     renderSingleConsentIdentity(
-      clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, domainLabel: null },
+      clientDisplay ?? { displayName: clientName, isUnverified: true, verifiedDomain: null, nameNotice: "This app did not provide a name." },
       ui,
       "",
-      approvalReturnTo(hostLabelFromClientId(redirectUri))
+      knownRedirectHost([redirectUri])
     ),
   ].join("\n");
+
+  const pickerSections = approvalSections({
+    identity: (rows.length ? `<div class="hosted-ui-picker-scroll">${introduction}` : "") + validationBanner,
+    duration,
+    after: rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : "",
+    read: `<section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
+    <h2 class="pdpp-title" tabindex="-1">Choose data sources</h2>
+    <p class="pdpp-caption">${approvalPickerNote}</p>
+    ${sourceSelection}
+    </section>`,
+  }).join("\n");
 
   // With sources to choose from, the page scrolls above a pinned decision bar, so what follows the
   // list scrolls with it; nothing sits under the bar to take screen from the terms above it.
@@ -4387,18 +4549,11 @@ ${HOSTED_MCP_GRANT_DURATION_CHOICES.map((choice) => `[data-hosted-mcp-picker-for
               <input type="hidden" name="review_digest" value="${ui.escapeHtml(reviewSnapshotDigest)}" />
               <input type="hidden" name="decision_digest" value="" data-hosted-mcp-decision-digest />
               ${hidden}
-              ${rows.length ? `<div class="hosted-ui-picker-scroll">${introduction}` : ""}
-              ${validationBanner}
-              ${duration}
-              ${rows.length ? renderAfterYouAllow(renderApprovalCopies(clientName, ui, [buildHostedMcpRetentionSentence(clientName)])) : ""}
-              <section class="hosted-ui-picker-sources" id="hosted-mcp-sources" aria-label="Data sources">
-                <h2 class="pdpp-title" tabindex="-1">Choose data sources</h2>
-                <p class="pdpp-caption">${approvalPickerNote}</p>
-                ${sourceSelection}
-              </section>
+              ${pickerSections}
+
               ${reviewPanel}
               ${rows.length ? renderHostedMcpHeldDataDisclosure(clientName, ui) : ""}
-              ${rows.length ? `${requestDetails}${policyLinks}</div>` : ""}
+              ${rows.length ? `${requestDetails}${policyLinks}${confirmTick}</div>` : ""}
               ${submit}
             </form>
             ${rows.length ? "" : `${requestDetails}${policyLinks}`}

@@ -383,7 +383,7 @@ async function ensureConsoleBuild(): Promise<ReturnType<typeof requireConsoleBui
       }
 
       ownedConsoleBuild = await createOwnedConsoleBuild(CONSOLE_DIR);
-      await runCommand("npm", ["--prefix", "apps/console", "run", "build"], {
+      await runCommand("pnpm", ["--dir", "apps/console", "run", "build"], {
         cwd: REPO_ROOT,
         env: {
           ...process.env,
@@ -890,7 +890,7 @@ test("composed browser origin carries metadata, owner session, console, device f
     const approvedGrant = await fetchJson(`${webOrigin}/consent/approve`, {
       body: JSON.stringify({
         approval_review_revision: reviewRevision,
-        request_uri: stagedRequestBody.request_uri,
+        confirm_reviewed_decision: "1", request_uri: stagedRequestBody.request_uri,
       }),
       headers: {
         Accept: "application/json",

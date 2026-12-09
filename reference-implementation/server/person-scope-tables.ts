@@ -151,6 +151,7 @@ export const RETIRED: Readonly<Record<string, string>> = {
 };
 
 export const INSTALL_WIDE: Readonly<Record<string, string>> = {
+  retained_size_epoch: "one counter for the install: how many full recounts have replaced the retained-size rows",
   accepted_source_declaration_revisions: "accepted source declarations per source, not per person",
   as_issuance_cohort: "token issuance cutover state",
   as_issuance_cutover: "token issuance cutover state",
@@ -159,6 +160,7 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   connector_activation_source_identity_evidence: "connector manifest activation history, per connector type",
   connector_activations: "connector manifest activations, per connector type",
   connector_install_catalog_state: "connector install catalog",
+  connector_auto_update_state: "automatic connector update state",
   connector_installs: "installed connector packages",
   connector_lifecycle_locks: "process locks",
   connector_maintenance_cursor: "maintenance sweep position",

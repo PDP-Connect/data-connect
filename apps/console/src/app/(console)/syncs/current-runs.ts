@@ -4,7 +4,8 @@ import { unstable_rethrow } from "next/navigation";
 import { listRuns, type RunSummary } from "../lib/ref-client.ts";
 import type { HistorySource } from "../history/source-names.ts";
 
-function isLiveRun(run: RunSummary): boolean {
+/** Keep the run list’s legacy live filter, including statuses that still need input. */
+export function isLiveRun(run: RunSummary): boolean {
   return !["cancelled", "completed", "deferred", "failed", "rejected", "succeeded"].includes(run.status);
 }
 

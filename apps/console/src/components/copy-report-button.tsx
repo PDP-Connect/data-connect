@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Button } from "../app/(console)/components/button.tsx";
 import { useState } from "react";
 
 export function CopyReportButton({ report, className }: { report: string | (() => string); className?: string }) {
@@ -22,9 +23,9 @@ export function CopyReportButton({ report, className }: { report: string | (() =
 
   return (
     <div>
-      <button className={className} onClick={() => void copy()} type="button">
+      <Button tone="link" className={className} onClick={() => void copy()} type="button">
         {copied ? "Copied" : "Copy report"}
-      </button>
+      </Button>
       {failedReport !== null ? (
         <div role="status">
           <p>Couldn’t copy. Select the report below and copy it.</p>

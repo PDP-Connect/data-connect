@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
+import { approvalEndOfDay, HOSTED_SINGLE_USE_TTL_MS } from "@pdpp/display";
+import { startOfNextZoneDayMs, zoneDayOfMs } from "@pdpp/display/zone";
 import "./helpers/configured-console-origin.ts";
 import { randomBytes } from "node:crypto";
 import test, { type TestContext } from "node:test";
@@ -123,12 +124,13 @@ async function approveReviewed(asUrl: string, client: RegisteredClient, spotify:
   params.set("decision", "allow");
   params.set("review_digest", model.reviewDigest);
   const approvedAt = Date.now();
+  params.set("confirm_reviewed_decision", "1");
   const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, { body: params.toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual" });
   assert.equal(review.status, 200, "the first step shows the decision and issues nothing");
   const page = await review.text();
   const nonce = mustExist(/name="confirmation_nonce" value="([^"]+)"/.exec(page)?.[1] ?? /value="([^"]+)" name="confirmation_nonce"/.exec(page)?.[1], "a confirmation reference");
   const confirmed = await fetch(`${asUrl}/oauth/authorize/mcp-package/confirm`, {
-    body: new URLSearchParams({ confirmation_nonce: nonce, consent_challenge: challenge }).toString(),
+    body: new URLSearchParams({ confirm_reviewed_decision: "1", confirmation_nonce: nonce, consent_challenge: challenge }).toString(),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
     redirect: "manual",
@@ -164,7 +166,7 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
           assert.ok(typeof reviewedAfter.expiresAt === "string", "the 24-hour grant has a cutoff once issued");
         } else if (choice.expiresInMs !== null) {
           assert.ok(typeof reviewedAfter.expiresAt === "string", "the continuous grant has a stored cutoff");
-          const cutoff = new Intl.DateTimeFormat("en-GB", {
+          const cutoff = new Intl.DateTimeFormat("en-US", {
             day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
           }).format(new Date(reviewedAfter.expiresAt));
           assert.ok(text.includes(`Until ${cutoff} UTC.`), `the review states the stored cutoff ${cutoff} in UTC`);
@@ -244,9 +246,12 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       const response = await postPickerConsentChallenge(asUrl, challenge, "accept", shape(model, { ...base, chosen }));
       return { approvedAt, response, verifier };
     }
-    const acceptBody = (model: PickerConsentModel, base: Record<string, unknown>, fields: { accessMode?: string; grantExpiry?: string; digestTerms: { accessMode: string; grantExpiry: string }; duration?: string }) => {
+    const acceptBody = (model: PickerConsentModel, base: Record<string, unknown>, fields: { accessMode?: string; grantExpiry?: string; digestTerms: { accessMode: string; grantExpiry: string; grantExpiryZone?: string }; duration?: string }) => {
       const chosen = base.chosen as ReturnType<typeof everyPickerConsentSource>;
-      const built = pickerConsentAcceptBody({ chosen, clientId: client.client_id, model, accessMode: fields.digestTerms.accessMode, grantExpiry: fields.digestTerms.grantExpiry });
+      const built = pickerConsentAcceptBody({
+        chosen, clientId: client.client_id, model, accessMode: fields.digestTerms.accessMode, grantExpiry: fields.digestTerms.grantExpiry,
+        ...(fields.digestTerms.grantExpiryZone === undefined ? {} : { grantExpiryZone: fields.digestTerms.grantExpiryZone }),
+      });
       delete built.access_mode;
       delete built.grant_expiry;
       if (fields.accessMode !== undefined) built.access_mode = fields.accessMode;
@@ -302,6 +307,125 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       }
     });
 
+    // ── "Pick a date": the fifth length, a day the person picks ──
+    const dayFromNow = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10);
+    const pickDay = (date: string) => ({ digestTerms: { accessMode: "continuous", grantExpiry: date }, endDate: date, value: "custom" });
+    const issueDirect = async (tag: string, fields: Partial<Parameters<typeof buildHostedMcpPickerForm>[0]>) => {
+      const verifier = randomBytes(32).toString("base64url");
+      const params = buildHostedMcpPickerForm({
+        challenge: pkceChallenge(verifier),
+        client,
+        sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+        state: tag,
+        ...fields,
+      });
+      return { params, response: await exchangePackageCode({ asUrl, client, params }), verifier };
+    };
+
+    await t.test("Pick a date: the saved end is the end of the picked day in UTC, on the picker, the two-step path and the console's accept route", async () => {
+      const date = dayFromNow(40);
+      const end = `${date}T23:59:59.999Z`;
+      const direct = await issueDirect("custom-direct", { grantDuration: pickDay(date) });
+      assert.equal(direct.response.status, 302, await direct.response.clone().text());
+      const [directGrant] = await grantsFromCode(asUrl, client, direct.verifier, direct.response.headers.get("location"));
+      assert.equal(Date.parse(String(directGrant?.expires_at)), Date.parse(end), "picker: the grant ends at the end of the picked day");
+      assert.equal(directGrant?.access_mode, "continuous");
+
+      const reviewed = await approveReviewed(asUrl, client, spotify, "custom-reviewed", { grantDuration: pickDay(date) });
+      assert.equal(Date.parse(String(reviewed.expiresAt)), Date.parse(end), "two-step: the saved review issues exactly the picked day");
+      // No zone (the page without scripts): the review says the day ends in UTC time, and the saved review is the grant.
+      const sentence = approvalEndOfDay(date, true);
+      assert.ok(reviewed.page.replace(/<[^>]+>/g, " ").includes(sentence), `the review states "${sentence}" before issuance`);
+
+      const { response, verifier } = await acceptOnChallenge("custom-accept", (model, base) => ({
+        ...acceptBody(model, base, { digestTerms: pickDay(date).digestTerms, duration: "custom" }),
+        grant_end_date: date,
+      }));
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const [accepted] = await grantsFromCode(asUrl, client, verifier, stringField(response.body, "redirect_url"));
+      assert.equal(Date.parse(String(accepted?.expires_at)), Date.parse(end), "console accept: the same end");
+    });
+
+    await t.test("Pick a date with the person's zone: the picker and the console's accept route save the end of the day there", async () => {
+      const zone = "Asia/Tokyo";
+      const date = zoneDayOfMs(Date.now() + 40 * 86_400_000, zone);
+      const end = new Date(startOfNextZoneDayMs(date, zone) - 1).toISOString();
+      const zoned = { digestTerms: { accessMode: "continuous", grantExpiry: date, grantExpiryZone: zone }, endDate: date, value: "custom", zone };
+      const direct = await issueDirect("custom-zone-direct", { grantDuration: zoned });
+      assert.equal(direct.response.status, 302, await direct.response.clone().text());
+      const [directGrant] = await grantsFromCode(asUrl, client, direct.verifier, direct.response.headers.get("location"));
+      assert.equal(new Date(String(directGrant?.expires_at)).toISOString(), end, "picker: the end of the picked day in Tokyo");
+
+      // The app's page posts the day as grant_expiry with the zone beside it.
+      const { response, verifier } = await acceptOnChallenge("custom-zone-accept", (model, base) => ({
+        ...acceptBody(model, base, { digestTerms: { accessMode: "continuous", grantExpiry: date, grantExpiryZone: zone } }),
+        access_mode: "continuous",
+        grant_expiry: date,
+        grant_expiry_zone: zone,
+      }));
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      const [accepted] = await grantsFromCode(asUrl, client, verifier, stringField(response.body, "redirect_url"));
+      assert.equal(new Date(String(accepted?.expires_at)).toISOString(), end, "console accept: the same end");
+
+      // The zone is digested: the same day under another zone, or with none, is refused and stores nothing.
+      const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+      const unzoned = { digestTerms: zoned.digestTerms, endDate: zoned.endDate, value: zoned.value };
+      for (const [tag, grantDuration] of [
+        ["paris", { ...zoned, zone: "Europe/Paris" }],
+        ["none", unzoned],
+        ["unknown", { ...zoned, zone: "Mars/Olympus_Mons" }],
+      ] as const) {
+        const swapped = await issueDirect(`custom-zone-${tag}`, { grantDuration });
+        assert.equal(swapped.response.status, 400, `${tag}: refused`);
+      }
+      assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before);
+    });
+
+    await t.test("Pick a date refuses a missing, past, too distant or unreal day, and a word in place of a day; nothing is issued", async () => {
+      for (const bad of [undefined, "", " ", dayFromNow(-1), dayFromNow(6 * 365), "2031-02-30", "90d", "never", "1y"]) {
+        const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+        const { response } = await issueDirect(`custom-bad-${bad}`, {
+          grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: bad?.trim() ?? "" }, ...(bad === undefined ? {} : { endDate: bad }), value: "custom" },
+        });
+        const text = await response.text();
+        assert.equal(response.status, 400, `${JSON.stringify(bad)} must be refused`);
+        assert.equal(response.headers.get("location"), null);
+        if (!bad?.trim() || bad === "90d" || bad === "never" || bad === "1y") {
+          assert.ok(text.includes("Choose an end date first."), `${JSON.stringify(bad)}: ${text.slice(0, 200)}`);
+        }
+        assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before, "nothing is stored");
+      }
+      const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+      const { response } = await acceptOnChallenge("custom-accept-bad", (model, base) =>
+        acceptBody(model, base, { digestTerms: { accessMode: "continuous", grantExpiry: "" }, duration: "custom" })
+      );
+      assert.equal(response.status, 400, "console accept: a missing day is refused");
+      assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before);
+    });
+
+    await t.test("a day sent with another length is ignored, and a changed day cannot ride on another day's digest", async () => {
+      const ignored = await issueDirect("custom-ignored", {
+        grantDuration: { digestTerms: { accessMode: "continuous", grantExpiry: "never" }, endDate: dayFromNow(10), value: "never" },
+      });
+      assert.equal(ignored.response.status, 302, "the chosen length decides; a stray day is not a second answer");
+      const [grant] = await grantsFromCode(asUrl, client, ignored.verifier, ignored.response.headers.get("location"));
+      assert.equal(grant?.expires_at ?? null, null, "Until I remove it");
+
+      const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
+      const verifier = randomBytes(32).toString("base64url");
+      const params = buildHostedMcpPickerForm({
+        challenge: pkceChallenge(verifier),
+        client,
+        grantDuration: pickDay(dayFromNow(20)),
+        sourceSelections: [{ connectorId: spotify.connector_id, streamNames: spotify.streams.map((s) => s.name) }],
+        state: "custom-stale",
+      });
+      params.set("grant_end_date", dayFromNow(400));
+      const stale = await exchangePackageCode({ asUrl, client, params });
+      assert.equal(stale.status, 400, "the page's digest covers the day");
+      assert.equal(await countGrantPackagesForOwner(scopeFor("owner_local")), before);
+    });
+
     await t.test("the two-step confirm refuses the new field and issues nothing, then still honours the saved choice", async () => {
       const verifier = randomBytes(32).toString("base64url");
       const params = buildHostedMcpPickerForm({
@@ -318,12 +442,13 @@ async function testDurationChoices(t: TestContext, postgresUrl?: string) {
       params.delete("decision_digest");
       params.set("decision", "allow");
       params.set("review_digest", model.reviewDigest);
+      params.set("confirm_reviewed_decision", "1");
       const review = await fetch(`${asUrl}/oauth/authorize/mcp-package`, { body: params.toString(), headers: { "Content-Type": "application/x-www-form-urlencoded" }, method: "POST", redirect: "manual" });
       const page = await review.text();
       const nonce = mustExist(/name="confirmation_nonce" value="([^"]+)"/.exec(page)?.[1] ?? /value="([^"]+)" name="confirmation_nonce"/.exec(page)?.[1], "a confirmation reference");
       const before = await countGrantPackagesForOwner(scopeFor("owner_local"));
       const confirm = (extra: Array<[string, string]>) => fetch(`${asUrl}/oauth/authorize/mcp-package/confirm`, {
-        body: new URLSearchParams([["confirmation_nonce", nonce], ["consent_challenge", challenge], ...extra]).toString(),
+        body: new URLSearchParams([["confirm_reviewed_decision", "1"], ["confirmation_nonce", nonce], ["consent_challenge", challenge], ...extra]).toString(),
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         method: "POST",
         redirect: "manual",
@@ -1266,6 +1391,7 @@ test("POST /oauth/authorize/mcp-package rejects an unsupported access_mode value
       state,
     });
 
+    params.set("confirm_reviewed_decision", "1");
     const approveResp = await fetch(`${asUrl}/oauth/authorize/mcp-package`, {
       body: params.toString(),
       headers: { "Content-Type": "application/x-www-form-urlencoded" },

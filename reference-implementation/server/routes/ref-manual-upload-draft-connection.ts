@@ -28,6 +28,7 @@ import {
   manualUploadSetupFromManifest,
 } from "../connection-setup-plan.ts";
 import { cleanUnclaimedManualImportSets } from "../manual-import-set-deletion.ts";
+import { type PersonScope, personScopeFromCheckedSubject, type SystemScope } from "../person-scope.ts";
 import { MAX_MANUAL_IMPORT_FILES, manualUploadMaxBytes, manualUploadSingleFileMessage } from "../manual-upload-limits.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
@@ -39,6 +40,8 @@ import {
   manualImportSetHash,
   markManualImportSetCleaned,
   markManualImportSetReady,
+  markReleasedImportSetCleaned,
+  releaseAllRetryableImportSets,
   releaseManualImportSet,
   releaseRetryableImportSets,
 } from "../stores/manual-import-set-store.ts";
@@ -865,8 +868,9 @@ async function publishManualImportSet(
   if (!pairs.length || pairs.some(([, hash]) => !hash) || new Set(pairs.map(([name]) => name)).size !== pairs.length) {
     throw Object.assign(new Error("Choose files with distinct filenames."), { code: "import_file_name_rejected" });
   }
+  // `args.ownerSubjectId` is the signed-in owner the route already resolved from the session.
+  const scope = personScopeFromCheckedSubject(args.ownerSubjectId, "owner_session");
   const identity = {
-    ownerSubjectId: args.ownerSubjectId,
     connectorId: args.connectorId,
     hash: manualImportSetHash(pairs),
     targetConnectionId: args.targetConnectionId ?? null,
@@ -879,10 +883,10 @@ async function publishManualImportSet(
       })
     : null;
   const selectedIdentity = target ? { ...identity, targetConnectionId: target.connectorInstanceId } : null;
-  if (selectedIdentity) await cleanRetryableManualImportSets(ctx.importBaseDir, undefined, selectedIdentity);
-  const id = await claimManualImportSet(identity);
+  if (selectedIdentity) await cleanRetryableManualImportSetsFor(scope, ctx.importBaseDir, selectedIdentity);
+  const id = await claimManualImportSet(scope, identity);
   if (!id) {
-    const existing = selectedIdentity ? await findManualImportSet(selectedIdentity) : null;
+    const existing = selectedIdentity ? await findManualImportSet(scope, selectedIdentity) : null;
     return {
       batchId: existing?.set_id ?? "",
       connectionId: existing?.connection_id ?? null,
@@ -930,7 +934,7 @@ async function publishManualImportSet(
       uploadedFileName: artifacts.length === 1 ? first.fileName : null,
       warnings: validation && "warnings" in validation ? validation.warnings : [],
     });
-    if (!(await markManualImportSetReady(id, connectionId))) {
+    if (!(await markManualImportSetReady(scope, id, connectionId))) {
       throw new Error("The import expired before it was ready to run.");
     }
     await Promise.all(
@@ -947,35 +951,49 @@ async function publishManualImportSet(
     );
     return { batchId: id, connectionId, duplicate: false, alreadyImported: false };
   } catch (err) {
-    if (await releaseManualImportSet(id)) {
+    if (await releaseManualImportSet(scope, id)) {
       await rm(directory, { force: true, recursive: true });
-      await markManualImportSetCleaned(id);
+      await markManualImportSetCleaned(scope, id);
     }
     throw err;
   }
 }
 
-export async function cleanRetryableManualImportSets(
+/** One person's retryable sets: the files of each released set are removed and the set is marked cleaned. */
+export async function cleanRetryableManualImportSetsFor(
+  scope: PersonScope,
   baseDir: string,
-  now?: string,
-  identity?: Parameters<typeof releaseRetryableImportSets>[1]
+  identity: Parameters<typeof releaseRetryableImportSets>[1],
+  now?: string
 ): Promise<void> {
-  const released = await releaseRetryableImportSets(now, identity);
+  const released = await releaseRetryableImportSets(scope, identity, now);
   await Promise.all(
     released.map(async ({ set_id }) => {
       await rm(manualImportSetDirectory(baseDir, set_id), { force: true, recursive: true });
-      await markManualImportSetCleaned(set_id);
+      await markManualImportSetCleaned(scope, set_id);
+    })
+  );
+}
+
+/** Every person's retryable sets: the retention sweep, which no request starts. */
+export async function cleanRetryableManualImportSets(scope: SystemScope, baseDir: string, now?: string): Promise<void> {
+  const released = await releaseAllRetryableImportSets(scope, now);
+  await Promise.all(
+    released.map(async ({ set_id }) => {
+      await rm(manualImportSetDirectory(baseDir, set_id), { force: true, recursive: true });
+      await markReleasedImportSetCleaned(scope, set_id);
     })
   );
 }
 
 // Clean unclaimed published sets and per-artifact staging left behind by uploads or checks.
 export async function cleanExpiredManualUploadStaging(
+  scope: SystemScope,
   baseDir: string,
   artifactStore: Pick<SqliteManualUploadArtifactStore | PostgresManualUploadArtifactStore, "get" | "claimExpiredStaging">,
   now = Date.now()
 ): Promise<void> {
-  await cleanUnclaimedManualImportSets(baseDir);
+  await cleanUnclaimedManualImportSets(scope, baseDir);
   const cutoff = new Date(now - MANUAL_IMPORT_SET_TTL_MS).toISOString();
   const nowIso = new Date(now).toISOString();
   const staging = join(baseDir, "_staging");
@@ -1125,9 +1143,9 @@ async function sendValidationPreviewResponse(
   let duplicateBatch: AcquisitionBatch | null = null;
   if (args.targetConnectionId && (!args.validation || args.validation.status === "valid")) {
     const set = await findManualImportSet(
+      personScopeFromCheckedSubject(args.ownerSubjectId, "owner_session"),
       {
         connectorId: args.connectorId,
-        ownerSubjectId: args.ownerSubjectId,
         hash: manualImportSetHash([[args.fileName, args.sha256]]),
         targetConnectionId: args.targetConnectionId,
       },

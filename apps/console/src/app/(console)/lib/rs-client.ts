@@ -17,6 +17,7 @@ import { type RecordRangeFilter, recordFilterParams } from "./record-filter-para
 import {
   getOwnerToken,
   getRsInternalUrl,
+  referenceFetch,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts";
@@ -169,7 +170,7 @@ export interface ConnectorManifest {
   /** Optional manifest-declared brand glyph; absent renders the Monogram fallback (see ConnectorIcon). */
   icon?: ConnectorIconLike | null;
   /** Server-side enrichment provenance; never read from or written to a manifest. */
-  resolvedIconSource?: "manifest" | "bundled" | "simple-icons";
+  resolvedIconSource?: "manifest" | "bundled";
   /**
    * Shipped manifests declare their brand glyph here as a relative path
    * under the connector-manifests directory (e.g. "icons/amazon.svg"), not
@@ -189,7 +190,7 @@ export interface ConnectorManifest {
    * the backend owner-agent intent route reads), so the manifest type must carry
    * it through the typed `listConnectorManifests()` path.
    */
-  runtime_requirements?: { bindings?: Record<string, unknown> | null } | null;
+  runtime_requirements?: (import("./collector-setup-requirements.ts").CollectorRuntimeRequirements & { bindings?: Record<string, unknown> | null }) | null;
   /**
    * Owner setup metadata. The Sources surface reads only the manual/upload
    * shape to decide whether an existing source can import another owner file.
@@ -207,8 +208,8 @@ export interface ConnectorManifest {
     } | null;
     modality?: string | null;
   } | null;
-  source?: { id?: string } | null;
-  streams?: Array<{ name: string; [k: string]: unknown }>;
+  source?: { id?: string; display?: { name?: string | null } | null } | null;
+  streams?: Array<{ name: string; coverage_policy?: string; [k: string]: unknown }>;
 }
 
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
@@ -234,7 +235,7 @@ async function authedFetch(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}`, ...(options.browseText && { "x-dc-browse-text": "1" }) },
       ...(options.redirect ? { redirect: options.redirect } : {}),
@@ -653,7 +654,7 @@ export async function searchRecordsLexical(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -716,7 +717,7 @@ export async function searchRecordsSemantic(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -745,7 +746,7 @@ export async function searchRecordsSemantic(
  */
 export async function isSemanticRetrievalAdvertised(): Promise<boolean> {
   try {
-    const res = await fetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
+    const res = await referenceFetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
       cache: "no-store",
     });
     if (!res.ok) {
@@ -765,7 +766,7 @@ export async function isSemanticRetrievalAdvertised(): Promise<boolean> {
  */
 export async function isHybridRetrievalAdvertised(): Promise<boolean> {
   try {
-    const res = await fetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
+    const res = await referenceFetch(`${getRsInternalUrl()}/.well-known/oauth-protected-resource`, {
       cache: "no-store",
     });
     if (!res.ok) {
@@ -806,7 +807,7 @@ export async function searchRecordsHybrid(
   }
   let res: Response;
   try {
-    res = await fetch(url.toString(), {
+    res = await referenceFetch(url.toString(), {
       cache: "no-store",
       headers: { Authorization: `Bearer ${token}` },
     });

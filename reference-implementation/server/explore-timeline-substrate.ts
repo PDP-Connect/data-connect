@@ -44,6 +44,7 @@ import type {
   PartitionPageInput,
   PartitionPageResult,
   PartitionRow,
+  PlacementMode,
   UpcomingFetchInput,
   UpcomingFetchResult,
   UpcomingPartitionPosition,
@@ -62,7 +63,7 @@ import {
   requirePersonScope,
   sqlitePersonConnectionFilter,
 } from "./person-scope.ts";
-import { isPostgresStorageBackend, postgresQuery } from "./postgres-storage.ts";
+import { isPostgresReadIndexValid, isPostgresStorageBackend, PLACEMENT_MISSING_INDEX_NAME, PLACEMENT_TIME_INDEX_NAME, postgresQuery } from "./postgres-storage.ts";
 
 // Wall-clock helper. Isolated so the cursor TTL has a single time source.
 function nowMs(): number {
@@ -80,11 +81,36 @@ function nowMs(): number {
 // URL. The blob is INERT data we already produced; storing it changes nothing
 // about the merge/snapshot contract. Handles are single-snapshot-scoped and
 // disposable: a stale/expired/unknown handle resolves to null and the operation
-// returns a typed invalid_cursor 400, prompting a page reload.
+// returns a typed invalid_cursor 400, the console then restarts Explore from the top.
 
 const CURSOR_HANDLE_PREFIX = "ecr1_";
+const EXPLORE_PLACEMENT_SQL = "COALESCE(NULLIF(semantic_time, ''), first_copied_at)";
+// What the PostgreSQL reads place a record by until idx_pg_records_placement_time is valid: the expression the older
+// idx_pg_records_semantic_time serves, so the first start after an upgrade does not scan `records` while that index builds.
+const EXPLORE_PLACEMENT_FALLBACK_SQL = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
+
+/**
+ * How PostgreSQL reads place records right now: by first-copy time once its index is valid, else by the older key. An
+ * operation asks once (ExploreTimelineDependencies.placementMode) and pins the answer into every read and cursor.
+ */
+async function postgresPlacementMode(): Promise<PlacementMode> {
+  return (await isPostgresReadIndexValid(PLACEMENT_TIME_INDEX_NAME)) ? "placed" : "emitted";
+}
+
+/** The placement expression of a mode. The one place a mode becomes SQL. */
+function placementSqlFor(mode: PlacementMode): string {
+  return mode === "emitted" ? EXPLORE_PLACEMENT_FALLBACK_SQL : EXPLORE_PLACEMENT_SQL;
+}
+
+/**
+ * The expression a PostgreSQL read uses: the mode its operation pinned, or, for a read that is one statement (record
+ * buckets) or a caller outside an operation, the mode as it is now. The only place that picks a read's expression.
+ */
+async function postgresPlacementSql(pinned?: PlacementMode): Promise<string> {
+  return placementSqlFor(pinned ?? (await postgresPlacementMode()));
+}
 // Retain cursor blobs for a generous browsing session. A handle older than this
-// is treated as expired; the owner simply reloads to anchor a fresh snapshot.
+// is treated as expired; the console restarts Explore from the top to anchor a fresh snapshot.
 const CURSOR_TTL_SECONDS = 24 * 60 * 60;
 
 function newCursorHandle(): string {
@@ -213,12 +239,15 @@ type AsyncTimelineBrowseStream = (instance: string, stream: string) => Promise<B
  */
 interface BrowseStore {
   readonly enabled: boolean;
+  /** True once the request enumerated its connections' declarations (the listing or the no-list batch). Warming one connection's cache entry does not set it. */
   listed: boolean;
+  /** One in-flight manifest read per connection, so sibling streams read concurrently share a statement. */
+  readonly pending: Map<string, Promise<void>>;
   readonly streamsByInstance: Map<string, readonly unknown[]>;
 }
 
 function newBrowseStore(enabled: boolean): BrowseStore {
-  return { enabled, listed: false, streamsByInstance: new Map() };
+  return { enabled, listed: false, pending: new Map(), streamsByInstance: new Map() };
 }
 
 function rememberManifests(store: BrowseStore, rows: readonly RecentBrowseManifest[]): void {
@@ -226,7 +255,6 @@ function rememberManifests(store: BrowseStore, rows: readonly RecentBrowseManife
     const parsed = (typeof manifest === "string" ? JSON.parse(manifest) : manifest) as { streams?: unknown[] } | null;
     store.streamsByInstance.set(instance, Array.isArray(parsed?.streams) ? parsed.streams : []);
   }
-  store.listed = true;
 }
 
 function declarationFromStore(store: BrowseStore, instance: string, stream: string): BrowseDeclaration | undefined {
@@ -250,9 +278,17 @@ function postgresBrowseDeclarations(store: BrowseStore, person: PersonScope): As
   return async (instance, stream) => {
     if (!store.enabled) return undefined;
     if (!store.streamsByInstance.has(instance)) {
-      const { sql, params } = browseManifestLookup(person, instance, "postgres");
-      const { rows } = await postgresQuery(sql, params);
-      rememberManifests(store, [{ instance, manifest: rows[0]?.manifest }]);
+      let read = store.pending.get(instance);
+      if (!read) {
+        const { sql, params } = browseManifestLookup(person, instance, "postgres");
+        read = postgresQuery(sql, params).then(({ rows }) => {
+          rememberManifests(store, [{ instance, manifest: rows[0]?.manifest }]);
+        });
+        store.pending.set(instance, read);
+        // A failed read is not kept: the next lookup tries again.
+        read.catch(() => store.pending.delete(instance));
+      }
+      await read;
     }
     return declarationFromStore(store, instance, stream);
   };
@@ -277,8 +313,8 @@ function postgresBrowseDeclarations(store: BrowseStore, person: PersonScope): As
  * ingested after the snapshot but carry an older emitted_at.
  *
  * Keyset cursor: (semantic_time DESC, record_key DESC), where semantic_time is
- * COALESCE(NULLIF(semantic_time, ''), emitted_at) so un-backfilled rows fall
- * back to ingest time. ISO-8601 strings compare lexicographically =
+ * COALESCE(NULLIF(semantic_time, ''), first_copied_at); rows without either are not in this timeline.
+ * ISO-8601 strings compare lexicographically =
  * chronologically for UTC timestamps. Membership stays on id <= snapshotSeq.
  *
  * Partition enumeration: NO LIMIT applied. Personal servers have at most thousands
@@ -420,7 +456,10 @@ function sqliteListPartitions(person: PersonScope, scope: ExploreTimelineScope |
     if (row.kind === "m") manifests.push({ instance: row.connectorId, manifest: row.manifest });
     else results.push({ connectorId: row.connectorId, connectorType: row.connectorType, stream: row.stream });
   }
-  if (store.enabled) rememberManifests(store, manifests);
+  if (store.enabled) {
+    rememberManifests(store, manifests);
+    store.listed = true;
+  }
   return results;
 }
 
@@ -504,8 +543,8 @@ function sqlitePartitionPageQuery(
   const { connectorId, stream, snapshotSeq, limit } = input;
   const direction = partitionPageDirection(input);
   const directionSql = PARTITION_PAGE_DIRECTION_SQL[direction];
-  const semanticExpression = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
-  const whereParts: string[] = ["connector_instance_id = ?", "stream = ?", "deleted = 0", "id <= ?", SQLITE_OWNER_TIMELINE_KIND];
+  const semanticExpression = EXPLORE_PLACEMENT_SQL;
+  const whereParts: string[] = ["connector_instance_id = ?", "stream = ?", "deleted = 0", "id <= ?", SQLITE_OWNER_TIMELINE_KIND, `${semanticExpression} IS NOT NULL`];
   const binds: (string | number)[] = [connectorId, stream, snapshotSeq];
   appendSqlitePerson(whereParts, binds, person);
   appendSqlitePartitionPageNowCeiling(whereParts, binds, semanticExpression, input.nowCeiling);
@@ -536,11 +575,7 @@ function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope
   // seek predicate and the ORDER BY both flip with the direction; the nowCeiling
   // upper-bound clamp is kept either way, so "asc" walks the PAST partition from
   // its floor up to the ceiling and never surfaces the future partition.
-  // The merged timeline ORDERS by SEMANTIC time (when the thing happened), not
-  // ingest time. A row not yet backfilled has semantic_time '' -> COALESCE to
-  // emitted_at, so ordering degrades gracefully to the prior behavior until the
-  // semantic backfill runs. SNAPSHOT MEMBERSHIP stays on the monotonic ingest
-  // sequence (id <= snapshotSeq) — ordering and membership are different keys.
+  // Order by declared event time or first-copy time; snapshot membership is still the ingest id.
   const { sql, binds } = sqlitePartitionPageQuery(input, person, browseStream);
 
   const rawRows: Array<{
@@ -599,9 +634,12 @@ function browseDeclarationsJson(store: BrowseStore, mixed: boolean): string {
   }));
 }
 
+/** `countNewSinceSnapshot` counts up to this many; a result of cap + 1 means "more than 1,000". */
+export const NEW_SINCE_SNAPSHOT_CAP = 1000;
+
 function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, store: BrowseStore): number {
   // Snapshot membership is the ingest sequence, independent of emitted time.
-  const whereParts = ["deleted = 0", "id > ?", SQLITE_OWNER_TIMELINE_KIND];
+  const whereParts = ["deleted = 0", "id > ?", SQLITE_OWNER_TIMELINE_KIND, `${EXPLORE_PLACEMENT_SQL} IS NOT NULL`];
   const binds: (string | number)[] = [input.snapshotSeq];
   appendSqliteScope(whereParts, binds, person, input);
   let join = "";
@@ -618,6 +656,7 @@ function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: 
         FROM recent JOIN connectors AS registered ON registered.connector_id = recent.connector_id
       `).all(person.personId, input.snapshotSeq) as unknown as RecentBrowseManifest[];
       rememberManifests(store, declarations);
+      store.listed = true;
     }
     binds.unshift(browseDeclarationsJson(store, !input.streams?.length));
     join = `LEFT JOIN (
@@ -632,7 +671,9 @@ function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: 
       (COALESCE(json_array_length(declarations.content_fields), 0) = 0 OR ${sqliteDeclaredContentSql("declarations")})`);
     binds.push(RECORD_TEXT_SPACE);
   }
-  const sql = `SELECT COUNT(*) AS cnt FROM records ${join} WHERE ${whereParts.join(" AND ")}`;
+  // Stops after one past the cap: the scan reads the id range and ends at the first 1,001 matches, so a large first
+  // sync never makes the count slow. 1,001 means "more than 1,000".
+  const sql = `SELECT COUNT(*) AS cnt FROM (SELECT 1 FROM records ${join} WHERE ${whereParts.join(" AND ")} LIMIT ${NEW_SINCE_SNAPSHOT_CAP + 1})`;
   for (const row of iterateDynamicSqlAcknowledged<{ cnt: number }>(sql, binds)) return row.cnt ?? 0;
   return 0;
 }
@@ -640,14 +681,14 @@ function sqliteCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: 
 // The separate FUTURE projection: records whose semantic time is strictly AFTER
 // nowCeiling, FORWARD-chronological (soonest first), capped at `limit`, plus a TRUE
 // COUNT of all such records. Snapshot-bound (id <= snapshotSeq). Probed PER-PARTITION
-// (connector_instance_id + stream) so the partition-prefixed idx_records_semantic_time
+// (connector_instance_id + stream) so the partition-prefixed idx_records_placement_time
 // index serves it — a single GLOBAL `semantic_time > now` query Seq-Scans the table
 // (cost ~472K on the live 2.8M corpus). Per-partition heads are merged soonest-first
 // and capped; per-partition counts are summed. Surfaces future-dated rows (e.g. YNAB
 // future budget months) in a dedicated "Upcoming" section instead of above today.
 function sqliteFetchUpcoming(input: UpcomingFetchInput, person: PersonScope, browseStream: TimelineBrowseStream): UpcomingFetchResult {
   // REVIEWED-DYNAMIC: all caller values are parameterized binds.
-  const semExpr = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
+  const semExpr = EXPLORE_PLACEMENT_SQL;
   const computeTotal = input.computeTotal !== false;
   const afterByKey = upcomingAfterPositionMap(input.afterPositions);
   let total = 0;
@@ -976,8 +1017,8 @@ export function buildSqliteExploreTimelineDeps(scope: PersonScope, browseText = 
  * Partition enumeration: NO LIMIT. All partitions must be enumerable.
  *
  * Keyset: (semantic_time DESC, record_key DESC), where semantic_time is
- * COALESCE(NULLIF(semantic_time, ''), emitted_at) so un-backfilled rows fall
- * back to ingest time. Same ISO-8601 ordering guarantee holds for text columns
+ * COALESCE(NULLIF(semantic_time, ''), first_copied_at); rows without either are
+ * not in this timeline. Same ISO-8601 ordering guarantee holds for text columns
  * in Postgres when values are properly formatted. Membership stays anchored on
  * the ingest sequence (id <= snapshotSeq).
  */
@@ -1046,6 +1087,7 @@ async function postgresListPartitions(
   const result = await postgresQuery<{ kind?: string; connectorId: string; connectorType: string; stream: string; manifest?: unknown }>(sql, params);
   if (store.enabled) {
     rememberManifests(store, result.rows.filter((row) => row.kind === "m").map((row) => ({ instance: row.connectorId, manifest: row.manifest })));
+    store.listed = true;
   }
   return result.rows
     .filter((row) => row.kind !== "m")
@@ -1110,12 +1152,8 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   // floor→ceiling, never the future partition).
   const direction = partitionPageDirection(input);
 
-  // The merged timeline ORDERS by SEMANTIC time (when the thing happened), not
-  // ingest time. A row not yet backfilled has semantic_time '' -> COALESCE to
-  // emitted_at, so ordering degrades gracefully to the prior behavior until the
-  // semantic backfill runs. SNAPSHOT MEMBERSHIP stays on the monotonic ingest
-  // sequence (id <= snapshotSeq) — ordering and membership are different keys.
-  const semExpr = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
+  // Order by declared event time or first-copy time; snapshot membership is still the ingest id.
+  const semExpr = await postgresPlacementSql(input.placementMode);
 
   // Snapshot stability via ingest sequence: id <= snapshotSeq excludes rows
   // ingested after the snapshot, including backfilled rows with old emitted_at.
@@ -1142,6 +1180,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
        AND stream = $2
        AND deleted = FALSE
        AND id <= $3
+       AND ${semExpr} IS NOT NULL
        AND ${POSTGRES_OWNER_TIMELINE_KIND}
        AND ${personFilter.sql}
        ${nowClause}
@@ -1178,7 +1217,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
 }
 
 async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, person: PersonScope, store: BrowseStore): Promise<number> {
-  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND];
+  const whereParts = ["deleted = FALSE", "id > $1", POSTGRES_OWNER_TIMELINE_KIND, `${await postgresPlacementSql(input.placementMode)} IS NOT NULL`];
   const params: (string | number | readonly string[])[] = [input.snapshotSeq];
   appendPostgresScope(whereParts, params, person, input);
   let join = "";
@@ -1195,6 +1234,7 @@ async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, 
         FROM recent JOIN connectors AS registered ON registered.connector_id = recent.connector_id
       `, [person.personId, input.snapshotSeq]);
       rememberManifests(store, rows);
+      store.listed = true;
     }
     const declarationsParam = params.push(browseDeclarationsJson(store, !input.streams?.length));
     // The joined declaration's stream has its own column name: the owner-kind clause aliases a function `kind`, and
@@ -1210,8 +1250,9 @@ async function postgresCountNewSinceSnapshot(input: CountNewSinceSnapshotInput, 
     whereParts.push(`NOT COALESCE(declarations.mixed_hidden, FALSE) AND
       (COALESCE(jsonb_array_length(declarations.content_fields), 0) = 0 OR ${postgresDeclaredContentSql("declarations", 0, spaceParam)})`);
   }
+  // Stops after one past the cap, as the SQLite count does.
   const result = await postgresQuery(
-    `SELECT COUNT(*)::bigint AS cnt FROM records ${join} WHERE ${whereParts.join(" AND ")}`,
+    `SELECT COUNT(*)::bigint AS cnt FROM (SELECT 1 FROM records ${join} WHERE ${whereParts.join(" AND ")} LIMIT ${NEW_SINCE_SNAPSHOT_CAP + 1}) AS s`,
     params
   );
   return Number(result.rows[0]?.cnt ?? 0);
@@ -1229,7 +1270,7 @@ export const POSTGRES_UPCOMING_PARTITION_CONCURRENCY = 4;
 
 // The separate FUTURE projection (Postgres): records with semantic time > nowCeiling,
 // soonest-first, capped, plus a TRUE COUNT. Snapshot-bound. Probed PER-PARTITION so
-// the partition-prefixed idx_pg_records_semantic_time index serves it (a global query
+// the partition-prefixed idx_pg_records_placement_time index serves it (a global query
 // Seq-Scans, cost ~472K live). Per-partition heads merged soonest-first; counts summed.
 // Outer partition reads are bounded by POSTGRES_UPCOMING_PARTITION_CONCURRENCY (8) to
 // prevent connection pool saturation while turning O(partitions) serial roundtrips
@@ -1240,7 +1281,7 @@ async function postgresFetchUpcoming(
   options: { readonly onInFlightChange?: (inFlight: number) => void } = {},
   browseStream: AsyncTimelineBrowseStream = () => Promise.resolve(undefined)
 ): Promise<UpcomingFetchResult> {
-  const semExpr = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
+  const semExpr = await postgresPlacementSql(input.placementMode);
   const computeTotal = input.computeTotal !== false;
   const afterByKey = upcomingAfterPositionMap(input.afterPositions);
 
@@ -1399,6 +1440,7 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText 
     fetchUpcoming: (input, options) => postgresFetchUpcoming(input, person, options, browseStream),
     listPartitions: (filter) => postgresListPartitions(person, filter, store),
     loadCursorBlob: postgresLoadCursorBlob,
+    placementMode: postgresPlacementMode,
     saveCursorBlob: postgresSaveCursorBlob,
   };
 }
@@ -1406,8 +1448,6 @@ export function buildPostgresExploreTimelineDeps(scope: PersonScope, browseText 
 // ---------------------------------------------------------------------------
 // Explore bucket aggregate substrate
 // ---------------------------------------------------------------------------
-
-const EXPLORE_SEMANTIC_TIME_SQL = "COALESCE(NULLIF(semantic_time, ''), emitted_at)";
 
 function parseBucketRow(row: {
   bucketStart: string | null;
@@ -1471,11 +1511,23 @@ function sqliteGranularityExpression(input: ExploreRecordBucketQueryInput): stri
   END`;
 }
 
-function sqliteFetchExploreBucketRows(
-  input: ExploreRecordBucketQueryInput,
-  person: PersonScope
-): readonly ExploreRecordBucketSparseRow[] {
-  const semExpr = EXPLORE_SEMANTIC_TIME_SQL;
+/**
+ * The most undated records `rs.explore.record_buckets` counts. A count of this + 1 means "more than this". The count
+ * stops after one past the cap, and the partial index on records without a placement
+ * (`idx_records_placement_missing`, `idx_pg_records_placement_missing`) holds only those rows, so the read never
+ * walks the large table however many dated records there are.
+ */
+export const UNDATED_COUNT_CAP = 1000;
+
+interface SqliteBucketScope {
+  /** `WITH` body for the hidden local-device pairs, without a trailing comma; empty when the read is not pair-scoped. */
+  readonly hiddenPairs: string;
+  readonly hiddenBinds: (string | number)[];
+  readonly whereParts: string[];
+  readonly scopeBinds: (string | number)[];
+}
+
+function sqliteBucketScope(input: ExploreRecordBucketQueryInput, person: PersonScope): SqliteBucketScope {
   const scopedPairs = Boolean(input.connectionIds?.length && input.streams?.length);
   const hiddenPairs = scopedPairs ? `hidden_pairs AS MATERIALIZED (
     SELECT source.connector_instance_id, candidate.value AS stream
@@ -1486,17 +1538,55 @@ function sqliteFetchExploreBucketRows(
       AND source.source_kind = 'local_device'
       AND NOT EXISTS (SELECT 1 FROM json_each(registered.manifest, '$.streams') AS kind
         WHERE json_extract(kind.value, '$.name') = candidate.value)
-  ),` : "";
+  )` : "";
   const visibility = scopedPairs
     ? "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)"
     : SQLITE_OWNER_TIMELINE_KIND;
-  const whereParts = ["deleted = 0", `${semExpr} IS NOT NULL`, `${semExpr} <= ?`, visibility];
-  const binds: (string | number)[] = scopedPairs ? [JSON.stringify(input.streams), JSON.stringify(input.connectionIds), input.until] : [input.until];
+  const whereParts = ["deleted = 0", visibility];
+  const scopeBinds: (string | number)[] = [];
+  appendSqliteScope(whereParts, scopeBinds, person, input);
+  return {
+    hiddenBinds: scopedPairs ? [JSON.stringify(input.streams), JSON.stringify(input.connectionIds)] : [],
+    hiddenPairs,
+    scopeBinds,
+    whereParts,
+  };
+}
+
+/** The bounded undated count: at most `UNDATED_COUNT_CAP + 1` rows are counted. Exported so a test can read its plan. */
+export function sqliteUndatedCountQuery(
+  input: ExploreRecordBucketQueryInput,
+  person: PersonScope
+): { readonly sql: string; readonly binds: (string | number)[] } {
+  const scope = sqliteBucketScope(input, person);
+  const where = [...scope.whereParts, `${EXPLORE_PLACEMENT_SQL} IS NULL`].join(" AND ");
+  return {
+    binds: [...scope.hiddenBinds, ...scope.scopeBinds],
+    sql: `${scope.hiddenPairs ? `WITH ${scope.hiddenPairs} ` : ""}SELECT COUNT(*) AS cnt FROM (SELECT 1 FROM records WHERE ${where} LIMIT ${UNDATED_COUNT_CAP + 1})`,
+  };
+}
+
+function sqliteCountUndated(input: ExploreRecordBucketQueryInput, person: PersonScope): number {
+  const query = sqliteUndatedCountQuery(input, person);
+  // REVIEWED-DYNAMIC: fixed SQL fragments only; caller values are bound.
+  for (const row of iterateDynamicSqlAcknowledged<{ cnt: number }>(query.sql, query.binds)) return Number(row.cnt ?? 0);
+  return 0;
+}
+
+function sqliteFetchExploreBucketRows(
+  input: ExploreRecordBucketQueryInput,
+  person: PersonScope
+): readonly ExploreRecordBucketSparseRow[] {
+  const semExpr = EXPLORE_PLACEMENT_SQL;
+  const scope = sqliteBucketScope(input, person);
+  const hiddenPairs = scope.hiddenPairs ? `${scope.hiddenPairs},` : "";
+  // A record with no placement is in no bucket; it is counted apart, and bounded, by `sqliteCountUndated`.
+  const whereParts = [...scope.whereParts, `${semExpr} IS NOT NULL`, `${semExpr} <= ?`];
+  const binds: (string | number)[] = [...scope.hiddenBinds, ...scope.scopeBinds, input.until];
   if (input.since) {
     whereParts.push(`${semExpr} >= ?`);
     binds.push(input.since);
   }
-  appendSqliteScope(whereParts, binds, person, input);
 
   ensureZoneBucketFunction();
   const bucketExpr = sqliteBucketStartExpression("resolved.granularity", "scoped.semantic_time");
@@ -1509,7 +1599,7 @@ function sqliteFetchExploreBucketRows(
       WHERE ${whereParts.join(" AND ")}
     ),
     extent AS (
-      SELECT MIN(semantic_time) AS extent_start, MAX(semantic_time) AS extent_end, COUNT(*) AS total
+      SELECT MIN(semantic_time) AS extent_start, MAX(semantic_time) AS extent_end, COUNT(semantic_time) AS total
       FROM scoped
     ),
     resolved AS (
@@ -1519,6 +1609,7 @@ function sqliteFetchExploreBucketRows(
     bucketed AS (
       SELECT ${bucketExpr} AS bucket_start, COUNT(*) AS count
       FROM scoped CROSS JOIN resolved
+      WHERE scoped.semantic_time IS NOT NULL
       GROUP BY bucket_start
     )
     SELECT
@@ -1534,7 +1625,7 @@ function sqliteFetchExploreBucketRows(
   `;
 
   // REVIEWED-DYNAMIC: fixed SQL fragments only; caller values are bound above.
-  return Array.from(
+  const rows = Array.from(
     iterateDynamicSqlAcknowledged<{
       bucketStart: string | null;
       count: number | null;
@@ -1545,6 +1636,8 @@ function sqliteFetchExploreBucketRows(
     }>(sql, binds),
     parseBucketRow
   );
+  const undatedCount = sqliteCountUndated(input, person);
+  return rows.map((row) => ({ ...row, undatedCount }));
 }
 
 function postgresBucketStartExpression(granularityExpr: string, semanticExpr: string, timeZoneExpr: string): string {
@@ -1584,12 +1677,14 @@ function postgresGranularityExpression(
   END`;
 }
 
-async function postgresFetchExploreBucketRows(
-  input: ExploreRecordBucketQueryInput,
-  person: PersonScope
-): Promise<readonly ExploreRecordBucketSparseRow[]> {
-  const semText = EXPLORE_SEMANTIC_TIME_SQL;
-  const semTs = `(${semText})::timestamptz`;
+interface PostgresBucketScope {
+  /** `WITH` body for the hidden local-device pairs, without a trailing comma; empty when the read is not pair-scoped. */
+  readonly hiddenPairs: string;
+  readonly whereParts: string[];
+  readonly params: (string | number | readonly string[])[];
+}
+
+function postgresBucketScope(input: ExploreRecordBucketQueryInput, person: PersonScope): PostgresBucketScope {
   const scopedPairs = Boolean(input.connectionIds?.length && input.streams?.length);
   const params: (string | number | readonly string[])[] = [];
   let hiddenPairs = "";
@@ -1605,17 +1700,56 @@ async function postgresFetchExploreBucketRows(
         AND source.source_kind = 'local_device'
         AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(registered.manifest->'streams') AS kind
           WHERE kind->>'name' = candidate.stream)
-    ),`;
+    )`;
     visibility = "(connector_instance_id, stream) NOT IN (SELECT connector_instance_id, stream FROM hidden_pairs)";
   }
-  const whereParts = ["deleted = FALSE", `${semText} IS NOT NULL`, visibility];
+  const whereParts = ["deleted = FALSE", visibility];
+  appendPostgresScope(whereParts, params, person, input);
+  return { hiddenPairs, params, whereParts };
+}
+
+/**
+ * The bounded undated count: at most `UNDATED_COUNT_CAP + 1` rows are counted. Exported so a test can read its plan.
+ *
+ * Expected plan shape: a `Limit` over an Index Only Scan (or Index Scan) on the partial index
+ * `idx_pg_records_placement_missing`, whose predicate is `deleted = FALSE AND placement IS NULL`. The index holds only
+ * the live undated rows, so the scan ends at the first `UNDATED_COUNT_CAP + 1` of them. No Seq Scan on `records`.
+ */
+export function postgresUndatedCountQuery(
+  input: ExploreRecordBucketQueryInput,
+  person: PersonScope
+): { readonly sql: string; readonly params: (string | number | readonly string[])[] } {
+  const scope = postgresBucketScope(input, person);
+  const where = [...scope.whereParts, `${EXPLORE_PLACEMENT_SQL} IS NULL`].join(" AND ");
+  return {
+    params: scope.params,
+    sql: `${scope.hiddenPairs ? `WITH ${scope.hiddenPairs} ` : ""}SELECT COUNT(*)::bigint AS cnt FROM (SELECT 1 FROM records WHERE ${where} LIMIT ${UNDATED_COUNT_CAP + 1}) AS s`,
+  };
+}
+
+async function postgresCountUndated(input: ExploreRecordBucketQueryInput, person: PersonScope): Promise<number> {
+  const query = postgresUndatedCountQuery(input, person);
+  const result = await postgresQuery<{ cnt: string | number }>(query.sql, query.params);
+  return Number(result.rows[0]?.cnt ?? 0);
+}
+
+async function postgresFetchExploreBucketRows(
+  input: ExploreRecordBucketQueryInput,
+  person: PersonScope
+): Promise<readonly ExploreRecordBucketSparseRow[]> {
+  const semText = await postgresPlacementSql();
+  const semTs = `(${semText})::timestamptz`;
+  const scope = postgresBucketScope(input, person);
+  const hiddenPairs = scope.hiddenPairs ? `${scope.hiddenPairs},` : "";
+  const { params } = scope;
+  // A record with no placement is in no bucket; it is counted apart, and bounded, by `postgresCountUndated`.
+  const whereParts = [...scope.whereParts, `${semText} IS NOT NULL`];
   params.push(input.until);
   whereParts.push(`${semText} <= $${params.length}`);
   if (input.since) {
     params.push(input.since);
     whereParts.push(`${semText} >= $${params.length}`);
   }
-  appendPostgresScope(whereParts, params, person, input);
   const granularityExpr = postgresGranularityExpression(input, params);
   params.push(input.timeZone);
   const bucketExpr = postgresBucketStartExpression("resolved.granularity", "scoped.semantic_ts", `$${params.length}::text`);
@@ -1631,7 +1765,7 @@ async function postgresFetchExploreBucketRows(
         MAX(semantic_time) AS extent_end,
         MIN(semantic_ts) AS extent_start_ts,
         MAX(semantic_ts) AS extent_end_ts,
-        COUNT(*)::bigint AS total
+        COUNT(semantic_time)::bigint AS total
       FROM scoped
     ),
     resolved AS (
@@ -1641,6 +1775,7 @@ async function postgresFetchExploreBucketRows(
     bucketed AS (
       SELECT ${bucketExpr} AS bucket_start, COUNT(*)::bigint AS count
       FROM scoped CROSS JOIN resolved
+      WHERE scoped.semantic_time IS NOT NULL
       GROUP BY bucket_start
     )
     SELECT
@@ -1655,8 +1790,13 @@ async function postgresFetchExploreBucketRows(
     ORDER BY bucketed.bucket_start ASC
   `;
   const result = await postgresQuery(sql, params);
-  return result.rows.map((row: unknown) =>
-    parseBucketRow(
+  // The count is cheap only through its partial index. That index is built after the service starts listening, and
+  // the statement stops after cap + 1 matches, not after cap + 1 rows examined. Until the index is valid the buckets
+  // are returned without the count (null: not known yet) instead of making the interactive read wait on a table scan.
+  const countable = semText === EXPLORE_PLACEMENT_SQL && (await isPostgresReadIndexValid(PLACEMENT_MISSING_INDEX_NAME));
+  const undatedCount = countable ? await postgresCountUndated(input, person) : null;
+  return result.rows.map((row: unknown) => ({
+    ...parseBucketRow(
       row as {
         bucketStart: string | null;
         count: string | number | null;
@@ -1665,8 +1805,9 @@ async function postgresFetchExploreBucketRows(
         extentCount: string | number | null;
         granularity: string;
       }
-    )
-  );
+    ),
+    undatedCount,
+  }));
 }
 
 export function buildSqliteExploreRecordBucketsDeps(scope: PersonScope): ExploreRecordBucketsDependencies {

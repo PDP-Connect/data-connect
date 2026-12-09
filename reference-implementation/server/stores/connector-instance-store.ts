@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isPersonDisabled } from "./people-store.ts";
+import { assertNotRecoveredFragment } from "../recovered-fragment.ts";
 import { createHash } from "node:crypto";
 import {
   type ConnectorInstanceGroupRow,
@@ -1981,6 +1982,10 @@ export function createSqliteConnectorInstanceStore() {
       const effectiveSourceBindingPatch =
         status === "revoked" ? (sourceBindingPatch ?? { revocation_reason: "connection_revoked" }) : sourceBindingPatch;
       writeTransaction(() => {
+        const current = getOne(referenceQueries.connectorInstancesGetById, [connectorInstanceId]) as
+          | { source_binding_json?: string | null }
+          | undefined;
+        assertNotRecoveredFragment(connectorInstanceId, status, current?.source_binding_json ?? null);
         if (effectiveSourceBindingPatch) {
           exec(referenceQueries.connectorInstancesUpdateStatusWithBindingPatch, [
             status,
@@ -2033,6 +2038,10 @@ export function createSqliteConnectorInstanceStore() {
     upsert(record: ConnectorInstanceUpsertRecord): ConnectorInstance | null {
       const normalized = normalizeRecord(record);
       const currentLocalBindingName = extractLocalBindingName(record.sourceBinding);
+      // An upsert that meets a recovered fragment (by id or by binding) would rewrite its status and binding.
+      for (const met of [this.get(normalized.connectorInstanceId), this.getByBinding(normalized)]) {
+        if (met) assertNotRecoveredFragment(met.connectorInstanceId, "any", met.sourceBinding);
+      }
       // Tombstone guard: only relevant when no LIVE row exists for this
       // identity yet — an `ON CONFLICT DO UPDATE` hit against an existing row
       // (revoke, pause, reactivate-by-re-enroll) is untouched by this check.
@@ -2103,7 +2112,7 @@ export function createSqliteConnectorInstanceStore() {
   const deleteConnectionUncoordinated = store.deleteConnection;
   store.deleteConnection = (connectorInstanceId, options) =>
     withConnectorInstanceWrite(connectorInstanceId, () =>
-      deleteConnectionUncoordinated.call(store, connectorInstanceId, options)
+      deleteConnectionUncoordinated.call(store, connectorInstanceId, options), undefined, { purpose: "other" }
     );
   // The synchronous SQLite write uses the synchronous lifecycle fence. It
   // fails fast when an async uninstall owns the fence, so it cannot block the
@@ -2946,6 +2955,12 @@ export function createPostgresConnectorInstanceStore() {
         status === "revoked" ? (sourceBindingPatch ?? { revocation_reason: "connection_revoked" }) : sourceBindingPatch;
       await withPostgresTransaction(
         async (client: PostgresTransactionClient) => {
+          // Read under the row lock this transaction holds (lockConnectorInstanceId below).
+          const current = await client.query<{ source_binding_json: unknown }>(
+            "SELECT source_binding_json, owner_subject_id FROM connector_instances WHERE connector_instance_id = $1",
+            [connectorInstanceId]
+          );
+          assertNotRecoveredFragment(connectorInstanceId, status, current.rows[0]?.source_binding_json ?? null);
           if (effectiveSourceBindingPatch) {
             await client.query(
               "UPDATE connector_instances SET status = $1, updated_at = CASE WHEN $2 = 'revoked' AND status = 'revoked' THEN updated_at ELSE $3 END, revoked_at = CASE WHEN $4 = 'revoked' THEN COALESCE(revoked_at, $5) ELSE $6 END, source_binding_json = COALESCE(source_binding_json, '{}'::jsonb) || $7::jsonb WHERE connector_instance_id = $8",
@@ -3035,6 +3050,14 @@ export function createPostgresConnectorInstanceStore() {
             "SELECT connector_instance_id FROM connector_instances WHERE connector_instance_id = $1",
             [normalized.connectorInstanceId]
           );
+          // An upsert that meets a recovered fragment (by id or by binding) would rewrite its status and binding.
+          const met = await client.query<{ connector_instance_id: string; source_binding_json: unknown }>(
+            `SELECT connector_instance_id, source_binding_json FROM connector_instances
+             WHERE connector_instance_id = $1
+                OR (owner_subject_id = $2 AND connector_id = $3 AND source_kind = $4 AND source_binding_key = $5)`,
+            [normalized.connectorInstanceId, normalized.ownerSubjectId, normalized.connectorId, normalized.sourceKind, normalized.sourceBindingKey]
+          );
+          for (const row of met.rows) assertNotRecoveredFragment(row.connector_instance_id, "any", row.source_binding_json);
           if (existing.rows.length === 0) {
             const tombstoneResult = await client.query<ConnectorInstanceTombstoneRow>(
               `SELECT connector_instance_id, owner_subject_id, connector_id, source_kind, source_binding_key, deleted_at
@@ -3144,7 +3167,7 @@ export function createPostgresConnectorInstanceStore() {
   const deleteConnectionUncoordinated = store.deleteConnection;
   store.deleteConnection = (connectorInstanceId, options) =>
     withConnectorInstanceWrite(connectorInstanceId, () =>
-      deleteConnectionUncoordinated.call(store, connectorInstanceId, options)
+      deleteConnectionUncoordinated.call(store, connectorInstanceId, options), undefined, { purpose: "other" }
     );
   // Close the delete/upsert TOCTOU: without this, a concurrent delete and
   // upsert for the SAME identity could interleave between the tombstone
@@ -3176,7 +3199,7 @@ export function createPostgresConnectorInstanceStore() {
     return withConnectorLifecycleLock(dataDir, connectorId, async () => {
       assertConnectorLifecycleAvailable(dataDir, connectorId);
       return await withConnectorInstanceWrite(normalizeRecord(record).connectorInstanceId, () =>
-        upsertUncoordinated.call(store, record)
+        upsertUncoordinated.call(store, record), undefined, { purpose: "other" }
       );
     });
   };

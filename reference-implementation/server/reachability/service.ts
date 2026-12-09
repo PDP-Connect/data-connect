@@ -69,10 +69,11 @@ export type RestartOutcome = {
   /** Handle ids not confirmed closed when the pass ended. The stop tombstone stays. */
   unconfirmed: string[];
 };
+/** Reports observed cleanup, not which shutdown journal writes reached durable storage. */
 export type ShutdownOutcome = {
-  /** Handle ids whose close this call confirmed. */
+  /** Handle ids whose cleanup this pass found confirmed. */
   confirmed: string[];
-  /** Handle ids still not confirmed closed when the deadline ended. The stop tombstone stays. */
+  /** Handle ids still not confirmed closed when the shutdown pass ended. */
   unconfirmed: string[];
 };
 
@@ -148,8 +149,14 @@ export class ReachabilityService {
   private readonly drafts = new Map<string, SavedDraft>();
   private readonly reviews = new Map<string, Review>();
   private readonly routes = new Map<string, Route>();
+  // Routes (by exact handle) whose latest observation or proof check failed. The cached row
+  // no longer vouches for its address, so `publishedOrigins` skips it until a fresh
+  // observation of the same handle arrives.
+  private readonly proofLost = new Set<string>();
   private recoveryPending: boolean;
   private recoveryTimedOut = false;
+  // The last library listing failed, so what the library holds is unknown (see `mayCarryOutsideRequests`).
+  private libraryListingFailed = false;
   private recoveryRun: Promise<{ closed: number; reproved: number; failed: number }> | null = null;
   private readonly unsettled = new Set<string>();
   private readonly externalOrigins = new Set<string>();
@@ -770,6 +777,53 @@ export class ReachabilityService {
     scope.acknowledgment = request;
     return { acknowledged: true, origin: request.origin, handle: { id: request.handle.id, generation: request.handle.generation }, attemptId: request.attemptId };
   }
+  /**
+   * The exact origins of the routes this process holds that are usable and verified right now.
+   * Discovery and sign-in may name these instead of the loopback address. A route that stops,
+   * is lost or loses its proof leaves this list with its next observed state.
+   */
+  publishedOrigins(now = Date.now()): string[] {
+    const origins: string[] = [];
+    for (const route of this.routes.values()) {
+      if (!this.vouchesForAddress(route, now)) continue;
+      const origin = route.published ? URL.parse(route.published) : null;
+      if (origin?.protocol === "https:") origins.push(origin.origin);
+    }
+    return origins;
+  }
+  /**
+   * Whether anything this process published, is publishing, or has not yet confirmed closed may
+   * still carry a request here from outside this device. A relay delivers such a request from a
+   * loopback peer with whatever Host its caller chose, so while this is true no request can be
+   * proven to come from this device. Fails closed: unknown never counts as nothing published.
+   * A route counts until its cleanup is confirmed, and so do an apply in progress, boot recovery
+   * and the restart reconcile while they run, a library listing that timed out or failed until a
+   * later listing succeeds, and a journal that could not be read or held unreadable receipts.
+   */
+  mayCarryOutsideRequests(): boolean {
+    if (this.starting || this.applying !== null || this.recoveryPending || this.restartPending) return true;
+    if (this.recoveryTimedOut || this.libraryListingFailed) return true;
+    if (this.journalScan === "unavailable" || this.journalUnreadable > 0) return true;
+    if (this.unreconciled.size > 0 || this.unsettled.size > 0 || this.externalOrigins.size > 0) return true;
+    for (const route of this.routes.values()) {
+      if (route.cleanup.state !== "confirmed") return true;
+    }
+    return false;
+  }
+  // The cached row still proves its address: usable, verified, its proof not past its validity
+  // (the same rule `state()` applies to the lifecycle), and no failure observed since. An
+  // owner-kept address ("Your own address") counts too: the library proved it reaches this
+  // process, and a request is matched to it only when it arrived for exactly that address.
+  private vouchesForAddress(route: Route, now: number): boolean {
+    const until = route.verification.validUntil;
+    return (
+      route.state === "usable" &&
+      route.verification.status === "verified" &&
+      until.known &&
+      Date.parse(until.value) > now &&
+      !this.proofLost.has(handleKey(route.handle))
+    );
+  }
   approvesChallengeAuthority(authority: string): boolean {
     const origins = [
       this.applying?.origin,
@@ -936,7 +990,14 @@ export class ReachabilityService {
     const result = { closed: 0, failed: 0, reproved: 0 };
     this.recoveryPending = true;
     try {
-      const listed = await this.listWithRetry();
+      let listed: Awaited<ReturnType<ReachabilityService["listWithRetry"]>>;
+      try {
+        listed = await this.listWithRetry();
+      } catch (error) {
+        this.libraryListingFailed = true;
+        throw error;
+      }
+      this.libraryListingFailed = false;
       if (this.recoveryTimedOut) {
         this.recoveryTimedOut = false;
         const cleared = reduceLifecycle(this.lifecycle, { type: "recovery-cleared" });
@@ -1258,6 +1319,7 @@ export class ReachabilityService {
           event.route.handle.generation === handle.generation
         ) {
           this.routes.set(handle.id, event.route);
+          this.proofLost.delete(handleKey(handle));
           if (event.route.cleanup.state === "confirmed") this.ownerOrigins.delete(handleKey(handle));
           if (event.type === "terminal") {
             this.unsettled.delete(handle.id);
@@ -1276,6 +1338,7 @@ export class ReachabilityService {
       }
     } catch {
       if (!signal.aborted) {
+        this.proofLost.add(handleKey(handle));
         this.reasons.set(handle.id, "route_observation_unavailable");
         if (this.lifecycle.phase === "verified") this.transition({ type: "proof-expired" });
       }
@@ -1316,6 +1379,7 @@ export class ReachabilityService {
         return this.route(id, generation);
       }
       this.routes.set(id, current);
+      this.proofLost.delete(handleKey(current.handle));
       this.unsettled.delete(id);
       this.transition({
         epoch: this.lifecycle.epoch,
@@ -1323,8 +1387,10 @@ export class ReachabilityService {
       });
       return current;
     } catch (error) {
-      // A check that failed could not re-observe the target, so the last one no longer vouches for the label.
+      // A check that failed could not re-observe the target, so the last one no longer vouches for
+      // the label, and the cached row no longer vouches for the address.
       this.servedTarget = null;
+      this.proofLost.add(handleKey(route.handle));
       if ((error as { code?: string }).code === "route_not_found") this.unsettled.delete(id);
       if ((error as { code?: string }).code === "proof_refresh_unsupported") {
         this.reasons.set(id, "proof_refresh_unsupported");
@@ -1403,14 +1469,14 @@ export class ReachabilityService {
     return current;
   }
   /**
-   * Closes every attached route this host owns, within `deadlineMs`, for the
-   * process shutdown path. Idempotent: later calls return the first run.
+   * Closes the attached and session routes this host owns for process shutdown.
+   * Idempotent: later calls return the first run.
    *
-   * Order: refuse new starts, journal a Stop tombstone, withdraw publication,
-   * then close with the retained exact handle. A route the host does not own
-   * (external) or that outlives the process by design (durable, session) is not
-   * touched. A route not confirmed closed by the deadline keeps its tombstone
-   * and is journaled as cleanup unconfirmed; success is never recorded for it.
+   * Refuse new starts, clear local publication and close by exact handle while
+   * writing Stop tombstones. External and durable routes are not touched.
+   * Closing and writing are bounded. The result reports whether cleanup was
+   * observed, not whether the journal write landed; an eligible old record
+   * without cleanup confirmation stays owed on restart.
    */
   shutdown(deadlineMs: number, journal: ShutdownJournal): Promise<ShutdownOutcome> {
     this.shutdownRun ??= this.runShutdown(deadlineMs, journal);

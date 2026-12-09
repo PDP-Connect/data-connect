@@ -147,11 +147,11 @@ async function build() {
 
   // 1. Install playwright-runner dependencies
   log("Installing playwright-runner dependencies...")
-  exec("npm install", { cwd: PLAYWRIGHT_RUNNER })
+  exec("pnpm install --frozen-lockfile", { cwd: PLAYWRIGHT_RUNNER })
 
   // 2. Build playwright-runner binary
   log("Building playwright-runner binary...")
-  exec("npm run build", { cwd: PLAYWRIGHT_RUNNER })
+  exec("pnpm run build", { cwd: PLAYWRIGHT_RUNNER })
 
   const distDir = join(PLAYWRIGHT_RUNNER, "dist")
   if (!existsSync(distDir)) {
@@ -160,7 +160,7 @@ async function build() {
 
   // 3. Install personal-server dependencies
   log("Installing personal-server dependencies...")
-  exec("npm install", { cwd: PERSONAL_SERVER })
+  exec("pnpm install --frozen-lockfile", { cwd: PERSONAL_SERVER })
 
   // 4. Install PDPP runtime dependencies that Tauri packages as resources
   log("Installing PDPP runtime dependencies...")
@@ -168,7 +168,7 @@ async function build() {
 
   // 5. Build personal-server binary
   log("Building personal-server binary...")
-  exec("npm run build", { cwd: PERSONAL_SERVER })
+  exec("pnpm run build", { cwd: PERSONAL_SERVER })
 
   const personalServerDist = join(PERSONAL_SERVER, "dist")
   if (!existsSync(personalServerDist)) {
@@ -177,7 +177,7 @@ async function build() {
 
   // 6. Build frontend
   log("Building frontend...")
-  exec("npm run build")
+  exec("pnpm run build")
 
   // 7. Stage both reference-stack roots before Tauri collects resources.
   log(`Staging reference implementation (${TAURI_PROFILE})...`)
@@ -197,7 +197,7 @@ async function build() {
 
   if (PLAT === "linux") {
     log("Building Tauri AppImage...")
-    exec("npx tauri build --bundles appimage")
+    exec("pnpm exec tauri build --bundles appimage")
     log("Finalizing AppImage personal-server resources...")
     exec("node scripts/finalize-linux-appimage.js")
     log("Build complete! Check src-tauri/target/release/bundle for the output.")
@@ -209,7 +209,7 @@ async function build() {
   // can't be included via tauri.conf.json. We build .app first, inject
   // node_modules, then create the DMG ourselves.
   log("Building Tauri .app bundle...")
-  exec("npx tauri build --bundles app")
+  exec("pnpm exec tauri build --bundles app")
 
   // 8. Inject personal-server native addons into the .app bundle.
   const appPath = findAppBundle()

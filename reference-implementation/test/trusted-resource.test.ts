@@ -85,6 +85,8 @@ test("loopback listener classification accepts only loopback literals", () => {
 		"127.9.8.7",
 		"::1",
 		"[::1]",
+		// 127.0.0.1 written as IPv6, as a dual-stack socket reports it: the shared this-device rule accepts it.
+		"::ffff:127.0.0.1",
 	]) {
 		assert.equal(
 			isLoopbackListenHost(host),
@@ -101,7 +103,6 @@ test("loopback listener classification accepts only loopback literals", () => {
 		"127.1",
 		"0.0.0.0",
 		"::",
-		"::ffff:127.0.0.1",
 		"192.168.1.2",
 		"10.0.0.2",
 	]) {
@@ -262,7 +263,7 @@ test("runtime URL must itself be valid and loopback", () => {
 test("non-loopback HTTP published URLs fail closed on exposed listeners", () => {
 	for (const configuredPublicUrl of [
 		"http://192.168.1.2/rs",
-		"http://[::ffff:127.0.0.1]/rs",
+		"http://[::ffff:10.0.0.2]/rs",
 	]) {
 		assert.equal(
 			resolveTrustedResourceBase({

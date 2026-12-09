@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { productPageNames } from "@pdpp/display/product-words";
+
 export interface NavItem {
   /** Real route href (pinned by redirects/tests). */
   href: string;
@@ -39,35 +41,35 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     heading: null,
     items: [
-      { label: "Home", href: "/", icon: "home" },
+      { label: productPageNames.home, href: "/", icon: "home" },
       {
-        label: "Data sources",
+        label: productPageNames.dataSources,
         href: "/data-sources",
         icon: "database",
         section: "data-sources",
         children: [
-          { label: "Sync history", href: "/sync-history" },
-          { label: "Schedules", href: "/schedules" },
+          { label: productPageNames.syncHistory, href: "/sync-history" },
+          { label: productPageNames.schedules, href: "/schedules" },
         ],
       },
-      { label: "Explore", href: "/explore", icon: "compass" },
+      { label: productPageNames.explore, href: "/explore", icon: "compass" },
       {
-        label: "Apps",
+        label: productPageNames.apps,
         href: "/apps",
         icon: "apps",
         section: "apps",
         children: [
-          { label: "Connect an app", href: "/connect-an-app" },
-          { label: "Activity", href: "/activity" },
+          { label: productPageNames.connectAnApp, href: "/connect-an-app" },
+          { label: productPageNames.activity, href: "/activity" },
         ],
       },
       {
-        label: "Settings",
+        label: productPageNames.settings,
         href: "/settings",
         icon: "settings",
         section: "settings",
         children: [
-          { label: "Notifications", href: "/notifications" },
+          { label: productPageNames.notifications, href: "/notifications" },
         ],
       },
     ],
@@ -82,7 +84,7 @@ function flattenNavItems(items: NavItem[]): NavItem[] {
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => flattenNavItems(group.items));
 
 /** Search is reached through the menu's search control. */
-export const SEARCH_DESTINATION = { href: "/search", label: "Search" };
+export const SEARCH_DESTINATION = { href: "/search", label: productPageNames.search };
 
 /**
  * Pages that are not in the menu but still have a place in a trail: Settings > For developers and

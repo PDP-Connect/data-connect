@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { countWords } from "@pdpp/display/plain-words";
 import type { ToolStep } from "../harness/exchange.ts";
 import { failureSentence } from "../harness/failure-words.ts";
 import { extractRecordRefs } from "./record-refs.ts";
@@ -51,7 +52,7 @@ export function resultWords(step: ToolStep): string | null {
 	}
 	const found = extractRecordRefs(step.structured).length;
 	if (found > 0) {
-		return `${found} ${found === 1 ? "record" : "records"} found`;
+		return `${countWords(found, { one: "record", other: "records" }, "en-US")} found`;
 	}
 	return step.text && step.text.length > 0 ? "Done" : "Nothing came back";
 }

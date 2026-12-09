@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isActiveRunStatus } from "./run-status.ts";
 /**
  * The ONE derivation of a source's owner-facing status.
  *
@@ -97,7 +98,7 @@ const VERDICT_TONE_STATUS: Record<SourceVerdictTone, Pick<SourceStatusFlag, "dot
  */
 export interface SourceVerdictInput {
   readonly annotations?: readonly { readonly kind?: string | null; readonly text?: string | null }[] | null;
-  readonly pill?: { readonly label?: string | null; readonly tone?: string | null } | null;
+  readonly pill?: { readonly code?: string | null; readonly label?: string | null; readonly tone?: string | null } | null;
 }
 
 /**
@@ -116,11 +117,9 @@ export interface SourceStatusInput {
   readonly terminal_setup_disposition?: SourceTerminalSetupDisposition | null;
 }
 
-const ACTIVE_RUN_SUMMARY_STATUSES = new Set(["pending", "started", "in_progress"]);
-
 /** Connector-summary liveness from ref-control's `isActiveRunSummaryStatus`. */
 export function isActiveSourceRunStatus(status: string): boolean {
-  return ACTIVE_RUN_SUMMARY_STATUSES.has(status);
+  return isActiveRunStatus(status);
 }
 
 export function isRevokedSource(connector: SourceStatusInput): boolean {
@@ -157,6 +156,15 @@ export function isSetupInProgressSource(connector: SourceStatusInput): boolean {
  */
 export function isArchivedSource(connector: SourceStatusInput): boolean {
   return connector.source_visibility === "archived" || connector.source_visibility === "hidden_from_sources";
+}
+
+/**
+ * Whether a source counts where a number means connected data sources (Home's "N data sources", Schedules, the add
+ * page's accounts, an app that reads "all" of them). An archived source keeps records from a data source that was
+ * removed: it is never one of them. Where a number means "places your records are from", count every source.
+ */
+export function countsAsConnectedSource(connector: SourceStatusInput): boolean {
+  return !isArchivedSource(connector);
 }
 
 /**

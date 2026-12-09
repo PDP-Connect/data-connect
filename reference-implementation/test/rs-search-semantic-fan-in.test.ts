@@ -308,3 +308,32 @@ test("client-mode semantic fan-in: skipped warning preserves the storage source 
   assert.equal(skipped.detail?.connection_id, "cin_gmail_A");
   assert.equal(skipped.detail?.source, "gmail");
 });
+
+test("client-mode semantic fan-in: the binding's connector plans the search and a binding naming none plans nothing", async () => {
+  const grant = { source: { id: "https://sources.example/gmail", kind: "connector" }, streams: [{ name: "messages" }] };
+  const clientActor: SearchSemanticActor = { client_id: "c", grant, grant_id: "g", kind: "client", subject_id: "subj" };
+  const deps = makeOwnerDepsWithBindings([], { cin_gmail_A: [hit("gmail", "cin_gmail_A", "A1", 0.1)] });
+  deps.resolveClientBindings = () => [
+    {
+      connectorInstanceId: "cin_gmail_A",
+      manifest: {
+        storage_binding: { connector_id: "gmail", connector_instance_id: "cin_gmail_A" },
+        streams: [{ name: "messages" }],
+      },
+    },
+    { connectorInstanceId: "cin_unnamed", manifest: { streams: [{ name: "messages" }] } },
+  ];
+  const plannedWith: Array<string | null> = [];
+  const planBase = deps.buildSearchPlanForGrant;
+  deps.buildSearchPlanForGrant = (args) => {
+    plannedWith.push(args.connectorId);
+    return planBase(args);
+  };
+  const out = await executeSearchSemantic({ actor: clientActor, query: { q: "foo" } }, deps);
+  assert.deepEqual(plannedWith, ["gmail"], "only the binding that names a connector is planned, with that connector");
+  const skipped = (out.envelope.meta?.warnings || []).filter((w) => w.code === "source_skipped_not_applicable");
+  assert.deepEqual(
+    skipped.map((w) => (w as SearchSemanticWarning).detail?.connection_id),
+    ["cin_unnamed"]
+  );
+});

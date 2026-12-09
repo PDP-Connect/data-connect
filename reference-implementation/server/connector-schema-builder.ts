@@ -246,6 +246,8 @@ function projectManifestStreamForGrant(
     additionalProperties: false,
     properties: Object.fromEntries([...grantedFields].map((field) => {
       const money = moneyFields?.get(field);
+      // The grant schema marks a readable field's units with x_pdpp_money and
+      // the grant-only role "money". Manifests use "amount" to select a card slot.
       return [field, money ? { x_pdpp_money: money, x_pdpp_role: "money" } : {}];
     })),
     type: "object",

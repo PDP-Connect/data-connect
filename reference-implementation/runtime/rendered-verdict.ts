@@ -69,7 +69,7 @@ export type VerdictTone = "amber" | "green" | "grey" | "red";
  * "Checking" requires active work; otherwise missing evidence reads "Not
  * measured".
  *
- * `amber` tone splits into two labels (`labelForPill`): "Needs refresh" is
+ * `amber` tone splits into two labels (`codeForPill`): "Needs refresh" is
  * reserved for a connection that is otherwise working but not current —
  * idle-with-prior-success, stale freshness, or `owner_refresh_due` — where the
  * owner action is a routine nudge, not a fix. "Missing data" is reserved for real
@@ -90,7 +90,7 @@ export type VerdictTone = "amber" | "green" | "grey" | "red";
 export type VerdictLabel =
   // Terminal and honest: records preserved, collection finished, nothing will
   // resume. Applied by the summary projection to an archived source, never
-  // derived from a tone (no `TONE_TO_LABEL` entry maps to it) — a source is
+  // derived from a tone (no `TONE_TO_CODE` entry maps to it) — a source is
   // archived because of what it IS, not because of how its axes scored.
   | "Archived"
   | "Can't collect"
@@ -124,10 +124,37 @@ export type VerdictLabel =
   // there is no collection to describe, only a setup attempt that did not
   // finish. Applied by the summary projection to a `setup_failed` source,
   // never derived from a tone — see `archiveRenderedVerdict` in `ref-control.ts`.
+  | "Expired while waiting for you"
   | "Setup never completed"
   | "Syncing";
 
+/** Stable identifiers selected from evidence; the English label is only presentation. */
+export const VERDICT_PILL_LABELS = {
+  archived: "Archived",
+  cannot_collect: "Can't collect",
+  checking: "Checking",
+  collected_unverified: "Collected, not independently checked",
+  healthy: "Healthy",
+  import_complete: "Import complete",
+  missing_data: "Missing data",
+  missing_optional_data: "Missing optional data",
+  records_stuck: "Some records stuck",
+  needs_refresh: "Needs refresh",
+  not_measured: "Not measured",
+  setup_expired: "Expired while waiting for you",
+  setup_incomplete: "Setup never completed",
+  syncing: "Syncing",
+} as const satisfies Record<string, VerdictLabel>;
+
+export type VerdictPillCode = keyof typeof VERDICT_PILL_LABELS;
+
+export function verdictPillIdentity(code: VerdictPillCode): { readonly code: VerdictPillCode; readonly label: VerdictLabel } {
+  return { code, label: VERDICT_PILL_LABELS[code] };
+}
+
 export interface VerdictPill {
+  /** Older fixture / input shapes may omit it; the runtime synthesizer always writes it. */
+  readonly code?: VerdictPillCode;
   readonly label: VerdictLabel;
   readonly tone: VerdictTone;
 }
@@ -540,11 +567,11 @@ function redIsOnlyFromCoverage(toneInputs: readonly { readonly axis: string; rea
   return toneInputs.every((input) => input.tone !== "red" || ACKNOWLEDGED_LOSS_TONE_AXES.has(input.axis));
 }
 
-const TONE_TO_LABEL: Record<VerdictTone, VerdictLabel> = {
-  amber: "Missing data",
-  green: "Healthy",
-  grey: "Not measured",
-  red: "Can't collect",
+const TONE_TO_CODE: Record<VerdictTone, VerdictPillCode> = {
+  amber: "missing_data",
+  green: "healthy",
+  grey: "not_measured",
+  red: "cannot_collect",
 };
 
 /**
@@ -677,7 +704,7 @@ function hasNonOutboxFalseCondition(snapshot: ConnectionHealthSnapshot): boolean
  * assisted-refresh connectors, so a plain `background_safe`/`automatic`
  * connector never reaches them.
  *
- * `amberLabel` then read `degraded` as `stateIsBroken` and printed "Missing
+ * `amberPillCode` then read `degraded` as `stateIsBroken` and printed "Missing
  * data", while `buildForwardStatement` — which reads the DISPOSITION, and the
  * disposition stayed `complete` because `deriveForwardDisposition`'s Rule 4
  * likewise fires only for manual/assisted refresh — printed "Current and
@@ -791,17 +818,17 @@ export function staleFreshnessIsSoleDegradation(snapshot: ConnectionHealthSnapsh
  * indistinguishable from a required coverage gap: both surface as an amber
  * `coverage` axis, and only the stream rollups know which kind it is.
  */
-function amberLabel(
+function amberPillCode(
   snapshot: ConnectionHealthSnapshot,
   disposition: ForwardDisposition,
   toneInputs: readonly { axis: string; tone: VerdictTone }[],
   streams: readonly StreamRollup[]
-): VerdictLabel {
+): VerdictPillCode {
   if (minorityDeadLetterIsSoleDegradation(snapshot, toneInputs)) {
-    return "Some records stuck";
+    return "records_stuck";
   }
   if (optionalLossIsSoleDegradation(streams, toneInputs)) {
-    return "Missing optional data";
+    return "missing_optional_data";
   }
   const stateIsNotActuallyBroken =
     NON_DEGRADING_AMBER_STATES.has(snapshot.state) || staleFreshnessIsSoleDegradation(snapshot);
@@ -812,24 +839,24 @@ function amberLabel(
   const hasDegradingAxis = toneInputs.some(
     (input) => DEGRADING_AXES.has(input.axis) && TONE_RANK[input.tone] >= TONE_RANK.amber
   );
-  return stateIsBroken || dispositionIsBroken || hasDegradingAxis ? "Missing data" : "Needs refresh";
+  return stateIsBroken || dispositionIsBroken || hasDegradingAxis ? "missing_data" : "needs_refresh";
 }
 
-function labelForPill(
+function codeForPill(
   tone: VerdictTone,
   snapshot: ConnectionHealthSnapshot,
   disposition: ForwardDisposition,
   toneInputs: readonly { axis: string; tone: VerdictTone }[],
   streams: readonly StreamRollup[] = []
-): VerdictLabel {
+): VerdictPillCode {
   if (tone === "grey" && snapshot.badges.syncing) {
-    return "Checking";
+    return "checking";
   }
   if (tone === "green" && snapshot.axes.outbox === "active") {
-    return "Syncing";
+    return "syncing";
   }
   if (tone === "grey" && coverageIsReportedOnly(snapshot)) {
-    return "Collected, not independently checked";
+    return "collected_unverified";
   }
   // A one-time import that reached green did so BECAUSE freshness is
   // not_applicable, not because it proved current. "Healthy" implies an
@@ -843,10 +870,10 @@ function labelForPill(
   // from source-kind alone, but no receipt ever proving an import finished —
   // must not be labeled "Import complete".
   if (tone === "green" && importCompletionProven(snapshot) && freshnessNotApplicable(snapshot)) {
-    return "Import complete";
+    return "import_complete";
   }
   if (tone === "amber") {
-    const label = amberLabel(snapshot, disposition, toneInputs, streams);
+    const code = amberPillCode(snapshot, disposition, toneInputs, streams);
     // An active run dominates a routine "needs refresh" nudge (Wave 10a
     // active-run visibility): when every reason the tone reached amber is a
     // not-actually-broken shape (idle-with-prior-success, stale, or
@@ -855,12 +882,12 @@ function labelForPill(
     // like the green/active-outbox case, not `Needs refresh`. Real trouble
     // (`Missing data`) is never softened this way; active work does not mask a
     // genuine defect.
-    if (label === "Needs refresh" && snapshot.badges.syncing) {
-      return "Syncing";
+    if (code === "needs_refresh" && snapshot.badges.syncing) {
+      return "syncing";
     }
-    return label;
+    return code;
   }
-  return TONE_TO_LABEL[tone];
+  return TONE_TO_CODE[tone];
 }
 
 function worse(a: VerdictTone, b: VerdictTone): VerdictTone {
@@ -2722,7 +2749,7 @@ function streamStatement(
       return "The next run is expected to fill the rest.";
     case "owner_refresh_due":
       // An advancing run already answers the same nudge this stream would
-      // otherwise ask the owner to trigger (mirrors labelForPill's amber
+      // otherwise ask the owner to trigger (mirrors codeForPill's amber
       // Syncing dominance) — never ask the owner to refresh what is already
       // in flight.
       return activeRunSyncing ? "Refreshing now." : "Up to date once you refresh.";
@@ -2894,10 +2921,8 @@ function toneLabelViolation(
   snapshot: ConnectionHealthSnapshot,
   streams: readonly StreamRollup[]
 ): string | null {
-  if (
-    verdict.pill.label !==
-    labelForPill(verdict.pill.tone, snapshot, verdict.detail.forward_disposition, verdict.trace.tone_inputs, streams)
-  ) {
+  const expectedCode = codeForPill(verdict.pill.tone, snapshot, verdict.detail.forward_disposition, verdict.trace.tone_inputs, streams);
+  if (verdict.pill.code !== expectedCode || verdict.pill.label !== VERDICT_PILL_LABELS[expectedCode]) {
     return "pill.label does not match tone plus active-work evidence (inv 6)";
   }
   return null;
@@ -2915,11 +2940,11 @@ const ALL_CLEAR_STATEMENT_RE = /^Current and collecting normally\.$/;
  * These are exactly the labels the module doc reserves for "real collection
  * trouble".
  */
-const TROUBLE_LABELS: ReadonlySet<VerdictLabel> = new Set<VerdictLabel>([
-  "Can't collect",
-  "Missing data",
-  "Missing optional data",
-  "Some records stuck",
+const TROUBLE_CODES: ReadonlySet<VerdictPillCode> = new Set<VerdictPillCode>([
+  "cannot_collect",
+  "missing_data",
+  "missing_optional_data",
+  "records_stuck",
 ]);
 
 /**
@@ -2928,7 +2953,7 @@ const TROUBLE_LABELS: ReadonlySet<VerdictLabel> = new Set<VerdictLabel>([
  * opposite claims.
  *
  * This gate exists because they are derived from DIFFERENT evidence and can
- * therefore drift apart silently: the pill comes from `labelForPill` (headline
+ * therefore drift apart silently: the pill comes from `codeForPill` (headline
  * state + per-axis tones + stream rollups) while the statement comes from
  * `buildForwardStatement` (forward disposition + primary action). Those two
  * inputs disagreed in production on 2026-08-25 — Jellyfin, Notion and Steam
@@ -2942,7 +2967,7 @@ const TROUBLE_LABELS: ReadonlySet<VerdictLabel> = new Set<VerdictLabel>([
  * an all-clear sentence fails here rather than reaching an owner.
  */
 function pillStatementContradictionViolation(verdict: RenderedVerdict): string | null {
-  if (TROUBLE_LABELS.has(verdict.pill.label) && ALL_CLEAR_STATEMENT_RE.test(verdict.forward_statement)) {
+  if (verdict.pill.code && TROUBLE_CODES.has(verdict.pill.code) && ALL_CLEAR_STATEMENT_RE.test(verdict.forward_statement)) {
     return `pill "${verdict.pill.label}" contradicts forward_statement "${verdict.forward_statement}" (inv 8)`;
   }
   return null;
@@ -3002,7 +3027,7 @@ function healthyPillStaleStatementViolation(
   verdict: RenderedVerdict,
   snapshot: ConnectionHealthSnapshot
 ): string | null {
-  if (verdict.pill.tone === "green" && snapshot.axes.freshness === "stale" && verdict.pill.label === "Healthy") {
+  if (verdict.pill.tone === "green" && snapshot.axes.freshness === "stale" && verdict.pill.code === "healthy") {
     return 'pill "Healthy" contradicts stale freshness evidence (inv 8)';
   }
   return null;
@@ -3102,7 +3127,7 @@ function assertInvariants(
 }
 
 /** A minimal, honest grey verdict used as the prod fallback on an invariant failure. */
-function safeGreyVerdict(
+export function safeGreyVerdict(
   snapshot: ConnectionHealthSnapshot,
   acknowledgedLoss: AcknowledgedLossRecord | null = null
 ): RenderedVerdict {
@@ -3111,7 +3136,7 @@ function safeGreyVerdict(
     channel: "calm",
     detail: buildDetail(snapshot, "complete", [], acknowledgedLoss),
     forward_statement: "Status could not be classified.",
-    pill: { label: "Not measured", tone: "grey" },
+    pill: { ...verdictPillIdentity("not_measured"), tone: "grey" },
     progress: buildProgress(null, "checking", [], snapshot.badges.syncing),
     required_actions: [],
     streams: [],
@@ -3189,7 +3214,7 @@ export function synthesizeRenderedVerdict(
     acknowledgedLoss && synthesizedTone === "red" && redIsOnlyFromCoverage(toneInputs)
       ? worse(acknowledgedLossTone(), baseStateTone(snapshot.state, snapshot.last_success_at))
       : synthesizedTone;
-  const pill: VerdictPill = { label: labelForPill(tone, snapshot, disposition, toneInputs, streams), tone };
+  const pill = { ...verdictPillIdentity(codeForPill(tone, snapshot, disposition, toneInputs, streams)), tone };
 
   // ── required actions (terminality derived from the sole oracle) ──
   const synthesizedActions = buildRequiredActions(
