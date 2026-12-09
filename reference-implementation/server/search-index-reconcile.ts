@@ -582,3 +582,8 @@ export function triggerSearchIndexDirtySelfHeal(): void {
   });
   searchIndexDirtySelfHealInFlight = attempt;
 }
+
+/** Test only: wait for the read-time self-heal round a search request started, so its index writes do not land in a later step. */
+export async function settleSearchIndexSelfHealForTests(): Promise<void> {
+  await searchIndexDirtySelfHealInFlight;
+}

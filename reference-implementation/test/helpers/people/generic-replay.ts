@@ -34,6 +34,7 @@ import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifi
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
 import { drainConnectorInstanceIndexWorkForTests } from "../../../server/records.ts";
+import { settleSearchIndexSelfHealForTests } from "../../../server/search-index-reconcile.ts";
 import { reconcilePersonalRetainedSize, rebuildPersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
 import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
 import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
@@ -883,22 +884,24 @@ class Caller {
 		listener: "AS" | "RS",
 		path: string,
 		init: { body?: unknown; headers?: Record<string, string>; method: string; signal?: AbortSignal },
-		credential: "session" | "collector" | "app" = "session",
+		credential: "session" | "collector" | "app" | "owner_bearer" = "session",
 	): Promise<ActorResponse> {
 		const p = this.world.people[this.name];
 		const once = async (withCsrf = false) => {
 			const headers: Record<string, string> = withCsrf
 				? await this.csrfHeaders()
-				: credential === "collector"
-					? {
-							Authorization: `Bearer ${p.collector.deviceToken}`,
-							"X-PDPP-Collector-Protocol": p.collector.protocolVersion,
-						}
-					: credential === "app"
-						? { Authorization: `Bearer ${p.app.accessToken}` }
-						: listener === "RS"
-							? { Authorization: `Bearer ${this.creds.rsToken}` }
-							: { Cookie: this.creds.asCookie };
+				: credential === "owner_bearer"
+					? { Authorization: `Bearer ${p.ownerToken}` }
+					: credential === "collector"
+						? {
+								Authorization: `Bearer ${p.collector.deviceToken}`,
+								"X-PDPP-Collector-Protocol": p.collector.protocolVersion,
+							}
+						: credential === "app"
+							? { Authorization: `Bearer ${p.app.accessToken}` }
+							: listener === "RS"
+								? { Authorization: `Bearer ${this.creds.rsToken}` }
+								: { Cookie: this.creds.asCookie };
 			return sendActorRequest(
 				listener === "RS" ? this.world.rsUrl : this.world.asUrl,
 				path,
@@ -1582,6 +1585,12 @@ export interface DriveOptions {
 	readonly targets?: Targets;
 	/** Called once the world is seeded and marked, with what was watched for and what could not be. */
 	readonly onSeeded?: (targets: Targets) => void;
+	/**
+	 * Send every request, and A's own control for it, with the caller's owner-kind bearer (the token a command-line
+	 * sign-in issues), whatever credential the route's request would otherwise carry. A's session cookie still reads A's
+	 * pages before and after, so a change is seen. Left out, each route gets the credential its request names.
+	 */
+	readonly ownerBearer?: true;
 }
 
 function callersOf(world: PeopleWorld): { callerA: Caller; callerB: Caller } {
@@ -1601,6 +1610,12 @@ function callersOf(world: PeopleWorld): { callerA: Caller; callerB: Caller } {
 export async function seedAndMark(world: PeopleWorld): Promise<Targets> {
 	const { callerA, callerB } = callersOf(world);
 	return seedTargets(world, callerA, callerB);
+}
+
+/** Finish the connector index jobs and the search self-heal a read started, so no background write lands in a later route's window. */
+async function settleBackgroundIndexWork(): Promise<void> {
+	await drainConnectorInstanceIndexWorkForTests();
+	await settleSearchIndexSelfHealForTests();
 }
 
 export async function driveRoutes(
@@ -1640,6 +1655,8 @@ export async function driveRoutes(
 			key.split(" ")[1] as string
 		] ?? 2);
 	const ordered = [...keys].sort((x, y) => rank(x) - rank(y));
+	const credentialOf = (request: BuiltRequest): Parameters<Caller["send"]>[3] =>
+		options.ownerBearer ? "owner_bearer" : request.credential;
 	const out = new Map<string, Observation>();
 	const guardMs = options.requestGuardMs ?? REQUEST_GUARD_MS;
 	// Set when a request timed out. What that request did to the server is not known (a write
@@ -1669,7 +1686,7 @@ export async function driveRoutes(
 		const before = mutating ? await snapshotA() : "";
 		// A previous canonical write may be acknowledged before its index work
 		// settles. Finish those real jobs before attributing a change to B.
-		if (mutating) await drainConnectorInstanceIndexWorkForTests();
+		if (mutating) await settleBackgroundIndexWork();
 		const rowsBefore = mutating ? await hashRows() : undefined;
 		// Each leg saves what it saw before the next one starts. A leg that fails
 		// makes only its own claim unobserved; it never erases what an earlier leg found.
@@ -1695,7 +1712,7 @@ export async function driveRoutes(
 					method: request.method,
 					signal,
 				},
-				request.credential,
+				credentialOf(request),
 			),
 		);
 		if (halted !== undefined) {
@@ -1741,7 +1758,7 @@ export async function driveRoutes(
 						method: request.method,
 						signal,
 					},
-					request.credential,
+					credentialOf(request),
 				),
 			);
 			if (unknownResponse) {
@@ -1779,7 +1796,7 @@ export async function driveRoutes(
 		if (mutating) {
 			try {
 				// A change queued by B still belongs to B, not the next window.
-				await drainConnectorInstanceIndexWorkForTests();
+				await settleBackgroundIndexWork();
 				changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows());
 			} catch {
 				unobserved.push("rows");
@@ -1803,7 +1820,7 @@ export async function driveRoutes(
 					request.listener,
 					request.path,
 					{ headers: request.headers, method: "GET", signal },
-					request.credential,
+					credentialOf(request),
 				),
 			);
 			if (own) {
@@ -1839,7 +1856,7 @@ export async function driveRoutes(
 			if (mutating) {
 				try {
 					const pages = await snapshotA();
-					await drainConnectorInstanceIndexWorkForTests();
+					await settleBackgroundIndexWork();
 					anonBefore = { pages, rows: await hashRows() };
 				} catch {
 					unobserved.push("rows");
@@ -1867,7 +1884,7 @@ export async function driveRoutes(
 			}
 			if (anonBefore) {
 				try {
-					await drainConnectorInstanceIndexWorkForTests();
+					await settleBackgroundIndexWork();
 					const moved = changedTables(anonBefore.rows, await hashRows());
 					if (moved.length > 0) changedRows = [...(changedRows ?? []), ...moved.map((entry) => `${entry} [anonymous]`)];
 				} catch {
