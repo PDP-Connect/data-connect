@@ -103,6 +103,8 @@ export interface HomeNeedItem {
   href: string;
   id: string;
   iconId: string;
+  /** How this app identified itself, separate from its name and the Review label. */
+  identityTitle?: string | null;
   kind: "waiting_sync" | "approval" | "source";
   name: string;
   source?: RefConnectorSummary;
@@ -300,8 +302,9 @@ function approvalRow(
     href: review,
     iconId: approval.client_id || name,
     id: `approval:${approval.approval_id}`,
+    identityTitle: damaged ? null : identity.title,
     kind: "approval",
-    name: damaged ? name : identity.title,
+    name,
     syncNote: null,
     who: damaged ? null : [identity.address, identity.warning].filter(Boolean).join(" ") || null,
   };
