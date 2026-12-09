@@ -131,9 +131,8 @@ test("a refused feed position restarts the same view from the top, keeping filte
     ...stalePosition,
     connection: ["ynab-1", "other-1"],
     order: "oldest",
-    since: "2026-11-01",
+    // No since/until: a date range is its own view and never reads a feed position.
     stream: "transactions",
-    until: "2026-12-01",
     xconnection: "skip-1",
   });
   assert.equal(url.pathname, "/explore");
@@ -142,8 +141,6 @@ test("a refused feed position restarts the same view from the top, keeping filte
   assert.equal(url.searchParams.has("anchor"), false, "the snapshot anchor is gone");
   assert.deepEqual(url.searchParams.getAll("connection"), ["ynab-1", "other-1"]);
   assert.equal(url.searchParams.get("order"), "oldest");
-  assert.equal(url.searchParams.get("since"), "2026-11-01");
-  assert.equal(url.searchParams.get("until"), "2026-12-01");
   assert.equal(url.searchParams.get("stream"), "transactions");
   assert.equal(url.searchParams.get("xconnection"), "skip-1");
   assert.equal(url.searchParams.get("restarted"), "1");
