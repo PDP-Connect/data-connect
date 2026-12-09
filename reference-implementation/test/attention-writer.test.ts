@@ -824,11 +824,11 @@ test(
     const updated = await store.recordNotificationOutcomeById({
       attentionId: attentionIdFor(connectorInstanceId, "run_outcome", "int_outcome"),
       now: "2026-05-19T12:00:00.000Z",
-      outcome: "delivered",
+      outcome: "sent",
       reason: null,
     });
-    assert.equal(updated?.notification_state, "delivered");
+    assert.equal(updated?.notification_state, "sent");
     const [row] = await store.listOpenAttentionForConnection({ connectorId: "codex", connectorInstanceId });
-    assert.equal(row?.notification_state, "delivered");
+    assert.equal(row?.notification_state, "sent");
   })
 );
