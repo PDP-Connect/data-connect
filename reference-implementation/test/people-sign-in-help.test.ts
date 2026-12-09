@@ -138,7 +138,7 @@ async function spendLink(token: string, cookie = device.B ?? ""): Promise<Answer
 async function setHelp(cookie: string, on: boolean, currentPassword?: string): Promise<Answer> {
 	// From the browser's page, as a browser sends it: with its Origin.
 	const answer = await call(cookie, "/owner/sign-in-help", { on, ...(currentPassword === undefined ? {} : { currentPassword }) }, new URL(world.asUrl).origin);
-	const set = answer.cookies.find((value) => value.startsWith("pdpp_sign_in_help_device="));
+	const set = answer.cookies.find((value) => value.startsWith("pdpp_sign_in_help_device_"));
 	if (answer.status === 204 && on) {
 		assert.match(set ?? "", /HttpOnly/, "turning help on leaves a secret in this browser");
 		assert.match(set ?? "", /Path=\/owner\/sign-in-help/);
@@ -267,8 +267,9 @@ test("the link alone sets nothing: only the browser where B turned help on can u
 	assert.equal((await setHelp(b, true, bPassword)).status, 204);
 	const token = tokenOf((await issueFor(a, ids.B)).body?.link);
 	const before = bPassword;
-	// The admin, signed out, holding the link; with A's own help cookie; with a made-up one.
-	for (const cookie of ["", device.A ?? "pdpp_sign_in_help_device=", `pdpp_sign_in_help_device=${"x".repeat(43)}`]) {
+	// The admin, signed out, holding the link; with A's own help cookie; with B's cookie name and a made-up secret.
+	const bCookieName = (device.B ?? "").slice(0, (device.B ?? "").indexOf("="));
+	for (const cookie of ["", device.A ?? "", `${bCookieName}=${"x".repeat(43)}`]) {
 		const looked = await preview(token, cookie);
 		assert.equal(looked.status, 403);
 		assert.equal((looked.body?.error as { code?: string } | undefined)?.code, "sign_in_help_other_browser");
@@ -283,6 +284,41 @@ test("the link alone sets nothing: only the browser where B turned help on can u
 	]);
 	assert.equal(link?.used_at, null, "the link is not spent");
 	assert.equal((await spendLink(token)).status, 200, "B's own browser still can");
+});
+
+/** One browser's cookies: each answer's Set-Cookie lines are kept or, at Max-Age=0, dropped. */
+function browserJar() {
+	const jar = new Map<string, string>();
+	return {
+		get header() { return [...jar].map(([name, value]) => `${name}=${value}`).join("; "); },
+		keep(answer: Answer) {
+			for (const line of answer.cookies) {
+				const [pair = ""] = line.split(";", 1);
+				const name = pair.slice(0, pair.indexOf("="));
+				if (/Max-Age=0\b/i.test(line)) jar.delete(name);
+				else jar.set(name, pair.slice(name.length + 1));
+			}
+		},
+	};
+}
+
+test("in one browser two people share, A turning help on and off leaves B's link working there", async () => {
+	const ids = await personIds();
+	const here = new URL(world.asUrl).origin;
+	const shared = browserJar();
+	// B turns help on in the shared browser, then signs out; A signs in there and turns their own help on, then off.
+	const b = await signInB();
+	const bOn = await call(`${b}; ${shared.header}`, "/owner/sign-in-help", { on: true, currentPassword: bPassword }, here);
+	assert.equal(bOn.status, 204);
+	shared.keep(bOn);
+	for (const on of [true, false]) {
+		const aTurned = await call(`${a}; ${shared.header}`, "/owner/sign-in-help", { on, ...(on ? { currentPassword: OWNER_PASSWORD } : {}) }, here);
+		assert.equal(aTurned.status, 204);
+		shared.keep(aTurned);
+		const token = tokenOf((await issueFor(a, ids.B)).body?.link);
+		const looked = await call(shared.header, "/owner/sign-in-help/preview", { token }, here);
+		assert.equal(looked.status, 200, `after A turned their help ${on ? "on" : "off"}, B's link still works in the shared browser`);
+	}
 });
 
 test("a link is made on the address B's browser used, and not at all once the server no longer answers there", async () => {
@@ -301,6 +337,25 @@ test("a link is made on the address B's browser used, and not at all once the se
 	assert.equal(made.status, 201);
 	assert.equal(new URL(String(made.body?.link)).origin, here, "on the address B's browser used");
 	assert.equal(made.body?.onPersonsAddress, true);
+
+	// Opened at another address, even with B's browser cookie, the link is refused as an address change, unspent.
+	const token = tokenOf(made.body?.link);
+	const elsewhere = "https://a-new-address.example";
+	const looked = await call(device.B ?? "", "/owner/sign-in-help/preview", { token }, elsewhere);
+	assert.equal(looked.status, 403);
+	assert.equal((looked.body?.error as { code?: string } | undefined)?.code, "sign_in_help_address_changed");
+	const tried = await call(device.B ?? "", "/owner/sign-in-help/use", { newPassword: nextPassword(), token }, elsewhere);
+	assert.equal(tried.status, 403);
+	assert.equal((tried.body?.error as { code?: string } | undefined)?.code, "sign_in_help_address_changed");
+	assert.ok(await signInB(), "B's password is unchanged");
+	assert.equal((await call(device.B ?? "", "/owner/sign-in-help/preview", { token }, here)).status, 200, "at B's address it still works");
+
+	// A browser that sent no address, and no address another device can open: no link is made.
+	assert.equal((await call(b, "/owner/sign-in-help", { on: true, currentPassword: bPassword })).status, 204);
+	const nowhere = await call(a, `/owner/people/${encodeURIComponent(ids.B)}/sign-in-help`, { answersAt: [] });
+	assert.equal(nowhere.status, 409);
+	assert.equal((nowhere.body?.error as { code?: string } | undefined)?.code, "sign_in_help_no_address");
+	assert.equal((await setHelp(b, true, bPassword)).status, 204, "B's browser and address are recorded again");
 });
 
 test("turning help off ends an unused link at once, and both people see why", async () => {

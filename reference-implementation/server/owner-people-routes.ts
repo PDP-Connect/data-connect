@@ -55,8 +55,10 @@ import {
 	dismissSignInHelpNotice,
 	issueSignInHelpLink,
 	newSignInHelpDeviceSecret,
+	ADDRESS_CHANGED,
+	type HelpBrowser,
+	type NotThisBrowser,
 	OTHER_BROWSER,
-	SIGN_IN_HELP_DEVICE_COOKIE,
 	listPeopleWhoCanBeHelped,
 	listSignInHelpActivity,
 	previewSignInHelpLink,
@@ -154,7 +156,7 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	) => Promise<OwnerSessionPayload | null>;
 	readonly resolvePublicOrigin?: ((req: R) => string) | undefined;
 	/** Leave (a secret) or clear (null) the admin-help device cookie in this browser, Secure when the request is. */
-	readonly setSignInHelpDevice: (req: R, res: S, secret: string | null) => void;
+	readonly setSignInHelpDevice: (req: R, res: S, person: PersonRecord, secret: string | null) => void;
 	readonly signInNameRequired: () => Promise<boolean>;
 }
 
@@ -946,7 +948,7 @@ ${elsewhere}
 			error(res, 409, "sign_in_help_unavailable", "Admin help is only for people who sign in with a password here.");
 			return;
 		}
-		deps.setSignInHelpDevice(req, res, deviceSecret);
+		deps.setSignInHelpDevice(req, res, person, deviceSecret);
 		res.status(204).end();
 	});
 
@@ -982,23 +984,27 @@ ${elsewhere}
 		return false;
 	}
 
-	function unavailableHelpLink(res: S, link: typeof OTHER_BROWSER | null): void {
+	function unavailableHelpLink(res: S, link: NotThisBrowser | null): void {
 		if (link === OTHER_BROWSER) {
 			// The admin holds the link too: only the browser where the person turned help on can use it.
-			error(res, 403, "sign_in_help_other_browser", "Open this link in the browser where you turned on admin help.");
+			error(res, 403, "sign_in_help_other_browser", "Only the browser where sign-in help was turned on can use this link.");
+			return;
+		}
+		if (link === ADDRESS_CHANGED) {
+			error(res, 403, "sign_in_help_address_changed", "This server's address is not the one sign-in help was turned on at.");
 			return;
 		}
 		error(res, 404, "sign_in_help_link_unavailable", "This link can't be used any more. Ask for a new one.");
 	}
 
-	function helpDevice(req: R): string | undefined {
-		return parseCookieHeader(req.headers.cookie)[SIGN_IN_HELP_DEVICE_COOKIE];
+	function helpBrowser(req: R): HelpBrowser {
+		return { cookies: parseCookieHeader(req.headers.cookie), origin: requestOrigin(req) };
 	}
 
 	/** The link's person, only while the link can be used in this browser and their password is the app's own. */
 	async function usableHelpLink(req: R, token: string) {
-		const link = await previewSignInHelpLink(token, helpDevice(req));
-		if (link === null || link === OTHER_BROWSER) return link;
+		const link = await previewSignInHelpLink(token, helpBrowser(req));
+		if (link === null || typeof link === "string") return link;
 		const person = await deps.people.findBySubject(link.subjectId);
 		return person && deps.credentialSourceFor(person) === "app" ? link : null;
 	}
@@ -1006,7 +1012,7 @@ ${elsewhere}
 	post("/owner/sign-in-help/preview", async (req, res) => {
 		if (!(await mayUseHelpLink(req, res))) return;
 		const link = await usableHelpLink(req, field(req, "token"));
-		if (link === null || link === OTHER_BROWSER) {
+		if (link === null || typeof link === "string") {
 			unavailableHelpLink(res, link);
 			return;
 		}
@@ -1017,7 +1023,7 @@ ${elsewhere}
 		if (!(await mayUseHelpLink(req, res))) return;
 		const token = field(req, "token");
 		const link = await usableHelpLink(req, token);
-		if (link === null || link === OTHER_BROWSER) {
+		if (link === null || typeof link === "string") {
 			unavailableHelpLink(res, link);
 			return;
 		}
@@ -1033,11 +1039,11 @@ ${elsewhere}
 		// The fenced write checks the link again: it may have been used, cancelled or taken away meanwhile.
 		const newVerifier = await createOwnerPasswordVerifier(newPassword);
 		const outcome = await orBusy(res, HELP_LINK_USE_BUSY_MESSAGE, async () => ({
-			used: await useSignInHelpLink({ token, device: helpDevice(req), newVerifier }),
+			used: await useSignInHelpLink({ token, browser: helpBrowser(req), newVerifier }),
 		}));
 		if (outcome === null) return;
 		const { used } = outcome;
-		if (used === null || used === OTHER_BROWSER) {
+		if (used === null || typeof used === "string") {
 			unavailableHelpLink(res, used);
 			return;
 		}
@@ -1126,6 +1132,10 @@ ${elsewhere}
 		if (issued === null) return;
 		if (issued.kind === "address_gone") {
 			error(res, 409, "sign_in_help_address_gone", "This person turned on admin help at an address this server no longer answers at. They can use their recovery code instead.");
+			return;
+		}
+		if (issued.kind === "no_address") {
+			error(res, 409, "sign_in_help_no_address", "There is no address another device can open.");
 			return;
 		}
 		if (issued.kind !== "issued") {

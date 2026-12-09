@@ -60,8 +60,19 @@ function hashToken(token: string): string {
 	return createHash("sha256").update(token).digest("hex");
 }
 
-/** The cookie that marks the browser where the person turned help on. Sent only to the help routes. */
-export const SIGN_IN_HELP_DEVICE_COOKIE = "pdpp_sign_in_help_device";
+/** Whose browser mark a cookie is: any person record, or a link's person. */
+export interface HelpPersonKey {
+	readonly personId: string;
+}
+
+/**
+ * The cookie that marks the browser where this person turned help on. Each person has their own, so in a
+ * browser two people share, one person turning their help on or off leaves the other's mark alone. The name
+ * carries a hash of the person's id, not the id. Sent only to the help routes.
+ */
+export function signInHelpDeviceCookieName(person: HelpPersonKey): string {
+	return `pdpp_sign_in_help_device_${createHash("sha256").update(person.personId).digest("hex").slice(0, 16)}`;
+}
 const DEVICE_COOKIE_SECONDS = 400 * 24 * 60 * 60;
 
 /** A new secret for the browser that turns help on. */
@@ -69,10 +80,10 @@ export function newSignInHelpDeviceSecret(): string {
 	return randomBytes(32).toString("base64url");
 }
 
-/** Set (a secret) or clear (null) the device cookie. HttpOnly, sent only to `/owner/sign-in-help` routes, same site only. */
-export function signInHelpDeviceCookie(secret: string | null, { secure }: { readonly secure: boolean }): string {
+/** Set (a secret) or clear (null) the person's device cookie. HttpOnly, sent only to `/owner/sign-in-help` routes, same site only. */
+export function signInHelpDeviceCookie(person: HelpPersonKey, secret: string | null, { secure }: { readonly secure: boolean }): string {
 	return [
-		`${SIGN_IN_HELP_DEVICE_COOKIE}=${secret ?? ""}`,
+		`${signInHelpDeviceCookieName(person)}=${secret ?? ""}`,
 		"HttpOnly",
 		"SameSite=Strict",
 		"Path=/owner/sign-in-help",
@@ -185,7 +196,7 @@ export type IssueSignInHelpResult =
 			/** The address the person's browser used when they turned help on; null when it sent none. */
 			readonly origin: string | null;
 	  }
-	| { readonly kind: "forbidden" | "not_found" | "unavailable" | "address_gone" };
+	| { readonly kind: "forbidden" | "not_found" | "unavailable" | "address_gone" | "no_address" };
 
 /**
  * An active admin makes a link for another person who has help on. A new link ends the person's earlier
@@ -213,6 +224,8 @@ export async function issueSignInHelpLink(
 		if (!person.can_be_helped) { return { kind: "unavailable" }; }
 		// The person's browser holds its secret for the address it used; a link anywhere else could not work.
 		if (person.origin && answersAt && !answersAt.includes(person.origin)) { return { kind: "address_gone" }; }
+		// No address recorded for the person's browser, and none another device can open: a link would reach nobody.
+		if (!person.origin && answersAt && answersAt.length === 0) { return { kind: "no_address" }; }
 		const now = nowSeconds();
 		await tx.exec(
 			`UPDATE people_sign_in_help_links SET ended_at = ?, ended_reason = 'replaced' WHERE person_id = ? AND ${LIVE_HELP_LINK}`,
@@ -230,7 +243,8 @@ export async function issueSignInHelpLink(
 }
 
 /** The link's row, only while every condition for using it holds. */
-const USABLE_LINK = `SELECT l.link_id, p.person_id, p.subject_id, p.sign_in_name, p.sign_in_help_device_hash AS device_hash, h.name AS helper_name
+const USABLE_LINK = `SELECT l.link_id, p.person_id, p.subject_id, p.sign_in_name, p.sign_in_help_device_hash AS device_hash,
+	  p.sign_in_help_origin AS origin, h.name AS helper_name
 	FROM people_sign_in_help_links l
 	JOIN people p ON p.person_id = l.person_id
 	JOIN people h ON h.person_id = l.helper_id
@@ -243,24 +257,40 @@ interface UsableRow {
 	subject_id: string;
 	sign_in_name: string | null;
 	device_hash: string | null;
+	origin: string | null;
 	helper_name: string;
 }
 
 /** A link that works, opened in a browser other than the one where the person turned help on. */
 export const OTHER_BROWSER = "other_browser";
+/** A link that works, opened at an address other than the one the person's browser used to turn help on. */
+export const ADDRESS_CHANGED = "address_changed";
+export type NotThisBrowser = typeof OTHER_BROWSER | typeof ADDRESS_CHANGED;
 
-/**
- * Whether a link can be used now in this browser (`device` is its device cookie), who it is for and who made
- * it. Changes nothing.
- */
+/** The browser a link is opened in: its cookies, and the address (Origin) its page was loaded from. */
+export interface HelpBrowser {
+	readonly cookies: Readonly<Record<string, string | undefined>>;
+	readonly origin: string | null;
+}
+
+/** Why this browser cannot use the link, or null when it can. The address is checked first: a browser at
+ * another address never holds the device cookie, which is kept per address. */
+function notThisBrowser(row: UsableRow, browser: HelpBrowser): NotThisBrowser | null {
+	if (row.origin !== null && browser.origin !== null && browser.origin !== row.origin) { return ADDRESS_CHANGED; }
+	const device = browser.cookies[signInHelpDeviceCookieName({ personId: row.person_id })];
+	return isTheDevice(row.device_hash, device) ? null : OTHER_BROWSER;
+}
+
+/** Whether a link can be used now in this browser, who it is for and who made it. Changes nothing. */
 export async function previewSignInHelpLink(
 	token: string,
-	device: string | undefined,
-): Promise<{ readonly subjectId: string; readonly signInName: string | null; readonly helperName: string } | typeof OTHER_BROWSER | null> {
+	browser: HelpBrowser,
+): Promise<{ readonly subjectId: string; readonly signInName: string | null; readonly helperName: string } | NotThisBrowser | null> {
 	if (!TOKEN_PATTERN.test(token)) { return null; }
 	const [row] = await sqlAll<UsableRow>(USABLE_LINK, [hashToken(token), nowSeconds()]);
 	if (!row) { return null; }
-	if (!isTheDevice(row.device_hash, device)) { return OTHER_BROWSER; }
+	const refused = notThisBrowser(row, browser);
+	if (refused) { return refused; }
 	return { subjectId: row.subject_id, signInName: row.sign_in_name, helperName: row.helper_name };
 }
 
@@ -268,14 +298,15 @@ export async function previewSignInHelpLink(
  * Spend the link and set the new password in one fenced write: the password is set, every session and token
  * for scripts and tools of the person ends, and the notice is left. No session is made for anyone. Returns
  * null when the link cannot be used (unknown, used, expired, cancelled, or help taken away since it was made),
- * and `OTHER_BROWSER` when it is opened anywhere but the browser where the person turned help on.
+ * and `OTHER_BROWSER` or `ADDRESS_CHANGED` when it is opened anywhere but the browser, at the address, where
+ * the person turned help on.
  */
 export async function useSignInHelpLink(input: {
 	readonly token: string;
-	/** The device cookie of the browser using the link; only the person's own browser has the right one. */
-	readonly device: string | undefined;
+	/** The browser using the link; only the person's own browser, at the address it used, can. */
+	readonly browser: HelpBrowser;
 	readonly newVerifier: OwnerPasswordVerifier;
-}): Promise<{ readonly signInName: string | null } | typeof OTHER_BROWSER | null> {
+}): Promise<{ readonly signInName: string | null } | NotThisBrowser | null> {
 	if (!TOKEN_PATTERN.test(input.token)) { return null; }
 	const verifierJson = JSON.stringify(parseOwnerPasswordVerifier(input.newVerifier));
 	return await fence(async (tx) => {
@@ -283,7 +314,8 @@ export async function useSignInHelpLink(input: {
 		const [link] = await tx.query<UsableRow>(USABLE_LINK, [hashToken(input.token), now]);
 		if (!link) { return null; }
 		// The link stays unused: the person can still open it in their own browser.
-		if (!isTheDevice(link.device_hash, input.device)) { return OTHER_BROWSER; }
+		const refused = notThisBrowser(link, input.browser);
+		if (refused) { return refused; }
 		await tx.exec("UPDATE people_sign_in_help_links SET used_at = ? WHERE link_id = ? AND used_at IS NULL", [now, link.link_id]);
 		await tx.exec(
 			"UPDATE people SET verifier_json = ?, sign_in_help_notice_link_id = ? WHERE person_id = ?",

@@ -22,6 +22,7 @@ import {
   UNCONFIRMED_INVITE_WORDS,
 } from "./people-model.ts";
 
+const NO_SHAREABLE_ADDRESS = "Set up an address another device can open in Remote access before making a link.";
 const personIdPattern = /^[A-Za-z0-9_-]{1,80}$/;
 const inviteIdPattern = /^inv_[A-Za-z0-9_-]{22}$/;
 const signInNamePattern = /^[a-z0-9][a-z0-9._-]{1,31}$/i;
@@ -122,19 +123,16 @@ export async function helpSignIn(id: string): Promise<HelpSignInResult> {
     return { ok: false, message: "Could not make a link for this person." };
   }
   await requireDashboardAccess(PEOPLE_PATH);
-  const target = await peopleInviteTarget();
-  if (target.kind === "unavailable") {
-    return {
-      ok: false,
-      message: "Set up an address another device can open in Remote access before making a link.",
-    };
-  }
-  // The server makes the link on the address the person's browser used, and only if it still answers there.
+  // The server makes the link on the address the person's browser used, and only if it still answers there. It
+  // decides with an empty list too: the address that is gone may have been the only one.
   const response = await postPeople(`/owner/people/${encodeURIComponent(id)}/sign-in-help`, { answersAt: await helpLinkAddresses() });
   if (response.status === 409) {
     const body = (await response.clone().json().catch(() => null)) as { error?: { code?: unknown } } | null;
     if (body?.error?.code === "sign_in_help_address_gone") {
       return { ok: false, message: HELP_LINK_ADDRESS_GONE };
+    }
+    if (body?.error?.code === "sign_in_help_no_address") {
+      return { ok: false, message: NO_SHAREABLE_ADDRESS };
     }
   }
   if (response.status !== 201) {
@@ -144,7 +142,12 @@ export async function helpSignIn(id: string): Promise<HelpSignInResult> {
   if (!made.success) {
     return { ok: false, message: "Could not show the link. Try again." };
   }
-  const link = made.data.onPersonsAddress ? made.data.link : await shareableLink(target, made.data.link);
+  // A person whose browser sent no address: the link goes on the address another device can open.
+  const target = made.data.onPersonsAddress ? null : await peopleInviteTarget();
+  if (target?.kind === "unavailable") {
+    return { ok: false, message: NO_SHAREABLE_ADDRESS };
+  }
+  const link = target ? await shareableLink(target, made.data.link) : made.data.link;
   return { ok: true, link, expiresAt: made.data.expiresAt, onPersonsAddress: made.data.onPersonsAddress };
 }
 

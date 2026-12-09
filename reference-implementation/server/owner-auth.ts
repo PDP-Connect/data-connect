@@ -2193,8 +2193,8 @@ export function createOwnerAuthPlaceholder({
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
       resolvePublicOrigin,
-      setSignInHelpDevice: (req, res, secret) =>
-        appendSetCookie(res, signInHelpDeviceCookie(secret, { secure: forceSecureCookies || isSecureRequest(req) })),
+      setSignInHelpDevice: (req, res, person, secret) =>
+        appendSetCookie(res, signInHelpDeviceCookie(person, secret, { secure: forceSecureCookies || isSecureRequest(req) })),
       signInNameRequired,
     });
 
