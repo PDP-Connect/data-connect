@@ -17,6 +17,7 @@ import type { StayOnStatus } from "../server/reachability/stay-on.ts";
 import { STAY_ON_TRUST_MS, StayOn, stayIntentFile } from "../server/reachability/stay-on.ts";
 import { FixtureSecretBackend } from "./fixtures/reachability/secret-backend.ts";
 import { stayOnWorld } from "./fixtures/stay-on-world.ts";
+import { closeHttpServer } from "./helpers/close-test-server.ts";
 import { untrustedStatePathReason } from "./helpers/trusted-state-path.ts";
 
 // The library refuses every state path inside the repo's test sandbox (see the helper); there these
@@ -33,13 +34,7 @@ async function scratch(t: TestContext) {
 async function listener(t: TestContext) {
   const server = http.createServer((_req, res) => res.end("app"));
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(
-    () =>
-      new Promise<void>((resolve) => {
-        server.closeAllConnections();
-        server.close(() => resolve());
-      })
-  );
+  t.after(() => closeHttpServer(server));
   return `127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
 }
 
