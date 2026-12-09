@@ -129,7 +129,8 @@ export const peopleScenes = [
       },
       {
         // The check gave the removed data source back on its own: last, in the archived group, never offered a sync.
-        absent: ["Sync now"],
+        // It is named by its service alone, never by a date or a number, and gives the live Steam account no number.
+        absent: ["Sync now", "Account 1", "Account 2", "added Dec"],
         also: ["These data sources no longer sync."],
         expect: "Archived · 1",
         heading: "Data sources",

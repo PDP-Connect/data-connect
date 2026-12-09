@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isArchivedSource } from "@pdpp/display";
-import { connectionDisplayName, connectionNameDisambiguators } from "../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionNameDisambiguators, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import type { ConnectionNameRow } from "../lib/connection-display-name.ts";
 import { listConnectorSummaries } from "../lib/ref-client.ts";
 /** Lightweight identity inventory, once per page, never a read per app or permission. */
@@ -26,12 +26,15 @@ export async function loadSourceInventory(): Promise<SourceInventory> {
     const names = new Map(
       rows.map((row) => [
         row.connection_id,
-        connectionDisplayName(
-          row.display_name,
-          row.connector_display_name,
-          row.connector_id,
-          disambiguators.get(row.connection_id)
-        ),
+        // An archived entry stands alone on an app's page: "Steam (removed)".
+        isArchivedSource(row)
+          ? sourceConnectionDisplayName(row)
+          : connectionDisplayName(
+              row.display_name,
+              row.connector_display_name,
+              row.connector_id,
+              disambiguators.get(row.connection_id)
+            ),
       ])
     );
     return { archived, names };

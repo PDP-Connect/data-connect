@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { connectionAccountLabels } from "@pdpp/display";
+import { isRecoveredFragmentBinding } from "./recovered-fragment.ts";
 import { staticSecretVerifiedIdentityFromBinding } from "./static-secret-identity.ts";
 
 export interface AccountBinding {
@@ -26,6 +27,7 @@ export function labelsForConnectionBindings<T extends AccountBinding>(
       id,
       service,
       serviceName,
+      archived: isRecoveredFragmentBinding(binding.sourceBinding),
     }] : [];
   }));
 }
