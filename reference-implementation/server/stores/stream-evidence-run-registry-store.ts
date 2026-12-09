@@ -45,6 +45,7 @@
 import { createHash } from "node:crypto";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
+import { nowIso } from "../utc-timestamp.ts";
 
 export interface StreamEvidenceClaimPayload {
   /** The exact terminal-event payload, including provenance metadata. */
@@ -263,7 +264,7 @@ export function createSqliteStreamEvidenceRunRegistryStore(): StreamEvidenceRunR
       // against the same primary key reports `changes === 0` instead of
       // throwing, which is exactly the atomic claim-or-lose signal needed.
       const result = execDynamicSqlAcknowledged(
-        "INSERT OR IGNORE INTO stream_evidence_run_registry (connector_instance_id, run_id, stream, payload_json, replay_identity_json, payload_digest, event_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO stream_evidence_run_registry (connector_instance_id, run_id, stream, payload_json, replay_identity_json, payload_digest, event_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         [
           connectorInstanceId,
           runId,
@@ -272,6 +273,7 @@ export function createSqliteStreamEvidenceRunRegistryStore(): StreamEvidenceRunR
           payload.replayIdentityJson,
           payload.payloadDigest,
           payload.terminalEventId,
+          nowIso(),
         ]
       );
       if (Number(result.changes || 0) === 1) {
@@ -376,7 +378,7 @@ export function createPostgresStreamEvidenceRunRegistryStore(): StreamEvidenceRu
       // for the call whose insert actually landed; a concurrent racer that
       // hits the same primary key gets zero rows back, atomically.
       const result = await postgresQuery(
-        "INSERT INTO stream_evidence_run_registry (connector_instance_id, run_id, stream, payload_json, replay_identity_json, payload_digest, event_id) VALUES ($1, $2, $3, $4, $5, $6, $7) " +
+        "INSERT INTO stream_evidence_run_registry (connector_instance_id, run_id, stream, payload_json, replay_identity_json, payload_digest, event_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) " +
           "ON CONFLICT (run_id, stream) DO NOTHING RETURNING run_id",
         [
           connectorInstanceId,
@@ -386,6 +388,7 @@ export function createPostgresStreamEvidenceRunRegistryStore(): StreamEvidenceRu
           payload.replayIdentityJson,
           payload.payloadDigest,
           payload.terminalEventId,
+          nowIso(),
         ]
       );
       if (result.rows.length === 1) {

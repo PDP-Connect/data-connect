@@ -24,7 +24,7 @@ export function formatReadRelativeTime(read: ReadTime, { now, language, zone }: 
       : formatter.format(-days, "day");
   }
 
-  if (!isValidPersonZone(zone) || !Number.isFinite(new Date(now).getTime())) return TIME_NOT_AVAILABLE;
+  if ((typeof zone === "string" && !isValidPersonZone(zone)) || !Number.isFinite(new Date(now).getTime())) return TIME_NOT_AVAILABLE;
   const elapsed = now - read.ms;
   if (elapsed < 0) return formatReadDate(read, zone, language, now);
   if (elapsed < 60_000) {
@@ -37,4 +37,12 @@ export function formatReadRelativeTime(read: ReadTime, { now, language, zone }: 
   if (days >= 7 || days < 0) return formatReadDate(read, zone, language, now);
   if (days > 0) return formatter.format(-days, "day");
   return formatter.format(-Math.floor(minutes / 60), "hour");
+}
+
+/** Calendar labels next to dated items can use sentence or heading case. */
+export function relativeDayWord(delta: -1 | 0 | 1, language: string, heading = false): string {
+  const word = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(delta, "day");
+  if (!heading) return word;
+  const [first = "", ...rest] = Array.from(word);
+  return first.toLocaleUpperCase(language) + rest.join("");
 }

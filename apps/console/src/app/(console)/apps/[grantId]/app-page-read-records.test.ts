@@ -197,12 +197,12 @@ test("the app's page says when access ends in the words of the Allow bar: fixed 
       const phrase = approvalEnd(end, { now, timeZone: "UTC" });
       assert.ok(html.includes(`Can read your data ${phrase}.`), `${name}: "Can read your data ${phrase}."`);
     }
-    assert.equal(approvalEnd(ends.fixed, { now, timeZone: "UTC" }), "until 3 Mar 2027");
-    assert.equal(approvalEnd(ends.soon, { now, timeZone: "UTC" }), "until 4 Dec, 14:05");
+    assert.equal(approvalEnd(ends.fixed, { now, timeZone: "UTC" }), "until Mar 3, 2027");
+    assert.equal(approvalEnd(ends.soon, { now, timeZone: "UTC" }), "until Dec 4, 14:05");
     // The person's own time: the same instant is a different day for a person ahead of UTC.
     const ahead = { ...app, sourceAccess: app.sourceAccess.map((row) => ({ ...row, expires_at: "2027-03-03T20:00:00Z", in_force: true })) };
     const html = await renderApp({ app: ahead, recent: { language: "en-US", offset: 780, now, rows: [], sources: [], timeZone: "Pacific/Auckland" } });
-    assert.ok(html.includes("Can read your data until 4 Mar 2027."));
+    assert.ok(html.includes("Can read your data until Mar 4, 2027."));
   } finally {
     mock.timers.reset();
   }

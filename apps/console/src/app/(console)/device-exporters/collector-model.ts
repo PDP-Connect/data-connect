@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { relativeTime } from "@pdpp/display/relative-time"
+import type { PersonZone } from "../history/day-cut.ts"
 import type { DeviceExporter } from "../lib/ref-client.ts"
 import { classifyHeartbeatFreshness } from "./render.ts"
 export function collectorGroups(devices: DeviceExporter[], now = Date.now()) {
@@ -18,9 +19,10 @@ export function collectorGroups(devices: DeviceExporter[], now = Date.now()) {
 }
 export function collectorTime(
   value: string | null | undefined,
+  person: { language: string; zone: PersonZone },
   now = Date.now()
 ) {
-  return relativeTime(value, { now, language: "en-US", zone: 0 })
+  return relativeTime(value, { now, ...person })
 }
 export function buildCollectorPractice(state: string): DeviceExporter[] | null {
   if (state === "none") return []
