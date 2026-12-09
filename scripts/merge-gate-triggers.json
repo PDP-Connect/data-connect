@@ -223,6 +223,11 @@
     "mergeGroup": null
   },
   {
+    "name": "prune superseded caches",
+    "pullRequest": null,
+    "mergeGroup": null
+  },
+  {
     "name": "Remote access socket path",
     "pullRequest": {
       "paths": [
