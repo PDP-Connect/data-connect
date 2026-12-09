@@ -29,6 +29,7 @@ import { forgetProviderKeys, startOidc } from "../server/people-oidc.ts";
 import { parseResetArguments } from "../cli/commands/reset-owner-password.ts";
 import { main as pdppCli } from "../cli/main.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
+import { hashRecoveryCode } from "../server/owner-recovery-code.ts";
 import { systemScope } from "../server/person-scope.ts";
 import { AdminResetRefusedError, resetAdminPassword } from "../server/people-admin-reset.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
@@ -2128,6 +2129,12 @@ peopleTest("the-forgot-password-page-puts-the-sign-in-service-way-below-the-devi
 	// so the service way says when it works, without naming anyone.
 	const first = await world.authorize(await addPassword(world, maya), "maya");
 	assert.equal((await world.get(first.callback, `${maya}; ${first.browser}`)).status, 200);
+	// A password added through the service comes with no recovery code, so no code form is offered for it.
+	const serviceOnly = await forgotPage();
+	assert.match(serviceOnly, /Sign in with Household/u);
+	assert.doesNotMatch(serviceOnly, /Use your recovery code|action="\/owner\/recover"/u, "nobody here has a recovery code");
+	// Once Maya has a code, the code way is offered too.
+	await world.people.setRecoveryCodeHash((await readPerson(world, "Maya")).subjectId, hashRecoveryCode("maya-saved-code"));
 	const html = await forgotPage();
 	// The device sentence is never the last word while a service is linked: the way through the service follows it.
 	const device = html.indexOf("A device that is still signed in keeps working. It can’t set a new password without the old one.");
@@ -2170,6 +2177,7 @@ peopleTest("the-forgot-password-page-offers-each-way-only-when-it-can-work-for-s
 		// Lee has a password DataConnect keeps but no service account; the service is linked only to the admin, whose
 		// password is the environment's. A recovery code can work for Lee; the service cannot work for anyone.
 		await world.people.createPerson({ isAdmin: false, name: "Lee", signInName: "lee", subjectId: "person_lee_ways", verifier: await createOwnerPasswordVerifier("lee has a long password") });
+		await world.people.setRecoveryCodeHash("person_lee_ways", hashRecoveryCode("lee-saved-code"));
 		const codeOnly = await forgotPage(world);
 		assert.match(codeOnly, /Use your recovery code/u);
 		assert.doesNotMatch(codeOnly, /Sign in with Household|Set a new password/u, "a service linked to nobody it could help is not offered");

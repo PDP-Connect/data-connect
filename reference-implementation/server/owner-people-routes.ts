@@ -275,10 +275,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	/**
 	 * The ways back in this page offers, each only when it can work, by the one rule (`passwordKeptByDataConnect`)
 	 * that the recovery-code form and the service's "Set a new password" also use. With one person, it is known who
-	 * forgot: each way is offered only if it works for them, and the service only when it is also linked to them.
-	 * With several, the name is typed on the form, so the page cannot know who forgot: the recovery code is offered
-	 * (the form decides for the named person by the same rule), and the service way says when it works, without
-	 * saying who has a link.
+	 * forgot: each way is offered only if it works for them: the recovery code only when they have one, and the
+	 * service only when it is also linked to them. With several, the name is typed on the form, so the page cannot
+	 * know who forgot: the recovery code is offered when someone has one (the form decides for the named person by
+	 * the same rule), and the service way says when it works, without saying who has a link.
 	 */
 	async function waysBackIn(req: R): Promise<{
 		code: boolean;
@@ -295,6 +295,9 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		// The one rule decides each offer: a way is shown only if it can work for the person, or, with several, for
 		// someone. With several, the page says neither who nor how many.
 		const replaceable = candidates.filter((person) => canRecoverWithCode(deps.credentialSourceFor(person)));
+		// A code works only for someone who has one: a person who joined through the service and added a password
+		// later was never given a code, though the service way can still work for them.
+		const codeHolders = replaceable.filter((person) => person.hasRecoveryCode);
 		const label = replaceable.length > 0 ? await deps.providerSignInLabel(req) : undefined;
 		let service: { label: string; known: boolean } | null = null;
 		if (label !== undefined) {
@@ -308,7 +311,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		}
 		const soleSource = sole ? deps.credentialSourceFor(sole) : null;
 		return {
-			code: replaceable.length > 0,
+			code: codeHolders.length > 0,
 			service,
 			elsewhere: soleSource === "desktop" || soleSource === "env" ? soleSource : null,
 		};
