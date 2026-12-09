@@ -281,9 +281,10 @@ export default async function RecordDetailPage({
     }
   }
   const readingEdge = technical ? null : readingViewEdge(readingStreams, streamName);
-  const reading = readingEdge
+  const readingResult = readingEdge
     ? await readReadingPage({ around: query?.around, connectionId, connectorId, connectorInstanceId: readInstanceId, cursor: query?.cursor, edge: readingEdge, from: query?.from, parentKey: record.id })
     : null;
+  const reading = readingResult === "open_full_list" ? null : readingResult;
   if (reading?.unplaced && readingEdge && query?.around) {
     redirect(`/data-sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(readingEdge.childStream)}/${encodeURIComponent(query.around)}?own=1`);
   }
@@ -400,12 +401,12 @@ export default async function RecordDetailPage({
     return { ...link, href: full.href, fullListLabel: full.name };
   });
 
-  // The children read in order below are the page's content; they are not also a row of links.
-  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(reading && part.stream === readingEdge?.childStream));
+  // Use the reading view or its fallback for this child stream, not a second set of links.
+  const parts = presentRecordParts(partLinks, expandCapabilities, record.expanded, partMetadata, readingStreams).filter(part => !(readingResult && part.stream === readingEdge?.childStream));
   const textPartCount = parts.filter(part => part.texts.length).length;
   const fullListFallbacks = new Set([...childLinkStreams].filter(stream =>
     !fieldPolicyOf(partMetadata[stream]) && !parts.some(part => part.stream === stream)));
-  if (reading?.continuationUnavailable && readingEdge) fullListFallbacks.add(readingEdge.childStream);
+  if (readingEdge && (readingResult === "open_full_list" || reading?.continuationUnavailable)) fullListFallbacks.add(readingEdge.childStream);
 
   const fieldLabels = manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0]);
   // A client receives every prop, including keys of metadata maps. Pass only labels and types of displayed fields.

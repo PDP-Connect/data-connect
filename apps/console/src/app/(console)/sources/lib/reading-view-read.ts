@@ -22,6 +22,9 @@ export interface ReadingPage {
   unplaced: boolean;
 }
 
+/** An exhausted continuation still needs a way to the child stream, unlike a blank first page. */
+type ReadingPageResult = ReadingPage | "open_full_list" | null;
+
 /**
  * One page of a record's children for the reading view. Reading is a bonus on the record's page:
  * when the children cannot be read, the page is drawn without them, never as an error.
@@ -36,7 +39,7 @@ export async function readReadingPage(args: {
   cursor?: string | undefined;
   /** With `cursor`: the bound the cursor was issued under. */
   from?: string | undefined;
-}): Promise<ReadingPage | null> {
+}): Promise<ReadingPageResult> {
   const { connectorId, connectionId, connectorInstanceId, edge, parentKey } = args;
   const scope = { connectionId, connectorInstanceId };
   try {
@@ -126,9 +129,10 @@ export async function readReadingPage(args: {
     });
     const farIn = Boolean(focus && !window.found && window.far);
     const items = readingEntries(farIn && focus ? [focus] : window.records, edge);
-    // Children with nothing to read leave nothing to draw: the page keeps its plain list of them.
+    // A blank first page can stay a plain record. A continuation can land on a
+    // whole window of blank rows: offer the full list, never that window's cursor.
     if (!items.length && !(focus && !window.found && !window.far)) {
-      return null;
+      return cursor ? "open_full_list" : null;
     }
     const shownIds = new Set(items.flatMap(item => item.kind === "steps" ? item.steps.map(step => step.id) : [item.id]));
     // Use the row actually shown, not a same-id row from an overlapping read.

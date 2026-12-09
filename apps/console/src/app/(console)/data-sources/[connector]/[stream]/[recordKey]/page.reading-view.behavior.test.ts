@@ -73,6 +73,15 @@ for (let n = 0; n < 3; n++) {
   const id = `conv-blank:node-${n}`;
   messages.push({ data: { children_ids: ["x"], content: n === 1 ? null : " \n ", conversation_id: "conv-blank", create_time: at(100 + n), id, node_id: `node-${n}`, on_current_branch: true, role: "user" } as never, emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [] });
 }
+// Later starts at the last drawn row. A whole next window can be blank even though text follows.
+const conversationBlankSpan = { ...conversation, data: { ...conversation.data, id: "conv-blank-span", title: "Reading across a blank stretch" }, id: "conv-blank-span" };
+for (let n = 1; n <= 80; n++) {
+  const id = `conv-blank-span:node-${n}`;
+  messages.push({
+    data: { children_ids: [], content: n < 40 ? `opening-message-${n}` : n === 80 ? "Readable after the blanks" : "", conversation_id: "conv-blank-span", create_time: at(n), id, node_id: `blank-span-${n}`, on_current_branch: true, role: "user" },
+    emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [],
+  });
+}
 const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
 class OwnerRecordHandleUnavailableError extends Error {}
 class OwnerRecordConnectionEndedError extends Error {}
@@ -87,7 +96,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string, id: string) => {
       if (id === "retry record") throw new OwnerRecordHandleUnavailableError();
-      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank] : messages).find((record) => record.id === id);
+      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank, conversationBlankSpan] : messages).find((record) => record.id === id);
       if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
       return found;
     },
@@ -332,6 +341,18 @@ test("a blank terminal row uses a cursor for the last drawn row, without skippin
   const continued = await render("conversations", "conv-big", params);
   assert.match(continued, />message-number-40</);
   assert.doesNotMatch(continued, />message-number-38</);
+});
+
+test("Later offers the plain child list when a whole window is blank before more readable text", async () => {
+  const first = await render("conversations", "conv-blank-span");
+  assert.match(first, />opening-message-39</);
+  assert.doesNotMatch(first, /Readable after the blanks/);
+  const continued = await render("conversations", "conv-blank-span", laterParams(first));
+  assert.match(continued, /Reading across a blank stretch/);
+  assert.doesNotMatch(continued, /rr-g-reading|Earlier messages|Later messages/);
+  assert.match(continued, /Open the full list of messages/);
+  assert.match(continued, /href="\/data-sources\/cin_1\/messages"/);
+  assert.doesNotMatch(continued, /href="[^"]*(?:cursor=|from=|around=|filter\[)/);
 });
 
 test("a stale prefix retains the messages but offers the full list rather than a cursor", async () => {
