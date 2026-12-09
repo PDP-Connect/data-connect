@@ -5,12 +5,13 @@ import { useEffect, useState } from "react";
 import { requestReachability } from "./reachability-client.ts";
 import { remoteAccessRowNeedsAttention, remoteAccessRowWords } from "./remote-access-summary.ts";
 import { buildSettingsPractice } from "./settings-practice.ts";
+import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { Row } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 
 // One line for Remote access, read once from the same route the card reads.
 export function RemoteAccessRow({ practiceName }: { practiceName?: string }) {
-  const [state, setState] = useState("Checking…");
+  const [state, setState] = useState<string | null>(null);
   const [attention, setAttention] = useState(false);
   useEffect(() => {
     let active = true;
@@ -21,5 +22,9 @@ export function RemoteAccessRow({ practiceName }: { practiceName?: string }) {
     );
     return () => { active = false; };
   }, [practiceName]);
-  return <Row href="/settings/remote-access" name="Remote access" second={attention ? <StateMark tone="attention">{state}</StateMark> : state} />;
+  return (
+    <Row href="/settings/remote-access" name="Remote access" second={attention ? <StateMark tone="attention">{state}</StateMark> : state}>
+      {state === null ? <BoundedLoading><p className="rr-g-second" role="status">Checking…</p></BoundedLoading> : null}
+    </Row>
+  );
 }
