@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
-import { exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow } from "./explore-presentation.ts";
+import { exploreAccountLabel, exploreRecordRow, groupDateFallbackRuns, isMixedFeedRow } from "./explore-presentation.ts";
 
 const manifestOf = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/${name}/manifest.json`, import.meta.url), "utf8"));
@@ -225,4 +225,26 @@ test("a closed run opens while the selected record is inside it, so keyboard sel
   assert.match(canvas, /open=\{selectedPeekParam !== null && run\.some\(\(member\) => explorerPeekParam\(member\) === selectedPeekParam\) \? true : undefined\}/);
   assert.equal((canvas.match(/<FeedRunRow /g) ?? []).length, 2);
   assert.equal((canvas.match(/selectedPeekParam=\{selectedPeekParam\}>/g) ?? []).length >= 2, true, "both run rows are given the selection");
+});
+
+test("records saved from a removed data source name it once, whole, next to a live account of the same service", async () => {
+  const steam = (id: string, extra: Record<string, unknown>) => ({ connection_id: id, connector_display_name: "Steam", connector_id: "steam", connector_instance_id: id, display_name: "Steam", membership_state: "complete" as const, streams: [], ...extra });
+  const sources = [
+    steam("steam-live", { connection_account_label: "added Jan 1" }),
+    steam("steam-removed", { display_name: "steam", connection_account_label: "", source_visibility: "archived" }),
+    steam("steam-named", { display_name: "steam", connection_account_label: "scene-account", source_visibility: "archived" }),
+  ];
+  const game = (instance: string) => ({ ...record("steam", "owned_games", instance, { appid: instance, name: "A game" }), connector_instance_id: instance });
+  const entries = await presentTimelineRecords(sources.map(source => game(source.connection_id)), sources, { listConnectorManifests: async () => [manifestOf("steam")] } as never);
+  // Every feed line joins the source and the account: Home's rows and "more from", Explore's rows.
+  const named = Object.fromEntries(entries.map(entry => [entry.connectionId, {
+    home: [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · "),
+    explore: [entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · "),
+    source: entry.sourceName,
+  }]));
+  assert.deepEqual(named, {
+    "steam-live": { home: "Steam · added Jan 1", explore: "Steam · added Jan 1", source: "Steam" },
+    "steam-removed": { home: "Steam (removed)", explore: "Steam (removed)", source: "Steam (removed)" },
+    "steam-named": { home: "Steam · scene-account (removed)", explore: "Steam · scene-account (removed)", source: "Steam · scene-account (removed)" },
+  });
 });
