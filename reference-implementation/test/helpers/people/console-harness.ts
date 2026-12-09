@@ -23,6 +23,8 @@ import type { PeopleWorld, PersonId } from "./world.ts";
 
 interface RequestScope {
 	readonly cookie: string;
+	/** The address the browser asked for; localhost unless a test says otherwise. */
+	readonly host?: string;
 }
 
 const scope = new AsyncLocalStorage<RequestScope>();
@@ -39,7 +41,7 @@ const SHIM_SOURCES: Record<string, string> = {
         return undefined;
       } };
     }
-    export async function headers() { return new Headers({ host: "localhost" }); }
+    export async function headers() { return new Headers({ host: store.getStore()?.host ?? "localhost" }); }
   `,
 	"next/navigation": `
     export function redirect(to) { const e = new Error("NEXT_REDIRECT:" + to); e.digest = "NEXT_REDIRECT"; throw e; }
@@ -96,6 +98,8 @@ export interface ConsoleHarness {
 	asRequest<T>(person: PersonId, fn: () => Promise<T>): Promise<T>;
 	/** Run `fn` as one browser request that carries this session cookie (`name=value`), for a session the test signed in itself. */
 	asSession<T>(cookie: string, fn: () => Promise<T>): Promise<T>;
+	/** As `asSession`, for a browser that reached the console at `host` (for example an address another person can open). */
+	asSessionAt<T>(cookie: string, host: string, fn: () => Promise<T>): Promise<T>;
 	/** Run `fn` as one browser request that carries this session cookie (a person the world did not seed). */
 	asCookie<T>(sessionCookie: string, fn: () => Promise<T>): Promise<T>;
 	/** The reads Home makes, called as the console calls them. */
@@ -169,6 +173,7 @@ export async function startConsoleHarness(
 				pathToFileURL(new URL("../settings/people/people-actions.ts", CONSOLE_LIB).pathname).href
 			)) as PeopleActionsModule,
 		asSession: (cookie, fn) => scope.run({ cookie }, fn),
+		asSessionAt: (cookie, host, fn) => scope.run({ cookie, host }, fn),
 		refClient,
 		bootstrap,
 		ownerToken,

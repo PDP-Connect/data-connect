@@ -87,7 +87,7 @@ export async function checkFirstInvite(signInName: string, displayName: string):
   }
   const response = await postPeople("/owner/people/first-invite", { name: displayName.trim(), signInName });
   if (!response.ok) {
-    return failure(response, "Could not check who owns the data. Try again.");
+    return failure(response, "Couldn't turn on invitations. Try again.");
   }
   const outcome = firstInviteOutcome.safeParse(await response.json().catch(() => null));
   if (!outcome.success) {

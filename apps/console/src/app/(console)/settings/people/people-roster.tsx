@@ -24,6 +24,8 @@ interface Props {
   cancelInvite: (id: string) => Promise<PeopleActionResult>;
   changePerson: (id: string, change: PeopleChange) => Promise<PeopleActionResult>;
   inviteAction: ReactNode;
+  /** Whether the admin can invite here: with sign-in off, `inviteAction` says how to turn it on instead. */
+  inviteOffered: boolean;
   roster: PeopleRosterModel;
 }
 
@@ -31,6 +33,13 @@ interface Confirmation {
   change: "pause" | "remove";
   id: string;
   name: string;
+}
+
+/** What pausing or removing a person does, said before the admin confirms it. */
+export function confirmationWords(change: Confirmation["change"], name: string): string {
+  return change === "pause"
+    ? `${name} can’t sign in, their sources stop syncing, and their apps, tokens and collectors lose access now. Nothing is deleted. You can let them back in any time.`
+    : "Their data sources stop syncing, and their apps and anything else they connected lose access now. Their data here is deleted in 7 days. Until then you can bring them back.";
 }
 
 const nameParts = /\s+/;
@@ -127,7 +136,7 @@ function PersonActions({
   );
 }
 
-export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite }: Props) {
+export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson, cancelInvite }: Props) {
   const router = useRouter();
   const [confirmation, setConfirmation] = useState<Confirmation>();
   const [pending, setPending] = useState(false);
@@ -164,13 +173,7 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
   }
 
   const confirm = confirmation;
-  let confirmCopy = "";
-  if (confirm?.change === "pause") {
-    confirmCopy = `${confirm.name} can’t sign in, their sources stop syncing, and their apps, tokens and collectors lose access now. Nothing is deleted. You can let them back in any time.`;
-  } else if (confirm) {
-    confirmCopy =
-      "Their sources stop syncing and their apps, tokens and collectors lose access now. Their data here is deleted in 7 days. Until then you can bring them back.";
-  }
+  const confirmCopy = confirm ? confirmationWords(confirm.change, confirm.name) : "";
 
   const alone = roster.people.length === 1 && roster.invites.length === 0;
   return (
@@ -220,7 +223,9 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
       </section>
       {alone ? (
         <div className="rr-g-stack">
-          <p>Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.</p>
+          {inviteOffered ? (
+            <p>Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.</p>
+          ) : null}
           {inviteAction}
         </div>
       ) : null}

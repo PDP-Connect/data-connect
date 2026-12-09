@@ -21,12 +21,16 @@ let ownership: { claimable: number; counts: Record<string, number>; summary: str
   unowned: { records: 0 },
 };
 let claimAnswer: unknown;
+let checkRefusal: unknown;
 const passedCounts = { claimable: 0, counts: { sources: 2, apps: 1, tokens: 3 }, summary: "", unowned: {} };
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 mock.module("./people-actions.ts", {
   exports: {
     checkFirstInvite: async (signInName: string, displayName: string) => {
       calls.push(`check ${signInName} / ${displayName}`);
+      if (checkRefusal) {
+        return checkRefusal;
+      }
       if (!server.passed) {
         server.displayName = displayName.trim();
         server.signInName = signInName.trim().toLowerCase();
@@ -75,6 +79,7 @@ function reset(options: { claimOffered?: boolean; unowned?: Record<string, numbe
   offered = options.claimOffered ?? true;
   ownership = { claimable: 2, counts: {}, summary: "2 records have no owner.", unowned: options.unowned ?? { records: 0 } };
   claimAnswer = undefined;
+  checkRefusal = undefined;
 }
 
 async function openCheck() {
@@ -308,6 +313,24 @@ test("with two or more people the button is absent and the text says inviting is
     offered = false;
     await page.press("Check again");
     assert.deepEqual(calls, ["check sam / Sam Rivera", "check sam / Sam Rivera"]);
+  } finally {
+    await close(page);
+  }
+});
+
+test("a check the server could not finish says so and keeps the names typed, ready to send again", async () => {
+  reset();
+  checkRefusal = { ok: false, message: "Couldn't turn on invitations. Try again." };
+  const page = await openCheck();
+  try {
+    await page.type("Your name", "Ada Lovelace");
+    await page.type("Your sign-in name", "ada");
+    await page.press("Check");
+    assert.deepEqual(calls, ["check ada / Ada Lovelace"]);
+    assert.match(page.container.textContent ?? "", /Couldn't turn on invitations\. Try again\./);
+    assert.equal(page.field("Your name").value, "Ada Lovelace");
+    assert.equal(page.field("Your sign-in name").value, "ada");
+    assert.ok(page.button("Check") && !page.button("Check")?.disabled, "the person can send it again");
   } finally {
     await close(page);
   }

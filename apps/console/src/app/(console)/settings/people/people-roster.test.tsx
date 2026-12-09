@@ -18,6 +18,7 @@ async function renderRoster(roster: PeopleRosterModel) {
       <PeopleRoster
         cancelInvite={async () => ({ ok: true })}
         changePerson={async () => ({ ok: true })}
+        inviteOffered
         inviteAction={<button type="button">Invite someone</button>}
         roster={roster}
       />
@@ -124,6 +125,15 @@ test("with only the admin here the page makes the promise and offers one Invite 
   assert.equal([...document.querySelectorAll("button")].filter((b) => b.textContent === "Invite someone").length, 1);
 });
 
+test("the Remove step says what stops now and that the data is kept for 7 days", async () => {
+  const { confirmationWords } = await import("./people-roster.tsx");
+  assert.equal(
+    confirmationWords("remove", "Maya Rivera"),
+    "Their data sources stop syncing, and their apps and anything else they connected lose access now. Their data here is deleted in 7 days. Until then you can bring them back."
+  );
+  assert.match(confirmationWords("pause", "Maya Rivera"), /^Maya Rivera can’t sign in, their sources stop syncing/);
+});
+
 test("a person whose size is not known yet shows no figure and no waiting word", async () => {
   const { PeopleRoster } = await import("./people-roster.tsx");
   // The server sends null until every one of a person's data sources has been measured.
@@ -149,6 +159,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
       <PeopleRoster
         cancelInvite={async () => ({ ok: true })}
         changePerson={async () => ({ ok: true })}
+        inviteOffered
         inviteAction={<button type="button">Invite someone</button>}
         roster={{ ...parsed, now: 1_000_000 }}
       />

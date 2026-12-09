@@ -36,6 +36,7 @@ mock.module("../../lib/login-redirect.ts", {
 mock.module("../../lib/owner-token.ts", {
   exports: {
     getAsInternalUrl: () => "http://as.test",
+    getReferencePublicOrigin: async () => "https://home.example",
     toReferencePublicUrl: async (link: string) => link,
     withOwnerSessionCookie: async (init: RequestInit) => init,
   },

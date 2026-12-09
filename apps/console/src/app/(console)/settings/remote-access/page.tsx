@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { Metadata } from "next"
+import { requireAdminConsolePage } from "../admin-page-guard.ts"
 import { TaskPage } from "../../components/page-kinds.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
 import { loadServerAddress } from "../../connect/load-server-address.ts"
@@ -18,6 +19,7 @@ export const metadata: Metadata = { title: "Remote access" }
 
 export default async function RemoteAccessPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
   const practice = settingsPracticeFor((await searchParams)?.demo)
+  if (!practice) await requireAdminConsolePage("/settings/remote-access")
   const identity = getProductIdentity()
   const managed = isManagedDesktopHost(practice)
   if (!managed) {

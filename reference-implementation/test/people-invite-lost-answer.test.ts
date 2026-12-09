@@ -73,7 +73,8 @@ async function invites() {
 
 test("an invitation saved before the connection was lost is reported as not confirmed, and the same press again returns it", async () => {
 	const actions = await consoleHarness.peopleActions();
-	const asAdmin = <T>(fn: () => Promise<T>) => consoleHarness.asSession(world.people.A.sessionCookie, fn);
+	// The console makes an invitation only for an address another person can open, so the admin reaches it at one.
+	const asAdmin = <T>(fn: () => Promise<T>) => consoleHarness.asSessionAt(world.people.A.sessionCookie, "home.example", fn);
 
 	dropNextInviteAnswer = true;
 	const lost = await asAdmin(() => actions.createInvite("Alex Rivera", key));

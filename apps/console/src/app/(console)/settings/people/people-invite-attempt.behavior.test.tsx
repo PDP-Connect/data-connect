@@ -107,6 +107,7 @@ async function mountPage() {
     <PeopleRoster
       cancelInvite={async () => ({ ok: true })}
       changePerson={async () => ({ ok: true })}
+      inviteOffered
       inviteAction={<PeopleInvite canInvite desktop={false} invitingAllowed inviterId={admin.id} outside startOpen={false} />}
       roster={rosterFromServer()}
     />

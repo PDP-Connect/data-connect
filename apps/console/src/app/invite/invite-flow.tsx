@@ -13,7 +13,8 @@ import { TaskPage } from "../(console)/components/page-kinds.tsx";
 
 interface Invite {
   expiresAt: number | null;
-  invitedBy: string;
+  /** Null when the person who invited them has not set a name yet. */
+  invitedBy: string | null;
   name: string;
 }
 type PreviewScreen =
@@ -92,7 +93,7 @@ async function previewInvite(token: string, signal?: AbortSignal): Promise<Previ
     return { kind: "preview-failed" };
   }
   const { name, invitedBy, expiresAt } = await response.json();
-  if (typeof name !== "string" || typeof invitedBy !== "string") {
+  if (typeof name !== "string" || !(typeof invitedBy === "string" || invitedBy === null)) {
     return { kind: "preview-failed" };
   }
   const expiry = typeof expiresAt === "number" && Number.isFinite(new Date(expiresAt * 1000).getTime())
@@ -286,7 +287,13 @@ export function InviteFlow() {
         <TaskPage
           intro="Your own private copy of your data from the services you use."
           submit={<Button onClick={() => chooseSignIn(screen.invite)}>Continue</Button>}
-          title={<>{screen.invite.invitedBy} invited you to DataConnect.</>}
+          title={
+            screen.invite.invitedBy === null ? (
+              "You are invited to DataConnect."
+            ) : (
+              <>{screen.invite.invitedBy} invited you to DataConnect.</>
+            )
+          }
         >
           {screen.invite.expiresAt === null ? null : (
             <p>This invite expires on {new Date(screen.invite.expiresAt * 1000).toLocaleDateString(undefined, { dateStyle: "long" })}.</p>

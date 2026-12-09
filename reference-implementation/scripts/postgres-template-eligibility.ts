@@ -311,6 +311,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   // Lock-order and family-lock authority: the deadlock cannot be shown on a schema cloned from a template.
   "test/access-family-lock.test.ts",
   "test/access-lock-order.test.ts",
+  // Builds a records index against the fence's lock and needs the deadlock on a database no earlier run has touched.
+  "test/people-fence-index-build.test.ts",
   // Verifies dirty-mark behavior on a cold scratch database for both backend call paths.
   "test/search-index-dirty-mark-behavior.postgres.test.ts",
   "test/absent-only-grant-expiry-postgres.test.ts",
@@ -364,6 +366,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/people-legacy-backfill-postgres.test.ts",
   // Boots a server on a from-scratch database and checks the identity pin it records there.
   "test/instance-identity-pin.test.ts",
+  "test/people-retained-size-total.test.ts",
   // Drops the name_source column and re-runs the bootstrap migration over legacy names.
   "test/people-oidc-profile.test.ts",
   // Runs the retired-id rename and its ledger receipt on a from-scratch database.

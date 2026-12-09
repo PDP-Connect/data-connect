@@ -43,7 +43,7 @@ test("the name typed in the before-invite check is the name in the account menu 
 	const open = await signInAs(solo.asUrl, "", OWNER_PASSWORD);
 	const menuBefore = await accountMenu(open);
 	assert.equal(menuBefore.status, 200);
-	assert.equal(menuBefore.body.name, "Admin", "a server set up before it had people shows the placeholder name");
+	assert.equal(menuBefore.body.name, null, "a server set up before it had people has no chosen name to show yet");
 
 	const checked = await call(open, "/owner/people/first-invite", { name: "Casey Lee", signInName: "casey" });
 	assert.equal(checked.status, 200);
