@@ -47,7 +47,7 @@ test("people roster shows names, 'You', space in words and separate invitation e
   assert.equal(document.querySelector("h1")?.textContent, "People");
   assert.equal(document.querySelectorAll("h1").length, 1);
   assert.ok(text.includes("6.40 GB") && text.includes("1.20 GB"));
-  assert.ok(text.includes("No data yet"));
+  assert.ok(text.includes("Nothing stored yet"));
   assert.ok(text.includes("Under 1 MB"));
   assert.ok(!/\b\d+ B\b/.test(text), "no figure is shown in bytes");
   assert.ok(!text.includes("How they sign in") && !text.includes("Signs in") && !/password/iu.test(text), "no row has a method line");
@@ -76,7 +76,7 @@ test("a person who signs in through a service shows its contact under the name, 
   assert.ok(jo.includes("jo") && !jo.includes(" · "), "a contact equal to the sign-in name shows once");
 });
 
-test("on a server with a sign-in service every row says how its person signs in, in one of four sentences", async () => {
+test("on a server with a sign-in service every row says how its person signs in, in one of five sentences", async () => {
   const document = await renderRoster({
     now: 1,
     activeSignInService: "Pocket ID",
@@ -101,7 +101,7 @@ test("on a server with a sign-in service every row says how its person signs in,
   assert.equal(method("Maya Rivera"), "Signs in with Pocket ID");
   assert.equal(method("Sam Rivera"), "Signs in with a password or Pocket ID");
   assert.equal(method("Jordan Okafor"), "Signs in with Pocket ID (waiting for their next sign-in)");
-  assert.equal(method("Ada Lee"), "Signs in with a password or Pocket ID (waiting for their next sign-in)");
+  assert.equal(method("Ada Lee"), "Signs in with a password (Pocket ID waiting for their next sign-in)");
   // The waiting words live in the method line and nowhere else: not beside the email.
   for (const name of ["Jordan Okafor", "Ada Lee"]) {
     assert.equal(row(name)?.textContent?.split("waiting for their next sign-in").length, 2, `${name}: the waiting words appear once`);
@@ -111,6 +111,9 @@ test("on a server with a sign-in service every row says how its person signs in,
   // The size is its own item, never inside the sentence.
   assert.ok(!method("Jordan Okafor")?.includes("GB"));
   assert.ok(lines("Jordan Okafor").includes("Space used: 1.20 GB"), "the size is a line of its own");
+  // Nothing stored reads alone, with no "Space used" label.
+  assert.ok(lines("Kit Rivera").includes("Nothing stored yet"));
+  assert.ok(!row("Kit Rivera")?.textContent?.includes("Space used"), "no label before nothing stored");
 });
 
 test("on a server with a sign-in service a person left with no way in is told so, not left blank", async () => {
@@ -288,7 +291,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
   assert.equal([...document.querySelectorAll("li p")].at(-1)?.textContent, "", "the empty cell stays so the columns line up");
 });
 
-test("a person with nothing connected shows No data yet, and no sign-in line is a dash", async () => {
+test("a person with nothing connected shows Nothing stored yet alone, and no sign-in line is a dash", async () => {
   const { PeopleRoster } = await import("./people-roster.tsx");
   // As the server sends it: a person with no data source stores nothing (0), and has no sign-in name.
   const person = { current: false, canRestore: false, canHelpSignIn: false, signInContact: null, signInMethod: "Password", role: "person", state: "paused" } as const;
@@ -311,6 +314,7 @@ test("a person with nothing connected shows No data yet, and no sign-in line is 
   ).window;
   const row = document.querySelector("li")?.textContent ?? "";
   // Space is shown in words, never bytes (#1153 spaceWords, from the design pass).
-  assert.ok(row.includes("No data yet"), "a person with nothing connected stores nothing");
+  assert.ok(row.includes("Nothing stored yet"), "a person with nothing connected stores nothing");
+  assert.ok(!row.includes("Space used"), "nothing stored reads alone, with no label");
   assert.ok(!(document.body.textContent ?? "").includes("—"), "no dash anywhere");
 });

@@ -28,7 +28,7 @@ export const peopleScenes = [
     steps: [{ firstInvite: { name: "Sam Rivera", signInName: "sam" } }],
     pages: [{
       ...roster,
-      also: ["Sam Rivera", "You", "No data yet", "Invite someone"],
+      also: ["Sam Rivera", "You", "Nothing stored yet", "Invite someone"],
       absent: ["Invitations", "—", "How they sign in", "Password"],
       expect: "Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.",
     }],

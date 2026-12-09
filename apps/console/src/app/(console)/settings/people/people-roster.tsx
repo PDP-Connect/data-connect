@@ -91,8 +91,8 @@ function WaysAndSpace({ person, service }: { person: RosterPerson; service: stri
       <p className={styles.space}>
         {person.storageBytes === null ? null : (
           <>
-            {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
-            <span className="sr-only max-sm:not-sr-only">Space used: </span>
+            {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. Nothing stored reads alone. */}
+            {person.storageBytes > 0 ? <span className="sr-only max-sm:not-sr-only">Space used: </span> : null}
             {spaceWords(person.storageBytes)}
           </>
         )}

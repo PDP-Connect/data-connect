@@ -77,10 +77,13 @@ export { signInWay } from "pdpp-reference-implementation/sign-in-service-words";
 
 const MEGABYTE = 1_000_000;
 
+/** Said alone, with no "Space used" label, for a person who stores nothing. */
+export const NOTHING_STORED = "Nothing stored yet";
+
 /** Space in the words a person uses, never bytes. */
 export function spaceWords(bytes: number): string {
   if (bytes <= 0) {
-    return "No data yet";
+    return NOTHING_STORED;
   }
   if (bytes < MEGABYTE) {
     return "Under 1 MB";

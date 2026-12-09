@@ -10,13 +10,16 @@ export function continueWithService(label: string): string {
 	return `Continue with ${label}`;
 }
 
-/** Beside a sign-in service link that no sign-in has proven yet: on People's sign-in method and beside the email. */
-export const LINK_WAITING = "(waiting for their next sign-in)";
+/** Said of a sign-in service link that no sign-in has proven yet. */
+const WAITING = "waiting for their next sign-in";
+
+/** After a sign-in service link that no sign-in has proven yet: on People's sign-in method. */
+export const LINK_WAITING = `(${WAITING})`;
 
 /** A sign-in service before the admin has named it, as Settings calls it. */
 const UNNAMED_SERVICE = "your sign-in service";
 
-/** The method line for a person with neither a password they can use nor a link to the service. Awaiting the design lead's words. */
+/** The method line for a person with neither a password they can use nor a link to the service. Not yet ruled by the design lead. */
 export const NO_WAY_IN = "No way to sign in";
 
 /** A person's ways in, as People's roster sends them: a password they can sign in with, and their link to the active service. */
@@ -28,17 +31,26 @@ export interface SignInWays {
 /**
  * The method line on a person's row in People: how they sign in, as one sentence. Only on a server with a sign-in
  * service set up (`service` is its name); where a password is the only way in, no row has one (null). A link no
- * sign-in has proven yet says so inside the sentence, after the service it waits on (`waiting`).
+ * sign-in has proven yet says so inside the sentence, in `waiting`, which follows `words`. The five ruled forms:
+ *   Signs in with a password
+ *   Signs in with <service>
+ *   Signs in with a password or <service>
+ *   Signs in with <service> (waiting for their next sign-in)
+ *   Signs in with a password (<service> waiting for their next sign-in)
  */
 export function signInWay(
 	ways: SignInWays | undefined,
 	service: string | null | undefined,
 ): { words: string; waiting: string | null } | null {
 	if (service == null || !ways) return null;
-	const options = [ways.password ? "a password" : null, ways.service ? service.trim() || UNNAMED_SERVICE : null]
-		.filter((option): option is string => option !== null);
-	if (options.length === 0) return { words: NO_WAY_IN, waiting: null };
-	return { words: `Signs in with ${options.join(" or ")}`, waiting: ways.service === "waiting" ? LINK_WAITING : null };
+	const name = service.trim() || UNNAMED_SERVICE;
+	if (ways.password) {
+		if (ways.service === "waiting") return { words: "Signs in with a password", waiting: `(${name} ${WAITING})` };
+		return { words: ways.service ? `Signs in with a password or ${name}` : "Signs in with a password", waiting: null };
+	}
+	if (ways.service === "waiting") return { words: `Signs in with ${name}`, waiting: LINK_WAITING };
+	if (ways.service) return { words: `Signs in with ${name}`, waiting: null };
+	return { words: NO_WAY_IN, waiting: null };
 }
 
 /** The method line as one string: the sentence, then any waiting words. */

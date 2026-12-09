@@ -40,13 +40,21 @@ const roster = {
       ...person, id: "kit", name: "Kit Rivera", signInName: "kit", signInContact: null,
       signInMethod: "Password", signInWays: { password: true, service: null }, storageBytes: 0,
     },
+    {
+      ...person, id: "ada", name: "Ada Lee", signInName: "ada", signInContact: "ada@household.example",
+      signInMethod: `Password and Pocket ID ${WAITING}`, signInWays: { password: true, service: "waiting" }, storageBytes: 350_000_000,
+    },
   ],
   invites: [],
 }
+/** Each row's method line, the waiting words in it (null for none), and its size line. */
 const SAID = {
-  "Sam Rivera": "Signs in with a password or Pocket ID",
-  "Jordan Okafor": `Signs in with Pocket ID ${WAITING}`,
-  "Kit Rivera": "Signs in with a password",
+  "Sam Rivera": { method: "Signs in with a password or Pocket ID", mark: null, space: "Space used: 6.40 GB" },
+  "Jordan Okafor": { method: `Signs in with Pocket ID ${WAITING}`, mark: WAITING, space: "Space used: 1.20 GB" },
+  "Kit Rivera": { method: "Signs in with a password", mark: null, space: "Nothing stored yet" },
+  "Ada Lee": {
+    method: "Signs in with a password (Pocket ID waiting for their next sign-in)", mark: "(Pocket ID waiting for their next sign-in)", space: "Space used: 350 MB",
+  },
 } as const
 
 /** Tailwind's own sources: build input the browser has no use for. */
@@ -148,15 +156,16 @@ async function rosterRows(width: number, picture?: string): Promise<Row[]> {
 
 /** Every row's method line: the ruled sentence, shown whole on the member's own row, with the waiting words inside it. */
 function checkMethodLines(rows: Row[]) {
-  assert.deepEqual(rows.map(row => row.name), ["Sam Rivera", "Jordan Okafor", "Kit Rivera"])
+  assert.deepEqual(rows.map(row => row.name), ["Sam Rivera", "Jordan Okafor", "Kit Rivera", "Ada Lee"])
   for (const row of rows) {
     const said = SAID[row.name as keyof typeof SAID]
-    assert.equal(row.method.text, said, `${row.name}: the method line`)
+    assert.equal(row.method.text, said.method, `${row.name}: the method line`)
+    assert.equal(row.space.text, said.space, `${row.name}: the size line`)
     assert.ok(row.method.shown && row.method.inViewport, `${row.name}: the method line is shown whole, inside the window`)
     assert.ok(row.method.top >= row.row.top && row.method.bottom <= row.row.bottom, `${row.name}: the method line is on their own row`)
-    if (said.endsWith(WAITING)) {
+    if (said.mark) {
       assert.ok(row.mark, `${row.name}: the waiting words are marked`)
-      assert.equal(row.mark.text, WAITING)
+      assert.equal(row.mark.text, said.mark)
       assert.ok(row.mark.inMethod, `${row.name}: the waiting words are inside the method line`)
       assert.ok(row.mark.shown && row.mark.inViewport, `${row.name}: the waiting words are shown whole`)
       assert.ok(row.mark.top >= row.row.top && row.mark.bottom <= row.row.bottom, `${row.name}: the waiting words are on their own row`)
@@ -191,7 +200,7 @@ function checkSizeFlows(rows: Row[]) {
 test("on a phone, each row's method line is the ruled sentence with any waiting words inside it, and the size drops whole to its own line", async () => {
   const rows = await rosterRows(390, process.env.PEOPLE_ROSTER_PICTURE)
   checkMethodLines(rows)
-  assert.deepEqual(checkSizeFlows(rows), { beside: 0, below: 3 }, "at 390 px no size fits beside its method")
+  assert.deepEqual(checkSizeFlows(rows), { beside: 0, below: 4 }, "at 390 px no size fits beside its method")
 })
 
 test("on a wide phone, the size sits beside a short method line and drops below a long one", async () => {
