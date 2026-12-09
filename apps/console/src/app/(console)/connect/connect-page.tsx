@@ -394,7 +394,8 @@ export function ConnectView({
   });
   return (
     <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
-      <StayOnNotice />
+      {/* Remote access is the job of the person who runs the server: a member, or a person whose role was not read, gets no notice and makes no read of it. */}
+      {member || unread ? null : <StayOnNotice />}
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>

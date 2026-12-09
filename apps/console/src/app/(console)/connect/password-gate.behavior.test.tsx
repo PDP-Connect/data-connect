@@ -14,7 +14,11 @@ test("failed password read can be retried and the native window keeps the Connec
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   let reads = 0;
   let openedAt = "";
-  globalThis.fetch = async () => new Response(JSON.stringify(++reads === 1 ? { ok: false } : { ok: true, data: { passwordSet: false } }));
+  // The stay-on notice on this page reads remote access too; it is answered apart, so only password reads are counted.
+  globalThis.fetch = async (input: string | URL | Request) =>
+    String(input).startsWith("/api/reachability/")
+      ? new Response(null, { status: 403 })
+      : new Response(JSON.stringify(++reads === 1 ? { ok: false } : { ok: true, data: { passwordSet: false } }));
   const open = async () => { openedAt = dom.window.location.pathname + dom.window.location.search + dom.window.location.hash; return { ok: true as const }; };
   function Screen() {
     const gate = usePasswordGate(true, open);
