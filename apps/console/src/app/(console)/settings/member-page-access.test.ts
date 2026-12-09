@@ -161,6 +161,38 @@ test("each server management page opens for the admin and answers Page not found
     assert.match(await render(admin, technical), /data-widget="remote-access"/);
   });
 
+  // Add a data source opens for both; only what it lists differs.
+  await t.test("/data-sources/add", async () => {
+    const { default: AddPage } = await import("../data-sources/add/page.tsx");
+    const { AddSourceList } = await import("../sources/add/add-source-list.tsx");
+    // The rows the page hands its list: the page's own catalog read and role read, against the real server.
+    const rowsFor = async (session: string) => {
+      cookie = session;
+      const found: { group: string; connectorKey: string }[][] = [];
+      const visit = (node: unknown): void => {
+        if (Array.isArray(node)) { node.forEach(visit); return; }
+        if (!React.isValidElement(node)) return;
+        const props = node.props as { children?: unknown; model?: { rows: { group: string; connectorKey: string }[] } };
+        if (node.type === AddSourceList && props.model) found.push(props.model.rows);
+        visit(props.children);
+      };
+      visit(await AddPage({ searchParams: Promise.resolve({}) }));
+      const [rows, ...more] = found;
+      assert.ok(rows && more.length === 0, "the page renders one list");
+      return rows;
+    };
+    const adminRows = await rowsFor(admin);
+    const memberRows = await rowsFor(member);
+    assert.ok(adminRows.some((row) => row.group === "computer"), "the admin is offered a service set up on this computer");
+    assert.ok(memberRows.length > 0, "the invited person is offered services");
+    assert.deepEqual(memberRows.filter((row) => row.group === "computer"), [], "the invited person is offered none set up on this computer");
+    assert.deepEqual(
+      memberRows.map((row) => row.connectorKey),
+      adminRows.filter((row) => row.group !== "computer").map((row) => row.connectorKey),
+      "and every other service the admin is offered",
+    );
+  });
+
   const roster = await fetch(new URL("/owner/people?view=management", world.asUrl), {
     headers: { Accept: "application/json", Cookie: admin },
   });

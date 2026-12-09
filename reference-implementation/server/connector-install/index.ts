@@ -44,7 +44,7 @@ import {
   writeConnectorUninstallJournal,
   type ConnectorUninstallRootMove,
 } from "../connector-uninstall-journal.ts";
-import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
+import { ADD_RELEASE_CHANGED, ADD_RELEASE_NOT_OFFERED, isAddInstallTarget, UPDATE_NOT_ADMIN, UPDATE_RELEASE_CHANGED } from "./add-install-policy.ts";
 import { acquireDirectoryLock, type DirectoryLock } from "./directory-lock.ts";
 import {
   checkConfinedFile,
@@ -1031,6 +1031,11 @@ async function installStagedEntry(options: {
  * deliberate rollback path, so the caller must be an admin.
  */
 export interface ConnectorInstallOptions {
+  /**
+   * For a person who is not an admin. The install may only put in a connector that is missing (or repair the same
+   * release), and only a release the catalog offers to add. Changing an installed release is an admin's.
+   */
+  readonly installMissingOnly?: boolean;
   readonly currentVersionOnly?: boolean;
   /**
    * The release the person was shown when they asked to update. `update` resolves the target from a fresh
@@ -1549,6 +1554,16 @@ export function createConnectorInstallService(options: {
                   { skipIfAlreadyRegistered: true }
                 );
                 return { record: inspected.record, changed: false };
+              }
+            }
+            // Decided by what the install does, whichever route asked, under the lock against what is installed now:
+            // the page the person acted from can be out of date.
+            if (installOptions.installMissingOnly) {
+              if (!isAddInstallTarget(entry)) {
+                throw new ConnectorAddInstallRefusal(ADD_RELEASE_NOT_OFFERED, "This service is no longer available to add.");
+              }
+              if (existing && existing.digest !== entry.digest) {
+                throw Object.assign(new Error("Only an admin can change the installed version."), { code: UPDATE_NOT_ADMIN });
               }
             }
             // One reading of the catalog under the lock decides both checks below. Two readings could disagree when

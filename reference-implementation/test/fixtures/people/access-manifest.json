@@ -2436,12 +2436,12 @@
 			"noTwin": "creates a connection intent for the caller; it names no object of A's, and A's rows hash the same after it"
 		},
 		"RS POST /v1/owner/connector-install/install": {
-			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "needs_install_service",
-			"reason": "installs from the signed catalog through the install service, which the shared world does not configure (people-connector-install-person.test.ts drives these with a recorder)",
-			"readAuthority": "function"
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
 		},
 		"RS POST /v1/owner/connector-install/install-for-add": {
 			"class": "person",

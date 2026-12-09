@@ -8665,11 +8665,11 @@ function buildRsApp(opts: ServerOpts = {}) {
     { people: createPeopleStore(), readSession: async () => null },
     { purpose: "server_page_by_bearer", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
   );
-  // Install and update take only verified catalog artifacts (server/connector-install/index.ts
-  // install: digest must be in the verified catalog; update: the catalog's latest), so any
-  // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
+  // Add and update are open to any signed-in person: the install service lets a person who is not an admin put in
+  // only a missing connector the catalog offers, never change an installed one. Choosing a version, uninstall and
+  // local sources stay with requireInstallAdmin.
   const requireInstallPerson = requireSignedInSession("person_data");
-  // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
+  // `person_data` carries no admin flag, so add and update ask the people store about the person who signed in.
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
     // The cookie routes carry a read authority; the bearer routes (readiness) carry the person's own owner token.
     const subject =

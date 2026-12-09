@@ -136,6 +136,7 @@ import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
 import { savedSecretNoun, savedSecretUpdateLabel } from "../../lib/saved-secret-words.ts";
 import { SyncNowButton } from "./sync-now-button.tsx";
 import { SourceUpdateSlot, type SourceUpdateModel } from "./source-update-section.tsx";
+import { readIsInvitedPerson } from "../../settings/admin-page-guard.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 import { connectionDisplayName } from "../../lib/connection-display-name.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
@@ -525,7 +526,9 @@ export default async function ConnectorPage({
       model.newestRecordsFailed = true;
     }
   }
-  const updates = practiceModel
+  // Changing the installed version is the administrator's: the server refuses anyone else, so the page does not offer
+  // it to them. The role is the server's answer for this request; a failed read is an error page, not a guess.
+  const updates = practiceModel || await readIsInvitedPerson(`/data-sources/${encodeURIComponent(routeId)}`)
     ? undefined
     : buildSourceUpdateModel(
         model.connectorId,

@@ -30,7 +30,7 @@ let runResult: RunResult = {
   ok: false,
   reason: "connector_not_installed",
 };
-let installResult: { ok: true } | { ok: false; message: string } = { ok: true };
+let installResult: { ok: true } | { ok: false; message: string; notAllowed?: true } = { ok: true };
 const installCalls: { connectorKey: string; routeId: string }[] = [];
 let refreshCalls = 0;
 
@@ -143,6 +143,25 @@ test("Install calls the owner install action with the connector key and shows a 
       null,
       "a successful install removes the inline not-installed prompt even if this component is preserved"
     );
+  });
+});
+
+test("Reinstall that the server refuses for this person says who can update it, with nothing raw", async () => {
+  runResult = {
+    connector_id: "chase",
+    message: "This connector isn't installed on this server yet, so it can't sync.",
+    ok: false,
+    reason: "connector_not_installed",
+  };
+  refreshCalls = 0;
+  await mounted({}, async (container) => {
+    await act(async () => button(container, "Refresh now").click());
+    installResult = { message: "Ask the person who runs this server to update it.", notAllowed: true, ok: false };
+    await act(async () => button(container, "Reinstall").click());
+    const feedback = container.querySelector('[data-testid="connector-install-feedback"]');
+    assert.equal(feedback?.querySelector("p")?.textContent, "Ask the person who runs this server to update it.");
+    assert.equal(feedback?.querySelector("details"), null, "no server detail is shown for it");
+    assert.equal(refreshCalls, 0);
   });
 });
 
