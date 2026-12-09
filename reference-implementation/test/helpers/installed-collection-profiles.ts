@@ -91,3 +91,15 @@ export async function installReleasesForServer(manifests: readonly Record<string
     rmSync(dir, { force: true, recursive: true });
   };
 }
+
+/**
+ * Installs the manifests into the install store `installReleasesForServer` set up, as a catalog update would:
+ * each becomes its connector's active release.
+ */
+export async function reinstallReleasesForServer(manifests: readonly Record<string, unknown>[]): Promise<void> {
+  const dir = process.env.PDPP_CONNECTOR_PRELOAD_DIR;
+  if (!dir) {
+    throw new Error("reinstallReleasesForServer needs installReleasesForServer first");
+  }
+  await installCollectionProfiles(dir, manifests);
+}

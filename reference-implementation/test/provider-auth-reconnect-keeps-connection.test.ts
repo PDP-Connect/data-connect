@@ -1,0 +1,172 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * Connecting an account again, when that account already has a working connection, keeps the working connection
+ * until the new sign-in has saved its tokens.
+ *
+ * Risk: the second sign-in marks the existing connection unfinished before it saves the new tokens. If saving
+ * fails, the owner's working connection stays unfinished and stops collecting.
+ *
+ * Oracle: the real server and connection store, on SQLite and on PostgreSQL, with the provider replaced by a test
+ * double whose token store fails on the second sign-in only. The connection's state is read from the store after
+ * each sign-in.
+ */
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { closeDb } from "../server/db.ts";
+import { startServer } from "../server/index.ts";
+import { closePostgresStorage } from "../server/postgres-storage.ts";
+import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
+import type { ProviderAuthExchanger } from "../server/routes/ref-provider-auth.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
+import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test reconnect credential encryption key";
+
+const OWNER = "owner_local";
+
+function providerManifest(connectorKey: string): Record<string, unknown> {
+  return withFixtureSourceDeclaration(
+    {
+      capabilities: {
+        auth: { deployment_config: ["TEST_RECONNECT_CLIENT_ID", "TEST_RECONNECT_CLIENT_SECRET"], kind: "oauth" },
+        proven: { provider_auth_lifecycle: true },
+        refresh_policy: {
+          background_safe: true,
+          interaction_posture: "credentials",
+          rationale: "Synthetic provider can refresh with stored OAuth tokens.",
+          recommended_interval_seconds: 900,
+          recommended_mode: "automatic",
+        },
+      },
+      connector_id: connectorKey,
+      connector_key: connectorKey,
+      display_name: "Reconnect Provider",
+      manifest_uri: `https://sources.example/${connectorKey}`,
+      protocol_version: "0.1.0",
+      runtime_requirements: { bindings: { network: { required: true } } },
+      setup: { modality: "provider_authorization" },
+      streams: [
+        {
+          name: "items",
+          primary_key: ["id"],
+          schema: { properties: { id: { type: "string" } }, required: ["id"], type: "object" },
+          selection: { fields: true, resources: true },
+          semantics: "mutable_state",
+        },
+      ],
+      version: "1.0.0",
+    },
+    { sourceId: `https://sources.example/${connectorKey}` }
+  ) as Record<string, unknown>;
+}
+
+/** A provider double: every sign-in returns the same account; the token store fails from the second save on. */
+function providerDouble(): { exchanger: ProviderAuthExchanger; states: string[] } {
+  const states: string[] = [];
+  let saves = 0;
+  const exchanger: ProviderAuthExchanger = {
+    exchangeCode: ({ code }) => ({ accessToken: `token-${code}`, tokenKind: "bearer" }),
+    initiateAuthorization: ({ state }) => {
+      states.push(state);
+      return { authorizationUrl: `https://provider.example/authorize?state=${state}` };
+    },
+    runInventoryOrTest: () => [{ accountId: "account-1", displayLabel: "owner@example.test" }],
+    storeTokens: () => {
+      saves += 1;
+      if (saves > 1) {
+        throw new Error("token store unavailable");
+      }
+    },
+  };
+  return { exchanger, states };
+}
+
+async function signIn(asUrl: string, connectorKey: string, states: string[]): Promise<number> {
+  const started = await fetch(`${asUrl}/_ref/connectors/${connectorKey}/provider-auth-initiate`, { method: "POST" });
+  assert.equal(started.status, 201, await started.text());
+  const state = states.at(-1) ?? "";
+  const finished = await fetch(`${asUrl}/_ref/provider-auth/callback?code=c${states.length}&state=${encodeURIComponent(state)}`);
+  await finished.text();
+  return finished.status;
+}
+
+async function runReconnect(name: string, databaseUrl?: string): Promise<void> {
+  const connectorKey = `reconnect-${name}-${Date.now()}`;
+  const manifest = providerManifest(connectorKey);
+  const previousEnv = { id: process.env.TEST_RECONNECT_CLIENT_ID, secret: process.env.TEST_RECONNECT_CLIENT_SECRET };
+  process.env.TEST_RECONNECT_CLIENT_ID = "client-id";
+  process.env.TEST_RECONNECT_CLIENT_SECRET = "client-secret";
+  const uninstall = await installReleasesForServer([manifest]);
+  const { exchanger, states } = providerDouble();
+  const server = await startServer({
+    asPort: 0,
+    autoEnrollEligibleSchedules: false,
+    ...(databaseUrl ? { databaseUrl, storageBackend: "postgres" as const } : {}),
+    dbPath: ":memory:",
+    ownerAuthPassword: "",
+    ownerAuthSubjectId: OWNER,
+    providerAuthExchanger: exchanger,
+    quiet: true,
+    rsPort: 0,
+    startClientEventDeliveryWorker: false,
+  });
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const registered = await fetch(`${asUrl}/connectors`, {
+      body: JSON.stringify(manifest),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(registered.status, 201, await registered.text());
+    const connections = async () =>
+      (await createRequestConnectorInstanceStore().listByOwner(OWNER)).filter(
+        (connection: { connectorId: string }) => connection.connectorId === connectorKey
+      );
+
+    assert.equal(await signIn(asUrl, connectorKey, states), 201, "the first sign-in connects");
+    const [first] = await connections();
+    assert.equal(first?.status, "active");
+
+    const failed = await signIn(asUrl, connectorKey, states);
+    assert.notEqual(failed, 201, "the second sign-in fails while saving its tokens");
+    const after = await connections();
+    assert.deepEqual(
+      after.map((connection: { connectorInstanceId: string; status: string }) => [connection.connectorInstanceId, connection.status]),
+      [[first?.connectorInstanceId, "active"]],
+      "the working connection is still active"
+    );
+  } finally {
+    await closeTestServer(server);
+    await closePostgresStorage();
+    closeDb();
+    uninstall();
+    for (const [key, value] of [
+      ["TEST_RECONNECT_CLIENT_ID", previousEnv.id],
+      ["TEST_RECONNECT_CLIENT_SECRET", previousEnv.secret],
+    ] as const) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
+}
+
+test("a reconnect that fails to save its tokens keeps the working connection, on SQLite", async () => {
+  await runReconnect("sqlite");
+});
+
+test(
+  "a reconnect that fails to save its tokens keeps the working connection, on PostgreSQL",
+  { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL is required" },
+  async () => {
+    assert.ok(configuredPostgresTestUrl);
+    await runReconnect("postgres", configuredPostgresTestUrl);
+  }
+);
