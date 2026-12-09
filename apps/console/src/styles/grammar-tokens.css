@@ -115,6 +115,8 @@
   --weight-emphasis: var(--wght-500);
   --weight-title: var(--approval-title-weight);
   --title-tracking: var(--approval-title-tracking);
+  /* Room a title's box leaves for the last stroke of its last letter, which negative tracking pushes past the edge. */
+  --title-overhang: var(--scale-6);
   --underline-offset: var(--scale-4);
   --underline-offset-tight: var(--scale-3);
   /* Buttons: two sizes. Chips: one height. */

@@ -68,6 +68,9 @@ export interface OneSyncSentenceFacts {
   genericStop: string;
 }
 
+/** The one sentence for a sync that never started; the sync's page and the day's rows both say it. */
+export const COULD_NOT_START_SYNC = "DataConnect could not start this sync.";
+
 /**
  * The one sentence under the page's title: who started the sync and how it ended, in the same order for every end
  * state. Said once: the cause rides in this sentence, never in a second line under it.
@@ -85,7 +88,7 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
     case "needs_you":
       return then(f.waiting ?? `${it} needs you to finish signing in.`);
     case "could_not_start":
-      return "DataConnect could not start this sync.";
+      return COULD_NOT_START_SYNC;
     case "interrupted":
       return then(CUT_OFF_BY_CLOSE);
     case "stopped": {

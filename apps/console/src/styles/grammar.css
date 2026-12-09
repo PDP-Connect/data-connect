@@ -149,8 +149,8 @@
   overflow-wrap: anywhere;
   /* The box clips what overhangs it: a title set with negative tracking lost the last stroke of its last letter on a
      phone. The padding gives that stroke room and the margin takes the room back, so nothing else moves. */
-  padding-inline-end: 0.2em;
-  margin-inline-end: -0.2em;
+  padding-inline-end: var(--title-overhang);
+  margin-inline-end: calc(-1 * var(--title-overhang));
   font-size: var(--text-title);
   font-weight: var(--weight-title);
   line-height: var(--leading-title);

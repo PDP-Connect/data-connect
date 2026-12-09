@@ -14,7 +14,7 @@ import type { SyncDay, SyncEntry } from "../../lib/ref-client.ts";
 import { type PersonZone, clockLabel, sentenceDayLabel, historyHref } from "../../history/day-cut.ts";
 import { resolveSyncCause, retryPendingForRun, savingTriesSpentForRun, startedByHandWords, stopSentence } from "../../lib/sync-cause.ts";
 import { runStatusWithGaps } from "../../lib/run-gaps.ts";
-import { runCountPhrase } from "../[runId]/one-sync-model.ts";
+import { COULD_NOT_START_SYNC, runCountPhrase } from "../[runId]/one-sync-model.ts";
 function syncEntryResult(row:SyncEntry): string {
   return row.outcome === "finished" || row.records > 0 ? ` · ${runCountPhrase(row.outcome,row.records)}` : "";
 }
@@ -35,7 +35,7 @@ export function SyncDayRows({name,day,offset,zone=offset,rows,demo,fixture,sourc
     const retryByItself=retryPendingForRun(source,row.id,row.trigger,stop);
     const cause=stop ? stopSentence(stop,source?.serviceName ?? name,{copied:null,final:savingTriesSpentForRun(source,row.id,stop),retryByItself,savingLimitMs:source?.savingLimitMs}) : row.outcome === "failed" && resolved ? resolved.sentence : null;
     const more=[
-      row.outcome === "could_not_start" && !stop ? "DataConnect could not start this sync." : null,
+      row.outcome === "could_not_start" && !stop ? COULD_NOT_START_SYNC : null,
       now,
       row.missing?.length ? syncMissingSentence(row,sources) : null,
       row.trigger === "manual" ? startedByHandWords(source?.viewerIsRunOwner) : null,
