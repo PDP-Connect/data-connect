@@ -42,9 +42,9 @@ test("people roster shows names, 'You', space in words and separate invitation e
   const text = document.body.textContent ?? "";
   assert.equal(document.querySelector("h1")?.textContent, "People");
   assert.equal(document.querySelectorAll("h1").length, 1);
-  assert.ok(text.includes("6.40 GB") && text.includes("1.20 GB"));
-  assert.ok(text.includes("No data yet"));
-  assert.ok(text.includes("Under 1 MB"));
+  assert.ok(text.includes("6.4 GB") && text.includes("1.2 GB"));
+  assert.ok(text.includes("Nothing stored yet"));
+  assert.ok(text.includes("Less than 1 MB"));
   assert.ok(!/\b\d+ B\b/.test(text), "no figure is shown in bytes");
   assert.ok(!text.includes("How they sign in") && !text.includes("Pocket ID") && !text.includes("Password"));
   assert.ok(!text.includes("—"), "no row shows a dash");
@@ -93,7 +93,7 @@ test("the space figure carries its label for a phone", async () => {
     people: [{ ...base, id: "a", current: true, role: "admin", name: "Sam Rivera", signInName: "sam", signInMethod: "Password", storageBytes: 1_200_000_000 }],
     invites: [],
   });
-  assert.ok(document.body.textContent?.includes("Space used: 1.20 GB"));
+  assert.ok(document.body.textContent?.includes("Space used: 1.2 GB"));
 });
 
 test("people are listed as the admin, then active people, then paused people, then people being removed", async () => {
@@ -238,7 +238,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
   assert.equal([...document.querySelectorAll("li p")].at(-1)?.textContent, "", "the empty cell stays so the columns line up");
 });
 
-test("a person with nothing connected shows No data yet, and no sign-in line is a dash", async () => {
+test("a person with nothing connected shows Nothing stored yet, and no sign-in line is a dash", async () => {
   const { PeopleRoster } = await import("./people-roster.tsx");
   // As the server sends it: a person with no data source stores nothing (0), and has no sign-in name.
   const person = { current: false, canRestore: false, canHelpSignIn: false, signInContact: null, signInMethod: "Password", role: "person", state: "paused" } as const;
@@ -260,7 +260,30 @@ test("a person with nothing connected shows No data yet, and no sign-in line is 
     )
   ).window;
   const row = document.querySelector("li")?.textContent ?? "";
-  // Space is shown in words, never bytes (#1153 spaceWords, from the design pass).
-  assert.ok(row.includes("No data yet"), "a person with nothing connected stores nothing");
+  assert.ok(row.includes("Nothing stored yet"), "a person with nothing connected stores nothing");
   assert.ok(!(document.body.textContent ?? "").includes("—"), "no dash anywhere");
+});
+
+test("the list shows space in units a person reads, through the one rule People and Storage share", async () => {
+  const rows = [
+    ["Nothing", 0],
+    ["Small", 556],
+    ["One", 1_000_000],
+    ["Big", 1_250_000_000],
+    ["Unknown", null],
+  ] as const;
+  const document = await renderRoster({
+    now: 1,
+    people: rows.map(([name, storageBytes]) => ({ ...base, id: name, name, signInName: name.toLowerCase(), signInMethod: "Password", storageBytes })),
+    invites: [],
+  });
+  // The space cell is the row's own paragraph. A figure carries its phone label; the empty figure stands alone.
+  const cells = [...document.querySelectorAll("li")].map((item) => item.querySelector(":scope > p")?.textContent);
+  assert.deepEqual(cells, [
+    "Nothing stored yet",
+    "Space used: Less than 1 MB",
+    "Space used: 1.0 MB",
+    "Space used: 1.3 GB",
+    "",
+  ]);
 });

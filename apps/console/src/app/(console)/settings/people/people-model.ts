@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { COUNT_LANGUAGE, countWords, joinList } from "@pdpp/display/plain-words";
-import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { z } from "zod";
 
 export const PEOPLE_PATH = "/settings/people";
@@ -68,18 +67,6 @@ export function rosterOrder(people: readonly RosterPerson[]): RosterPerson[] {
     .map(({ person }) => person);
 }
 
-const MEGABYTE = 1_000_000;
-
-/** Space in the words a person uses, never bytes. */
-export function spaceWords(bytes: number): string {
-  if (bytes <= 0) {
-    return "No data yet";
-  }
-  if (bytes < MEGABYTE) {
-    return "Under 1 MB";
-  }
-  return formatStorageBytes(bytes);
-}
 
 /**
  * Storage reads the admin's People list: the server's total and each person's, nothing finer. With sign-in off the

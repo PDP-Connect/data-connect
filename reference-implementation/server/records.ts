@@ -6636,9 +6636,12 @@ async function postgresDeleteAllRecordsForConnector(connectorId: string, instanc
             // THIS delete unbound (above), not to rows this instance uploaded:
             // content addressing means the last connection to release a shared
             // row is often not the one that created it.
-            await deleteUnreferencedBlobsPostgres(
+            await applyStoredByDeltasPostgres(
               client,
-              unbound.rows.map((row) => row.blob_id)
+              await deleteUnreferencedBlobsPostgres(
+                client,
+                unbound.rows.map((row) => row.blob_id)
+              )
             );
           },
           { lockConnectorInstanceId: connectorInstanceId }
@@ -6856,7 +6859,7 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
 /**
  * Reclaim only locked candidates, with a fresh reference snapshot per batch.
  *
- * `unboundBlobIds` is the set of blobs whose bindings THIS delete just removed,
+ * `candidateBlobIds` is the set of blobs whose bindings THIS delete just removed,
  * captured by the caller's `DELETE ... RETURNING blob_id`. Candidates must be
  * keyed on that set rather than on `blobs.connector_instance_id`: `blobs` is
  * globally content-addressed, so the row records whichever connection uploaded
@@ -6867,25 +6870,29 @@ export function deleteConnectionRecordRowsSqlite(connectorInstanceId: string) {
  * the unbound set reclaims exactly the bytes this delete stranded, whoever
  * uploaded them.
  *
- * A reclaimed blob leaves the stored-by figure (`blob_owned_bytes`) of the connection that holds it, in this same
- * transaction: that connection may still be live (it stopped binding the blob earlier), and the server total and
+ * A connection delete also passes the blobs the connection stored (`blobs.connector_instance_id`), so one ordered
+ * pass locks every blob the delete touches before the hand-on chooses heirs (see `deleteConnectionRecordRowsPostgres`).
+ * Such a blob that no connection binds any more is an orphan and is reclaimed like the rest.
+ *
+ * A reclaimed blob leaves the stored-by figure (`blob_owned_bytes`) of the connection that holds it. The debit is
+ * returned, and the caller applies it in this same transaction with `applyStoredByDeltasPostgres`: that connection may still be live (it stopped binding the blob earlier), and the server total and
  * its person's Storage page count what it holds. A holder that is not a person's live connection has no figure a
  * page reads, so it is left to the next full measurement.
  */
-async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBlobIds: string[]): Promise<void> {
-  if (unboundBlobIds.length === 0) {
-    return;
+async function deleteUnreferencedBlobsPostgres(client: PostgresClient, candidateBlobIds: string[]): Promise<StoredByDeltas> {
+  const released: StoredByDeltas = new Map();
+  if (candidateBlobIds.length === 0) {
+    return released;
   }
   // Deterministic lock order across concurrent connection deletes that unbind
   // an overlapping shared row: both take `blobs` rows in ascending blob_id.
-  const orderedBlobIds = [...new Set(unboundBlobIds)].sort();
+  const orderedBlobIds = [...new Set(candidateBlobIds)].sort();
   // Match the store's admission budget even for caller-owned transactions that
   // did not acquire an instance advisory lock. SET LOCAL ends at COMMIT/ROLLBACK.
   await client.query(`SET LOCAL lock_timeout = '${connectorInstanceLockWaitMs()}ms'`);
   const batchSize = 256;
   let offset = 0;
   let hasMore = true;
-  const released = new Map<string, { connectorId: string; bytes: number }>();
   try {
     while (hasMore) {
       const batch = orderedBlobIds.slice(offset, offset + batchSize);
@@ -6921,36 +6928,93 @@ async function deleteUnreferencedBlobsPostgres(client: PostgresClient, unboundBl
           [blobIds]
         );
         for (const row of reclaimed.rows) {
-          const holder = released.get(row.connector_instance_id) ?? { connectorId: row.connector_id, bytes: 0 };
-          holder.bytes += Number(row.size_bytes);
-          released.set(row.connector_instance_id, holder);
+          addStoredByDelta(released, row.connector_instance_id, row.connector_id, -Number(row.size_bytes));
         }
       }
       offset += batchSize;
       hasMore = offset < orderedBlobIds.length;
     }
-    for (const [connectorInstanceId, { connectorId, bytes }] of released) {
-      // biome-ignore lint/performance/noAwaitInLoops: one transaction client; each holder's figure in turn.
-      await applyRetainedSizeDeltaWithin(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], {
-        blobOwnedBytesDelta: -bytes,
-        connectorId,
-        connectorInstanceId,
-      });
+  } catch (err) {
+    throw storageLockTimeoutFrom(err);
+  }
+  return released;
+}
+
+/** Changes to connections' stored-by figures (`blob_owned_bytes`), by connector_instance_id, applied together. */
+type StoredByDeltas = Map<string, { connectorId: string; bytes: number }>;
+
+function addStoredByDelta(deltas: StoredByDeltas, connectorInstanceId: string, connectorId: string, bytes: number): void {
+  const entry = deltas.get(connectorInstanceId) ?? { connectorId, bytes: 0 };
+  entry.bytes += bytes;
+  deltas.set(connectorInstanceId, entry);
+}
+
+/**
+ * Apply stored-by changes in ascending connector_instance_id, one row each, after every blob lock is held. Two deletes
+ * that change the same connections' figures then lock those rows in the same order, so neither can hold one row while
+ * waiting for a row the other holds.
+ */
+async function applyStoredByDeltasPostgres(client: PostgresClient, deltas: StoredByDeltas): Promise<void> {
+  try {
+    for (const connectorInstanceId of [...deltas.keys()].sort()) {
+      const { connectorId, bytes } = deltas.get(connectorInstanceId) ?? { connectorId: "", bytes: 0 };
+      if (bytes !== 0) {
+        // biome-ignore lint/performance/noAwaitInLoops: one transaction client; each figure in order.
+        await applyRetainedSizeDeltaWithin(client as unknown as Parameters<typeof applyRetainedSizeDeltaWithin>[0], {
+          blobOwnedBytesDelta: bytes,
+          connectorId,
+          connectorInstanceId,
+        });
+      }
     }
   } catch (err) {
-    if ((err as { code?: string } | null)?.code === "55P03") {
-      // A row lock on a shared blob, not the writer gate: it is not known to end, so it is never `connector_instance_busy`.
-      throw new StorageLockTimeoutError({ cause: err });
-    }
-    throw err;
+    throw storageLockTimeoutFrom(err);
   }
 }
 
-/** A registered statement is written with `?` placeholders; PostgreSQL wants `$n`. */
-function postgresPlaceholders(sql: string): string {
-  let index = 0;
-  return sql.replace(/\?/gu, () => `$${++index}`);
+function storageLockTimeoutFrom(err: unknown): unknown {
+  // A row lock on a shared blob or a size row, not the writer gate: it is not known to end, so it is never
+  // `connector_instance_busy`.
+  return (err as { code?: string } | null)?.code === "55P03" ? new StorageLockTimeoutError({ cause: err }) : err;
 }
+
+/**
+ * PostgreSQL's hand-on of the blobs a deleted connection stored that another connection still binds (see
+ * hand-on-shared-blobs-by-instance.sql for the rule). The reclaim before it has locked these blobs, and this runs as a
+ * NEW READ COMMITTED statement, so it sees every delete it waited for: a connection deleted meanwhile no longer binds
+ * the file and cannot be its heir. A new binding needs a key-share lock on its blob, so none lands until commit.
+ * One statement, so one heir decision serves both the move of the blob's holder and the credit it returns for the
+ * heir's stored-by figure: a person's connection before an ownerless one, then by connector_instance_id. The credit
+ * is returned, not written, so the caller applies it with the reclaim's debits in one order. Only a person's
+ * connection is credited, as only theirs are debited: an ownerless holder has no figure a page reads.
+ */
+const SHARED_BLOB_HAND_ON_POSTGRES_SQL = `WITH held AS (
+     SELECT bl.blob_id, bl.size_bytes
+       FROM blobs bl
+      WHERE bl.connector_instance_id = $1
+        AND EXISTS (SELECT 1 FROM blob_bindings b WHERE b.blob_id = bl.blob_id)
+   ), heirs AS (
+     SELECT held.blob_id, held.size_bytes, heir.connector_instance_id, heir.connector_id
+       FROM held
+      CROSS JOIN LATERAL (
+        SELECT b.connector_instance_id, b.connector_id
+          FROM blob_bindings b
+          LEFT JOIN connector_instances ci ON ci.connector_instance_id = b.connector_instance_id
+         WHERE b.blob_id = held.blob_id
+         ORDER BY CASE WHEN ci.owner_subject_id IS NULL THEN 1 ELSE 0 END, b.connector_instance_id
+         LIMIT 1
+      ) heir
+   ), moved AS (
+     UPDATE blobs SET connector_instance_id = heirs.connector_instance_id, connector_id = heirs.connector_id
+       FROM heirs
+      WHERE blobs.blob_id = heirs.blob_id
+     RETURNING blobs.connector_instance_id, blobs.connector_id, blobs.size_bytes
+   )
+   SELECT moved.connector_instance_id, moved.connector_id, SUM(moved.size_bytes) AS bytes
+     FROM moved
+     JOIN connector_instances ci ON ci.connector_instance_id = moved.connector_instance_id
+    WHERE ci.owner_subject_id IS NOT NULL
+    GROUP BY moved.connector_instance_id, moved.connector_id`;
 
 /**
  * Phase 2 (Postgres): same as the SQLite arm, but binds against the explicit
@@ -6968,23 +7032,32 @@ export async function deleteConnectionRecordRowsPostgres(client: PostgresClient,
   await client.query("DELETE FROM version_counter WHERE connector_instance_id = $1", [connectorInstanceId]);
   // RETURNING captures the blobs this delete unbound. Reclamation must be keyed
   // on that set, not on `blobs.connector_instance_id` — see
-  // `deleteUnreferencedBlobsPostgres`.
-  const unbound = await client.query<{ blob_id: string }>(
-    "DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id",
+  // `deleteUnreferencedBlobsPostgres`. The blobs this connection stored join it,
+  // so the reclaim locks every blob the hand-on below may move in one ordered pass.
+  const touched = await client.query<{ blob_id: string }>(
+    `WITH unbound AS (DELETE FROM blob_bindings WHERE connector_instance_id = $1 RETURNING blob_id)
+     SELECT blob_id FROM unbound
+     UNION
+     SELECT blob_id FROM blobs WHERE connector_instance_id = $1`,
     [connectorInstanceId]
   );
-  await deleteUnreferencedBlobsPostgres(
+  const storedBy = await deleteUnreferencedBlobsPostgres(
     client,
-    unbound.rows.map((row) => row.blob_id)
+    touched.rows.map((row) => row.blob_id)
   );
-  // The same two statements as the SQLite arm: a shared blob this connection stored is handed on, bytes first.
-  await client.query(postgresPlaceholders(referenceQueries.recordsDeleteAddSharedBlobBytesToHeirsByInstance.sql), [
-    connectorInstanceId,
-    connectorInstanceId,
-  ]);
-  await client.query(postgresPlaceholders(referenceQueries.recordsDeleteHandOnSharedBlobsByInstance.sql), [
-    connectorInstanceId,
-  ]);
+  // A shared blob this connection stored is handed on, as in the SQLite arm (SQLite's single writer cannot interleave
+  // its statements). The reclaim above locked it; this fresh statement chooses each heir once, so the heir is a
+  // connection that still binds the file once every delete it waited for has committed, and the source credited with
+  // a file's bytes is the one that becomes its holder. The reclaim's debits and these credits are applied together,
+  // in connector_instance_id order, after every blob lock is held.
+  const credits = await client.query<{ bytes: string; connector_id: string; connector_instance_id: string }>(
+    SHARED_BLOB_HAND_ON_POSTGRES_SQL,
+    [connectorInstanceId]
+  );
+  for (const credit of credits.rows) {
+    addStoredByDelta(storedBy, credit.connector_instance_id, credit.connector_id, Number(credit.bytes));
+  }
+  await applyStoredByDeltasPostgres(client, storedBy);
   await client.query("DELETE FROM connector_attention_records WHERE connector_instance_id = $1", [connectorInstanceId]);
   await client.query("DELETE FROM records WHERE connector_instance_id = $1", [connectorInstanceId]);
   return count;

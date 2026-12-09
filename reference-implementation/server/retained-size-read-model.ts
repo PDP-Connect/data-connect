@@ -708,16 +708,17 @@ export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<s
  * What the server stores, each stored thing once: every owned connection's records, history and rejections, plus
  * only the blobs it stored itself (`blob_owned_bytes`), the same count each person's own Storage page uses. A blob is
  * content-addressed, so two people's connections can bind one blob; `listPeopleRetainedBytes` counts it for both,
- * so the people's sizes can add up to more than this. Null until every owned connection was measured once or holds
- * nothing, the same rule as a person's size; a server with no owned connection stores nothing, 0. One summary row
+ * so the people's sizes can add up to more than this. Only owned connections (a person's) count; data no person
+ * owns is not in the total. The figures are the ones each change keeps up to date, so the total is null ("Working out
+ * the size") while any owned connection has never been measured, or is marked for a recount (`dirty`): a failed size
+ * change, a bulk delete or a reset leaves that mark, and its figures may be wrong until the recount clears it. A
+ * connection that holds nothing counts as 0; a server with no owned connection stores nothing, 0. One summary row
  * per connection is read; no record is. Install-wide: the caller declares it with a `SystemScope`.
  */
 export async function readServerStoredBytes(scope: SystemScope): Promise<number | null> {
-  if (requireStorageScope(scope).kind !== "system") {
-    throw new Error("The server's stored total is install-wide.");
-  }
+  requireSystemScope(scope);
   const [row] = await sqlAll<{ stored_bytes: number | string | null }>(
-    `SELECT CASE WHEN COUNT(*) = COALESCE(SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END), 0)
+    `SELECT CASE WHEN COUNT(*) = COALESCE(SUM(CASE WHEN (r.measured_at IS NOT NULL AND r.dirty = 0) OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END), 0)
               THEN COALESCE(SUM(
                 r.current_record_json_bytes + r.record_history_json_bytes + r.record_rejection_payload_bytes
                 + r.blob_owned_bytes), 0) END AS stored_bytes
@@ -1083,21 +1084,26 @@ export async function applyRetainedSizeDeltaWithin(client: PoolClient, delta: Re
   await markDeltaRowsDirtyWithin(client, delta);
 }
 
-/** Mark the rows a failed delta would have changed, creating them if they are missing. Runs in the caller's transaction. */
+/**
+ * Mark the rows a failed delta would have changed, creating them if they are missing. Runs in the caller's transaction.
+ * A delta with no stream (a stored-by change, such as a reclaimed file's debit) marks only its connection.
+ */
 async function markDeltaRowsDirtyWithin(client: PoolClient, delta: RetainedSizeDelta): Promise<void> {
   const { connector_id: connectorId, connector_instance_id: id, stream } = normalizedDelta(delta);
-  if (!(id && connectorId && stream)) {
+  if (!(id && connectorId)) {
     return;
   }
   const computedAt = nowIso();
-  await client.query(
-    `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty, bounds_dirty, computed_at)
-     SELECT $1, $2, $3, 1, 1, $4
-      WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
-     ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
-       dirty = 1, bounds_dirty = 1, generation = retained_size_stream.generation + 1`,
-    [id, connectorId, stream, computedAt]
-  );
+  if (stream) {
+    await client.query(
+      `INSERT INTO retained_size_stream(connector_instance_id, connector_id, stream, dirty, bounds_dirty, computed_at)
+       SELECT $1, $2, $3, 1, 1, $4
+        WHERE NOT EXISTS (SELECT 1 FROM connector_instances ci WHERE ci.connector_instance_id = $1 AND ci.owner_subject_id IS NULL)
+       ON CONFLICT (connector_instance_id, stream) DO UPDATE SET
+         dirty = 1, bounds_dirty = 1, generation = retained_size_stream.generation + 1`,
+      [id, connectorId, stream, computedAt]
+    );
+  }
   await client.query(
     `INSERT INTO retained_size_connection(connector_instance_id, connector_id, dirty, computed_at)
      SELECT $1, $2, 1, $3

@@ -59,8 +59,8 @@ test("Storage shows the server's total and each person's size, with no capacity"
   );
   assert.equal(document.querySelector("h1")?.textContent, "Storage");
   assert.ok(document.body.textContent?.includes("Space used by each person"));
-  assert.deepEqual(total, ["Server total7.10 GB"], "the server's own total, not the people's sizes added");
-  assert.deepEqual(people, ["Sam Rivera6.40 GB", "Maya Rivera1.20 GB", "Jo Rivera0 B"]);
+  assert.deepEqual(total, ["Server total7.1 GB"], "the server's own total, not the people's sizes added");
+  assert.deepEqual(people, ["Sam Rivera6.4 GB", "Maya Rivera1.2 GB", "Jo RiveraNothing stored yet"]);
   assert.equal(note, SHARED_STORAGE_LINE);
   assert.equal(
     note,
@@ -81,12 +81,12 @@ test("Storage says a size is being worked out, for a person and for the total", 
     )
   );
   assert.deepEqual(total, ["Server totalWorking out the size"]);
-  assert.deepEqual(people, ["Sam Rivera6.40 GB", "Maya RiveraWorking out the size"]);
+  assert.deepEqual(people, ["Sam Rivera6.4 GB", "Maya RiveraWorking out the size"]);
   assert.ok(!document.body.textContent?.includes("—"));
 });
 
 test("Storage with one person has no line about sizes adding up to more than the total", () => {
   const { people, note } = render(storageFrom(new Map([["sam", 6_400_000_000]]), { sam: "Sam Rivera" }, 6_400_000_000));
-  assert.deepEqual(people, ["Sam Rivera6.40 GB"]);
+  assert.deepEqual(people, ["Sam Rivera6.4 GB"]);
   assert.equal(note, null);
 });

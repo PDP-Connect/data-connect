@@ -21,7 +21,8 @@ import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
-import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, spaceWords } from "./people-model.ts";
+import { spaceWords } from "../space-used-words.ts";
+import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 import { personDate } from "../../history/day-cut.ts";
 import { usePersonDate } from "../../history/person-date-context.tsx";
@@ -271,7 +272,10 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
               </div>
               {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
               <p className={styles.space}>
-                {person.storageBytes === null ? null : (
+                {person.storageBytes === null ? null : person.storageBytes === 0 ? (
+                  // Ruled: an empty figure stands alone, with no label, on every width.
+                  spaceWords(0)
+                ) : (
                   <>
                     {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. */}
                     <span className="sr-only max-sm:not-sr-only">Space used: </span>

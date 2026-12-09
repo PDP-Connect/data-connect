@@ -216,10 +216,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   });
   const privateWords = [paused, removed].flatMap(({ name, signInName, contact }) => [name, signInName, contact]);
   const storageFixtures = [
-    // People shows space in words above 1 MB ("1.37 MB") and "Under 1 MB" below it, so each figure is distinct on the page.
-    { id: "cin_open_admin_size", subject: owner.subject_id, name: chosenName, bytes: 1_370_000, shown: "1.37 MB" },
-    { id: "cin_open_paused_size", subject: paused.id, name: paused.name, bytes: 2_810_000, shown: "2.81 MB" },
-    { id: "cin_open_removed_size", subject: removed.id, name: removed.name, bytes: 4_630_000, shown: "4.63 MB" },
+    { id: "cin_open_admin_size", subject: owner.subject_id, name: chosenName, bytes: 137_000_000, shown: "137.0 MB" },
+    { id: "cin_open_paused_size", subject: paused.id, name: paused.name, bytes: 281_000_000, shown: "281.0 MB" },
+    { id: "cin_open_removed_size", subject: removed.id, name: removed.name, bytes: 463_000_000, shown: "463.0 MB" },
   ];
   const connectorId = "https://test.pdpp.dev/connectors/open-people-storage";
   const measuredAt = new Date(now * 1000).toISOString();
@@ -249,15 +248,15 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     assert.deepEqual(Object.keys(roster).sort(), ["invites", "people"]);
     assert.deepEqual(roster.invites, []);
     assert.deepEqual(roster.people.map(({ name, storageBytes }: { name: string; storageBytes: number }) =>
-      ({ name, storageBytes })), [{ name: chosenName, storageBytes: 1_370_000 }]);
-    assert.deepEqual(Object.values(roster.people[0]).filter((value) => typeof value === "number"), [1_370_000]);
+      ({ name, storageBytes })), [{ name: chosenName, storageBytes: 137_000_000 }]);
+    assert.deepEqual(Object.values(roster.people[0]).filter((value) => typeof value === "number"), [137_000_000]);
     const view = new JSDOM(pageMarkup(await People({ searchParams: Promise.resolve({}) })));
     try {
       const { document } = view.window;
       assert.equal(document.querySelectorAll('section[aria-label="People"] li').length, 1);
       const text = document.body.textContent ?? "";
-      assert.match(text, /1\.37 MB/);
-      assert.deepEqual(text.match(/\d+/g), ["1", "37"], "no other amount, total, or count is displayed");
+      assert.match(text, /137\.0 MB/);
+      assert.deepEqual(text.match(/\d+/g), ["137", "0"], "no other amount, total, or count is displayed");
       assert.doesNotMatch(text, /space used by everyone|\b(?:two|three) people\b/i);
     } finally {
       view.window.close();
@@ -272,8 +271,8 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const { document } = view.window;
       assert.equal(document.querySelector('[data-row="server-total"]'), null, "the total covers everyone's data");
       const text = document.body.textContent ?? "";
-      assert.match(text, /1\.37 MB/);
-      assert.deepEqual(text.match(/\d+/g), ["1", "37"], "no other amount, total, or count is displayed");
+      assert.match(text, /137\.0 MB/);
+      assert.deepEqual(text.match(/\d+/g), ["137", "0"], "no other amount, total, or count is displayed");
     } finally {
       view.window.close();
     }
@@ -406,7 +405,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
           assert.equal(people.find((person) => person.name === name)?.storageBytes, bytes);
           const row = rows.find((row) => row.textContent?.includes(name));
           assert.ok([...row?.querySelectorAll("p") ?? []].some((cell) => cell.textContent?.endsWith(shown)),
-            `${name} shows their own last measured figure of ${shown}`);
+            `${name} shows their own last measured figure, ${shown}`);
         }
       } finally {
         view.window.close();
