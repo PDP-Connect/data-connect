@@ -12,11 +12,18 @@ import { READ_DEADLINE_MS, useProviderRead } from "./use-provider-read.ts"
 const SIGN_IN_NAME_PATTERN = "[a-z0-9][a-z0-9._\\-]{1,31}"
 const PASSWORD_MIN_LENGTH = 15
 
-function outcomeText(outcome: string | undefined, label: string): string | null {
+/** What a reset does, in the words the "Forgot password?" page uses for its own reset. */
+const RESET_EFFECT =
+  "This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps."
+
+function outcomeText(outcome: string | undefined, label: string, replace: boolean): string | null {
   switch (outcome) {
     case undefined:
     case "added":
+    case "replaced":
       return null
+    case "owner_password_changed":
+      return "Your password changed while you were confirming. Nothing else was changed. Start again."
     case "owner_password_too_short":
       return `Use at least ${PASSWORD_MIN_LENGTH} characters for the password.`
     case "owner_password_too_common":
@@ -36,24 +43,27 @@ function outcomeText(outcome: string | undefined, label: string): string | null 
     case "invalid_provider_attempt":
       return "That took too long, or was already used. Nothing was changed. Start again."
     case "provider_password_unavailable":
-      return "You can’t add a password here."
+      return replace ? "You can’t set a new password here." : "You can’t add a password here."
     default:
-      return "Couldn’t add a password. Nothing was changed. Try again."
+      return `Couldn’t ${replace ? "set a new" : "add a"} password. Nothing was changed. Try again.`
   }
 }
 
 /**
- * The Password section for someone who signs in only through the household's sign-in service. They have no
- * password to change, so there is no "current password" to ask for: the service confirms it is them with a fresh
- * sign-in instead, and only then is the new password set. The form posts to the server, which sends them to the
- * service and brings them back here. `signInName` is asked for only when they have none, because the password
- * page cannot find a person without one.
+ * A password set without the old one, confirmed by the household's sign-in service. `mode="first"` is the Password
+ * section for someone who signs in only through the service: they have no password to change. `mode="replace"` sits
+ * under Change password for someone who forgot theirs. Either way there is no current password to ask for: the
+ * service confirms it is them with a fresh sign-in, and only then is the new password set. The form posts to the
+ * server, which sends them to the service and brings them back here. `signInName` is asked for only when a first
+ * password is added to someone with none, because the password page cannot find a person without one.
  */
 export function ProviderPasswordSetting({
+  mode = "first",
   outcome,
   readDeadlineMs = READ_DEADLINE_MS,
   signInName,
 }: {
+  mode?: "first" | "replace"
   outcome?: string | undefined
   readDeadlineMs?: number
   signInName: string | null
@@ -63,10 +73,16 @@ export function ProviderPasswordSetting({
   const startAsking = () => setAsking(true)
   const stopAsking = () => setAsking(false)
 
+  const replace = mode === "replace"
   const providerName = (load && typeof load === "object" && load.linked ? load.label.trim() : "") || "a sign-in service"
-  const lead = <p className="rr-g-second">You sign in through {providerName}. You haven’t set a password of your own.</p>
+  const lead = replace ? null : <p className="rr-g-second">You sign in through {providerName}. You haven’t set a password of your own.</p>
+  if (replace && outcome === "replaced") {
+    return <p role="status">Password changed. Every device was signed out; this one is signed in again with your new password.</p>
+  }
   if (load === null || load === "none") return lead
   if (load === "unreadable") {
+    // Someone who forgot their password still has Change password above; only the way that needs the service is missing.
+    if (replace) return null
     return (
       <div className="rr-g-stack">
         {lead}
@@ -79,15 +95,20 @@ export function ProviderPasswordSetting({
   }
   // A password is confirmed through the account that is linked to them; without it there is nothing to confirm with.
   if (!load.linked) return lead
-  const message = outcomeText(outcome, load.label)
+  const message = outcomeText(outcome, load.label, replace)
+  const action = replace ? "Set a new password" : "Add a password"
   return (
     <div className="rr-g-stack">
       {lead}
       {asking ? (
-        <form action="/owner/provider/password" aria-label="Add a password" className="rr-g-form" method="post">
+        <form action="/owner/provider/password" aria-label={action} className="rr-g-form" method="post">
           <input name="_csrf" type="hidden" value={load.csrfToken} />
-          <p>You’ll confirm it’s you with {load.label} first, then come back here. Your other devices are signed out.</p>
-          {signInName === null ? (
+          <p>
+            {replace
+              ? `You’ll confirm it’s you with ${load.label} first. ${RESET_EFFECT} Then sign in with your new password.`
+              : `You’ll confirm it’s you with ${load.label} first, then come back here. Your other devices are signed out.`}
+          </p>
+          {!replace && signInName === null ? (
             <Field
               help="You’ll type this with your password. Lowercase letters, numbers, dots and dashes."
               id="provider-password-sign-in-name"
@@ -121,8 +142,9 @@ export function ProviderPasswordSetting({
         </form>
       ) : (
         <div className="rr-g-form__submit">
+          {replace ? <p className="rr-g-second">Forgot your password? Set a new one with {load.label}.</p> : null}
           <Button onClick={startAsking} tone="outlined">
-            Add a password
+            {action}
           </Button>
         </div>
       )}

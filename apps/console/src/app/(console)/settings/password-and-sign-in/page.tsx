@@ -47,6 +47,10 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
                   practice={!!practice}
                   source={ownerPasswordSource}
                 />
+                {/* Forgot it: the server replaces a password it keeps after a fresh sign-in with the linked service. */}
+                {ownerPasswordSource === "app" && !practice ? (
+                  <ProviderPasswordSetting mode="replace" outcome={passwordOutcome} signInName={ownerPasswordState.signInName} />
+                ) : null}
               </>
             )}
           </RowGroup>

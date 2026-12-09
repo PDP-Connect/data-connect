@@ -73,7 +73,7 @@ import {
 import { OWNER_SESSION_ABSOLUTE_MAX_SECONDS } from "./owner-session-constants.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
-import { attachPeopleRoutes, type PeopleRouteApp } from "./owner-people-routes.ts";
+import { attachPeopleRoutes, FORGOT_PASSWORD_WORDS, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { ownerCredentialRevealPeopleAllowed } from "./routes/owner-credential-reveal.ts";
 import { openInstanceSession, type ReadAuthority } from "./read-authority.ts";
 import { isBlockedOwnerPassword, OWNER_PASSWORD_TOO_COMMON_MESSAGE } from "./owner-password-blocklist.ts";
@@ -83,7 +83,7 @@ import {
   verifyOwnerPassword,
   type OwnerPasswordVerifier,
 } from "./owner-password-verifier.ts";
-import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
+import { readPersonVerifierRevision, type OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
 import {
   createPeopleStore,
@@ -381,8 +381,8 @@ function renderLoginPage({
     <input id="hosted-ui-password" type="password" name="password" ${askSignInName ? "" : "autofocus "}autocomplete="current-password" required />
     ${providerFailure ? "" : errorBlock}
     ${askSignInName ? "" : `<p class="hosted-ui-muted">${credentialSource === "desktop"
-      ? "Open DataConnect on this computer, then go to Settings and choose My sign-in."
-      : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>`}
+      ? FORGOT_PASSWORD_WORDS.desktop
+      : FORGOT_PASSWORD_WORDS.environment}</p>`}
   </div>
   <div class="hosted-ui-actions">
     <button type="submit" class="hosted-ui-button" data-variant="primary">Sign in</button>
@@ -2114,6 +2114,7 @@ export function createOwnerAuthPlaceholder({
       ...(onPersonAdminAccessLost ? { onPersonAdminAccessLost } : {}),
       people,
       providerName,
+      providerSignInLabel: context.providerSignInLabel,
       readSession: session.readSession,
       requireSignedIn: (req, res) => requireSignedInSession(req, res, context),
       resolvePublicOrigin,
@@ -2156,13 +2157,19 @@ export function createOwnerAuthPlaceholder({
           );
         },
         passwordBackedInstallOwner: () => credentialSource === "disabled" ? null : resolvedSubjectId,
-        canAddFirstPassword: (person) => credentialSourceFor(person) === "provider",
-        async setFirstPassword(subjectId, verifier, keepSessionIdHash, signInName, proof) {
+        passwordThroughProvider: (person) => {
+          const source = credentialSourceFor(person);
+          return source === "provider" ? "first" : passwordKeptByDataConnect(source) ? "replace" : null;
+        },
+        passwordRevision: readPersonVerifierRevision,
+        async setPasswordThroughProvider(subjectId, verifier, sessionIdHash, signInName, proof, replacing) {
           if (!passwordVerifierStore || !passwordVerifierStore.isDurable()) return false;
-          return await passwordVerifierStore.writeAndRevokeAccess(
-            verifier, subjectId, keepSessionIdHash, undefined, true, signInName,
-            providerPasswordFence({ ...proof, subjectId, sessionHash: keepSessionIdHash }),
+          const written = await passwordVerifierStore.writeAndRevokeAccess(
+            verifier, subjectId, replacing === null ? sessionIdHash : null, replacing ?? undefined, replacing === null, signInName,
+            providerPasswordFence({ ...proof, subjectId, sessionHash: sessionIdHash }),
           );
+          if (written && subjectId === resolvedSubjectId) activePasswordVerifier = verifier;
+          return written;
         },
       });
     }

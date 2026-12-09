@@ -10,7 +10,7 @@ import { ProviderPasswordSetting } from "./provider-password-setting.tsx"
 
 async function withSetting(
   answer: unknown | (() => Response | Promise<Response>),
-  props: { outcome?: string; signInName?: string | null },
+  props: { mode?: "first" | "replace"; outcome?: string; signInName?: string | null },
   check: (root: HTMLElement, dom: JSDOM) => void | Promise<void>,
 ) {
   const dom = new JSDOM('<div id="root"></div>', { url: "https://console.example.test/settings/sign-in" })
@@ -32,7 +32,13 @@ async function withSetting(
   const root = createRoot(container)
   try {
     await act(async () =>
-      root.render(<ProviderPasswordSetting {...(props.outcome === undefined ? {} : { outcome: props.outcome })} signInName={props.signInName ?? null} />),
+      root.render(
+        <ProviderPasswordSetting
+          {...(props.mode === undefined ? {} : { mode: props.mode })}
+          {...(props.outcome === undefined ? {} : { outcome: props.outcome })}
+          signInName={props.signInName ?? null}
+        />,
+      ),
     )
     await check(container, dom)
   } finally {
@@ -140,4 +146,37 @@ test("a failed read keeps the sentence, says so, and can be tried again", async 
       assert.ok(button(root, "Add a password"))
     },
   )
+})
+
+const linkedWithPassword = { ...linked, hasPassword: true }
+
+test("someone who forgot their password can set a new one through the linked service, without the old one", async () => {
+  await withSetting(linkedWithPassword, { mode: "replace", signInName: "maya" }, async (root, dom) => {
+    assert.match(root.textContent ?? "", /Forgot your password\? Set a new one with Pocket ID\./u)
+    assert.doesNotMatch(root.textContent ?? "", /haven’t set a password/u, "they have one")
+    await act(async () => button(root, "Set a new password")?.click())
+    const form = root.querySelector("form")
+    assert.ok(form)
+    assert.equal(form.getAttribute("action"), "/owner/provider/password")
+    assert.equal(form.getAttribute("aria-label"), "Set a new password")
+    assert.deepEqual(Object.fromEntries(new dom.window.FormData(form)), { _csrf: "csrf-1", newPassword: "", confirmPassword: "" }, "no old password, no new name")
+    assert.match(
+      form.textContent ?? "",
+      /This signs you out on every device and ends access for your scripts and tools\. Apps you approved keep their access; you can end that under Apps\./u,
+    )
+    assert.ok(button(root, "Continue with Pocket ID"))
+  })
+})
+
+test("the new-password way is offered only when the service is linked to them, and its outcomes say what happened", async () => {
+  await withSetting({ ...linkedWithPassword, linked: false }, { mode: "replace" }, (root) => assert.equal(root.textContent, ""))
+  await withSetting({ provider: null }, { mode: "replace" }, (root) => assert.equal(root.textContent, ""))
+  await withSetting(linkedWithPassword, { mode: "replace", outcome: "replaced" }, (root) => {
+    assert.match(root.querySelector('[role="status"]')?.textContent ?? "", /Password changed\. Every device was signed out/u)
+    assert.equal(root.querySelector("form"), null)
+  })
+  await withSetting(linkedWithPassword, { mode: "replace", outcome: "owner_password_changed" }, (root) => {
+    assert.ok(root.querySelector("form"), "the form stays open")
+    assert.match(root.querySelector('[role="alert"]')?.textContent ?? "", /changed while you were confirming/u)
+  })
 })

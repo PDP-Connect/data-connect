@@ -344,6 +344,24 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"a-person-who-forgot-her-password-sets-a-new-one-once-the-provider-confirms-it-is-them": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A person who forgot her password, with the provider linked to her, sets a new one without the old one: the provider is asked for a fresh sign-in (prompt=login, max_age=0), nothing is written until it comes back, then every session (this one too) and her script tokens end, apps she approved keep their access, and a replay sets nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-new-password-without-the-old-one-needs-a-fresh-sign-in-by-the-same-person-within-five-minutes": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "Replacing a forgotten password is refused when the provider answers with an old sign-in, when it signs in another person, and when it returns after five minutes (the request then stays spent); a return inside five minutes works.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"a-password-changed-while-the-provider-is-asked-is-not-replaced": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A password changed while the provider is asked is kept: the replacement is refused with owner_password_changed and writes nothing.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"a-first-password-is-not-written-once-the-providers-proof-has-run-out": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "A first password confirmed through the provider is written only while the proof and the sign-in session are still live, judged inside the write: a deadline passed on the way in or during a slow lookup, or a session over, writes nothing.",

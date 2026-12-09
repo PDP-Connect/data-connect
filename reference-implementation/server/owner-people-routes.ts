@@ -39,7 +39,7 @@ import type { OwnerSessionPayload } from "./owner-session.ts";
 import { runFirstInviteCheck } from "./people-upgrade.ts";
 import { type ReadAuthority, readAuthorityMiddleware } from "./read-authority.ts";
 import { listPeopleRetainedBytes } from "./retained-size-read-model.ts";
-import { listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
+import { isPersonLinkedToActiveOidc, listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
 	changePersonAccess,
@@ -101,6 +101,8 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly onPersonAdminAccessLost?: (subjectId: string) => Promise<void>;
 	readonly people: PeopleStore;
 	readonly providerName: string;
+	/** The household sign-in service's name, when it is on and this address may use it; undefined otherwise. */
+	readonly providerSignInLabel: (req: R) => Promise<string | undefined>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -109,6 +111,38 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly resolvePublicOrigin?: ((req: R) => string) | undefined;
 	readonly signInNameRequired: () => Promise<boolean>;
 }
+
+/**
+ * The words of the "Forgot password?" page, and of the sign-in page where it says the same thing. Written once: the
+ * sign-in page reads its sentences for a password kept elsewhere from here.
+ */
+export const FORGOT_PASSWORD_WORDS = {
+	title: "Forgot password?",
+	stillSignedIn: "A device that is still signed in keeps working. It can’t set a new password without the old one.",
+	recoveryCode: "Use your recovery code",
+	recoveryCodeHelp: "Enter the code you saved when you joined.",
+	resetEffect:
+		"This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.",
+	recoveryCodeFailed: "That recovery code did not work.",
+	serviceThen: "Then open Settings, then My sign-in, and choose Set a new password.",
+	desktop: "Open DataConnect on this computer, then go to Settings and choose My sign-in.",
+	environment: "Forgot it? Ask whoever installed DataConnect to set a new one.",
+	cantGetBackIn: "If you can’t get back in",
+	whatIsLost:
+		"Your records, connections and app approvals here can’t be reached again. Sources you connect again will bring back what those services still keep. Files you uploaded and history a service no longer keeps are gone.",
+} as const;
+
+/**
+ * THE RULE for setting a password without the old one: only a password DataConnect itself keeps can be replaced,
+ * whether by a recovery code or after a fresh sign-in with the sign-in service. One kept elsewhere (the server's
+ * environment, or the desktop app) is changed there.
+ */
+export function passwordKeptByDataConnect(
+	credentialSource: "app" | "env" | "desktop" | "provider" | "disabled",
+): boolean {
+	return credentialSource === "app";
+}
+const canRecoverWithCode = passwordKeptByDataConnect;
 
 function wantsHtml(req: Req): boolean {
 	return (
@@ -170,6 +204,32 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		);
 	}
 
+	/**
+	 * The ways back in this page offers, each only when it can work. With one person, it is known who forgot: the
+	 * recovery code is offered only for a password DataConnect keeps, and the sign-in service only when it is linked to
+	 * them. With several, the name is typed on the form, so a way is offered when it can work for someone, and the
+	 * form's answer is decided by the same rule for the named person.
+	 */
+	async function waysBackIn(req: R): Promise<{
+		code: boolean;
+		service: string | null;
+		elsewhere: "desktop" | "env" | null;
+	}> {
+		const sole = (await deps.signInNameRequired()) ? null : await deps.findPersonToSignIn("");
+		const source = sole ? deps.credentialSourceFor(sole) : null;
+		const label = await deps.providerSignInLabel(req);
+		let service: string | null = null;
+		if (label !== undefined) {
+			const active = sole ? await readOidcConfig("active") : null;
+			service = !sole || (active !== null && (await isPersonLinkedToActiveOidc(active.revision, sole.subjectId))) ? label : null;
+		}
+		return {
+			code: source === null || canRecoverWithCode(source),
+			service,
+			elsewhere: source === "desktop" || source === "env" ? source : null,
+		};
+	}
+
 	async function recoverForm(
 		req: R,
 		res: S,
@@ -178,21 +238,41 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	): Promise<void> {
 		const askName = await deps.signInNameRequired();
 		const csrf = deps.ensureCsrfToken(req, res);
+		const ways = await waysBackIn(req);
+		const words = FORGOT_PASSWORD_WORDS;
+		const codeWay = ways.code
+			? `<h2 class="pdpp-heading">${words.recoveryCode}</h2>
+<form class="hosted-ui-surface" method="POST" action="/owner/recover">
+  ${renderCsrfHiddenField(csrf)}
+  ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
+  ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
+  <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" aria-describedby="r-code-help" required /><p id="r-code-help" class="hosted-ui-muted">${words.recoveryCodeHelp}</p></div>
+  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="r-pw-help" required /><p id="r-pw-help" class="hosted-ui-muted">${words.resetEffect}</p></div>
+  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
+</form>`
+			: problem
+				? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>`
+				: "";
+		const serviceWay = ways.service
+			? `<h2 class="pdpp-heading">Sign in with ${escapeHtml(ways.service)}</h2>
+<form class="hosted-ui-surface" method="POST" action="/owner/provider/login">
+  ${renderCsrfHiddenField(csrf)}
+  <input type="hidden" name="return_to" value="/settings/sign-in" />
+  <p class="pdpp-body">${words.serviceThen}</p>
+  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="${ways.code ? "ghost" : "primary"}">Sign in with ${escapeHtml(ways.service)}</button></div>
+</form>`
+			: "";
+		const elsewhere = ways.elsewhere ? `<p class="pdpp-body">${words[ways.elsewhere === "desktop" ? "desktop" : "environment"]}</p>` : "";
 		page(
 			req,
 			res,
 			status,
-			"Forgot password?",
-			"If you still have a device signed in, open Settings, then My sign-in, and choose Change password.",
-			`<form class="hosted-ui-surface" method="POST" action="/owner/recover">
-  ${renderCsrfHiddenField(csrf)}
-  ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
-  ${askName ? '<div class="hosted-ui-field"><label for="r-name">Sign-in name</label><input id="r-name" name="signInName" autocapitalize="none" autocomplete="username" required /></div>' : ""}
-  <div class="hosted-ui-field"><label for="r-code">Recovery code</label><input id="r-code" name="recoveryCode" autocomplete="off" aria-describedby="r-code-help" required /><p id="r-code-help" class="hosted-ui-muted">Enter the code you saved when you joined.</p></div>
-  <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" aria-describedby="r-pw-help" required /><p id="r-pw-help" class="hosted-ui-muted">This signs you out on every device and ends access for your scripts and tools.</p></div>
-  <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
-</form>
-<details class="hosted-ui-details"><summary>If you can’t get back in</summary><p class="pdpp-body">Your records, connections and app approvals here can’t be reached again. Sources you connect again will bring back what those services still keep. Files you uploaded and history a service no longer keeps are gone.</p></details>`,
+			words.title,
+			words.stillSignedIn,
+			`${codeWay}
+${serviceWay}
+${elsewhere}
+<details class="hosted-ui-details"><summary>${words.cantGetBackIn}</summary><p class="pdpp-body">${words.whatIsLost}</p></details>`,
 		);
 	}
 
@@ -272,7 +352,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const newCode = generateRecoveryCode();
 		const recovered =
 			person !== null &&
-			deps.credentialSourceFor(person) === "app" &&
+			canRecoverWithCode(deps.credentialSourceFor(person)) &&
 			(await deps.people.recoverPassword({
 				newRecoveryCodeHash: hashRecoveryCode(newCode),
 				newVerifier,
@@ -281,14 +361,14 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			}));
 		if (!recovered) {
 			if (wantsHtml(req)) {
-				await recoverForm(req, res, 401, "That recovery code did not work.");
+				await recoverForm(req, res, 401, FORGOT_PASSWORD_WORDS.recoveryCodeFailed);
 				return;
 			}
 			error(
 				res,
 				401,
 				"owner_recovery_invalid",
-				"That recovery code did not work.",
+				FORGOT_PASSWORD_WORDS.recoveryCodeFailed,
 			);
 			return;
 		}
@@ -301,7 +381,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		const current = await deps.requireSignedIn(req, res);
 		if (!current) return;
 		const person = await deps.people.findBySubject(current.sub);
-		if (!person || deps.credentialSourceFor(person) !== "app") {
+		if (!person || !canRecoverWithCode(deps.credentialSourceFor(person))) {
 			error(
 				res,
 				409,
