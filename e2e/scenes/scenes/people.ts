@@ -24,7 +24,7 @@ const SERVICE = { issuer: "https://sign-in.hearth.example", label: "Hearth Sign-
 const NO_SERVICE_STAND_IN =
   "the scene world has no sign-in service stand-in (no OpenID provider answers a sign-in; e2e/household-provider-fixture.mjs exists but is not wired into scenes)"
 
-const admin: SceneStep = { adminSignInName: "sam" }
+const admin: SceneStep = { adminDisplayName: "Sam Rivera", adminSignInName: "sam" }
 const invite = (as: string, name: string): SceneStep => ({ invite: { as, name } })
 const join = (as: string, signInName: string, password: string): SceneStep => ({ accept: { invite: as, password, signInName } })
 

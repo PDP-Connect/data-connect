@@ -16,7 +16,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout } from "node:timers/promises";
 
 import {
   __setAfterRefreshSuccessorForTest,
@@ -48,20 +47,35 @@ const OWNER = "owner_local";
 async function waitUntilBlockedOnAdvisoryLock(): Promise<void> {
   const until = Date.now() + 10_000;
   for (;;) {
+    // pg_locks is cluster-wide; another test database may have an unrelated transaction wait.
     // biome-ignore lint/performance/noAwaitInLoops: Poll until the database shows the removal waiting.
     const waiting = await postgresQuery<{ locktype: string }>(
-      "SELECT locktype FROM pg_locks WHERE NOT granted AND pid <> pg_backend_pid()"
+      `SELECT waiting.locktype
+       FROM pg_locks AS waiting
+       WHERE waiting.locktype = 'advisory'
+         AND NOT waiting.granted
+         AND waiting.pid <> pg_backend_pid()
+         AND waiting.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+         AND EXISTS (
+           SELECT 1 FROM pg_locks AS held
+           WHERE held.locktype = waiting.locktype
+             AND held.database = waiting.database
+             AND held.classid = waiting.classid
+             AND held.objid = waiting.objid
+             AND held.objsubid = waiting.objsubid
+             AND held.granted
+             AND held.pid <> waiting.pid
+         )`
     );
     if (waiting.rows.length) {
       assert.deepEqual(
         waiting.rows.map((row) => row.locktype),
         ["advisory"],
-        "the removal must wait for the family lock, holding no refresh row, grant or package"
+        "the removal must wait for one advisory family lock in this test database"
       );
       return;
     }
-    assert.ok(Date.now() < until, "the removal never blocked behind the paused rotation");
-    await setTimeout(10);
+    assert.ok(Date.now() < until, "the removal never waited for the paused rotation's advisory family lock");
   }
 }
 
@@ -128,9 +142,11 @@ for (const kind of ["grant", "package"] as const) {
                   ? revokeGrant(id)
                   : revokeGrantPackage(id);
             removing.catch(() => undefined);
-            await waitUntilBlockedOnAdvisoryLock();
-
-            release();
+            try {
+              await waitUntilBlockedOnAdvisoryLock();
+            } finally {
+              release();
+            }
             const rotated = await rotating;
             // The successor is committed. Rotating it now must wait for the removal, not hold it against the removal.
             const rotatingSuccessor = exchangeOAuthRefreshToken({

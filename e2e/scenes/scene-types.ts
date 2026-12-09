@@ -147,9 +147,9 @@ export type SceneStep =
   | { readonly owner: "pause" | "resume" | "revoke" | "rename"; readonly on: string; readonly name?: string }
   /**
    * The admin chooses their own sign-in name: the check before a first invitation
-   * (`POST /owner/people/first-invite`). Needed before any `invite` step.
+   * (`POST /owner/people/first-invite`). Supply a display name if the fixture admin has none.
    */
-  | { readonly adminSignInName: string }
+  | { readonly adminSignInName: string; readonly adminDisplayName?: string }
   /** The admin makes an invitation (`POST /owner/people/invites`). `{invite:<as>}` in a page path is its token. */
   | { readonly invite: { readonly as: string; readonly name: string } }
   /**

@@ -103,11 +103,12 @@ test("the Forgot password? page lists the recovery code, then what is lost, and 
   // The recovery-code way, as ruled: what to do above the form, the new password's rule under its field, and what a
   // reset does before the button. Each is said once.
   const instruction = html.indexOf("<p>Enter your recovery code and choose a new password.</p>");
-  const rule = html.indexOf(">At least 15 characters.</p>");
+  const field = html.indexOf('id="r-pw"');
+  const rule = html.indexOf('<span id="r-pw-hint">At least 15 characters.</span>');
   const effect = html.indexOf("This signs you out on every device and ends access for your scripts and tools. Apps you approved keep their access; you can end that under Apps.");
   const button = html.indexOf(">Set new password</button>");
-  assert.ok(instruction > code && rule > instruction && effect > rule && button > effect, "instruction, rule, effect, button");
-  assert.ok(html.indexOf('id="r-pw"') < rule, "the rule is under the new password");
+  assert.ok(instruction > code && rule > instruction && effect > rule && button > effect && lost > button, "instruction, rule, effect, button, what is lost");
+  assert.ok(field > instruction && field < rule, "the rule is under the new password");
   assert.equal(html.match(/every device/gu)?.length, 1, "what a reset does is said once");
   assert.equal(html.match(/Enter (?:your|the) recovery code/gu)?.length, 1, "the recovery code is asked for once");
   assert.doesNotMatch(html, /You will need to sign in again|Enter the recovery code you saved/u);
