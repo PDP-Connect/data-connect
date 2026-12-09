@@ -80,3 +80,4 @@ export const SETUP_APPROVAL_DETAILS = "Everything this approval covers";
 export const PARTIAL_SETUP_APPROVAL_DETAILS = "What is known so far about this approval";
 export const READER_UNSTATED = "This way does not say who can read what passes through.";
 export const SETUP_INPUT_SOURCE = "Where to get it";
+export const TRAFFIC_READERS_LABEL = "Who can read the traffic";
