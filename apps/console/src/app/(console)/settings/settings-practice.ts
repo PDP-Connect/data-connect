@@ -14,7 +14,6 @@ export const settingsPracticeNames = [
 	"password",
 	"choose",
 	"ways",
-	"failed-path",
 	"windows",
 	"turning-on",
 	"service-sign-in",
@@ -128,8 +127,6 @@ export function buildSettingsPractice(
 							? failed("provider_unavailable")
 							: name === "failed-configuration"
 								? failed("configuration_stale")
-								: name === "failed-path"
-									? failed("host_path_too_long")
 									: name === "lost-address"
 										? snapshot({
 												status: "down",
@@ -193,8 +190,6 @@ export function buildSettingsPractice(
 						? /couldn.t confirm/
 						: name === "ways"
 							? /Temporary address/
-							: name === "failed-path"
-								? /has a path that is too long/
 								: name === "windows"
 									? /isn't available on Windows yet/
 									: name === "failed-service"

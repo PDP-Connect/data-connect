@@ -78,7 +78,6 @@ const safeCodes = new Set([
   "proof_refresh_unsupported",
   "embedding_contract_unavailable",
   "owner_password_required",
-  "host_path_too_long",
   "host_home_unusable",
   "remote_disconnect_acknowledgment_required",
   "unsupported",
@@ -91,18 +90,6 @@ const unsupportedReasonText: Record<UnsupportedReason, string> = {
     "Where this route can be reached from is not known yet. Set its address, commit the setup, then review it again.",
 };
 const migrationReasons = new Set(["ambiguous", "incompatible", "taken", "conflict", "absent", "inflight", "in_use", "retired"]);
-/**
- * The one sentence that names a folder: the owner's own folder, shown to the owner only, with the
- * longest length allowed and the setting that moves it.
- */
-function pathTooLongMessage(error: unknown): string | null {
-  const detail = error instanceof ReachabilityError ? error.socketPath : undefined;
-  if (!detail || typeof detail.folder !== "string" || !Number.isSafeInteger(detail.bytes) ||
-      !Number.isSafeInteger(detail.limit) || typeof detail.change !== "string") return null;
-  return `Remote access keeps its files in ${detail.folder}. That path is ${detail.bytes} characters, and the most it can be is ${detail.limit}. ` +
-    `Set ${detail.change} to a shorter folder, then restart DataConnect.`;
-}
-
 /** The sentence for an owner whose remote access files cannot be used (see `socket-home.ts`): the folder and what to do. */
 function homeProblemMessage(error: unknown): string | null {
   const problem = error instanceof ReachabilityError ? error.homeProblem : undefined;
@@ -123,11 +110,9 @@ export function publicReachabilityError(error: unknown): { code: string; message
         ? "This route cannot safely refresh its proof. It remains unpublished. Stop it before starting a new route."
         : reason
           ? unsupportedReasonText[reason]
-          : code === "host_path_too_long" && pathTooLongMessage(error)
-            ? pathTooLongMessage(error)!
-            : code === "host_home_unusable" && homeProblemMessage(error)
-              ? homeProblemMessage(error)!
-              : "The reachability operation could not complete. Review its current state before retrying.",
+          : code === "host_home_unusable" && homeProblemMessage(error)
+            ? homeProblemMessage(error)!
+            : "The reachability operation could not complete. Review its current state before retrying.",
   };
 }
 function body(request: Request): Record<string, unknown> {

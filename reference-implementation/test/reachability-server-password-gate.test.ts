@@ -27,7 +27,7 @@ import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
 function policy(signedIn: { on: boolean }) {
-  return serverRoutePolicy({ ownerSignInOn: () => signedIn.on, rsPort: 7663, socketHomeUsable: () => undefined });
+  return serverRoutePolicy({ ownerSignInOn: () => signedIn.on, rsPort: 7663 });
 }
 
 const refusedWith = (code: string) => (error: unknown) => error instanceof ReachabilityError && error.code === code;

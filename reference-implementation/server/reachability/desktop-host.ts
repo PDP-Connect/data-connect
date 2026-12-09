@@ -14,7 +14,7 @@ import { createRemoteAccessRoute } from "./factory.ts";
 import { CHOSEN_WAY_FILE, type StartedReachability } from "./host.ts";
 import type { HostSettingsBridge } from "./host-settings.ts";
 import { parseDesktopLanPauseReason } from "./lan-pause.ts";
-import { HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome, socketHomeFit } from "./socket-home.ts";
+import { HOME_UNUSABLE, REACHABILITY_HOME_ENV, settleDesktopGozarHome } from "./socket-home.ts";
 import { fixStatePaths, inspectStatePaths } from "./state-paths.ts";
 import { createHostSecretBackend, createSealedSecretBackend } from "./secret-backend.ts";
 
@@ -63,19 +63,6 @@ async function observedConsole(dataDir: string, proofKey: string): Promise<Lease
 }
 
 /**
- * Reject a Gozar home whose sockets cannot bind (see `socket-home.ts`) before any provider is
- * contacted. Left alone, the bind fails with EINVAL after review, which the SDK hides as an unexpected
- * fault and which leaves an uncertain route. `change` names the setting that moves the folder.
- */
-export function requireUsableSocketHome(home: string, change: string = REACHABILITY_HOME_ENV): void {
-  const fit = socketHomeFit(home);
-  if (fit.fits) return;
-  const error = new ReachabilityError("host_path_too_long");
-  Object.assign(error, { socketPath: { folder: fit.folder, bytes: fit.bytes, limit: fit.limit, change } });
-  throw error;
-}
-
-/**
  * What remote access reports when the home cannot be settled: the sentence for the owner, under its own
  * code. An error `settleDesktopGozarHome` raised on purpose already holds that sentence; any other failure
  * is wrapped in one.
@@ -102,17 +89,13 @@ export function desktopRoutePolicy(input: {
   passwordReady: () => Promise<boolean>;
   posture: () => Promise<string>;
   observe: () => Promise<{ port: number } | null>;
-  socketHomeUsable: () => void;
 }): { prepare: () => Promise<void>; currentTarget: () => Promise<string> } {
   const requireGates = async () => {
     if (!await input.passwordReady()) throw new ReachabilityError("owner_password_required");
     if (await input.posture() !== "off") throw new ReachabilityError("host_policy_denied");
   };
   return {
-    prepare: async () => {
-      input.socketHomeUsable();
-      await requireGates();
-    },
+    prepare: requireGates,
     currentTarget: async () => {
       await requireGates();
       const listener = await input.observe();
@@ -199,7 +182,6 @@ export async function startDesktopReachability(input: {
       passwordReady,
       posture: async () => (await config.load()).posture,
       observe,
-      socketHomeUsable: () => requireUsableSocketHome(home),
     }),
     owner: input.owner,
     wayFile: join(dataDir, "reachability", CHOSEN_WAY_FILE),

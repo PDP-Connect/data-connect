@@ -6,7 +6,7 @@ import type { HostCapabilities } from "@tnunamak/gozar";
 import type { OwnerReachabilityContext } from "../routes/owner-reachability.ts";
 import { createCredentialCipher, resolveCredentialEncryptionKey, type CredentialCipher } from "../stores/credential-encryption.ts";
 import { ReachabilityError } from "./approvals.ts";
-import { startDesktopReachability, requireUsableSocketHome } from "./desktop-host.ts";
+import { startDesktopReachability } from "./desktop-host.ts";
 import { createRemoteAccessRoute } from "./factory.ts";
 import { loadHostIdentity } from "./identity.ts";
 import type { DesktopLanPauseReason } from "./lan-pause.ts";
@@ -154,16 +154,12 @@ function cipherSource(env: NodeJS.ProcessEnv): () => CredentialCipher | null {
 export function serverRoutePolicy(input: {
   ownerSignInOn: () => boolean;
   rsPort: number;
-  socketHomeUsable: () => void;
 }): { prepare: () => Promise<void>; currentTarget: () => Promise<string> } {
   const requireSignIn = () => {
     if (!input.ownerSignInOn()) throw new ReachabilityError("owner_password_required");
   };
   return {
-    prepare: async () => {
-      input.socketHomeUsable();
-      requireSignIn();
-    },
+    prepare: async () => requireSignIn(),
     currentTarget: async () => {
       requireSignIn();
       return `127.0.0.1:${input.rsPort}`;
@@ -188,7 +184,6 @@ export async function startServerReachability(input: ReachabilityHostInput): Pro
   const gate = serverRoutePolicy({
     ownerSignInOn,
     rsPort: input.rsPort,
-    socketHomeUsable: () => requireUsableSocketHome(home, "PDPP_DATA_DIR"),
   });
   const service = await createRemoteAccessRoute(
     {

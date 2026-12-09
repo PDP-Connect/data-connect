@@ -43,7 +43,6 @@ function policy(over: Partial<Parameters<typeof desktopRoutePolicy>[0]> = {}) {
       probed.push("console");
       return { port: 4311 };
     },
-    socketHomeUsable: () => undefined,
     ...over,
   });
   return { ...built, probed };
