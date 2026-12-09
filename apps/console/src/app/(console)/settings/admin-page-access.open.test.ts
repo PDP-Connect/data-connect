@@ -216,9 +216,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   });
   const privateWords = [paused, removed].flatMap(({ name, signInName, contact }) => [name, signInName, contact]);
   const storageFixtures = [
-    { id: "cin_open_admin_size", subject: owner.subject_id, name: chosenName, bytes: 137_000_000, shown: "137.0 MB" },
-    { id: "cin_open_paused_size", subject: paused.id, name: paused.name, bytes: 281_000_000, shown: "281.0 MB" },
-    { id: "cin_open_removed_size", subject: removed.id, name: removed.name, bytes: 463_000_000, shown: "463.0 MB" },
+    { id: "cin_open_admin_size", subject: owner.subject_id, name: chosenName, bytes: 137_000_000, shown: "137 MB" },
+    { id: "cin_open_paused_size", subject: paused.id, name: paused.name, bytes: 281_000_000, shown: "281 MB" },
+    { id: "cin_open_removed_size", subject: removed.id, name: removed.name, bytes: 463_000_000, shown: "463 MB" },
   ];
   const connectorId = "https://test.pdpp.dev/connectors/open-people-storage";
   const measuredAt = new Date(now * 1000).toISOString();
@@ -255,8 +255,8 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const { document } = view.window;
       assert.equal(document.querySelectorAll('section[aria-label="People"] li').length, 1);
       const text = document.body.textContent ?? "";
-      assert.match(text, /137\.0 MB/);
-      assert.deepEqual(text.match(/\d+/g), ["137", "0"], "no other amount, total, or count is displayed");
+      assert.match(text, /137 MB/);
+      assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
       assert.doesNotMatch(text, /space used by everyone|\b(?:two|three) people\b/i);
     } finally {
       view.window.close();
@@ -271,8 +271,8 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const { document } = view.window;
       assert.equal(document.querySelector('[data-row="server-total"]'), null, "the total covers everyone's data");
       const text = document.body.textContent ?? "";
-      assert.match(text, /137\.0 MB/);
-      assert.deepEqual(text.match(/\d+/g), ["137", "0"], "no other amount, total, or count is displayed");
+      assert.match(text, /137 MB/);
+      assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
     } finally {
       view.window.close();
     }
