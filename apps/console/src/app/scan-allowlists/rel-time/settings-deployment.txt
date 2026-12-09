@@ -1,4 +1,0 @@
-# Files in settings-deployment that still break "rel-time". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/server-checks/access-for-scripts-and-tools/technical/page.tsx
-apps/console/src/app/(console)/settings/remote-access-setting.tsx
-apps/console/src/app/(console)/settings/route-display.ts

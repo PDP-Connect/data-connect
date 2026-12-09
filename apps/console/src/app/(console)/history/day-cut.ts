@@ -3,8 +3,8 @@
 
 import {
   dayOfReadTime,
+  fixedOffsetOrUtc,
   formatReadDate,
-  formatReadDateTime,
   formatReadDayHeading,
   formatReadTime,
   isValidPersonZone,
@@ -13,10 +13,13 @@ import {
   personDateTime as sharedDateTime,
   readStoredTime,
   readTimeDayDistance,
-  TIME_NOT_AVAILABLE,
-  type ReadTime,
+  type PersonZone,
 } from "@pdpp/display/date-words";
 
+import { formatReadRelativeTime, relativeDayWord } from "@pdpp/display/relative-time";
+
+export type { PersonZone } from "@pdpp/display/date-words";
+export { relativeDayWord } from "@pdpp/display/relative-time";
 export { personDateWithYear, personDayHeading, personTime } from "@pdpp/display/date-words";
 
 export const DAY_COOKIE = "dc-day-offset";
@@ -45,9 +48,12 @@ export function personOffsetAt(at: string | number, clock: PersonClock): number 
   const match = /^GMT([+-])(\d{2}):(\d{2})/.exec(zone ?? "");
   return match ? (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) : clock.offset;
 }
+function offsetFromCookie(value: string | undefined): number {
+  return value === undefined || value.trim() === "" ? NaN : Number(value);
+}
 export function reportedPersonOffset(value: string | undefined): number | null {
-  const offset = value === undefined || value.trim() === "" ? NaN : Number(value);
-  return Number.isInteger(offset) && isValidPersonZone(offset) ? offset : null;
+  const offset = offsetFromCookie(value);
+  return isValidPersonZone(offset) ? offset : null;
 }
 export function reportedPersonClock(offsetValue?: string, zoneValue?: string): PersonClock | null {
   const offset = reportedPersonOffset(offsetValue);
@@ -56,10 +62,9 @@ export function reportedPersonClock(offsetValue?: string, zoneValue?: string): P
 }
 
 export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
-  return reportedPersonOffset(value) ?? serverOffset;
+  const offset = offsetFromCookie(value);
+  return fixedOffsetOrUtc(Number.isNaN(offset) ? serverOffset : offset);
 }
-/** A person's zone: a named zone (follows seasonal changes) or a fixed offset in minutes east of UTC. */
-export type PersonZone = number | string;
 
 /**
  * THE day function: the written calendar day, or the day that contains an instant in the person's own zone.
@@ -83,14 +88,6 @@ export function zoneName(zone: PersonZone): string {
   const hoursEast = zone / 60;
   return `Etc/GMT${hoursEast > 0 ? "-" : "+"}${Math.abs(hoursEast)}`;
 }
-/** Relative words use the same language as the other dates shown to the person. */
-export function relativeDayWord(delta: -1 | 0 | 1, language: string, heading = false): string {
-  const word = new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(delta, "day");
-  if (!heading) { return word; }
-  const [first = "", ...rest] = Array.from(word);
-  return first.toLocaleUpperCase(language) + rest.join("");
-}
-
 export function dayLabel(day: string, offset: PersonZone, language: string, now = Date.now()): string {
   const read = readStoredTime(day);
   const days = readTimeDayDistance(read, now, offset);
@@ -99,43 +96,19 @@ export function dayLabel(day: string, offset: PersonZone, language: string, now 
   return formatReadDayHeading(read, language, personDay(now, offset).slice(0, 4));
 }
 
-function clockLabelFrom(read: ReadTime, offset: PersonZone): string {
-  if (read.kind === "calendar-day") return "";
-  if (read.kind === "unreadable" || (read.kind === "instant" && !isValidPersonZone(offset))) return TIME_NOT_AVAILABLE;
-  if (typeof offset === "string") return formatReadTime(read, offset, "en-GB", "2-digit");
-  const frame = new Date(read.kind === "wall-time" ? read.wallMs : read.ms + offset * 60_000);
-  return Number.isFinite(frame.getTime()) ? frame.toISOString().split("T")[1]?.slice(0, 5) ?? "" : TIME_NOT_AVAILABLE;
+export function clockLabel(at: string, zone: PersonZone): string {
+  return formatReadTime(readStoredTime(at), zone, "en-GB", "2-digit");
 }
 
-export function clockLabel(at: string, offset: PersonZone): string {
-  return clockLabelFrom(readStoredTime(at), offset);
-}
-
-export function historyTime(at: string | null, offset: PersonZone, now = Date.now()): string {
-  if (!at) { return ""; }
-  const read = readStoredTime(at);
-  if (read.kind === "instant" && readTimeDayDistance(read, now, offset) === 0) {
-    const minutes = Math.max(0, Math.floor((now - read.ms) / 60_000));
-    if (minutes < 1) return "Just now";
-    if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-  }
-  return clockLabelFrom(read, offset);
-}
-
-/** A history time in the same locale and zone as other dates on the page. */
+/** A history row already sits under its day heading, so a day-only value needs no additional text. */
 export function personHistoryTime(at: string | null, zone: PersonZone, language: string, now = Date.now()): string {
   if (!at) return "";
   const read = readStoredTime(at);
-  if (read.kind === "instant" && readTimeDayDistance(read, now, zone) === 0) {
-    const minutes = Math.max(0, Math.floor((now - read.ms) / 60_000));
-    if (minutes === 0 && language === "en-US") return "Just now";
-    if (minutes < 60) return new Intl.RelativeTimeFormat(language, { numeric: "auto" }).format(-minutes, "minute");
-  }
-  return formatReadTime(read, zone, language);
+  return read.kind === "calendar-day" ? "" : formatReadRelativeTime(read, { now, zone, language });
 }
 
 export function historyQueryZone(offset: number, zone: PersonZone): { offset: number; time_zone?: string } {
-  return typeof zone === "string" ? { offset, time_zone: zone } : { offset: zone };
+  return typeof zone === "string" ? { offset: fixedOffsetOrUtc(offset), time_zone: zone } : { offset: fixedOffsetOrUtc(zone) };
 }
 
 export function historyRange(offset: number, now = Date.now(), zone: PersonZone = offset) {
@@ -161,17 +134,6 @@ export function sentenceDayLabel(day: string, offset: PersonZone, language: stri
   if (days === 1) return relativeDayWord(-1, language);
   return formatReadDate(read, offset, language, now);
 }
-export function startedAgo(at: string, now = Date.now()): string {
-  const read = readStoredTime(at);
-  if (read.kind !== "instant") return formatReadDateTime(read, "UTC", "en-US", now);
-  const minutes = Math.max(0, Math.floor((now - read.ms) / 60_000));
-  if (minutes < 1) { return "a few seconds ago"; }
-  if (minutes < 60) { return `${minutes} minute${minutes === 1 ? "" : "s"} ago`; }
-  const hours = Math.floor(minutes/60);
-  if (hours < 24) { return `${hours} hour${hours === 1 ? "" : "s"} ago`; }
-  const days = Math.floor(hours/24); return `${days} day${days === 1 ? "" : "s"} ago`;
-}
-
 // ── The one date writer ──────────────────────────────────────────────────────────────────────────────────────
 // Every date the console shows is written here, in the person's language and zone, so one page never mixes
 // date styles. The language is the browser's own (Accept-Language on the server, handed to client components by
@@ -200,7 +162,7 @@ export function personLanguage(header: string | null | undefined): string {
 
 /** The language and zone one request writes every date in: Accept-Language, and the same two cookies the day cut reads. */
 export function personDateSettings(acceptLanguage: string | null | undefined, offsetCookie: string | undefined, zoneCookie: string | undefined): { language: string; zone: PersonZone } {
-  const clock = reportedPersonClock(offsetCookie, zoneCookie) ?? { offset: personOffset(undefined) };
+  const clock = reportedPersonClock(offsetCookie, zoneCookie) ?? { offset: personOffset(offsetCookie) };
   return { language: personLanguage(acceptLanguage), zone: zoneOfClock(clock) };
 }
 

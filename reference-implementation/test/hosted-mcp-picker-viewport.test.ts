@@ -276,7 +276,7 @@ for (const size of [
       assert.equal(facts.wholePage, true, "the page scrolls whole");
       // Scrolled to the end, the summary and both buttons are whole in the window.
       assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
-      assert.match(facts.summary, /^1 data source · if you allow now, access ends \d/u, "the same summary, with the term, sits beside the buttons");
+      assert.match(facts.summary, /^1 data source · if you allow now, access ends [A-Z][a-z]{2} \d/u, "the same summary, with the term, sits beside the buttons");
       const facts2 = await measure(page, { reach: false, top: false });
       assert.deepEqual(facts2.covered, [], "scrolled to, the terms sentences are in view");
     } finally {
@@ -385,8 +385,8 @@ test("each case says what it should: a fixed end, no end, under two days, and th
       return ((await summary.textContent()) ?? "").split(approvalSummaryWords.separator)[1];
     };
     // 12:30 on 4 Dec in Auckland: one day ahead of the UTC date, so the date and time are the person's.
-    assert.equal(await say("24h"), "if you allow now, access ends 5 Dec, 12:30");
-    assert.equal(await say("90d"), "if you allow now, access ends 4 Mar 2027");
+    assert.equal(await say("24h"), "if you allow now, access ends Dec 5, 12:30");
+    assert.equal(await say("90d"), "if you allow now, access ends Mar 4, 2027");
     assert.equal(await say("never"), "until you remove it");
   } finally {
     await close(page);
