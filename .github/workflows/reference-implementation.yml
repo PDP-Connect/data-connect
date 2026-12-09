@@ -12,9 +12,9 @@ name: reference-implementation
 #
 # Mirrors PDP-Connect/pdpp's .github/workflows/reference-implementation.yml gate shape
 # (same job names, same classify -> per-suite -> aggregate pattern), so the single
-# `reference-implementation gate` context stays the one thing to promote if this is ever
-# made a required check here -- as of 2026-09-11 it is not; DCO is main's only required
-# status check. Adapted for this repo's package manager (npm workspaces, not pnpm) and
+# `reference-implementation gate` job keeps its meaning; the required check on integration is
+# `reference-implementation passed` (.github/required-checks.json), which also covers the
+# affected-file path where the gate is skipped. Adapted for this repo's package manager (npm workspaces, not pnpm) and
 # Node floor (>=24.15.0, this repo's package.json engines field, matching pdpp's
 # node-version 24).
 #
@@ -543,3 +543,29 @@ jobs:
           fi
 
           exit "${fail}"
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: reference-implementation passed
+    needs:
+      - classify
+      - test-file-ratchets
+      - typecheck-reference
+      - test-reference-shard
+      - affected-feedback
+      - test-reference-implementation
+      - check-vendor-freshness
+      - check-patchright-version
+      - gate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null
