@@ -68,7 +68,7 @@ import {
   searchTimestampMetadataKey,
 } from "../lib/search-record-timestamps.ts";
 import { chartIsVisible } from "./over-time-chart.ts";
-import { buildPeekReadUrl } from "./peek-read-url.ts";
+import { buildPeekReadUrl, RECORD_ADDRESS_UNAVAILABLE } from "./peek-read-url.ts";
 import { attributeSearchHit, shouldIncludeSearchHit } from "./search-hit-attribution.ts";
 import type { SetDescriptor } from "./set-descriptor.ts";
 import { isRealCalendarDay } from "./zone-day.ts";
@@ -3121,7 +3121,7 @@ export async function buildPeek(
       }).catch(() => null);
       connection = exactPage ? resolvePeekConnection(parsed, summaryByConnectionId(exactPage.data)) : null;
       if (!connection) {
-        throw new Error("The record address is currently unavailable.");
+        throw new Error(RECORD_ADDRESS_UNAVAILABLE);
       }
     }
     // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.
