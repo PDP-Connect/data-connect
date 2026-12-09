@@ -461,7 +461,8 @@ async function captureHeldHome(
 ): Promise<{ status: number; observations: NonNullable<ShotRecord["homeSummary"]> }> {
   const hold = proxy.holdSummaryRead()
   const visible = { state: "visible", timeout: 15_000 } as const
-  const warning = page.locator("p").filter({ hasText: "Couldn’t load the Home summary." }).first()
+  // A failed summary read with totals already on screen says it could not update them; with none, that it could not load.
+  const warning = page.locator("p").filter({ hasText: /^Couldn’t (?:load the Home summary|update this)\.$/ }).first()
   let responseFinished = false
   const answered = hold.answered.then(status => { responseFinished = true; return status })
   try {
@@ -485,7 +486,8 @@ async function captureHeldHome(
     } else {
       if (status !== 503) throw new Error(`Expected a scoped summary 503, got ${status}`)
       await warning.waitFor(visible)
-      const retry = warning.getByRole("link", { name: "Try again", exact: true })
+      // The notice puts Try again under its sentence, beside the paragraph, not inside it.
+      const retry = warning.locator("xpath=..").getByRole("link", { name: "Try again", exact: true })
       await retry.waitFor(visible)
       const target = await retry.getAttribute("href")
       if (!target) throw new Error("Home summary retry link is missing its destination")
