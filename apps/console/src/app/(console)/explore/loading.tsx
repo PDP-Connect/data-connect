@@ -18,10 +18,9 @@ export default function ExploreLoading() {
   return (
     <RecordroomShellWithPalette host="this server">
       <div className="mx-auto w-full max-w-5xl">
-        <NamedPageLoadingSkeleton label="records" rows={8} shape="list" showSlowLoad title="Explore" />
-        <p aria-live="polite" className="rr-g-text-small mt-4 text-muted-foreground" role="status">
-          {EXPLORE_LOADING_MESSAGE}
-        </p>
+        <NamedPageLoadingSkeleton label="records" rows={8} shape="list" title="Explore">
+          <p aria-hidden className="rr-g-text-small mt-4 text-muted-foreground">{EXPLORE_LOADING_MESSAGE}</p>
+        </NamedPageLoadingSkeleton>
       </div>
     </RecordroomShellWithPalette>
   );

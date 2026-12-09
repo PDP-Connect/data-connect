@@ -1,14 +1,22 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { historyBounds, historyDates, type HistoryInput } from "../lib/history-query.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
-import { historyDates, type HistoryInput } from "../lib/history-query.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const input = {first:"1970-01-01",last:"2026-11-29",offset:120,days:7};
+
+test("history bounds use UTC for an unknown numeric zone and prefer a reported named zone", () => {
+  for (const offset of [-800, -721, 840.5, 841]) {
+    const day = "2026-03-08";
+    assert.deepEqual(historyBounds({ ...input, day, offset }), ["2026-03-08T00:00:00.000Z", "2026-03-09T00:00:00.000Z"]);
+    assert.deepEqual(historyBounds({ ...input, day, offset, time_zone: "America/Los_Angeles" }),
+      ["2026-03-08T08:00:00.000Z", "2026-03-09T07:00:00.000Z"]);
+  }
+});
 
 test("SQLite discovery preserves active-day pages, gaps and global first day", async () => {
   initDb();
@@ -89,14 +97,17 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
     assert.deepEqual(seen,["equal-2","equal-1","equal-0"]);
 
     for (const [id, at, day, time_zone, offset] of [
-      ["spring", "2026-03-08T04:30:00.000Z", "2026-03-07", "America/New_York", -240],
+      ["spring", "2026-03-09T03:30:00.000Z", "2026-03-08", "America/New_York", -300],
       ["fall", "2026-11-01T07:30:00.000Z", "2026-11-01", "America/Los_Angeles", -480],
+      ["past-midnight", "2026-03-08T07:55:00.000Z", "2026-03-07", "America/Los_Angeles", -480],
+      ["unknown-west", "2026-03-11T00:05:00.000Z", "2026-03-11", undefined, -800],
+      ["unknown-east", "2026-03-12T23:55:00.000Z", "2026-03-12", undefined, 841],
     ] as const) {
       const event = { actorType:"runtime", connectorId:"mail", connectorInstanceId:"equal-account",
         data:{}, eventType:"run.completed", occurredAt:at, runId:id, status:"succeeded" };
       if (client) await writePostgresRunHistoryForSpineEvent(systemScope("test run-history write"), client,event);
       else writeSqliteRunHistoryForSpineEventOn(systemScope("test run-history write"), event,getDb());
-      const range = { first:"1970-01-01", last:day, time_zone, offset,
+      const range = { first:day, last:day, offset, ...(time_zone ? { time_zone } : {}),
         connection_id:"equal-account", subject_id:"owner_local", scope:personScopeFromCheckedSubject("owner_local", "owner_session") };
       const days = await readSyncHistory({...range, days:1},backend,query);
       assert.equal(days.mode,"days");
@@ -104,7 +115,9 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
       assert.equal(days.data[0]?.day,day);
       const detail = await readSyncHistory({...range, day},backend,query);
       assert.equal(detail.mode,"syncs");
-      if (detail.mode === "syncs") assert.deepEqual(detail.data.map(row=>row.id),[id]);
+      if (detail.mode !== "syncs" || days.mode !== "days") throw Error("mode");
+      assert.deepEqual(detail.data.map(row => [row.id, row.at]), [[id, at]]);
+      assert.equal(detail.data[0]?.at, days.data[0]?.last_at);
     }
   } finally {client?.release();await pool?.end();}
 }

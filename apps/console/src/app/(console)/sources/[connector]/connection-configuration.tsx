@@ -282,7 +282,7 @@ function ConfigEditor({
         />
       ) : null}
 
-      {config.active_revision?.set_at ? <p className="pdpp-body text-muted-foreground">{config.active_revision.origin === "migration" || config.active_revision.source_of_change.startsWith("migration:") ? `DataConnect updated this setting on ${personDate(config.active_revision.set_at, zone, language, now)}.` : `Last changed ${formatRelative(new Date(config.active_revision.set_at), now)}.`}</p> : null}
+      {config.active_revision?.set_at ? <p className="pdpp-body text-muted-foreground">{config.active_revision.origin === "migration" || config.active_revision.source_of_change.startsWith("migration:") ? `DataConnect updated this setting on ${personDate(config.active_revision.set_at, zone, language, now)}.` : `Last changed ${formatRelative(config.active_revision.set_at, now, { language, zone })}.`}</p> : null}
     </ConfigShell>
   );
 }

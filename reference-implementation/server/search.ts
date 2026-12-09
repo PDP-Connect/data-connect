@@ -106,6 +106,7 @@ import { mapSearchFanout } from "./search-fanout.ts";
 import { assertCurrentStorageGeneration, currentStorageGeneration } from "./storage-generation.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 import { countDirtySearchIndexScopes } from "./stores/search-index-dirty-store.ts";
+import { nowIso, zoneStoredUtcTimestamp } from "./utc-timestamp.ts";
 
 type JsonObject = Record<string, unknown>;
 const FTS_TERM_SEPARATOR = /\s+/;
@@ -639,15 +640,15 @@ const postgresSearchIndexStore: LexicalSearchStore = {
   }): Promise<void> {
     await postgresQuery(
       `
-      INSERT INTO lexical_search_snapshots(snapshot_id, query_digest, plan_hash, results_json)
-      VALUES ($1, $2, $3, $4::jsonb)
+      INSERT INTO lexical_search_snapshots(snapshot_id, query_digest, plan_hash, results_json, created_at)
+      VALUES ($1, $2, $3, $4::jsonb, $5)
       ON CONFLICT(snapshot_id) DO UPDATE SET
         query_digest = excluded.query_digest,
         plan_hash = excluded.plan_hash,
         results_json = excluded.results_json,
-        created_at = (now() AT TIME ZONE 'utc')::text
+        created_at = excluded.created_at
       `,
-      [snapshotId, query, planHash, resultsJson]
+      [snapshotId, query, planHash, resultsJson, nowIso()]
     );
   },
   recordsCountNonDeleted: ({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) =>
@@ -714,7 +715,7 @@ const sqliteSearchIndexStore: LexicalSearchStore = {
     planHash: string;
     resultsJson: string;
   }) => {
-    exec(referenceQueries.searchSnapshotsInsert, [snapshotId, query, planHash, resultsJson]);
+    exec(referenceQueries.searchSnapshotsInsert, [snapshotId, query, planHash, resultsJson, nowIso()]);
   },
   recordsCountNonDeleted: ({ connectorInstanceId, stream }: { connectorInstanceId: string; stream: string }) => {
     const row = getOne(referenceQueries.searchRecordsCountNonDeleted, [connectorInstanceId, stream]);
@@ -3624,7 +3625,7 @@ function materializeSnapshot(row: LexicalSnapshotRow | null): SearchLexicalSnaps
   if (!row) {
     return null;
   }
-  const createdAt = new Date(`${row.created_at}Z`).getTime();
+  const createdAt = Date.parse(zoneStoredUtcTimestamp(row.created_at));
   if (Number.isFinite(createdAt) && Date.now() - createdAt > SNAPSHOT_TTL_MS) {
     return null;
   }
