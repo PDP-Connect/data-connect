@@ -52,7 +52,7 @@ test("an approved outcome names each question’s Copy button and shows the acce
     questions,
     outcome: { state: "approved", name: "Example", address: null, clientId: "client-example" },
   }));
-  assert.ok(html.includes("This app can read your data now"), html);
+  assert.ok(html.includes("Example can read your data now"), html);
   assert.ok(html.includes("Try asking"), html);
   const dom = new JSDOM(html);
   try {
