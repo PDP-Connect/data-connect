@@ -16,6 +16,7 @@ import { runConnectorMaintenanceSweep } from "../server/connector-maintenance-sw
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { type ConsentChallengeRecord, createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
+import { systemScope } from "../server/person-scope.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
@@ -54,8 +55,9 @@ async function assertSweepExpiresAbandonedSignIns(): Promise<void> {
   await store.create(scopeFor("owner_local"), challenge("approved_then_lapsed", NOW - 1000));
   await store.consume(scopeFor("owner_local"), "approved_then_lapsed", "accepted", "sha256:d", NOW - 2000);
 
-  assert.equal(await store.expireDue(NOW, -1), 0, "a negative limit marks nothing instead of everything");
-  assert.equal(await store.expireDue(NOW, 2), 2, "a round marks at most its limit");
+  const sweepScope = systemScope("consent expiry sweep test");
+  assert.equal(await store.expireDue(sweepScope, NOW, -1), 0, "a negative limit marks nothing instead of everything");
+  assert.equal(await store.expireDue(sweepScope, NOW, 2), 2, "a round marks at most its limit");
   const afterOne = await statuses();
   assert.equal(Object.values(afterOne).filter((status) => status === "expired").length, 2);
 

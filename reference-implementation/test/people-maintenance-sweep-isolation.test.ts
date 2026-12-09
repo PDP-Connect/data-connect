@@ -189,7 +189,7 @@ test("consent expiry sweep expires the due person's challenge without touching t
   const rows = () => readOwned(`SELECT id AS key, owner_subject_id AS subject, * FROM consent_challenges ORDER BY key`);
   const before = rows();
   assert.equal(before.find((row) => row.key === "challenge_fixture_fresh")?.status, "pending");
-  assert.equal(await store.expireDue(Date.parse(due), 1), 1);
+  assert.equal(await store.expireDue(TEST_SYSTEM_SCOPE, Date.parse(due), 1), 1);
   const after = rows();
   assert.deepEqual(assertOwnedDelta(before, after, people.A.subject), ["challenge_fixture_due"]);
   assert.equal(after.find((row) => row.key === "challenge_fixture_due")?.status, "expired");

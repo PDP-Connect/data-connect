@@ -4,7 +4,7 @@
 /** Durable, single-use storage for the console consent handoff. */
 
 import { getDb, runWithSqliteBusyRetry } from "../db.ts";
-import { type PersonScope, requirePersonScope } from "../person-scope.ts";
+import { type PersonScope, requirePersonScope, type SystemScope, requireSystemScope } from "../person-scope.ts";
 import { isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 
 export type ConsentChallengeStatus = "accepted" | "expired" | "pending" | "rejected";
@@ -53,7 +53,7 @@ export interface ConsentChallengeStore {
    * an abandoned sign-in never reads or decides the row, so the lazy expiry in
    * `readPending`/`consume` never runs for it; this is the bounded sweep that does.
    */
-  expireDue: (now: number, limit: number) => Promise<number>;
+  expireDue: (scope: SystemScope, now: number, limit: number) => Promise<number>;
   readPending: (scope: PersonScope, id: string, now?: number) => Promise<ConsentChallengeRecord | null>;
   saveNativeReview: (scope: PersonScope, id: string, review: NativeConsentReview, now?: number) => Promise<boolean>;
   /**
@@ -179,7 +179,8 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
           .run(...values)
       );
     },
-    async expireDue(now, limit) {
+    async expireDue(scope: SystemScope, now, limit) {
+      requireSystemScope(scope);
       const nowIso = iso(now);
       // A negative LIMIT means "no limit" in SQLite; a bound that is not a whole count marks nothing.
       const bound = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
