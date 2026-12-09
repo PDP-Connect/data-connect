@@ -708,14 +708,17 @@ export async function listPersonRetainedBytes(scope: PersonScope): Promise<Map<s
  * What the server stores, each stored thing once: every owned connection's records, history and rejections, plus
  * only the blobs it stored itself (`blob_owned_bytes`), the same count each person's own Storage page uses. A blob is
  * content-addressed, so two people's connections can bind one blob; `listPeopleRetainedBytes` counts it for both,
- * so the people's sizes can add up to more than this. Null until every owned connection was measured once or holds
- * nothing, the same rule as a person's size; a server with no owned connection stores nothing, 0. One summary row
+ * so the people's sizes can add up to more than this. Only owned connections (a person's) count; data no person
+ * owns is not in the total. The figures are the ones each change keeps up to date, so the total is null ("Working out
+ * the size") while any owned connection has never been measured, or is marked for a recount (`dirty`): a failed size
+ * change, a bulk delete or a reset leaves that mark, and its figures may be wrong until the recount clears it. A
+ * connection that holds nothing counts as 0; a server with no owned connection stores nothing, 0. One summary row
  * per connection is read; no record is. Install-wide: the caller declares it with a `SystemScope`.
  */
 export async function readServerStoredBytes(scope: SystemScope): Promise<number | null> {
   requireSystemScope(scope);
   const [row] = await sqlAll<{ stored_bytes: number | string | null }>(
-    `SELECT CASE WHEN COUNT(*) = COALESCE(SUM(CASE WHEN r.measured_at IS NOT NULL OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END), 0)
+    `SELECT CASE WHEN COUNT(*) = COALESCE(SUM(CASE WHEN (r.measured_at IS NOT NULL AND r.dirty = 0) OR (${EMPTY_UNMEASURED_CONNECTION_SQL}) THEN 1 ELSE 0 END), 0)
               THEN COALESCE(SUM(
                 r.current_record_json_bytes + r.record_history_json_bytes + r.record_rejection_payload_bytes
                 + r.blob_owned_bytes), 0) END AS stored_bytes
