@@ -1608,7 +1608,7 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
     return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
-  const count = !live && sources.length ? `<p class="pdpp-caption" data-approval-source-count>${ui.escapeHtml(approvalSourceCount(sources.length))}</p>` : "";
+  const count = sources.length ? `<p class="pdpp-caption" data-approval-source-count>${ui.escapeHtml(approvalSourceCount(sources.length))}</p>` : "";
   return `<section class="hosted-ui-consent-kinds hosted-ui-surface" data-surface="human"><h2 class="pdpp-title">${approvalLabels.read}</h2>${note ? `<p class="pdpp-caption" data-approval-note>${ui.escapeHtml(note)}</p>` : ""}${count}${groups}${live ? '<p data-hosted-consent-summary hidden>Nothing selected yet.</p>' : ""}</section>`;
 }
 
@@ -3046,9 +3046,16 @@ ${hiddenInputs(hidden, ui)}
       ...approvalSections({
         identity: renderSingleConsentIdentity(client, ui, "", knownRedirectHost([returnTo])),
         duration: renderApprovalDuration(duration, ui),
-        after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(client), ui, [buildHostedMcpRetentionSentence(consentSentenceName(client))], keep)),
+        after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(client), ui, [buildHostedMcpRetentionSentence(consentSentenceName(client))], keep), renderFinalHeldDataDisclosure(consentSentenceName(client), ui)),
         read: renderConsentKinds(sources, ui),
       }),
+      renderConsentDetails(ui.renderKeyValueList([
+        { label: "Returns to", value: returnTo },
+        ...sources.map(source => ({
+          label: source.name,
+          value: source.streams.map(stream => stream.name).join(", "),
+        })),
+      ])),
       renderConsentActionPair([allow, deny].join("\n"), renderReviewedConfirmation()),
     ].join("\n"),
     consoleStyle: true,

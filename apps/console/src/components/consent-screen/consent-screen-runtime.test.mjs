@@ -126,7 +126,7 @@ test("verified state uses one trust line and plain consumer actions", () => {
   assert.equal(view.queryByText("The name is what the app calls itself."), null);
   assert.equal(view.queryByRole("button", { name: "What does this mean?" }), null);
   assert.ok(view.getByRole("button", { name: "Allow" }));
-  assert.ok(view.getByRole("button", { name: "Don't allow" }));
+  assert.ok(view.getByRole("button", { name: "Don’t allow" }));
   assertPlainCopy(view.container);
 });
 
@@ -251,7 +251,7 @@ test("demo decisions never call a server action", () => {
   );
   fireEvent.click(view.getByRole("checkbox", { name: "Spotify" }));
   fireEvent.click(view.getByRole("button", { name: "Allow" }));
-  fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
+  fireEvent.click(view.getByRole("button", { name: "Don’t allow" }));
   assert.equal(accepted, false);
   assert.equal(rejected, false);
 });
@@ -783,7 +783,7 @@ test("the screen signs as DataConnect and shows the end date as plain text with 
   assertPlainCopy(view.container);
 });
 
-for (const button of ["Allow", "Don't allow"]) {
+for (const button of ["Allow", "Don’t allow"]) {
   test(`a successful ${button} follows its own returned redirect`, async () => {
     const originalWindow = globalThis.window;
     let destination = null;
@@ -848,9 +848,9 @@ test("a failed decision gives a plain next step and leaves both decisions usable
   });
   assert.equal(view.getByRole("alert").textContent, failure.message);
   assert.equal(view.getByRole("button", { name: "Allow" }).disabled, false);
-  assert.equal(view.getByRole("button", { name: "Don't allow" }).disabled, false);
+  assert.equal(view.getByRole("button", { name: "Don’t allow" }).disabled, false);
   await act(async () => {
-    fireEvent.click(view.getByRole("button", { name: "Don't allow" }));
+    fireEvent.click(view.getByRole("button", { name: "Don’t allow" }));
   });
   assert.equal(view.getByRole("alert").textContent, failure.message);
   assert.deepEqual({ accepted, rejected }, { accepted: 1, rejected: 1 });
@@ -973,7 +973,7 @@ test("no data sources keeps denial and add-source actions without duration or a 
   assert.equal(view.queryByText("How long"), null);
   assert.equal(view.queryByText("Tick at least one data source."), null);
   assert.ok(view.getByRole("link", { name: "Add a data source" }).className.includes("pdpp-btn"));
-  await act(async () => fireEvent.click(view.getByRole("button", { name: "Don't allow" })));
+  await act(async () => fireEvent.click(view.getByRole("button", { name: "Don’t allow" })));
   assert.equal(denied, 1);
   assert.ok(view.getByText("DataConnect"));
 });
@@ -1274,11 +1274,11 @@ test("B3 missing retention statement stays visible",()=>{
  const v=pickerRegressionView();assert.ok(v.getByText("This app did not say how long it keeps your data."));
 });
 test("B4 owner-safe server rejection stays visible",async()=>{
- const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
+ const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don’t allow"})));
  assert.equal(v.getByRole("alert").textContent,"This request has expired.");
 });
 test("a failed approval is said in the page, above the bar, never inside it",async()=>{
- const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don't allow"})));
+ const v=pickerRegressionView();await act(async()=>fireEvent.click(v.getByRole("button",{name:"Don’t allow"})));
  const alert=v.getByRole("alert");
  const bar=v.container.querySelector(".rr-g-page__submit");
  assert.ok(bar&&!bar.contains(alert),"the error is outside the pinned bar");
@@ -1298,7 +1298,7 @@ test("the bar is pinned only while it takes at most a third of the window, and t
  assert.equal(bar().dataset.bar,"flow");assert.equal(bar().hasAttribute("data-sticky"),false);
  // Same bar: the same summary and both buttons, now in the page's flow.
  assert.equal(bar().querySelector("p").textContent,summary);
- assert.ok(bar().contains(v.getByRole("button",{name:"Allow"}))&&bar().contains(v.getByRole("button",{name:"Don't allow"})));
+ assert.ok(bar().contains(v.getByRole("button",{name:"Allow"}))&&bar().contains(v.getByRole("button",{name:"Don’t allow"})));
  bar().getBoundingClientRect=()=>({...box(),height:was/3});
  act(()=>{window.dispatchEvent(new window.Event("resize"))});
  assert.equal(bar().dataset.bar,"pinned");
@@ -1599,7 +1599,7 @@ test("a review pins the same decision bar as the picker, with the duration in it
   const bar = view.container.querySelector(".rr-g-page__submit[data-sticky]");
   assert.ok(bar, "the bar is pinned");
   assert.ok(within(bar).getByRole("button", { name: /^Allow/ }));
-  assert.ok(within(bar).getByRole("button", { name: "Don't allow" }));
+  assert.ok(within(bar).getByRole("button", { name: "Don’t allow" }));
   const picker = render(
     createElement(ConsentScreen, {
       acceptAction: async () => ({ ok: true, redirectUrl: "" }),

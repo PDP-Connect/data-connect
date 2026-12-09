@@ -192,7 +192,7 @@ test("a request from an app the server has no record of says so, offers only Rem
       assert.match(html, /This server has no record of the app that sent this request\. Start again from the app\./);
       assert.match(html, /This request can\u2019t be approved/);
       assert.match(html, />Remove this request</);
-      assert.doesNotMatch(html, />Allow<|>Don't allow<|confirm=1|could not be updated/);
+      assert.doesNotMatch(html, />Allow<|>Don’t allow<|confirm=1|could not be updated/);
       assert.equal((html.match(/<button/g) ?? []).length, 1);
       // The raw text is only inside the folded Technical details.
       const [shown = "", folded = ""] = html.split(/<details[^>]*>/);
