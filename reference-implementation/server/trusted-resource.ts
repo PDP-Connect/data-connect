@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { isIPv4 } from "node:net";
+import { isThisDeviceHost } from "./this-device-host.ts";
 
 /**
  * Canonical resource bases come from valid configured URLs or a valid loopback
@@ -55,19 +55,7 @@ function normalizePublishedUrl(value: unknown): string | null {
 }
 
 export function isLoopbackListenHost(host: unknown): boolean {
-	if (typeof host !== "string") {
-		return false;
-	}
-
-	const normalized = host.toLowerCase();
-	if (
-		normalized === "localhost" ||
-		normalized === "::1" ||
-		normalized === "[::1]"
-	) {
-		return true;
-	}
-	return isIPv4(host) && Number(host.slice(0, host.indexOf("."))) === 127;
+	return typeof host === "string" && isThisDeviceHost(host);
 }
 
 /**

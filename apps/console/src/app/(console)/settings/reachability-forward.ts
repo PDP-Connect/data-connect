@@ -8,7 +8,7 @@ import { unstable_rethrow } from "next/navigation";
 // It is not a Server Action on purpose: Next.js runs one client's Server Actions one at
 // a time, so a request waited behind every earlier one, such as the page's own polling.
 import { cookies } from "next/headers";
-import { getAsInternalUrl, getOwnerSessionCookieHeader, getOwnerToken, getRsInternalUrl } from "../lib/owner-token.ts";
+import { getAsInternalUrl, getOwnerSessionCookieHeader, getOwnerToken, getRsInternalUrl, referenceFetch } from "../lib/owner-token.ts";
 import { type PublicError, publicError } from "./reachability-errors.ts";
 
 export type ReachabilityResult = { ok: true; data: unknown } | ({ ok: false } & PublicError);
@@ -52,13 +52,13 @@ export async function forwardReachability(
     const session = body === undefined ? null : await getOwnerSessionCookieHeader();
     let csrf = !session ? undefined : (await cookies()).get("pdpp_owner_csrf")?.value;
     if (session && !csrf) {
-      const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
+      const page = await referenceFetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
       csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length);
     }
     if (controller.signal.aborted) throw new Error("dropped");
     // The deadline covers the request to the reference server, not reading the token.
     deadline = setTimeout(() => controller.abort(), FORWARD_DEADLINE_MS);
-    const response = await fetch(url, {
+    const response = await referenceFetch(url, {
       signal: controller.signal,
       method: body === undefined ? "GET" : "POST",
       cache: "no-store",
