@@ -3,8 +3,9 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assertTestDatabaseMarker } from "../server/postgres-test-database-guard.ts";
@@ -75,7 +76,7 @@ async function requirePostgresUrl(value: string | undefined): Promise<string> {
   return url;
 }
 
-function runChild(caseId: CaseId, postgresUrl: string, caseOutputPath: string): Promise<ChildResult> {
+function runChild(caseId: CaseId, postgresUrl: string, caseOutputPath: string, dataDir: string): Promise<ChildResult> {
   const definition = CASE_DEFINITIONS[caseId];
   // Boot-time schedule auto-enrollment stays OFF for seam cases, for the same
   // reason it is off under the main test runner: a case that seeds a connection
@@ -90,6 +91,9 @@ function runChild(caseId: CaseId, postgresUrl: string, caseOutputPath: string): 
   const env: NodeJS.ProcessEnv = {
     PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT: "1",
     ...process.env,
+    // The cases share one database, and a database remembers the server identity it was first started
+    // with. One data folder for all cases keeps the identity file that goes with it.
+    PDPP_DATA_DIR: dataDir,
     PDPP_TEST_POSTGRES_URL: postgresUrl,
   };
   if (definition.outputRequired) {
@@ -181,11 +185,11 @@ async function readCaseOutput(caseId: CaseId, path: string): Promise<CaseOutput>
   return parsed;
 }
 
-async function executeCase(caseId: CaseId, postgresUrl: string): Promise<void> {
+async function executeCase(caseId: CaseId, postgresUrl: string, dataDir: string): Promise<void> {
   const definition = CASE_DEFINITIONS[caseId];
   const caseOutputPath = resolve(CASE_OUTPUT_ROOT, `${caseId}.json`);
   await rm(caseOutputPath, { force: true });
-  const result = await runChild(caseId, postgresUrl, caseOutputPath);
+  const result = await runChild(caseId, postgresUrl, caseOutputPath, dataDir);
   const events = terminalEvents(caseId, result);
   const output = await readCaseOutput(caseId, caseOutputPath);
   const evidence: CaseEvidence = {
@@ -223,14 +227,19 @@ export async function runSeam(argv = process.argv.slice(2)): Promise<void> {
   await rm(RECEIPT_PATH, { force: true });
   await mkdir(CASE_OUTPUT_ROOT, { recursive: true });
   const missing = new Map<CaseId, string[]>();
-  for (const caseId of CASE_EXECUTION_ORDER) {
-    const absent = missingInputs(caseId);
-    if (absent.length > 0) {
-      missing.set(caseId, absent);
-      continue;
+  const dataDir = await mkdtemp(join(tmpdir(), "pdpp-pr89-seam-data-"));
+  try {
+    for (const caseId of CASE_EXECUTION_ORDER) {
+      const absent = missingInputs(caseId);
+      if (absent.length > 0) {
+        missing.set(caseId, absent);
+        continue;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: Cases share one PostgreSQL database and must not overlap.
+      await executeCase(caseId, postgresUrl, dataDir);
     }
-    // biome-ignore lint/performance/noAwaitInLoops: Cases share one PostgreSQL database and must not overlap.
-    await executeCase(caseId, postgresUrl);
+  } finally {
+    await rm(dataDir, { force: true, recursive: true });
   }
   if (missing.size > 0) {
     const details = [...missing.entries()].map(([caseId, paths]) => `${caseId}: ${paths.join(", ")}`).join("\n");

@@ -622,6 +622,19 @@ test("terminal setup disposition keeps a draft out of sync groups and carries sh
   assert.match(card.what, UNVERIFIED_ZERO_COPY_RE);
 });
 
+test("an archived entry has no syncs: it forms no group and puts no stream on schedule", () => {
+  const model = buildSyncsViewModel({
+    connectors: [
+      connector({ connection_id: "cin_live", streams: ["alpha"] }),
+      connector({ connection_id: "cin_archived", source_visibility: "archived", status: "paused", streams: ["beta", "gamma"] }),
+    ],
+    runs: [],
+  });
+  assert.equal(model.band.onSchedule, 1);
+  assert.deepEqual(model.groups.map((group) => group.connectionId), ["cin_live"]);
+  assert.equal(model.totalGroupCount, 1);
+});
+
 test("a draft connection counts toward needYourHand and inflates onSchedule by zero", () => {
   const model = buildSyncsViewModel({
     connectors: [draftConnector(), connector({ connection_id: "cin_healthy" })],

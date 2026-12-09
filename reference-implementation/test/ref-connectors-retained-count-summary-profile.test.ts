@@ -16,8 +16,8 @@
  * Proves:
  *   1. The pinned field set is exactly `connection_id`, `connector_id`,
  *      `connector_instance_id`, `display_name`, `connector_display_name`,
- *      `status`, `revoked_at`, `total_records`, `total_records_state`,
- *      `acquisition_coverage`.
+ *      `status`, `revoked_at`, `source_visibility`, `total_records`,
+ *      `total_records_state`, `acquisition_coverage`.
  *   2. `total_records`/`total_records_state` mirror the evidence-first
  *      derivation exactly (known/known_zero/stale/unobserved).
  *   3. `acquisition_coverage.latest_batch` is the most recent acquisition
@@ -102,6 +102,7 @@ const PINNED_KEYS = [
   "connector_instance_id",
   "display_name",
   "revoked_at",
+  "source_visibility",
   "status",
   "total_records",
   "total_records_state",
@@ -413,6 +414,7 @@ withBothBackends(
     assert.equal(retainedRow.connector_display_name, fullRow.connector_display_name);
     assert.equal(retainedRow.status, fullRow.status);
     assert.equal(retainedRow.revoked_at, fullRow.revoked_at ?? null);
+    assert.equal(retainedRow.source_visibility, fullRow.source_visibility);
     assert.equal(retainedRow.total_records, fullRow.total_records);
     assert.equal(retainedRow.total_records_state, fullRow.total_records_state);
     assert.equal(
