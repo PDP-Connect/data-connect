@@ -1404,7 +1404,9 @@ function build(
 	if (template === "/_ref/connectors/:connectorId/manual-upload-set")
 		body = { artifact_ids: [t.ids.artifactId as string] };
 	if (template === "/consent/review" || template === "/consent/approve" || template === "/consent/deny")
-		body = { request_uri: A.pendingConsent.requestUri };
+		body = template === "/consent/approve"
+			? { confirm_reviewed_decision: "1", request_uri: A.pendingConsent.requestUri }
+			: { request_uri: A.pendingConsent.requestUri };
 	if (template === "/device/approve" || template === "/device/deny" || template === "/device/lookup")
 		body = { user_code: t.ids.userCode };
 	if (template === "/_ref/dev/playground/session") body = { backend: "neko" };

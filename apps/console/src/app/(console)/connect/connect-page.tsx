@@ -10,10 +10,11 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
 import { Steps, type SetupStep } from "../components/steps.tsx";
 import { CopyField } from "../components/copy-field.tsx";
+import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { SIGNED_OUT_VERDICT, SignInAgainLink } from "../components/signed-out.tsx";
 import { Button, buttonClass } from "../components/button.tsx";
-import { approvalAppName, approvalIdentity, localAppName } from "@pdpp/display";
+import { approvalAppName, approvalIdentity, approvalLabels, localAppName } from "@pdpp/display";
 import { appSecondLine } from "../apps/app-rows.tsx";
 import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
@@ -93,16 +94,23 @@ export function ConnectView({
   const member = serverAddress.member === true;
   // The read that says whether this person runs the server did not come back: say so, and offer a retry.
   const unread = serverAddress.unread === true;
+  const sameWifiPaused = serverAddress.kind === "unknown" ? serverAddress.sameWifiPaused : undefined;
   const mcpUrl = serverAddress.mcpUrl;
   if (signedOut) {
     return <TaskPage title={SIGNED_OUT_VERDICT} submit={<SignInAgainLink className={primaryActionClass} />} />;
   }
-  if (outcome?.state === "refused" || outcome?.state === "expired") {
-    const refused = outcome.state === "refused";
+  if (outcome?.state === "expired") {
+    // Only the app can send a new request, so the page names it and sends the person there, or on to Home.
+    return <TaskPage
+      title={`The request from ${approvalAppName(outcome.name, "this app")} ran out.`}
+      intro={`Nothing was shared. Go back to ${approvalAppName(outcome.name, "the app")} and ask again.`}
+      submit={<Link className={primaryActionClass} href="/">{approvalLabels.home}</Link>} />;
+  }
+  if (outcome?.state === "refused") {
     const startAgainHref = assistant ? `/connect-an-app?app=${encodeURIComponent(assistant.id)}` : "/connect-an-app";
     return <TaskPage
-      title={refused ? `You did not allow ${approvalAppName(outcome.name, "this app")}.` : "That request ran out."}
-      intro={refused ? `${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.` : "Nothing was shared. Start again to send a new request."}
+      title={`You did not allow ${approvalAppName(outcome.name, "this app")}.`}
+      intro={`${approvalAppName(outcome.name, "This app")} can’t read your data. Nothing was shared.`}
       submit={<Link className={primaryActionClass} href={startAgainHref} onClick={onStartAgain}>Start again</Link>} />;
   }
   if (!assistant)
@@ -115,9 +123,9 @@ export function ConnectView({
         <RowGroup label="Your assistant">
           <AssistantRows sameComputer={sameComputer} />
         </RowGroup>
-        {unknownServer && member ? <p className="rr-g-second">{MEMBER_ADDRESS_ASK}</p> : null}
+        {unknownServer && sameWifiPaused === undefined && member ? <p className="rr-g-second">{MEMBER_ADDRESS_ASK}</p> : null}
         {unknownServer && unread ? <AddressUnread href="/connect" /> : null}
-        {unknownServer && !member && !unread ? (
+        {unknownServer && sameWifiPaused === undefined && !member && !unread ? (
           <RowGroup note={SERVER_ADDRESS_UNCHECKED}>
             <Row external href={keyStorageSetupGuide} name="Server setup guide" />
           </RowGroup>
@@ -159,7 +167,8 @@ export function ConnectView({
           returnHost: knownAppPlace(app.place),
         });
         return (
-          <div key={app.pendingId}>
+          // Each request is one stack, so it keeps the group's row spacing under "Review requests".
+          <div className="rr-g-stack" key={app.pendingId}>
             <p className="rr-g-second"><bdi>{identity.title}</bdi></p>
             {identity.address ? <p className="rr-g-second"><bdi>{identity.address}</bdi></p> : null}
             {identity.warning ? <p className="rr-g-second">{identity.warning}</p> : null}
@@ -284,7 +293,13 @@ export function ConnectView({
       ) : undefined,
     });
   }
-  if (blocked && unread) {
+  if (sameWifiPaused !== undefined) {
+    steps.push({
+      title: "Server address",
+      state: "current",
+      content: <SameWifiPausedNotice reason={sameWifiPaused} />,
+    });
+  } else if (blocked && unread) {
     steps.push({
       title: "Couldn’t check how this server is reached",
       state: "current",
@@ -346,6 +361,7 @@ export function ConnectView({
             <li key={step}>{step.replace("address above", "address below")}</li>
           ))}
         </ol>
+        {assistant.note ? <p className="rr-g-second">{assistant.note}</p> : null}
         {assistant.commandForAddress
           ? <CopyField value={assistant.commandForAddress(mcpUrl)} label="Command" />
           : <CopyField value={mcpUrl} label="Server address" />}

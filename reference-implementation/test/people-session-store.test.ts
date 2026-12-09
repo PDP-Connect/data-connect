@@ -8,6 +8,8 @@
  */
 
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
 import { getDb } from "../server/db.ts";
 import {
 	isPostgresStorageBackend,
@@ -17,8 +19,37 @@ import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.t
 import { ownerPasswordVerifierRevision } from "../server/stores/owner-password-verifier-store.ts";
 import type { OwnerSessionRecord } from "../server/owner-session.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { createPeopleStore } from "../server/stores/people-store.ts";
+import {
+	activePersonWhere,
+	createPeopleStore,
+	isActivePerson,
+} from "../server/stores/people-store.ts";
 import { eachBackend } from "./helpers/people/both-backends.ts";
+
+test("the active person rule agrees in JavaScript and SQLite for every timestamp combination", () => {
+	const database = new DatabaseSync(":memory:");
+	try {
+		const query = database.prepare(`
+			SELECT ${activePersonWhere()} AS bare, ${activePersonWhere("p")} AS qualified
+			FROM (SELECT ? AS removed_at, ? AS paused_at, ? AS purged_at) AS p
+		`);
+		for (const removedAt of [null, 0]) {
+			for (const pausedAt of [null, 1]) {
+				for (const purgedAt of [null, 2]) {
+					const state = { removedAt, pausedAt, purgedAt };
+					const message = JSON.stringify(state);
+					const active = isActivePerson(state);
+					const row = query.get(removedAt, pausedAt, purgedAt);
+					assert.equal(active, removedAt === null && pausedAt === null, message);
+					assert.equal(row?.bare, Number(active), message);
+					assert.equal(row?.qualified, Number(active), message);
+				}
+			}
+		}
+	} finally {
+		database.close();
+	}
+});
 
 const DAY = 24 * 60 * 60;
 const SIGNED_IN = 1_800_000_000;

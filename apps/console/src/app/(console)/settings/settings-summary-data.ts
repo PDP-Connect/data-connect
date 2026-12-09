@@ -19,7 +19,7 @@ export interface SettingsSummary {
 export async function loadSettingsSummary(): Promise<SettingsSummary> {
   const [tokens, collectors, webhooks, packages, report] = await Promise.allSettled([
     loadTokenGroups(), listDeviceExporterDiagnostics(), listClientEventSubscriptions(),
-    readAddSourceCatalog({ withAccounts: false }), getDeploymentDiagnostics(),
+    readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }), getDeploymentDiagnostics(),
   ]);
   const configured = report.status === "fulfilled" ? report.value.environment.find(row => row.name === "PDPP_REFERENCE_ORIGIN" && row.provenance === "present")?.value : null;
   let publicAddress: string | null = null;

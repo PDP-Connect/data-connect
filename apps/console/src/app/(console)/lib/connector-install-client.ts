@@ -21,16 +21,20 @@ import {
   type ConnectorLocalSource,
   type ConnectorInstallSnapshot,
   type ConnectorInstallStatus,
+  type ConnectorUpdateBatch,
+  type ConnectorUpdateBatchTarget,
   parseConnectorInstallCatalogResponse,
   parseConnectorInstallResponse,
   parseConnectorLocalSourcesResponse,
   parseConnectorInstallStatusResponse,
+  parseConnectorUpdateBatch,
 } from "./connector-install-contract.ts";
 import {
   type ConnectorReadiness,
   parseConnectorReadinessResponse,
   selectConnectorReadiness,
 } from "./connector-readiness-contract.ts";
+import { type ConnectorAutoUpdateView, parseConnectorAutoUpdate } from "./connector-auto-update-contract.ts";
 import { describeErrorText } from "./describe-error.ts";
 import {
   isConnectorInstallRouteUnavailableError,
@@ -42,6 +46,7 @@ import {
   getOwnerSessionCookieHeader,
   getOwnerToken,
   getRsInternalUrl,
+  referenceFetch,
   ReferenceServerUnreachableError,
   ResourceServerHttpError,
 } from "./owner-token.ts";
@@ -59,23 +64,25 @@ export class ConnectorUpdateSourceCollisionError extends ResourceServerHttpError
 const ADD_INSTALL_PATH = "/v1/owner/connector-install/install-for-add";
 const UPDATE_PATH = "/v1/owner/connector-install/update";
 
+const UPDATE_BATCH_PATH = "/v1/owner/connector-install/update-batch";
+
 const LOCAL_SOURCES_PATH = "/v1/owner/connector-install/local-sources";
 
 async function connectorInstallFetch(path: string, init: RequestInit = {}): Promise<unknown> {
   await verifyDashboardSession();
-  // Writes, and the local sources listing (it names server folders), need an admin's own session
-  // and CSRF pair. Every other read takes the owner token.
-  const mutation = init.method === "POST" || path === LOCAL_SOURCES_PATH;
+  // Writes and sensitive reads need the caller's admin session and CSRF pair.
+  // Batch results are caller-specific, so never read them with the install's owner bearer.
+  const mutation = init.method === "POST" || path === LOCAL_SOURCES_PATH || path === UPDATE_BATCH_PATH;
   const token = mutation ? null : await getOwnerToken();
   const session = mutation ? await getOwnerSessionCookieHeader() : null;
   let csrf = mutation ? (await cookies()).get("pdpp_owner_csrf")?.value : undefined;
   if (mutation && session && !csrf) {
-    const page = await fetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
+    const page = await referenceFetch(`${getAsInternalUrl()}/owner/login`, { cache: "no-store", headers: { Cookie: session } });
     csrf = page.headers.getSetCookie().find((value) => value.startsWith("pdpp_owner_csrf="))?.split(";", 1)[0]?.slice("pdpp_owner_csrf=".length);
   }
   let response: Response;
   try {
-    response = await fetch(`${getRsInternalUrl()}${path}`, {
+    response = await referenceFetch(`${getRsInternalUrl()}${path}`, {
       cache: "no-store",
       ...init,
       headers: {
@@ -179,6 +186,11 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
   return selectConnectorReadiness(parseConnectorReadinessResponse(payload), connectorId);
 }
 
+function isTransientInstallStatusReadError(error: unknown): boolean {
+  return error instanceof ReferenceServerUnreachableError ||
+    (error instanceof ResourceServerHttpError && [408, 429, 500, 502, 503, 504].includes(error.status));
+}
+
 /**
  * One read of the three install facts, or `null` when the server predates the
  * install route family (the page then shows no package facts at all). Local
@@ -186,10 +198,22 @@ export async function getConnectorReadiness(connectorId: string): Promise<Connec
  * when asked for.
  */
 export async function getConnectorInstallSnapshot(
-  { boundedCatalog = false, retryToken, includeLocalSources = false, preferKept = false }: { boundedCatalog?: boolean; retryToken?: string; includeLocalSources?: boolean; preferKept?: boolean } = {}
+  {
+    allowUnknownStatus = false,
+    boundedCatalog = false,
+    retryToken,
+    includeLocalSources = false,
+    preferKept = false,
+  }: {
+    allowUnknownStatus?: boolean;
+    boundedCatalog?: boolean;
+    retryToken?: string;
+    includeLocalSources?: boolean;
+    preferKept?: boolean;
+  } = {}
 ): Promise<ConnectorInstallSnapshot | null> {
   try {
-    return await readConnectorInstallSnapshot(boundedCatalog, retryToken, includeLocalSources, preferKept);
+    return await readConnectorInstallSnapshot(boundedCatalog, retryToken, includeLocalSources, preferKept, allowUnknownStatus);
   } catch (err) {
     if (isConnectorInstallRouteUnavailableError(err)) {
       return null;
@@ -198,8 +222,9 @@ export async function getConnectorInstallSnapshot(
   }
 }
 
-async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false, preferKept = false): Promise<ConnectorInstallSnapshot> {
+async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?: string, includeLocalSources = false, preferKept = false, allowUnknownStatus = false): Promise<ConnectorInstallSnapshot> {
   let catalogUnavailableReason: ConnectorInstallSnapshot["catalogUnavailableReason"];
+  let statusUnavailable = false;
   // Settle every leg before judging any of them, so the outcome does not
   // depend on which route answers first.
   const [catalogLeg, statusLeg, localSourcesLeg] = await Promise.allSettled([
@@ -216,7 +241,13 @@ async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?
       }
       return Promise.reject(err);
     }),
-    fetchInstallStatus(),
+    fetchInstallStatus().catch((err: unknown) => {
+      if (allowUnknownStatus && isTransientInstallStatusReadError(err)) {
+        statusUnavailable = true;
+        return { entries: [], skipped: 0 };
+      }
+      throw err;
+    }),
     // Developer local sources are optional: a server without them still has
     // package facts worth showing.
     includeLocalSources ? listConnectorLocalSources().catch((err: unknown) =>
@@ -247,6 +278,7 @@ async function readConnectorInstallSnapshot(boundedCatalog: boolean, retryToken?
     ...(catalog.setupAvailability ? { setupAvailability: catalog.setupAvailability } : {}),
     ...(skippedEntries > 0 ? { skippedEntries } : {}),
     status: status.entries,
+    ...(statusUnavailable ? { statusUnavailable: true } : {}),
   };
 }
 
@@ -288,6 +320,32 @@ export async function updateConnector(connectorId: string, expectDigest?: string
     method: "POST",
   });
   return parseConnectorInstallResponse(payload);
+}
+
+export async function getConnectorUpdateBatch(): Promise<ConnectorUpdateBatch | null> {
+  return parseConnectorUpdateBatch(await connectorInstallFetch(UPDATE_BATCH_PATH));
+}
+
+export async function startConnectorUpdateBatch(connectors: readonly ConnectorUpdateBatchTarget[]): Promise<ConnectorUpdateBatch> {
+  const batch = parseConnectorUpdateBatch(await connectorInstallFetch(UPDATE_BATCH_PATH, {
+    body: JSON.stringify({ connectors }),
+    method: "POST",
+  }));
+  if (!batch) throw new ConnectorInstallContractError("Batch start did not return a batch.");
+  return batch;
+}
+
+const AUTO_UPDATE_PATH = "/v1/owner/connector-install/auto-update";
+
+/** The owner's automatic-update switch and each connector's held, skipped and dated updates. Null when the server cannot say. */
+export async function getConnectorAutoUpdate(): Promise<ConnectorAutoUpdateView | null> {
+  return parseConnectorAutoUpdate(await connectorInstallFetch(AUTO_UPDATE_PATH));
+}
+
+export async function setConnectorAutoUpdate(enabled: boolean): Promise<ConnectorAutoUpdateView | null> {
+  return parseConnectorAutoUpdate(
+    await connectorInstallFetch(`${AUTO_UPDATE_PATH}/settings`, { body: JSON.stringify({ enabled }), method: "POST" })
+  );
 }
 
 export async function uninstallConnector(connectorKey: string): Promise<void> {

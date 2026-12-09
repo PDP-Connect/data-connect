@@ -12,7 +12,7 @@ import {
   setOwnerBootstrapFlowError,
   startOwnerBootstrapFlow,
 } from "../../lib/operator-bootstrap.ts";
-import { getAsInternalUrl, withOwnerSessionCookie } from "../../lib/owner-token.ts";
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../../lib/owner-token.ts";
 import { revokeOwnerClientToken, updateOwnerClientName } from "../../lib/ref-client.ts";
 
 const DEFAULT_SUBJECT_ID = process.env.PDPP_OWNER_SUBJECT_ID || "owner_local";
@@ -126,7 +126,7 @@ export async function revokeOwnerTokenAction(formData: FormData) {
   let target = "/server-checks/access-for-scripts-and-tools?notice=revoked";
   try {
     const url = `${getAsInternalUrl()}/oauth/register/${encodeURIComponent(clientId)}`;
-    const res = await fetch(
+    const res = await referenceFetch(
       url,
       await withOwnerSessionCookie({
         cache: "no-store",

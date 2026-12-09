@@ -3,6 +3,7 @@
 // First-answer brief Part B replaces the single address page with a URL-selected assistant path.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { approvalLabels } from "@pdpp/display";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -57,6 +58,31 @@ test("a published server can connect an internet assistant through a forwarded l
   assert.match(html, /https:\/\/data\.example\/mcp/);
   assert.doesNotMatch(html, /localhost:18700|The address to paste appears here/);
   assert.doesNotMatch(html, /Get an address|cannot reach|could not check how this server is reached/);
+});
+
+test("Connect shows the ruled pause for its Same Wi-Fi address, with no address or Copy", () => {
+  const address = "http://127.0.0.1:18700/mcp";
+  const cases = [
+    ["no_network", "DataConnect can’t find a network on this computer that “Same Wi-Fi only” can use right now. It turns back on by itself when there is one."],
+    ["public_address", "This network gave this computer an address that “Same Wi-Fi only” can’t use. It turns back on by itself when this computer is on your own network again."],
+  ] as const;
+  for (const [reason, text] of cases) {
+    const answer = { same_wifi_paused: reason };
+    const serverAddress = classifyServerAddress(answer);
+    for (const appId of ["chatgpt", "claude-code"]) {
+      const html = render({ apps: [], appId, origin: address, serverAddress });
+      assert.match(html, />Paused</);
+      assert.ok(html.includes(text));
+      assert.doesNotMatch(html, /127\.0\.0\.1|>Copy<|aria-label="(?:Server address|Command)"/);
+    }
+  }
+  const other = { mcp_resource: "https://data.example/mcp" } as const;
+  const html = render({ apps: [], appId: "chatgpt", origin: other.mcp_resource, serverAddress: classifyServerAddress(other) });
+  assert.match(html, /https:\/\/data\.example\/mcp/);
+  assert.doesNotMatch(html, />Paused</);
+  const local = render({ apps: [], appId: "claude-code", origin: address, serverAddress: classifyServerAddress({ mcp_resource: address }) });
+  assert.match(local, /127\.0\.0\.1:18700/);
+  assert.doesNotMatch(local, />Paused</);
 });
 
 test("an unknown server address leaves setup help with no address or local availability claim", () => {
@@ -140,7 +166,7 @@ test("the same-computer chooser identifies the assistant that can use the addres
 test("a request-only refused or expired outcome is shown before the assistant chooser", () => {
   for (const state of ["refused", "expired"] as const) {
     const html = render({ origin: "https://data.example", apps: [], outcome: { state, name: "Example", address: null } });
-    assert.match(html, state === "refused" ? /You did not allow Example/ : /That request ran out/);
+    assert.match(html, state === "refused" ? /You did not allow Example/ : /The request from Example ran out/);
     assert.doesNotMatch(html, /Choose the assistant you use/);
   }
 });
@@ -237,6 +263,8 @@ test("an unverified pending request leads with review and offers setup steps", (
   assert.match(html, /aria-expanded="false"[^>]*>[\s\S]*Show setup steps/);
   assert.ok(!['data-state="done"', "can read your data now"].some(value => html.includes(value)));
   assert.match(html, /class="[^"]*pdpp-btn--lg[^"]*" href="\/apps\/approvals\/request-1"/);
+  // The request sits in the group body as a stack, so it keeps the row spacing under "Review requests".
+  assert.match(html, /<h2 class="rr-g-group__label">Review requests<\/h2><\/div><div class="rr-g-group__body"><div class="rr-g-stack"><p class="rr-g-second"><bdi>Says it is ChatGPT\./);
 });
 
 test("a verified pending request shows the verified address and offers setup steps", () => {
@@ -605,4 +633,40 @@ test("the password step tells the command-copy assistant what it will paste", ()
   });
   assert.match(html, /The command to paste appears here once step 1 is done\./);
   assert.doesNotMatch(html, /The address to paste|aria-label="Command"/);
+});
+
+test("ChatGPT shows the four steps ChatGPT's pages use, the plan note, and the Plugins link", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "https://data.example",
+    serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp" },
+  });
+  const doc = new JSDOM(html).window.document;
+  const steps = [...doc.querySelectorAll("ol.rr-g-steps li")].map((li) => li.textContent);
+  assert.equal(steps.length, 4);
+  assert.match(steps[0]!, /^Open ChatGPT’s “Plugins” page, press “Add”, then choose “Add custom MCP server”\.$/);
+  assert.match(steps[1]!, /Under “Connection”, keep “Server URL” and paste the address below\. Leave “Authentication” on “OAuth”\. Tick “I understand and want to continue”, then choose “Create as a plugin”\. This can take up to a minute\.$/);
+  assert.match(steps[2]!, /^ChatGPT then shows “Continue to” and the name you typed\. Press it\./);
+  assert.equal(steps[3], "In a new chat, use @ to choose it.");
+  const note = [...doc.querySelectorAll("p.rr-g-second")].find((p) => p.textContent?.startsWith("ChatGPT’s menus differ by plan"));
+  assert.equal(note?.textContent, "ChatGPT’s menus differ by plan. If yours does not show these names, see ChatGPT’s help.");
+  assert.equal(doc.querySelector("ol.rr-g-steps + p")?.textContent, note?.textContent);
+  assert.equal(doc.querySelector('a[href="https://chatgpt.com/plugins"]')?.textContent?.includes("Open ChatGPT"), true);
+  assert.ok(doc.querySelector('a[href^="https://help.openai.com/"]'));
+});
+
+test("the button word in ChatGPT's step 3 is the approval page's button word", () => {
+  const html = render({
+    apps: [],
+    appId: "chatgpt",
+    origin: "https://data.example",
+    serverAddress: { kind: "public", address: "https://data.example", mcpUrl: "https://data.example/mcp" },
+  });
+  const step = [...new JSDOM(html).window.document.querySelectorAll("ol.rr-g-steps li")][2]?.textContent;
+  assert.ok(step?.endsWith(`then press “${approvalLabels.allow}”.`));
+});
+
+test("only ChatGPT carries the plan note", () => {
+  for (const app of assistants) assert.equal(app.note !== undefined, app.id === "chatgpt");
 });

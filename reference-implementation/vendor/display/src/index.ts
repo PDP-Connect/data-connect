@@ -26,6 +26,16 @@ export {
   approvalRefused,
   approvalBreadth,
   approvalConfirmation,
+  approvalCheckDates,
+  approvalBrowserZone,
+  approvalChooseEndDate,
+  approvalEndDateLabel,
+  approvalEndDateLabelUtc,
+  approvalEndDayBounds,
+  approvalEndOfDay,
+  approvalConfirmFirst,
+  approvalZoneChanged,
+  approvalNeedsConfirmation,
   approvalCopies,
   approvalDuration,
   approvalDurationChoiceLabels,
@@ -70,6 +80,7 @@ export {
   formatSourceWithConnectionForDisplay,
   isFallbackConnectionLabel,
 } from "./identity/connector-display.ts";
+export { isApprovalOfferedKind } from "./identity/approval-offer.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
 export { streamDisplayDetail, streamDisplayLabel, streamSingularLabel } from "./identity/stream-display.ts";
 export type {
@@ -129,6 +140,7 @@ export {
   deriveSourceVerdictStatus,
   freshnessNoteFromVerdict,
   isActiveSourceRunStatus,
+  countsAsConnectedSource,
   isArchivedSource,
   isPausedSource,
   isRevokedSource,
@@ -151,6 +163,8 @@ export {
   formatInstantAbsolute,
   formatRelative,
   formatTimestampTitle,
+  formatWallTimestamp,
+  formatRelativeTimestamp,
   HOUR,
   MINUTE,
   parseTimestampValue,

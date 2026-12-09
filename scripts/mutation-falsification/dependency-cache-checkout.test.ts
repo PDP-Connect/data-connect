@@ -42,8 +42,8 @@ it("loads the base cache action when the candidate predates it", () => {
     const base = join(fixture, "base")
     mkdirSync(workspace)
     mkdirSync(dirname(join(base, actionFile)), { recursive: true })
-    writeFileSync(join(workspace, "package-lock.json"), '{"name":"candidate"}')
-    writeFileSync(join(base, "package-lock.json"), '{"name":"base"}')
+    writeFileSync(join(workspace, "pnpm-lock.yaml"), '{"name":"candidate"}')
+    writeFileSync(join(base, "pnpm-lock.yaml"), '{"name":"base"}')
     writeFileSync(join(base, actionFile), manifest)
     expect(existsSync(join(workspace, actionFile))).toBe(false)
 
@@ -77,8 +77,8 @@ it("loads the base cache action when the candidate predates it", () => {
     const resolvedAction = resolve(workspace, cache.uses, "action.yml")
     expect(resolvedAction).toBe(join(trustedCheckout, actionFile))
     expect(readFileSync(resolvedAction, "utf8")).toBe(manifest)
-    expect(manifest).toContain("hashFiles('package-lock.json')")
-    expect(readFileSync(join(workspace, "package-lock.json"), "utf8")).toBe('{"name":"candidate"}')
+    expect(manifest).toContain("hashFiles('pnpm-lock.yaml')")
+    expect(readFileSync(join(workspace, "pnpm-lock.yaml"), "utf8")).toBe('{"name":"candidate"}')
   } finally {
     rmSync(fixture, { recursive: true, force: true })
   }

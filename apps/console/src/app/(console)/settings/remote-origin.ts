@@ -4,7 +4,7 @@
 // Turn off asks first: turning the address off closes a page that came in
 // through it.
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 
 // Scheme, host and port only, lowercased, default port dropped. Null when the
 // value is not a web address, so an unknown address never matches anything.
@@ -20,8 +20,7 @@ export function normalizeOrigin(value: string | null | undefined): string | null
 }
 
 function isLoopback(origin: string): boolean {
-  const host = new URL(origin).hostname;
-  return LOOPBACK_HOSTS.has(host) || host.endsWith(".localhost") || host.startsWith("127.");
+  return isThisDeviceHost(new URL(origin).hostname);
 }
 
 export function isOpenThroughRoute(pageOrigin: string | null | undefined, routeOrigin: string | null | undefined): boolean {

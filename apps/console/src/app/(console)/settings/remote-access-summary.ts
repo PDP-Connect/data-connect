@@ -5,7 +5,7 @@
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
 import type { LocalTimeOptions } from "./plain-text.ts";
-import { listedRoutes, proofLine, routeAttention, routeHeadline, type RouteDisplayInput } from "./route-display.ts";
+import { listedRoutes, proofWhere, routeAttention, routeHeadline, type RouteDisplayInput } from "./route-display.ts";
 import { type StayOnState, stayOnRowWords, stayOnWords } from "./stay-on-status.ts";
 
 const UTC_ENGLISH: LocalTimeOptions = { language: "en", zone: 0 };
@@ -43,7 +43,7 @@ export function remoteAccessWords(state: RemoteAccessSummaryState, now = Date.no
   if (!route) return "Off";
   const headline = headlineOf(route);
   if (headline !== "On") return headline;
-  return `On · ${proofLine(route, now).split(" · ")[0]}`;
+  return `On · ${proofWhere(route)}`;
 }
 
 // The row's words for one read of the card's route. A failure the card names (for example the background

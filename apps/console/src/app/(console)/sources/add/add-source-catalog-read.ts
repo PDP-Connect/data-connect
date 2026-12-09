@@ -9,11 +9,17 @@ import type { ConnectorInstallLifecycle } from "../../lib/connector-install-pres
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { getStaticSecretSetup } from "../../lib/ref-client.ts";
 import { type ConnectorManifest, listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
+import { isConfirmedAdmin } from "../../connect/server-address.ts";
+import { loadServerAddress } from "../../connect/load-server-address.ts";
 import { getConnectorInstallSnapshot } from "../connector-updates-read.ts";
+import type { ConnectorAutoUpdateView } from "../../lib/connector-auto-update-contract.ts";
+import { getConnectorAutoUpdate } from "../../lib/connector-install-client.ts";
 import { canBeAdded, isKeySetup, type KeyStorageReadiness, selectCatalogAlias } from "./add-source-list-model.ts";
 import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
 
 export interface AddSourceCatalogRead {
+  /** The automatic-update switch and held, skipped and dated updates; absent when the server could not say. */
+  readonly autoUpdate?: ConnectorAutoUpdateView | null;
   readonly catalog: readonly ConnectorCatalogEntry[];
   readonly manifests?: readonly ConnectorManifest[];
   readonly catalogLoading?: boolean;
@@ -42,15 +48,18 @@ export async function readAddSourceCatalog({
   boundedCatalog = false,
   preferKept = false,
   withAccounts = true,
+  withAutoUpdate = false,
   checkKeyStorage = false,
   connectorKey,
   retryToken,
-}: { boundedCatalog?: boolean; preferKept?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
+}: { boundedCatalog?: boolean; preferKept?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; withAutoUpdate?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
   // `null` snapshot means a reference server that predates the install routes.
-  const [manifests, templates, installSnapshot] = await Promise.all([
+  const [manifests, templates, installSnapshot, autoUpdate] = await Promise.all([
     listConnectorManifests(),
     listOwnerConnectorTemplates(),
-    getConnectorInstallSnapshot({ boundedCatalog, retryToken, preferKept }),
+    getConnectorInstallSnapshot({ allowUnknownStatus: true, boundedCatalog, retryToken, preferKept }),
+    // A server that predates automatic updates, or one that cannot answer, reads as "not known": updates then wait for the person.
+    withAutoUpdate ? getConnectorAutoUpdate().catch((error) => { unstable_rethrow(error); return null; }) : null,
   ]);
   const connectorIcons = await buildConnectorIconMap(manifests, templates);
   const catalog = buildOwnerConnectorCatalog(manifests, templates, installSnapshot?.catalog ?? []).map((entry) => ({
@@ -66,9 +75,11 @@ export async function readAddSourceCatalog({
       return null;
     }
     const lifecycle = lifecycleByConnector[connectorLookupKey(entry.connectorKey)] ?? { catalog: null, installed: null };
-    return entry.modality === "browser_bound" && setupAvailability?.browser === false
-      ? { ...lifecycle, browserSetupUnavailable: true }
-      : lifecycle;
+    return {
+      ...lifecycle,
+      ...(entry.modality === "browser_bound" && setupAvailability?.browser === false ? { browserSetupUnavailable: true } : {}),
+      ...(installSnapshot?.statusUnavailable ? { installedStateUnknown: true } : {}),
+    };
   };
   const catalogTransientlyUnavailable = installSnapshot?.catalogUnavailableReason !== undefined || installSnapshot?.catalogLoading === true;
   const candidates = connectorKey
@@ -93,10 +104,11 @@ export async function readAddSourceCatalog({
     uncataloguedNames[source.connectorId] ??= source.displayName;
   }
   return {
+    autoUpdate,
     catalog,
     manifests,
     catalogLoading: installSnapshot?.catalogLoading,
-    packageInventoryIncomplete: installSnapshot === null || (installSnapshot.skippedEntries ?? 0) > 0,
+    packageInventoryIncomplete: installSnapshot === null || installSnapshot.statusUnavailable === true || (installSnapshot.skippedEntries ?? 0) > 0,
     catalogNotFresh: catalogTransientlyUnavailable ? null : installSnapshot?.catalogNotFresh ?? null,
     catalogTransientlyUnavailable,
     catalogUnavailableReason: installSnapshot?.catalogUnavailableReason,
@@ -109,6 +121,11 @@ export async function readAddSourceCatalog({
     keyStorage,
     lifecycleFor,
   };
+}
+
+/** Missing storage is the server's to fix: the server says whether the person asking runs it (read only when it matters). */
+async function storageNeedsConfig(settings: readonly string[]): Promise<KeyStorageReadiness> {
+  return { settings, state: "needs_config", youRunThisServer: isConfirmedAdmin(await loadServerAddress()) };
 }
 
 /** The setup endpoint reports the same server-wide encryption readiness for every key service. */
@@ -127,18 +144,18 @@ async function readKeyStorage(
     canBeAdded(entry, lifecycleFor(entry), catalogTransientlyUnavailable)
   );
   if (!sample) {
-    return credentialStorageReady === false ? { state: "needs_config", settings: [] } : undefined;
+    return credentialStorageReady === false ? storageNeedsConfig([]) : undefined;
   }
   try {
     const { deployment_readiness: readiness } = await getStaticSecretSetup(sample.connectorKey);
     if (readiness.state === "ready") return { state: "ready" };
     if (readiness.state === "needs_config") {
-      return { settings: readiness.blockers.map((blocker) => blocker.key), state: "needs_config" };
+      return storageNeedsConfig(readiness.blockers.map((blocker) => blocker.key));
     }
   } catch (error) {
     unstable_rethrow(error);
   }
-  return credentialStorageReady === false ? { state: "needs_config", settings: [] } : { state: "unchecked" };
+  return credentialStorageReady === false ? storageNeedsConfig([]) : { state: "unchecked" };
 }
 
 /** The entry for one service, matching the way the install catalog spells keys. */

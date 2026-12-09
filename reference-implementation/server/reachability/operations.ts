@@ -67,6 +67,9 @@ export type OperationRecord = {
   } | null;
 };
 
+/** The folder, inside the data folder, that holds the operation journal. */
+export const OPERATIONS_FOLDER = "reachability-operations";
+
 // Only non-secret operation metadata is journaled here. Gozar retains its own
 // receipts. The host never scans or rewrites the library's private home.
 export class ReachabilityOperations {

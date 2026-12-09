@@ -25,10 +25,10 @@ export function homeAllApps(count: number | null): string {
 
 export function homeMoreRecords(
 	count: number,
-	name: string,
+	name: string | null,
 	partial: boolean,
 ): string {
-	return `and ${partial ? "at least " : ""}${count.toLocaleString("en-US")} more from ${name}`;
+	return `and ${partial ? "at least " : ""}${count.toLocaleString("en-US")} more${name ? ` from ${name}` : ""}`;
 }
 
 /** The one quiet line for needs that began more than a week ago; they stay listed on the Data sources page. */

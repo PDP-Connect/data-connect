@@ -6,7 +6,7 @@ import "server-only"
 import { ownerPasswordOwnerSet } from "pdpp-reference-implementation/owner-password-owner-set"
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
-import { getAsInternalUrl, withOwnerSessionCookie } from "../lib/owner-token.ts"
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
 
 export type OwnerPasswordSource = "app" | "env" | "desktop"
 
@@ -30,7 +30,7 @@ export interface OwnerPasswordState {
 /** One read of GET /owner/password: who manages the password, and whether reveal is offered. */
 export async function loadOwnerPasswordState(): Promise<OwnerPasswordState> {
   await requireDashboardAccess("/settings")
-  const response = await fetch(
+  const response = await referenceFetch(
     `${getAsInternalUrl()}/owner/password`,
     await withOwnerSessionCookie({
       cache: "no-store",

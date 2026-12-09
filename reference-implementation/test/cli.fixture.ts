@@ -371,7 +371,7 @@ export function approveGrantRequest(
     const reviewRevision = review.body.approval_review_revision;
     assert.equal(typeof reviewRevision, "string", "consent review must return approval_review_revision");
     return fetchJson<ApprovedGrant>(`${asUrl}/consent/approve`, {
-      body: JSON.stringify({ approval_review_revision: reviewRevision, request_uri: requestUri }),
+      body: JSON.stringify({ approval_review_revision: reviewRevision, confirm_reviewed_decision: "1", request_uri: requestUri }),
       headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
     });
