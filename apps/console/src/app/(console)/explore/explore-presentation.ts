@@ -9,6 +9,7 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
 import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
+import { NO_NAME_FALLBACK } from "../lib/connection-display-name.ts";
 import { midSentenceKind } from "../lib/source-record-label.ts";
 import { recordCalendarDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
@@ -365,6 +366,11 @@ export function groupDateFallbackRuns<T extends FallbackSource>(
 /**
  * The shared source display name, omitted when it would repeat the connector name.
  */
+export function exploreSourceName(entry: Partial<Pick<ExplorerFeedEntry, "connectionDisplayName" | "sourceName">>): string {
+  const connection = entry.connectionDisplayName?.trim();
+  return connection && connection !== NO_NAME_FALLBACK ? connection : entry.sourceName?.trim() || "Data source";
+}
+
 export function exploreAccountLabel(connectionDisplayName: string | null | undefined, connectorId: string): string | undefined {
   const name = connectionDisplayName?.replace(/\s+/g, " ").trim();
   if (!name) return undefined;
