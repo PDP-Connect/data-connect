@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react"
 import { useState, type FormEvent } from "react"
 import { Button } from "../components/button.tsx"
 import { Field } from "../components/field.tsx"
@@ -52,7 +53,7 @@ export function YourNameSetting({
   return (
     <form aria-label="Your name" className="rr-g-form" onSubmit={event => void submit(event)}>
       <Field help="Shown in your account menu, to the people here, and on invitations you send." id={YOUR_NAME_FIELD_ID} label="Your name">
-        <input
+        <IcInput
           autoComplete="name"
           id={YOUR_NAME_FIELD_ID}
           maxLength={100}
