@@ -61,7 +61,6 @@ import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
-import { DEFAULT_LANGUAGE, personDateWithYear } from "@/app/(console)/history/day-cut.ts";
 import { isOwnerRecordKind } from "@/app/(console)/lib/source-record-label.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
@@ -128,8 +127,12 @@ function todayPlusDays(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-// Dates here follow the app's one date style, in its default language ("Mar 8, 2027").
-const APPROVAL_DATE_LANGUAGE = DEFAULT_LANGUAGE;
+const HUMAN_DATE_FMT = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+  year: "numeric",
+});
 
 // One human format ("Dec 1, 2026") everywhere a date renders as text, so it
 // never disagrees with the picker's own browser-native display next to it.
@@ -143,18 +146,18 @@ function humanDate(iso: string): string {
   if (!(year && month && day)) {
     return iso;
   }
-  return personDateWithYear(`${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`, APPROVAL_DATE_LANGUAGE, true);
+  return HUMAN_DATE_FMT.format(new Date(Date.UTC(year, month - 1, day)));
 }
 
 function exactCutoffSentence(end: string | number, timeZone?: string): string {
-  const sentence = approvalEndSentence(end, { dateLanguage: APPROVAL_DATE_LANGUAGE, includeTime: true, timeZone: timeZone || "UTC" });
+  const sentence = approvalEndSentence(end, { includeTime: true, timeZone: timeZone || "UTC" });
   if (!sentence) return "";
   const suffix = timeZone && timeZone !== "UTC" ? "" : " UTC";
   return `${sentence.slice(0, -1)}${suffix}.`;
 }
 
 function prospectiveCutoffSentence(end: string | number, clock: { now: number; timeZone: string }): string {
-  const sentence = approvalEndSentence(end, { ...clock, dateLanguage: APPROVAL_DATE_LANGUAGE });
+  const sentence = approvalEndSentence(end, clock);
   if (!sentence) return "";
   return `If you allow now, access ends ${sentence.slice("Until ".length).replace(/\.$/u, "")}.`;
 }
@@ -1005,7 +1008,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     : fixedExpiry && "expiresAt" in fixedExpiry ? fixedExpiry.expiresAt : null;
   const durationSentence = review
     ? review.facts.expiresAt
-      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, { ...clock, dateLanguage: APPROVAL_DATE_LANGUAGE }) : exactCutoffSentence(review.facts.expiresAt)
+      ? clock?.timeZone ? approvalEndSentence(review.facts.expiresAt, clock) : exactCutoffSentence(review.facts.expiresAt)
       : approvalDuration(review.facts.accessMode, null)
     : durationChoice === "custom" ? customEnd ? exactCutoffSentence(customEnd, clock?.timeZone || undefined) : ""
       : fixedEnd && clock?.timeZone ? prospectiveCutoffSentence(fixedEnd, clock)

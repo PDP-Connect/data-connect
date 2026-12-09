@@ -55,7 +55,7 @@ test("the large-account picker shows the whole title and visible duration border
         await shortest.click()
         await expect(shortest).toHaveAttribute("aria-pressed", "true")
         const duration = page.getByRole("region", { name: "For how long" })
-        await expect(duration.getByText(/^If you allow now, access ends \p{L}{3,4} \d{1,2}, \d{2}:\d{2}\.$/u)).toBeVisible()
+        await expect(duration.getByText(/^If you allow now, access ends \d{1,2} \p{L}{3,4}, \d{2}:\d{2}\.$/u)).toBeVisible()
         await checkPicker(page)
       } finally {
         await owner.close()

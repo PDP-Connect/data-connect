@@ -69,6 +69,7 @@ for (const [route, mount] of [
       }
     } }, ctx);
     const res = { json: () => assert.fail("invalid input produced a success response") };
+    assert.deepEqual(await handler({ readAuthority: SIGNED_IN, query: { ...valid, time_zone: "Unknown/Zone" } }, res), { status: 400, code: "invalid_request" });
     for (const field of ["first", "last", "day", "before"]) {
       assert.deepEqual(await handler({ readAuthority: SIGNED_IN, query: { ...valid, [field]: "2026-13-45" } }, res), { status: 400, code: "invalid_request" });
     }

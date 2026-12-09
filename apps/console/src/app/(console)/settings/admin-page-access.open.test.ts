@@ -24,7 +24,7 @@ function pageMarkup(page: React.ReactElement<{ children?: React.ReactNode }>) {
   }, page.props.children));
 }
 
-test("the named sole owner with sign-in off opens all eight management pages", async (t) => {
+test("the named sole owner with sign-in off opens Settings, Add a data source and all eight management pages", async (t) => {
   // Resolve the test database through the same guard the reference tests use.
   const referenceDir: string = "../../../../../../reference-implementation";
   const { configuredPostgresTestUrl } = await import(`${referenceDir}/test/helpers/postgres-test-urls.ts`) as {
@@ -80,16 +80,30 @@ test("the named sole owner with sign-in off opens all eight management pages", a
   assert.equal(isPostgresStorageBackend(), storageBackend === "postgres");
   t.diagnostic(`Open owner page guards exercised on ${storageBackend}`);
 
+  const { default: Settings } = await import("./page.tsx");
+  const { default: Password } = await import("./password-and-sign-in/page.tsx");
+  const { default: AddSource } = await import("../data-sources/add/page.tsx");
+  const settings = pageMarkup(await Settings({}));
+  for (const href of ["/settings/people", "/settings/data-source-updates", "/settings/how-people-sign-in"]) {
+    assert.ok(settings.includes(`href="${href}"`), `Settings links to ${href}`);
+  }
+  const password = pageMarkup(await Password({}));
+  assert.match(password, /Sign-in is off/);
+  assert.match(password, /href="\/settings\/how-people-sign-in"/);
+  assert.match(pageMarkup(await AddSource({ searchParams: Promise.resolve({}) })), /Add a data source/);
+
   const { default: People } = await import("./people/page.tsx");
   const { default: Updates } = await import("./data-source-updates/page.tsx");
   const { default: SignIn } = await import("./how-people-sign-in/page.tsx");
   const people = pageMarkup(await People());
   assert.match(people, /Maya Chen/);
-  assert.match(people, /Turn on sign-in to invite other people/);
+  assert.match(people, /To invite other people, turn on sign-in/);
+  assert.match(people, /href="\/settings\/how-people-sign-in"/);
   assert.doesNotMatch(people, /Invite someone/);
   assert.ok(React.isValidElement(await Updates()));
   const signIn = pageMarkup(await SignIn({ searchParams: Promise.resolve({}) }));
-  assert.match(signIn, /Turn on sign-in to set up a sign-in service/);
+  assert.match(signIn, /Turn on sign-in before setting up a sign-in service/);
+  assert.match(signIn, /href="\/owner\/login"/);
   assert.doesNotMatch(signIn, /Loading sign-in settings/);
   for (const load of [
     () => import("./remote-access/page.tsx"),

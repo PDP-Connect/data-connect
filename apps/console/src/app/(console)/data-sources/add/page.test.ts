@@ -10,8 +10,8 @@ const PAGE_FILE = fileURLToPath(new URL("./page.tsx", import.meta.url));
 
 test("only an admin is offered sources set up on the computer that runs DataConnect", async () => {
   const page = await readFile(PAGE_FILE, "utf8");
-  assert.match(page, /loadOwnerPasswordState\(\)/);
-  assert.match(page, /ownerAccess\.isAdmin\s*\?\s*read\s*:\s*\{ \.\.\.read, catalog: read\.catalog\.filter\(\(entry\) => setupGroup\(entry\) !== "computer"\) \}/);
+  assert.match(page, /readIsInvitedPerson\("\/data-sources\/add"\)/);
+  assert.match(page, /invited\s*\?\s*\{ \.\.\.read, catalog: read\.catalog\.filter\(\(entry\) => setupGroup\(entry\) !== "computer"\) \}\s*:\s*read/);
   assert.doesNotMatch(page, /ownerAccess\.isAdmin \? getConnectorInstallSnapshot/);
 });
 

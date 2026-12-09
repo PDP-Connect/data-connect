@@ -50,7 +50,7 @@ export default async function PeoplePage() {
               passwordSet={passwordSet}
               state={data.firstInvite}
             />
-          : <p>Turn on sign-in to invite other people.</p>}
+          : <p>To invite other people, turn on sign-in. See <Link href="/settings/how-people-sign-in">How people sign in</Link> in Settings.</p>}
         roster={data.roster}
       />
     </RecordroomShellWithPalette>

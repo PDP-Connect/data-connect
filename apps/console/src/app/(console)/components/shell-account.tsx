@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { clearLegacySavedViewsAfterSignOut, SAVED_VIEW_SCOPE_PARAM, savedViewPreferencesScope } from "../explore/explore-saved-views.ts";
@@ -369,7 +370,7 @@ export function ShellAccountDrawerAction() {
 function AccountDetails({ account, header = false }: { account: SignedInOwnerAccount; header?: boolean }) {
   return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account}>
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
-      <span className={styles.name}>{account.name ?? "Account"}</span>
+      <span className={styles.name}>{account.name ?? UNNAMED_ACCOUNT_LABEL}</span>
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>
   </details>;

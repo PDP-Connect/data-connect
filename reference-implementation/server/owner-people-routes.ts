@@ -14,6 +14,7 @@
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
  */
 
+import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import {
 	escapeHtml,
 	readHostedThemeChoiceFromCookieHeader,
@@ -377,7 +378,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			canRestore: person.removedAt === null
 				? person.pausedAt !== null
 				: person.removedAt + PERSON_REMOVAL_RETENTION_SECONDS > now,
-			name: personDisplayName(person) ?? "Account",
+			name: personDisplayName(person) ?? UNNAMED_ACCOUNT_LABEL,
 			signInName: person.signInName,
 			// The service's email (else username): the line under the name for a person who signs in through it.
 			signInContact: providerContacts.get(person.subjectId) ?? null,

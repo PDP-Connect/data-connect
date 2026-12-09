@@ -38,15 +38,14 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const practice = settingsPracticeFor(demo)
   const identity = getProductIdentity()
   const managedDesktopHost = isManagedDesktopHost(practice)
-  const [hasLocalRevealProof, ownerSessions, ownerPasswordState, ownerPasswordSet] =
-    practice ? [practice.revealProof, practice.inventory, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const : await Promise.all([
-      hasValidLocalOwnerCredentialRevealProofCookie(),
-      loadOwnerSessionInventory(),
-      loadOwnerPasswordState(),
-      loadOwnerPasswordSet(),
-    ])
+  const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory()
+  const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet] = practice
+    ? [practice.revealProof, { source: practice.passwordSource, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
+    : ownerSessions.enabled
+      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
+      : [false, null, false] as const
   const canManageServer = !isInvitedPerson(ownerSessions)
-  const ownerPasswordSource = ownerPasswordState.source
+  const ownerPasswordSource = ownerPasswordState?.source
 
   const signedIn = ownerSessions.enabled ? `${ownerSessions.sessions.length} signed in` : null
   const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
@@ -83,7 +82,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <QuitDesktop readRunning={readRunningSyncs} />
             {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
             <Row name="Recovery code">
-              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={!ownerPasswordState.credentialRevealPeopleAllowed} />}
+              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={ownerPasswordState?.credentialRevealPeopleAllowed === false} />}
             </Row>
           </RowGroup>
         ) : null}

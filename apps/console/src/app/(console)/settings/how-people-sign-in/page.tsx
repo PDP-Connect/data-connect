@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import Link from "next/link";
 import type { Metadata } from "next";
 import { requireAdminConsolePage } from "../admin-page-guard.ts";
 import { TaskPage } from "../../components/page-kinds.tsx";
@@ -23,10 +24,10 @@ export default async function ProviderSettingsPage({
 
   return (
     <RecordroomShellWithPalette>
-      <TaskPage intro="Use a sign-in service your home already uses." title={title} trail={settingsTrail(title)}>
+      <TaskPage intro="Use a sign-in service your people already use." title={title} trail={settingsTrail(title)}>
         {enabled
           ? <ProviderSettings hasPassword={password?.source != null} testResult={typeof test === "string" ? test : undefined} />
-          : <p>Turn on sign-in to set up a sign-in service.</p>}
+          : <p>Turn on sign-in before setting up a sign-in service. See <Link href="/owner/login">how to turn on sign-in on this server</Link>.</p>}
       </TaskPage>
     </RecordroomShellWithPalette>
   );

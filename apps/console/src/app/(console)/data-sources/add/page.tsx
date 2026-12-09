@@ -7,7 +7,7 @@ import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.
 import { AddSourceTask } from "../../sources/add/add-source-header.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { isDeterministicSourcesReadError } from "../../sources/read-error-classification.ts";
-import { loadOwnerPasswordState } from "../../settings/owner-password-data.ts";
+import { readIsInvitedPerson } from "../../settings/admin-page-guard.ts";
 import { buildAddSourceList, setupGroup } from "../../sources/add/add-source-list-model.ts";
 import { AddSourceList, AddSourceLoadFailed } from "../../sources/add/add-source-list.tsx";
 import { setupErrorCopy } from "../../sources/add/setup-error-copy.ts";
@@ -26,16 +26,16 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
   let model: ReturnType<typeof buildAddSourceList>;
   let notFresh: Awaited<ReturnType<typeof readAddSourceCatalog>>["catalogNotFresh"];
   try {
-    const [read, ownerAccess] = await Promise.all([
+    const [read, invited] = await Promise.all([
       readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true, retryToken }),
-      loadOwnerPasswordState(),
+      readIsInvitedPerson("/data-sources/add"),
     ]);
     notFresh = read.catalogNotFresh;
     // Sources set up on the computer that runs DataConnect are offered to an admin only. A member gets no
     // tile for them, so a search for one ends in the ordinary "nothing matches" line.
-    model = buildAddSourceList(ownerAccess.isAdmin
-      ? read
-      : { ...read, catalog: read.catalog.filter((entry) => setupGroup(entry) !== "computer") });
+    model = buildAddSourceList(invited
+      ? { ...read, catalog: read.catalog.filter((entry) => setupGroup(entry) !== "computer") }
+      : read);
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError || isDeterministicSourcesReadError(err)) {
       return (

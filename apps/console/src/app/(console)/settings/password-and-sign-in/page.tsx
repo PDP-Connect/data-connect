@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import Link from "next/link"
 import type { Metadata } from "next"
 import { ThingPage } from "../../components/page-kinds.tsx"
 import { RowGroup } from "../../components/row.tsx"
@@ -16,27 +17,23 @@ export const metadata: Metadata = { title: "Password and sign-in" }
 
 export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
   const practice = settingsPracticeFor((await searchParams)?.demo)
-  const [hasLocalRevealProof, ownerSessions, ownerPasswordState, ownerPasswordSet] =
-    practice
-      ? [practice.revealProof, practice.inventory, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
-      : await Promise.all([
-          hasValidLocalOwnerCredentialRevealProofCookie(),
-          loadOwnerSessionInventory(),
-          loadOwnerPasswordState(),
-          loadOwnerPasswordSet(),
-        ])
-  const ownerPasswordSource = ownerPasswordState.source
+  const ownerSessions = practice?.inventory ?? await loadOwnerSessionInventory("/settings/password-and-sign-in")
+  const [hasLocalRevealProof, ownerPasswordState, ownerPasswordSet] = practice
+    ? [practice.revealProof, { source: practice.passwordSource, isAdmin: true, credentialRevealPeopleAllowed: true }, practice.passwordSet] as const
+    : ownerSessions.enabled
+      ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
+      : [false, null, false] as const
   return (
     <RecordroomShellWithPalette>
       <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
-        {ownerPasswordSource ? (
+        {ownerPasswordState?.source ? (
           <RowGroup id="owner-password" label="Password">
             <OwnerPasswordSetting
-              canReveal={ownerPasswordState.isAdmin && ownerPasswordSource === "desktop" && hasLocalRevealProof}
+              canReveal={ownerPasswordState.isAdmin && ownerPasswordState.source === "desktop" && hasLocalRevealProof}
               credentialRevealPeopleAllowed={ownerPasswordState.credentialRevealPeopleAllowed}
               passwordSet={ownerPasswordSet}
               practice={!!practice}
-              source={ownerPasswordSource}
+              source={ownerPasswordState.source}
             />
           </RowGroup>
         ) : null}
@@ -44,7 +41,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
           <RowGroup label="Where you’re signed in">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
           </RowGroup>
-        ) : null}
+        ) : <p>Sign-in is off. See <Link href="/settings/how-people-sign-in">How people sign in</Link> in Settings to turn it on.</p>}
       </ThingPage>
     </RecordroomShellWithPalette>
   )
