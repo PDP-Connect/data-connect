@@ -354,8 +354,8 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
         open={helpLink !== undefined}
       >
         <DialogPortal>
-          <DialogBackdrop />
-          <DialogPopup>
+          <DialogBackdrop forceRender />
+          <DialogPopup presentation="sheet">
             <DialogTitle>{helpLink ? helpActionLabel(helpLink.name) : "Help sign in again"}</DialogTitle>
             <DialogDescription>{helpLink ? linkMadeSentence(helpLink.name) : ""}</DialogDescription>
             {helpLink ? <CopyField label="Link" value={helpLink.link} /> : null}
@@ -377,7 +377,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
       >
         <DialogPortal>
           <DialogBackdrop forceRender />
-          <DialogPopup>
+          <DialogPopup presentation="sheet">
             <DialogTitle>
               {confirm ? `${confirm.change === "pause" ? "Pause" : "Remove"} ${confirm.name}?` : "Confirm change"}
             </DialogTitle>
