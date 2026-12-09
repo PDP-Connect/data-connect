@@ -956,6 +956,14 @@ test("timing and controls follow disconnected, paused and running states", async
 });
 
 
+test("a disconnected source whose older run is still active keeps one Set up again control", async () => {
+  const base = buildRecoveryDemoModel(3, true);
+  const model = { ...base, overview: { ...base.overview, isRunning: true } } as typeof base;
+  const page = await renderModelPage(model);
+  const controls = [...page.document.querySelectorAll("a")].filter((node) => node.textContent === "Set up again" || node.querySelector(".rr-g-row__name")?.textContent === "Set up again");
+  assert.equal(controls.length, 1, "the header does not draw it while a run is going, so the Manage list does");
+});
+
 test("raw gap evidence stays intact under Raw report on the technical page", async () => {
   const { default: TechnicalPage } = await import("../../data-sources/[connector]/technical/page.tsx");
   const page = await TechnicalPage({ params: Promise.resolve({ connector: "cin_demo_claude_code_workstation" }), searchParams: Promise.resolve({ demo: "raw-error" }) });
