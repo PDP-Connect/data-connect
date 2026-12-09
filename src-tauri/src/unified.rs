@@ -1165,7 +1165,7 @@ fn set_ri_remote_access_environment(
     env: &mut BTreeMap<OsString, OsString>,
     remote_access: &RemoteAccessConfig,
 ) {
-    env.extend(remote_access.fields.environment());
+    env.extend(remote_access.fields.reference_server_environment());
     if let Some(reason) = remote_access.lan_pause_reason() {
         env.insert(
             OsString::from(LAN_PAUSE_REASON_ENV),

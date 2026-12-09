@@ -11,6 +11,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { gunzipSync } from "node:zlib";
 import {
+  CONNECTOR_DEFINITION_ORIGIN_TABLE,
   HANDLED_CONNECTOR_UNIQUE_KEYS,
   describeConnectorIdRename,
   migrateRenamedConnectorIdsSqlite,
@@ -174,6 +175,36 @@ test(
   })
 );
 
+const ORIGIN_FIXTURE = `
+  INSERT INTO connectors (connector_id, manifest, created_at) VALUES
+    ('apple_photos', '{}', '2026-01-01'),
+    ('claude_code', '{}', '2026-01-01'), ('claude-code', '{}', '2026-01-01'),
+    ('google_messages', '{}', '2026-01-01'), ('google-messages', '{}', '2026-01-01'),
+    ('google_takeout', '{}', '2026-01-01'), ('google-takeout', '{}', '2026-01-01');
+  INSERT INTO connector_definition_origins (connector_id, origin) VALUES
+    ('apple_photos', 'added_on_server'),
+    ('claude_code', 'added_on_server'), ('claude-code', 'shipped'),
+    ('google_messages', 'shipped'), ('google-messages', 'added_on_server'),
+    ('google_takeout', 'added_on_server');
+`;
+const ORIGIN_READ = `SELECT c.connector_id, o.origin FROM connectors c
+  LEFT JOIN connector_definition_origins o USING (connector_id) ORDER BY c.connector_id`;
+function assertDefinitionOrigins(rows: readonly Record<string, unknown>[]): void {
+  assert.deepEqual(rows.map(({ connector_id, origin }) => [connector_id, origin]), [
+    ["apple-photos", "added_on_server"], // The old definition itself was copied.
+    ["claude-code", "shipped"],         // Current known origin wins.
+    ["google-messages", "added_on_server"], // Current known added definition is not reclassified.
+    ["google-takeout", null],          // Current unknown is not promoted to removable.
+  ]);
+}
+
+test("SQLite connector rename never transfers origin to an existing definition", withDb((db) => {
+  db.exec(ORIGIN_FIXTURE);
+  migrateRenamedConnectorIdsSqlite(db);
+  assertDefinitionOrigins(db.prepare(ORIGIN_READ).all());
+  assert.equal(migrateRenamedConnectorIdsSqlite(db).changedRows, 0);
+}));
+
 test(
   "a placeholder label follows the rename only on a connection of the renamed connector",
   withDb((db) => {
@@ -303,6 +334,7 @@ test(
         "connector_activation_source_identity_evidence",
         "connector_activations",
         "connector_checkpoint_withholds",
+        CONNECTOR_DEFINITION_ORIGIN_TABLE,
         "connector_installs",
         "connector_lifecycle_locks",
         "connector_observation_runs",
