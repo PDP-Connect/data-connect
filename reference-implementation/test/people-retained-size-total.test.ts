@@ -8,6 +8,7 @@ import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { personalDatasetReads } from "../server/personal-dataset.ts";
 import { ingestRecord } from "../server/records.ts";
 import {
+  applyRetainedSizeBlobDelta,
   applyRetainedSizeDeltaWithin,
   applyRetainedSizeRecordDelta,
   listPeopleRetainedBytes,
@@ -348,6 +349,58 @@ async function rebuildFence(dialect: Dialect) {
 }
 
 /** A bounded call that loses its publish once says so; its retry brings the size up to date. */
+/**
+ * Adding an attachment to a measured, clean source moves only its generation: no dirty flag. The page must still see
+ * work left, so the automatic refresh starts; the old size stays until the refresh publishes the new one. Deciding
+ * that reads no record: with the records replaced by an empty stand-in, the page gives the same answer.
+ */
+async function attachmentOnlyWrite(dialect: Dialect) {
+  await insertConnector(dialect);
+  const scope = personScopeFromCheckedSubject("person_t", "owner_session");
+  const reads = personalDatasetReads(scope, {} as never);
+  await seedConnection(dialect, "cin_t", "person_t");
+  const saved = await ingestRecord({ connectorId: CONNECTOR_ID, connectorInstanceId: "cin_t" }, {
+    stream: "items", key: "row", data: { id: "row", value: "payload" }, emitted_at: NOW,
+  });
+  assert.equal(saved.accepted, true);
+  for (let pass = 0; pass < 6 && (await reads.refreshStoredFigures()).residual; pass += 1) {
+    // Repeat until the pass reports nothing left.
+  }
+  const first = Number((await listPeopleRetainedBytes()).get("person_t"));
+  assert.ok(first > 0);
+  assert.equal((await reads.getDatasetSummaryProjection()).metadata.state, "fresh");
+
+  // The real attachment write's size delta: SQLite applies it after the binding commits, PostgreSQL inside it.
+  const attachment = { blobBytesDelta: 4096, blobCountDelta: 1, blobOwnedBytesDelta: 4096, connectorId: CONNECTOR_ID, connectorInstanceId: "cin_t", stream: "items" };
+  if (dialect === "postgres") {
+    await withPostgresTransaction((client) => applyRetainedSizeDeltaWithin(client, attachment));
+  } else {
+    await applyRetainedSizeBlobDelta(attachment);
+  }
+  const written = await storedSize(dialect, "cin_t");
+  assert.equal(Number(written?.dirty), 0, "an attachment-only write sets no dirty flag");
+  assert.notEqual(Number(written?.generation), Number(written?.measured_generation));
+
+  // The records move aside and an empty stand-in with one column takes their name: a query that read any record
+  // column fails, and figures counted from records would come out empty.
+  await exec(dialect, "ALTER TABLE records RENAME TO records_out_of_reach", []);
+  await exec(dialect, "CREATE TABLE records (connector_instance_id TEXT)", []);
+  let projection: Awaited<ReturnType<typeof reads.getDatasetSummaryProjection>>;
+  try {
+    projection = await reads.getDatasetSummaryProjection();
+  } finally {
+    await exec(dialect, "DROP TABLE records", []);
+    await exec(dialect, "ALTER TABLE records_out_of_reach RENAME TO records", []);
+  }
+  assert.equal(projection.metadata.state, "stale", "work is left, so the automatic refresh starts");
+  assert.equal(projection.counts.record_count, 1, "the page's figures come from the size rows, not from records");
+  assert.equal((await listPeopleRetainedBytes()).get("person_t"), first, "the old size stays until a new one is published");
+
+  await reads.refreshStoredFigures();
+  assert.equal((await listPeopleRetainedBytes()).get("person_t"), first + 4096, "the refresh published the new size");
+  assert.equal((await reads.getDatasetSummaryProjection()).metadata.state, "fresh");
+}
+
 async function lostPublishSignalsRetry(dialect: Dialect) {
   await insertConnector(dialect);
   const reads = personalDatasetReads(personScopeFromCheckedSubject("person_l", "owner_session"), {} as never);
@@ -413,6 +466,7 @@ for (const [name, body] of [
   ["two overlapping passes never stamp an old sum as the measurement", overlappingPasses],
   ["a pass that began before a rebuild cannot publish into the rows the rebuild wrote", rebuildFence],
   ["a bounded call that loses its publish reports work left, and its retry brings the size up to date", lostPublishSignalsRetry],
+  ["an attachment-only write starts the automatic refresh, and the size updates", attachmentOnlyWrite],
 ] as const) {
   test(`${name} (SQLite)`, async () => {
     initDb(":memory:");
