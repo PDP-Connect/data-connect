@@ -24,6 +24,7 @@ import {
   REACHABILITY_HOME_ENV,
   remoteHome,
   remoteAccessPlan,
+  type SettledHome,
   withMoveLock,
   wipeUnderMoveLocks,
   settleDesktopGozarHome as settleWithConflict,
@@ -291,6 +292,19 @@ const complete = async (folder: string) => {
     return false;
   }
 };
+
+async function assertMovedStart({ home, conflict, leftover }: SettledHome, target: string, legacy: string) {
+  assert.equal(home, target);
+  assert.equal(conflict, undefined);
+  // A recorded home is usable while another start holds its cleanup lock.
+  if (leftover !== undefined) {
+    assert.equal(leftover.path, legacy);
+    assert.ok(leftover.why.startsWith(`Another DataConnect process is moving ${basename(target)}.lock.`), leftover.why);
+    assert.match(leftover.why, /cleanup was not tried/);
+  }
+  assert.deepEqual(await tree(home), identity);
+}
+
 /**
  * A whole copy of the identity exists: the earlier folder (at its path, or in custody beside it) or the new home.
  * The new home is checked last: it is published before the custody folder goes. The folder can change its name
@@ -324,9 +338,8 @@ test("two app starts moving at once end with one identity, and the old folder go
     sampling = false;
     await sampler;
   });
-  for (const out of [first.stdout, second.stdout]) assert.deepEqual(JSON.parse(out), { home: target });
+  for (const out of [first.stdout, second.stdout]) await assertMovedStart(JSON.parse(out), target, where.legacy);
   assert.equal(neverComplete, 0, "a moment with no complete copy of the identity");
-  assert.deepEqual(await tree(target), identity);
   assert.equal(await exists(where.legacy), false, "one identity, not two");
   assert.deepEqual(await custodyOf(where.legacy), [], "the custody folder is removed once the move is recorded");
   assert.deepEqual((await beside(target)), [basename(target)], "no stage or marker left");
@@ -334,7 +347,8 @@ test("two app starts moving at once end with one identity, and the old folder go
 });
 
 // A real start of the app (a child process), and a way to stop it while it holds the lock.
-type Start = { done: Promise<{ code: number | null; out: string; err: string }>; copying: Promise<void>; kill: () => void };
+type StartResult = { code: number | null; signal: NodeJS.Signals | null; out: string; err: string };
+type Start = { done: Promise<StartResult>; copying: Promise<void>; kill: () => void };
 const everyStart = new Set<{ kill: () => void }>();
 // Whatever a failed test leaves running would hold the test process open, so stop it all at the end.
 after(() => { for (const start of everyStart) start.kill(); });
@@ -347,10 +361,10 @@ function startMove(dataDir: string, userHome: string, env: Record<string, string
   const copying = new Promise<void>((resolve) => { copyingSeen = resolve; });
   proc.stdout.on("data", (chunk) => { out += chunk; });
   proc.stderr.on("data", (chunk) => { err += chunk; if (err.includes("copying")) copyingSeen(); });
-  const done = new Promise<{ code: number | null; out: string; err: string }>((resolve) => proc.once("close", (code) => resolve({ code, out, err })));
+  const done = new Promise<StartResult>((resolve) => proc.once("close", (code, signal) => resolve({ code, signal, out, err })));
   return { done, copying, kill: () => proc.kill("SIGKILL") };
 }
-const settledHome = (result: { out: string }) => JSON.parse(result.out.trim().split("\n").at(-1)!) as { home: string };
+const settledHome = (result: { out: string }) => JSON.parse(result.out.trim().split("\n").at(-1)!) as SettledHome;
 
 test("a mover killed while it holds the lock leaves nothing to clean up: the next start moves at once", async (t) => {
   const { dataDir, ...where } = await scratch(t);
@@ -408,6 +422,45 @@ test("a start that cannot get the lock in time fails with an error and changes n
   }
 });
 
+test("a start uses the recorded identity while the mover finishes cleanup", async (t) => {
+  const { dataDir, ...where } = await scratch(t);
+  const target = await remoteHome(dataDir, where);
+  const removing = Promise.withResolvers<void>();
+  const resumeCleanup = Promise.withResolvers<void>();
+  const files = crossDiskFiles(where, { rm: async (path, options) => {
+    if (isCustodyPath(where.legacy, path)) {
+      removing.resolve();
+      await resumeCleanup.promise;
+    }
+    await rm(path, options);
+  } });
+  const mover = settleWithConflict(dataDir, { ...where, files });
+  let moved: SettledHome;
+  try {
+    await Promise.race([removing.promise, mover.then(() => assert.fail("the mover never reached custody removal"))]);
+    const reader = await startMove(dataDir, where.userHome).done;
+    assert.equal(reader.code, 0, reader.err);
+    const observed = settledHome(reader);
+    assert.ok(observed.leftover, "the reader reported that cleanup was deferred");
+    await assertMovedStart(observed, target, where.legacy);
+    assert.deepEqual(await tree(await custodyFolderOf(where.legacy)), identity);
+    assert.equal(await exists(join(target, MARKER_FILE)), true);
+  } finally {
+    resumeCleanup.resolve();
+    moved = await mover;
+  }
+  assert.deepEqual(moved, { home: target });
+  await withMoveLock(target, async () => undefined, 0);
+  assert.equal(await exists(where.legacy), false);
+  assert.deepEqual(await custodyOf(where.legacy), []);
+  assert.equal(await exists(join(target, MARKER_FILE)), false);
+  assert.deepEqual(await beside(target), [basename(target)]);
+  const last = await startMove(dataDir, where.userHome).done;
+  assert.equal(last.code, 0, last.err);
+  assert.deepEqual(settledHome(last), { home: target });
+  assert.deepEqual(await tree(target), identity);
+});
+
 // Many starts at once, some killed at random moments while they hold or wait for the lock. Whatever
 // the order, a whole copy exists at every instant, and the starts that live all end at one home.
 test("starts racing with kills at random moments never lose or split the identity", async (t) => {
@@ -430,12 +483,13 @@ test("starts racing with kills at random moments never lose or split the identit
       starts[4]?.kill();
       const results = await Promise.all(starts.map((start) => start.done));
       for (const [index, result] of results.entries()) {
-        if (index === 1 || index === 4) continue;
+        if ((index === 1 || index === 4) && result.signal === "SIGKILL") continue;
         assert.equal(result.code, 0, `round ${round} start ${index}: ${result.err}`);
-        assert.deepEqual(settledHome(result), { home: target });
+        await assertMovedStart(settledHome(result), target, where.legacy);
       }
       // A final start, after the dust settles, finds one finished move.
       const last = await startMove(dataDir, where.userHome).done;
+      assert.equal(last.code, 0, last.err);
       assert.deepEqual(settledHome(last), { home: target });
     } finally {
       sampling = false;
@@ -444,6 +498,8 @@ test("starts racing with kills at random moments never lose or split the identit
     assert.equal(neverComplete, 0, `round ${round}: a moment with no complete copy of the identity`);
     assert.deepEqual(await tree(target), identity);
     assert.equal(await exists(where.legacy), false, "one identity, not two");
+    assert.deepEqual(await custodyOf(where.legacy), []);
+    assert.equal(await exists(join(target, MARKER_FILE)), false);
     assert.deepEqual((await beside(target)), [basename(target)]);
   }
 });
