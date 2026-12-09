@@ -73,7 +73,7 @@ for (const demo of settingsPracticeNames) {
     assert.ok(container.querySelector('a[href="/settings"]'), "links back to Settings");
     assert.ok(container.querySelector("#owner-password"), "keeps the #owner-password anchor");
     assert.match(text, /Where you.re signed in/);
-    assert.match(text, /Signed in on \d+ devices/);
+    assert.match(text, /\d+ sign-ins active/);
     if (demo === "sessions-thirteen") assert.match(text, /Show all 13/);
     if (demo === "desktop-fresh") {
       assert.match(text, /You haven’t set a password/);

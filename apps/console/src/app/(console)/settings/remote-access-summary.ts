@@ -36,9 +36,10 @@ export function remoteAccessWords(state: RemoteAccessSummaryState, now = Date.no
   return `On · ${proofLine(route, now).split(" · ")[0]}`;
 }
 
-// The row's words for one read of the card's route. A failure the card names (for example the background
-// service not running) gives the card's own words, what happened and then what to do: the row is marked
-// for attention, and a mark is always followed by the action (R17 item 2). An unnamed one gives "Could not check".
+// The row's words for one read of the card's route. A failed read the card names (for example the background
+// service not running) gives the card's own words, what happened and then what to do, so that marked row
+// says the action (R17 item 2). An unnamed failure gives "Could not check". A route that reads "Needs your
+// action" still gives only those words here.
 export function remoteAccessRowWords(result: { ok: true; data: unknown } | { ok: false; code: string; message: string }): string {
   if (result.ok) return remoteAccessWords(result.data as RemoteAccessSummaryState);
   const named = Object.hasOwn(ERROR_MESSAGES, result.code) && ERROR_MESSAGES[result.code] !== GENERIC_ERROR;

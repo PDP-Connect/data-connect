@@ -21,7 +21,7 @@ import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
 import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
-import { devicesSignedIn } from "./signed-in-model.ts"
+import { signInsActive } from "./signed-in-model.ts"
 import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 
 export const metadata: Metadata = {
@@ -47,7 +47,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
     ])
   const ownerPasswordSource = ownerPasswordState.source
 
-  const signedIn = ownerSessions.enabled ? devicesSignedIn(ownerSessions.sessions.length) : null
+  const signedIn = ownerSessions.enabled ? signInsActive(ownerSessions.sessions.length) : null
   const signInWords = [ownerPasswordSource ? (technicalPasswordState(ownerPasswordSet)) : null, signedIn].filter(Boolean).join(" · ") || undefined
 
   const summary = practice ? { tokens: 2, collectors: 4, webhooks: 0, updates: 0, publicAddress: practice.publicAddress } : await loadSettingsSummary()

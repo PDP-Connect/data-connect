@@ -10,7 +10,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { revokeAllOwnerSessionsAction, revokeOtherOwnerSessionsAction, revokeOwnerSessionAction } from "./owner-sessions-actions.ts";
 import type { OwnerSessionView } from "./owner-sessions-data.ts";
-import { buildSignedInModel, deviceCount } from "./signed-in-model.ts";
+import { buildSignedInModel, signInsActive } from "./signed-in-model.ts";
 import { Button } from "../components/button.tsx";
 import { useDesktopWebview } from "../components/use-desktop-webview.ts";
 export function SignedInSessions({ sessions, practice = false }: { sessions: OwnerSessionView[]; practice?: boolean }) {
@@ -35,7 +35,7 @@ export function SignedInSessions({ sessions, practice = false }: { sessions: Own
     finally { setBusy(false); }
   }
   return <div className="grid gap-3">
-    <Text as="p" color="muted">{model.total ? `Signed in on ${deviceCount(model.total)}` : "No devices are signed in."}</Text>
+    <Text as="p" color="muted">{signInsActive(model.total)}</Text>
     <div className="flex flex-wrap gap-2">
       {model.otherCount ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm("others")} type="button">Sign out everywhere else</Button> : null}
       {model.total ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm("all")} type="button">Sign out all devices</Button> : null}
