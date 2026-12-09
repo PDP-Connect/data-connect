@@ -77,7 +77,7 @@ const INLINE_STYLE_EXCEPTIONS: Record<string, readonly string[]> = {
 		"538:div||alignItems,background,borderBottom,display,justifyContent,padding",
 		'547:span|"pdpp-heading"|fontFamily,fontSize,fontWeight',
 		'552:span|"pdpp-typed-sm"|color,fontFamily,fontSize',
-		"559:div||display,flex",
+		"559:div||display,flex,flexWrap",
 		"561:div||background,flexShrink,width",
 	],
 	"app/apple-icon.tsx": [

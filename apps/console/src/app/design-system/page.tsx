@@ -246,7 +246,7 @@ function ThemePanel({ theme, label }: { theme: "dark" | "light"; label: string }
       style={{
         background: "var(--background)",
         color: "var(--foreground)",
-        flex: 1,
+        flex: "1 1 var(--measure-22)",
         fontFamily: "var(--font-sans)",
         minWidth: 0,
         padding: "2rem",
@@ -556,7 +556,7 @@ export default function InkCarbonShowcase() {
       </div>
 
       {/* Two-column: dark | light */}
-      <div style={{ display: "flex", flex: 1 }}>
+      <div style={{ display: "flex", flex: 1, flexWrap: "wrap" }}>
         <ThemePanel label="Dark — operator console (primary)" theme="dark" />
         <div style={{ background: "var(--border-strong)", flexShrink: 0, width: 1 }} />
         <ThemePanel label="Light — paper mode" theme="light" />
