@@ -319,7 +319,10 @@ export function diffRequiredProtocolCapabilities(
   connector: ConnectorPlacementInput,
   runtime: RuntimeCapabilityProfile
 ): ConnectorProtocolCapability[] {
-  const missing = unsupportedRequiredProtocolCapabilities(connector.protocol_capabilities, runtime.protocolCapabilities);
+  const missing = unsupportedRequiredProtocolCapabilities(
+    connector.protocol_capabilities,
+    runtime.protocolCapabilities
+  );
   if (
     connector.collectionProfileVersion === "0.2.0" &&
     !runtime.protocolCapabilities.has(OBSERVATION_CAPABILITY) &&

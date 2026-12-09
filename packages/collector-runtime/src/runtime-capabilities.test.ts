@@ -202,10 +202,7 @@ test("Collection Profile 0.2.0 needs runtime OBSERVATION support even when the c
     }
   );
   assert.deepEqual(
-    evaluatePlacement(
-      { ...connector, collectionProfileVersion: "0.1.0" },
-      COLLECTOR_RUNTIME_CAPABILITIES
-    ),
+    evaluatePlacement({ ...connector, collectionProfileVersion: "0.1.0" }, COLLECTOR_RUNTIME_CAPABILITIES),
     { kind: "ok", satisfied: [] }
   );
   const observingRuntime = {
