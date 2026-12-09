@@ -56,6 +56,7 @@ import {
   parseReferenceWireInputTelemetryCursor,
 } from "./protocol-wire.ts";
 import { registerRemoteTelemetrySink } from "./remote-telemetry-registry.ts";
+import { runAsRequest } from "../person-scope.ts";
 
 type JsonPrimitive = null | boolean | number | string;
 type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
@@ -2877,7 +2878,9 @@ body>p{display:none!important}
 
   return {
     _internal: { companions, getCompanion, handleNekoUpgrade },
-    handleUpgrade: handleNekoUpgrade,
+    // A websocket upgrade bypasses the Fastify hooks, so it is marked as request handling here.
+    handleUpgrade: (rawReq: http.IncomingMessage, socket: import("node:net").Socket, head: Buffer) =>
+      runAsRequest(() => handleNekoUpgrade(rawReq, socket, head)),
     /**
      * Hook for the controller to call when an interaction resolves or the run
      * ends. Invalidates the token and tears down the companion if any.

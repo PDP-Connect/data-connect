@@ -1,13 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { formatCount, joinList } from "@pdpp/display/plain-words";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
+
 /**
  * How data sources that need the person are grouped, for Home's "Needs you" and the Data
  * sources list: one line per kind of action, with a count and the first names. One place, so the
  * two pages cannot group the same data sources differently.
  */
 
-import { joinHuman } from "./join-human.ts";
 import type { RefConnectorSummary } from "./ref-client.ts";
 import type { SourceStatusWords } from "./source-status-words.ts";
 
@@ -26,16 +28,16 @@ const GROUP_SENTENCE: Record<NeedKind, string> = {
 
 export function needGroupLine(kind: NeedKind, count: number, knownStopped: boolean): string {
   const sentence = kind === "stopped" && !knownStopped ? "need a sync checked" : GROUP_SENTENCE[kind];
-  return `${count.toLocaleString("en-US")} data sources ${sentence}.`;
+  return `${formatCount(count, DEFAULT_LANGUAGE)} data sources ${sentence}.`;
 }
 
 /** The first names that fit the summary, then "N more". */
 export function needGroupNames(names: readonly string[], limit = 3): string {
   const shown = names.slice(0, limit);
   if (names.length > limit) {
-    shown.push(`${(names.length - limit).toLocaleString("en-US")} more`);
+    shown.push(`${formatCount(names.length - limit, DEFAULT_LANGUAGE)} more`);
   }
-  return joinHuman(shown);
+  return joinList(shown, DEFAULT_LANGUAGE);
 }
 
 /** What the person must do is named by the owner step the server asks for, if any. */

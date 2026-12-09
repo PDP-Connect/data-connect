@@ -31,6 +31,8 @@
  * propose/confirm split exists to stop.
  */
 
+import { joinList } from "@pdpp/display/plain-words";
+
 /** Control type a form renders, mirroring `ConfigOptionType` on the wire. */
 export type ConfigOptionType = "boolean" | "integer" | "string" | "string_array";
 
@@ -715,7 +717,8 @@ export interface RevisionHistoryEntry {
 export function buildHistory(
   revisions: readonly ConfigRevisionWire[],
   schema: ConfigOptionsSchemaWire | null,
-  activeRevisionNumber: number | null
+  activeRevisionNumber: number | null,
+  language = "en-US"
 ): RevisionHistoryEntry[] {
   const labelFor = new Map(
     (schema?.options ?? []).map((option) => [option.option_key, optionLabel(option.option_key)])
@@ -735,22 +738,9 @@ export function buildHistory(
         reason: revision.source_of_change,
         revision,
         statusLabel: statusLabel(revision.status, isCurrent),
-        summary: summarizeChangedNames(names),
+        summary: names.length ? `Changed ${joinList(names, language)}` : "No settings recorded in this revision",
       };
     });
-}
-
-function summarizeChangedNames(names: readonly string[]): string {
-  if (names.length === 0) {
-    return "No settings recorded in this revision";
-  }
-  if (names.length === 1) {
-    return `Changed ${names[0]}`;
-  }
-  if (names.length === 2) {
-    return `Changed ${names[0]} and ${names[1]}`;
-  }
-  return `Changed ${names.slice(0, -1).join(", ")}, and ${names.at(-1)}`;
 }
 
 // ─── Stale write (409) ──────────────────────────────────────────────────────

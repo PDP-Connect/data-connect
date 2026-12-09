@@ -6,6 +6,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
+mock.module(new URL("../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: "UTC" }) } });
 let failure: Error | null = Object.assign(Error("timed out"), { name: "ServerReadTimeoutError" });
 mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, { namedExports: {
   getGrantPackage: async () => ({ package_id: "pkg", client_id: "app", parent_package_id: "parent", status: "revoked", subject_id: "owner", created_at: "2026-11-24T12:00:00Z", children: [] }),

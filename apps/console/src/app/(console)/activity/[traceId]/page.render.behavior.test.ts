@@ -12,6 +12,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 //  - on a long trace, page-only facts read like facts about the whole trace.
 
 Object.assign(globalThis, { React });
+mock.module(new URL("../../history/server-day.ts", import.meta.url).href, {
+  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: "UTC" }) },
+});
 mock.module("server-only", { namedExports: {} });
 mock.module(new URL("../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
@@ -174,4 +177,11 @@ test("an id that cannot be a command argument gets no command", async () => {
   const html = unescape(await render("-rf"));
   assert.doesNotMatch(html, /pdpp ref trace show/);
   assert.match(html, /can't be used in a command/);
+});
+
+test("an event under one minute old is shown as just now", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-01T10:00:50Z") });
+  summary = "no-match";
+  envelope = whole();
+  assert.match(await render(), /just now/);
 });

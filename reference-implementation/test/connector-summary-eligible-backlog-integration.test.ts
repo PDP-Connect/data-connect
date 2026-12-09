@@ -26,6 +26,8 @@ import {
   runBoundedSummaryEvidenceSweep,
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const PRODUCTION_PAGE_SIZE = 25;
 const NOW = "2026-08-18T00:00:00.000Z";
@@ -78,7 +80,7 @@ test(
   withTempDb(async () => {
     const ids = seedConnections(10);
     // Establish baseline evidence rows (clean).
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
     assert.equal(readDirtyCount(), 0, "precondition: nothing dirty after the baseline sweep");
 
     for (const id of ids.slice(0, 4)) {
@@ -87,7 +89,7 @@ test(
     }
     assert.equal(readDirtyCount(), 4, "precondition: exactly 4 rows marked dirty via the real store");
 
-    const round = await runBoundedSummaryEvidenceSweep({
+    const round = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       maxDurationMs: 60_000,
       maxPages: 1,
@@ -105,7 +107,7 @@ test(
   "REAL INCIDENT SHAPE: eligibleBacklog stays flat across rounds when rows are repaired but immediately re-dirtied",
   withTempDb(async () => {
     const ids = seedConnections(20);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
 
     const stuck = ids.slice(0, 8);
     const observedBacklogs: number[] = [];
@@ -118,7 +120,7 @@ test(
         // biome-ignore lint/performance/noAwaitInLoops: Deterministic re-dirtying between rounds.
         await markConnectorSummaryEvidenceDirty({ connectorInstanceId: id, reason: "sustained re-dirty" });
       }
-      const result = await runBoundedSummaryEvidenceSweep({
+      const result = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
         afterId: null,
         maxDurationMs: 60_000,
         maxPages: 1,
@@ -141,11 +143,11 @@ test(
   "eligibleBacklog is read via the same store method regardless of firstTranche order (walk-first vs acceleration-first)",
   withTempDb(async () => {
     const [target] = seedConnections(5);
-    await runBoundedSummaryEvidenceSweep({ maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
+    await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 60_000, pageSize: PRODUCTION_PAGE_SIZE });
     assert.ok(target);
     await markConnectorSummaryEvidenceDirty({ connectorInstanceId: target, reason: "test" });
 
-    const walkFirst = await runBoundedSummaryEvidenceSweep({
+    const walkFirst = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       firstTranche: "walk",
       maxDurationMs: 60_000,
@@ -155,7 +157,7 @@ test(
     assert.equal(walkFirst.eligibleBacklog, 1, "walk-first round reports the same real backlog count");
 
     await markConnectorSummaryEvidenceDirty({ connectorInstanceId: target, reason: "test again" });
-    const accelerationFirst = await runBoundedSummaryEvidenceSweep({
+    const accelerationFirst = await runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, {
       afterId: null,
       firstTranche: "acceleration",
       maxDurationMs: 60_000,

@@ -6,7 +6,7 @@
 import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
-import { parseDesktopPairingResponse } from "./desktop-pairing.ts"
+import { PAIRING_CODE_FAILED, parseDesktopPairingResponse } from "./desktop-pairing.ts"
 
 export type CreateDesktopPairingResult =
   | {
@@ -20,8 +20,6 @@ export type CreateDesktopPairingResult =
       serverFingerprint: string
     }
   | { ok: false; message: string }
-
-const FAILURE_MESSAGE = "Could not create a pairing code."
 
 // Mints a one-time code the desktop app redeems for its own owner session.
 // The code is a pairing secret: it is returned to the caller and never logged.
@@ -44,7 +42,7 @@ export async function createDesktopPairingAction(): Promise<CreateDesktopPairing
       ?.message
     return {
       ok: false,
-      message: typeof message === "string" && message ? message : FAILURE_MESSAGE,
+      message: typeof message === "string" && message ? message : PAIRING_CODE_FAILED,
     }
   }
   const pairing = parseDesktopPairingResponse(body)

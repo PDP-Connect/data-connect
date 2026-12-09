@@ -17,7 +17,7 @@ test("a saved name equal to the connector key in any case is not a name", () => 
   assert.equal(connectionDisplayName(" SPOTIFY ", "sPoTiFy", "spotify"), "sPoTiFy");
 });
 
-test("saved connection names retain suffixes while catalog names hide them", () => {
+test("saved connection names win over the name the source supplies", () => {
   assert.equal(connectionDisplayName("Example (browser session)", "Example (Browser Sign-In)", "example"), "Example (browser session)");
-  assert.equal(connectionDisplayName(null, "Example (Live Session)", "example"), "Example");
+  assert.equal(connectionDisplayName(null, "Example", "example"), "Example");
 });

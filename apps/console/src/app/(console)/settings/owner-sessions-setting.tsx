@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { NO_DEVICES_SIGNED_IN, SIGN_OUT_ALL_DEVICES_CONFIRM, SIGN_OUT_OTHER_DEVICES_CONFIRM, SIGN_OUT_THIS_DEVICE_CONFIRM } from "./sign-out-words.ts";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { formatRelative } from "@pdpp/display";
@@ -91,8 +92,8 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
           <div aria-labelledby="session-confirmation" className="grid gap-2 border-b border-border/70 py-3" role="alertdialog">
             <p className="rr-g-text-body text-foreground" id="session-confirmation">
               {confirmingAction === "others"
-                ? "Sign out the other devices? They will need to sign in again."
-                : "Sign out all devices, including this one? You will need to sign in again."}
+                ? SIGN_OUT_OTHER_DEVICES_CONFIRM
+                : SIGN_OUT_ALL_DEVICES_CONFIRM}
             </p>
             <div className="flex flex-wrap gap-2">
               <Button tone="danger" disabled={busy} onClick={() => void runAction(confirmingAction === "others" ? revokeOtherOwnerSessionsAction : revokeAllOwnerSessionsAction)} type="button">
@@ -104,7 +105,7 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
             </div>
           </div>
         ) : null}
-        {sessions.length === 0 ? <p className="pdpp-caption text-muted-foreground">No devices are signed in.</p> : null}
+        {sessions.length === 0 ? <p className="pdpp-caption text-muted-foreground">{NO_DEVICES_SIGNED_IN}</p> : null}
         {sessions.map(session => (
           <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 border-b border-border/70 py-3" key={session.id}>
             <div className="grid min-w-0 gap-1">
@@ -130,7 +131,7 @@ export function OwnerSessionsSetting({ sessions, bearers, bearersOnly = false }:
             </Button>
             {confirmingAction === `session:${session.id}` ? (
               <div aria-labelledby={`session-confirmation-${session.id}`} className="col-span-full grid gap-2 border-t border-border/70 pt-3" role="alertdialog">
-                <p className="rr-g-text-body text-foreground" id={`session-confirmation-${session.id}`}>Sign out this device? It will need to sign in again.</p>
+                <p className="rr-g-text-body text-foreground" id={`session-confirmation-${session.id}`}>{SIGN_OUT_THIS_DEVICE_CONFIRM}</p>
                 <div className="flex flex-wrap gap-2">
                   <Button tone="danger" disabled={busy} onClick={() => void runAction(() => revokeOwnerSessionAction(session.id))} type="button">Confirm sign out</Button>
                   <Button tone="outlined" onClick={() => setConfirmingAction(null)} type="button">Cancel</Button>

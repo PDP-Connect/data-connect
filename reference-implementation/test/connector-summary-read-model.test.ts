@@ -9,7 +9,7 @@ import test from "node:test";
 
 import {
   getConnectorSummaryEvidence,
-  listConnectorSummaryEvidence,
+  listConnectorSummaryEvidenceAcrossPeople,
   markAllConnectorSummaryEvidenceDirty,
   markConnectorSummaryEvidenceDirty,
   rebuildConnectorSummaryEvidence,
@@ -18,6 +18,8 @@ import {
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-06-17T12:00:00.000Z";
@@ -254,7 +256,7 @@ test("rebuild derives durable identity + count evidence from canonical state", (
       stream: "messages",
     });
 
-    const rows = await rebuildConnectorSummaryEvidence();
+    const rows = await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(rows.length, 1);
     // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
     const row = rows[0];
@@ -330,7 +332,7 @@ test("stale retained-size projection reports total_retained_bytes as null, never
     // converged (or is dirty) — the exact shape the owner saw as a
     // fabricated "0 B" in live UAT.
 
-    const rows = await rebuildConnectorSummaryEvidence();
+    const rows = await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(rows.length, 1);
     // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
     const row = rows[0];
@@ -344,7 +346,7 @@ test("stale retained-size projection reports total_retained_bytes as null, never
       "an unknown/stale retained-size projection must render as unknown, never a fabricated 0 B"
     );
 
-    const fetched = await getConnectorSummaryEvidence("cin_gmail_stale");
+    const fetched = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_gmail_stale");
     assert.ok(fetched, "getConnectorSummaryEvidence must return the same row");
     assert.equal(fetched.total_retained_bytes, null);
   }));
@@ -352,7 +354,7 @@ test("stale retained-size projection reports total_retained_bytes as null, never
 test("rebuild keeps connections with zero records as honest empty evidence", () =>
   withTempDb(async () => {
     seedInstanceSqlite({ connectorId: "notion", connectorInstanceId: "cin_empty", displayName: "Notion" });
-    const rows = await rebuildConnectorSummaryEvidence();
+    const rows = await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(rows.length, 1);
     // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
     const row = rows[0];
@@ -373,7 +375,7 @@ test("rebuild materializes revoked lifecycle evidence without dropping the row",
       revokedAt: "2026-06-10T00:00:00.000Z",
       status: "revoked",
     });
-    const rows = await rebuildConnectorSummaryEvidence();
+    const rows = await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(rows.length, 1);
     // biome-ignore lint/style/useDestructuring: localized test assertion preserves its explicit contract.
     const row = rows[0];
@@ -386,11 +388,11 @@ test("rebuild drops evidence rows for connections that no longer exist", () =>
   withTempDb(async () => {
     seedInstanceSqlite({ connectorId: "gmail", connectorInstanceId: "cin_keep" });
     seedInstanceSqlite({ connectorId: "oura", connectorInstanceId: "cin_drop" });
-    await rebuildConnectorSummaryEvidence();
-    assert.equal((await listConnectorSummaryEvidence()).length, 2);
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    assert.equal((await listConnectorSummaryEvidenceAcrossPeople(TEST_SYSTEM_SCOPE)).length, 2);
 
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_drop");
-    const rows = await rebuildConnectorSummaryEvidence();
+    const rows = await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.deepEqual(
       rows.map((r) => r.connector_instance_id),
       ["cin_keep"]
@@ -422,8 +424,8 @@ test("dirty marking flips state to stale and reconcile repairs only dirty rows",
       recordKey: "msg_1",
       stream: "messages",
     });
-    await rebuildConnectorSummaryEvidence();
-    const initial = await getConnectorSummaryEvidence("cin_gmail_a");
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const initial = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_gmail_a");
     assert.ok(initial, "evidence row must exist after rebuild");
     assert.equal(initial.total_records, 1);
 
@@ -465,7 +467,7 @@ test("dirty marking flips state to stale and reconcile repairs only dirty rows",
       sourceEventSeq: 42,
     });
 
-    const dirty = await getConnectorSummaryEvidence("cin_gmail_a");
+    const dirty = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_gmail_a");
     assert.ok(dirty, "evidence row must exist after dirty marking");
     assert.equal(dirty.dirty, true);
     assert.equal(dirty.state, "stale");
@@ -474,9 +476,9 @@ test("dirty marking flips state to stale and reconcile repairs only dirty rows",
     assert.equal(dirty.total_records, 1);
     assert.equal(dirty.last_record_updated_at, "2026-06-17T12:10:00.000Z");
 
-    const { reconciled } = await reconcileDirtyConnectorSummaryEvidence();
+    const { reconciled } = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(reconciled, 1);
-    const clean = await getConnectorSummaryEvidence("cin_gmail_a");
+    const clean = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_gmail_a");
     assert.ok(clean, "evidence row must exist after reconcile");
     assert.equal(clean.dirty, false);
     assert.equal(clean.state, "fresh");
@@ -503,8 +505,8 @@ test("dirty marking flips state to stale and reconcile repairs only dirty rows",
 test("reconcile is a no-op when no rows are dirty", () =>
   withTempDb(async () => {
     seedInstanceSqlite({ connectorId: "gmail", connectorInstanceId: "cin_a" });
-    await rebuildConnectorSummaryEvidence();
-    const { reconciled } = await reconcileDirtyConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    const { reconciled } = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(reconciled, 0);
   }));
 
@@ -512,15 +514,15 @@ test("reconcile drops a dirty row whose connection was deleted", () =>
   withTempDb(async () => {
     seedInstanceSqlite({ connectorId: "gmail", connectorInstanceId: "cin_gone" });
     seedInstanceSqlite({ connectorId: "oura", connectorInstanceId: "cin_stay" });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     markConnectorSummaryEvidenceDirtySync("cin_gone", "connection deleted");
     getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_gone");
 
-    const { reconciled } = await reconcileDirtyConnectorSummaryEvidence();
+    const { reconciled } = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.equal(reconciled, 1);
     assert.deepEqual(
-      (await listConnectorSummaryEvidence()).map((r) => r.connector_instance_id),
+      (await listConnectorSummaryEvidenceAcrossPeople(TEST_SYSTEM_SCOPE)).map((r) => r.connector_instance_id),
       ["cin_stay"]
     );
   }));
@@ -529,9 +531,9 @@ test("markAll dirties every maintained row", () =>
   withTempDb(async () => {
     seedInstanceSqlite({ connectorId: "gmail", connectorInstanceId: "cin_a" });
     seedInstanceSqlite({ connectorId: "oura", connectorInstanceId: "cin_b" });
-    await rebuildConnectorSummaryEvidence();
-    await markAllConnectorSummaryEvidenceDirty("bulk write");
-    const rows = await listConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
+    await markAllConnectorSummaryEvidenceDirty(TEST_SYSTEM_SCOPE, "bulk write");
+    const rows = await listConnectorSummaryEvidenceAcrossPeople(TEST_SYSTEM_SCOPE);
     assert.equal(rows.length, 2);
     assert.ok(rows.every((r) => r.dirty === true && r.state === "stale"));
   }));
@@ -539,7 +541,7 @@ test("markAll dirties every maintained row", () =>
 test("persisted evidence never carries synthesized health/verdict columns", () =>
   withTempDb(async () => {
     seedInstanceSqlite({ connectorId: "gmail", connectorInstanceId: "cin_a" });
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const columns = (
       getDb().prepare("SELECT name FROM pragma_table_info('connector_summary_evidence')").all() as { name: string }[]
     ).map((r) => r.name);
@@ -599,7 +601,7 @@ test("Postgres connector-summary evidence reaches the same rebuild/dirty/reconci
     await seedRetainedSizeConnectionPostgres(instanceId, connectorId, 510, 40, 900, "2026-06-17T13:20:00.000Z");
     await seedRecordPostgres(instanceId, connectorId, "messages", "msg_1", "2026-06-17T12:20:00.000Z");
 
-    const rows = await rebuildConnectorSummaryEvidence();
+    const rows = await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const row = rows.find((r) => r.connector_instance_id === instanceId);
     assert.ok(row, "rebuild should materialize the pg connection");
     assert.equal(row.connector_id, connectorId);
@@ -634,7 +636,7 @@ test("Postgres connector-summary evidence reaches the same rebuild/dirty/reconci
       reason: "pg ingest",
       sourceEventSeq: 7,
     });
-    const dirty = await getConnectorSummaryEvidence(instanceId);
+    const dirty = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(dirty, "evidence row must exist after dirty marking");
     assert.equal(dirty.dirty, true);
     assert.equal(dirty.state, "stale");
@@ -642,9 +644,9 @@ test("Postgres connector-summary evidence reaches the same rebuild/dirty/reconci
     assert.equal(dirty.total_records, 1);
     assert.equal(dirty.last_record_updated_at, "2026-06-17T12:20:00.000Z");
 
-    const { reconciled } = await reconcileDirtyConnectorSummaryEvidence();
+    const { reconciled } = await reconcileDirtyConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     assert.ok(reconciled >= 1);
-    const clean = await getConnectorSummaryEvidence(instanceId);
+    const clean = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, instanceId);
     assert.ok(clean, "evidence row must exist after reconcile");
     assert.equal(clean.dirty, false);
     assert.equal(clean.state, "fresh");
