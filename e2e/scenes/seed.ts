@@ -15,6 +15,7 @@ import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { setTimeout as delay } from "node:timers/promises"
 import type { APIRequestContext, BrowserContext } from "playwright"
+import { sourceStreamRecordCount } from "../../apps/console/src/app/(console)/lib/source-record-count.ts"
 import type { Scene, SceneStep, Script } from "./scene-types.ts"
 import { type ClientRegistry, registeredClient, rememberClient } from "./client-registry.ts"
 import { sceneGrantReturnUri, setupFormDestination } from "./fixture-navigation.ts"
@@ -379,6 +380,46 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     runStatus[step.run] = await drive(key, runId, step.script)
   }
 
+  async function deleteSceneRecord({ on, stream, key }: Extract<SceneStep, { deleteSceneRecord: unknown }>["deleteSceneRecord"]) {
+    const connectionId = connections[on]
+    const connectorId = keys[on]
+    if (!connectionId || !connectorId) throw new SceneError("scene", "Cannot delete a record until its scene connection exists", "")
+    for (const address of [stack.asUrl, stack.rsUrl]) {
+      const url = new URL(address)
+      if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+        throw new SceneError("scene", "Scene record deletion requires a local disposable stack", "")
+    }
+    const path = `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(key)}`
+    const readQuery = new URLSearchParams({ connector_id: connectorId, instance_id: connectionId })
+    const deleteQuery = new URLSearchParams({ connector_id: connectorId, connector_instance_id: connectionId })
+    const api = await owner()
+    // The DELETE can succeed for an already-absent record; require a real read of this exact seeded record first.
+    await api.get(`${path}?${readQuery}`)
+    const result = await api.send("DELETE", `${path}?${deleteQuery}`)
+    if (result.status !== 204) throw new SceneError("scene", `Deleting the seeded record returned ${result.status}`, "")
+  }
+
+  async function expectSceneGapAtZero({ on, stream, reason }: Extract<SceneStep, { expectSceneGapAtZero: unknown }>["expectSceneGapAtZero"]) {
+    const connectionId = connections[on]
+    const runId = runs[on]
+    if (!connectionId || !runId) throw new SceneError("scene", "The expected gap needs a seeded connection and run", "")
+    let observed = "No source summary"
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const result = await call(request, "GET", `${stack.asUrl}/_ref/connectors?connection=${encodeURIComponent(connectionId)}`)
+      const source = must(result, "Reading the source summary", "").data?.find((row: { connection_id: string }) => row.connection_id === connectionId)
+      const count = source?.stream_records?.find((row: { stream: string }) => row.stream === stream)
+      const report = source?.collection_report?.find((row: { stream: string }) => row.stream === stream)
+      const run = source?.last_run
+      const hasReason = Array.isArray(run?.known_gaps) && run.known_gaps.some((gap: { stream: string; reason: string }) => gap.stream === stream && gap.reason === reason)
+      const held = count ? sourceStreamRecordCount(count) : null
+      observed = JSON.stringify({ held, state: count?.count_state ?? null, coverage: report?.coverage_condition, runStatus: run?.status, hasReason })
+      if (run?.run_id === runId && run.status === "succeeded" && hasReason && held === 0 &&
+          report?.collected === 0 && ["retryable_gap", "terminal_gap", "gaps", "partial"].includes(report.coverage_condition)) return
+      await delay(50)
+    }
+    throw new SceneError("scene", `Expected a succeeded run with a ${reason} gap and a measured zero for ${stream}: ${observed}`, "")
+  }
+
   async function form(step: Extract<SceneStep, { form: unknown }>["form"]) {
     await register(step.connector)
     await enqueue(step.connector, step.first)
@@ -676,6 +717,8 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
       )
     else if ("revokeGrant" in step) await revokeGrant(step.revokeGrant)
     else if ("run" in step) await run(step)
+    else if ("deleteSceneRecord" in step) await deleteSceneRecord(step.deleteSceneRecord)
+    else if ("expectSceneGapAtZero" in step) await expectSceneGapAtZero(step.expectSceneGapAtZero)
     else if ("cancelRun" in step) {
       const runId = runs[step.cancelRun]
       if (!runId) throw new SceneError("scene", "No run to stop", "Start a run before stopping it")

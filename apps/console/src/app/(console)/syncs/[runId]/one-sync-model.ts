@@ -8,7 +8,7 @@ import { sourcePresentationName } from "../../lib/connection-display-name.ts";
 import type { SyncEntry } from "../../lib/ref-client.ts";
 import { historyKindName, type HistorySource } from "../../history/source-names.ts";
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
-import { classifySourceGap, CUT_OFF_BY_CLOSE, type SourceGapClass, UNKNOWN_CAUSE } from "../../lib/source-status-words.ts";
+import { classifySourceGap, CUT_OFF_BY_CLOSE, SYNCING_NOW, WAITING_FOR_SAVE, type SourceGapClass, UNKNOWN_CAUSE } from "../../lib/source-status-words.ts";
 import { normalizeKnownGaps, SET_ASIDE_GAP_REASON } from "../../lib/run-gaps.ts";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 export interface OneSyncModel {
@@ -88,6 +88,8 @@ export interface OneSyncSentenceFacts {
   waiting: string | null;
   /** "3 minutes ago", for a sync still running. */
   startedAgo: string | null;
+  /** The shared running sentence with this page's clock, and whether this same run is saving. */
+  running?: { sentence: string; waitingForSave: boolean };
   /** The words for a stop the table has none of its own for: this sync was stopped. */
   genericStop: string;
 }
@@ -109,9 +111,10 @@ export function oneSyncSentence(f: OneSyncSentenceFacts): string {
       if (f.rejectionWarning) return `${starter ? `${starter} and it finished` : `${it} finished`}. ${f.rejectionWarning}`;
       return then(f.finishedWithGaps ? `${it} finished. Some records weren’t copied.` : `${it} finished.${f.took ? ` It took ${f.took}.` : ""}`);
     case "syncing":
-      // With a starter the time rides in its sentence ("You started this sync 3 minutes ago."), so "started" is said once.
-      if (starter) return `${starter}${f.startedAgo ? ` ${f.startedAgo}` : ""}. Syncing now.`;
-      return `Syncing now.${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
+      if (f.running?.waitingForSave) return WAITING_FOR_SAVE;
+      // Keep the newer attribution when known without repeating the elapsed time or changing the status words.
+      if (starter) return `${starter}${f.startedAgo ? ` ${f.startedAgo}` : ""}. ${SYNCING_NOW}`;
+      return f.running?.sentence ?? `${SYNCING_NOW}${f.startedAgo ? ` Started ${f.startedAgo}.` : ""}`;
     case "needs_you":
       return then(f.waiting ?? `${needsYouOf(it)} to finish signing in.`);
     case "could_not_start": {
@@ -187,7 +190,7 @@ export function currentStateBeyond(
   const line = currentState.replace(/^Now: /, "").trim();
   if (!line) return null;
   if ((outcome === "syncing" || outcome === "finished") && SAYS_SYNCING_OR_SYNCED.test(line)) return null;
-  const saidAbove = outcome === "failed" || outcome === "stopped" || outcome === "interrupted" ? said : null;
+  const saidAbove = outcome === "failed" || outcome === "stopped" || outcome === "interrupted" || outcome === "syncing" ? said : null;
   if (!saidAbove) return line;
   if (line === saidAbove) return null;
   if (sameRun && line.startsWith(saidAbove)) {

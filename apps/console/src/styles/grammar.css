@@ -1200,6 +1200,8 @@ button.rr-g-chip:focus-visible {
   border: var(--hairline) solid var(--border);
   border-radius: var(--radius);
   padding-inline: var(--pad-block);
+  /* The label has the box's own inset above it, as it has beside it. */
+  padding-block-start: var(--pad-block);
 }
 .rr-g-split .rr-g-needs + .rr-g-group { margin-top: var(--group-gap); }
 .rr-g-needs-list {
@@ -1219,14 +1221,18 @@ button.rr-g-chip:focus-visible {
   list-style: none;
   border-bottom: var(--hairline) solid var(--border);
 }
+/* A rule runs between the box's entries, never under the last one: the box's own border closes it. */
+.rr-g-needs > .rr-g-group > .rr-g-group__body > .rr-g-needs-list > li:last-child,
+.rr-g-needs > .rr-g-group > .rr-g-group__body > .rr-g-needs-list > li:last-child > .rr-g-need-more > li:last-child { border-bottom: 0; }
+.rr-g-need-names { margin: 0; padding-bottom: var(--row-pad); }
 .rr-g-need-row[data-menu] { padding-right: var(--need-row-menu-clearance); }
-.rr-g-need-row > .rr-g-row { flex: 1 1 var(--need-row-text-width); min-width: 0; }
+.rr-g-need-row > :is(.rr-g-row, .rr-g-need-copy) { flex: 1 1 var(--need-row-text-width); min-width: 0; }
 .rr-g-need-row > .rr-g-need-action { flex: none; margin: 0; max-width: 100%; }
 .rr-g-need-row > .rr-g-need-more { flex: 1 1 100%; }
 @media (max-width: 600px) {
   .rr-g-need-row { padding-bottom: var(--pad-block); }
   .rr-g-need-row[data-menu] { padding-right: 0; }
-  .rr-g-need-row > .rr-g-row { flex-basis: 100%; }
+  .rr-g-need-row > :is(.rr-g-row, .rr-g-need-copy) { flex-basis: 100%; }
   .rr-g-need-row[data-menu] > .rr-g-row { padding-right: var(--need-row-menu-clearance); }
   .rr-g-need-row > .rr-g-need-action,
   .rr-g-need-row > .rr-g-need-action > button { width: 100%; max-width: none; min-height: var(--button-large); }

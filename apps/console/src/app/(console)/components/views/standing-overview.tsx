@@ -101,6 +101,8 @@ function homeNeedEntry(need: HomeNeedRow): NeedEntry {
     kind: need.needKind,
     name: need.name,
     names: need.detail,
+    links: need.items.map((item) => ({ name: item.name, href: item.href })),
+    nameLimit: 2,
     note: need.syncNote,
     items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} /> })),
   };
