@@ -104,7 +104,7 @@ export interface HomeNeedItem {
   id: string;
   iconId: string;
   /** How this app identified itself, as sentences, separate from its name and the Review label. */
-  identity?: { title: string; address: string; warning: string } | null;
+  identity?: ReturnType<typeof pendingClientIdentity> | null;
   kind: "waiting_sync" | "approval" | "source";
   name: string;
   source?: RefConnectorSummary;
