@@ -2,17 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Shared SVG allowlist sanitizer for brand glyphs read from disk (shipped
- * manifest icons and, when available, vendored simple-icons marks). This is
- * the sole XSS defense before content reaches dangerouslySetInnerHTML in
+ * Shared SVG allowlist sanitizer for manifest-declared connector icons.
+ * This is the sole XSS defense before content reaches dangerouslySetInnerHTML in
  * @pdpp/brand-react's ConnectorIcon — see that component's doc comment.
  *
  * A shape-only vocabulary: no script, foreignObject, iframe, use, image,
  * animate/animateTransform/set, style, a, or any href/xlink:href. Nothing in
  * this allowlist can execute script, fetch, or navigate. `role` and
- * `aria-hidden` are included because every real shipped icon (both our own
- * manifests and simple-icons' corpus) declares one or both on the root
- * `<svg>`; they carry no injectable value shape.
+ * `aria-hidden` are included for declared accessibility on the root `<svg>`;
+ * they carry no injectable value shape.
  */
 const SVG_ALLOWED_ELEMENTS = new Set([
   "svg",

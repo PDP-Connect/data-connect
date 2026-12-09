@@ -899,10 +899,11 @@ describe("release workflow", () => {
     // Restore on pull requests, merge groups and integration pushes; a release or a manual
     // run installs. The key is exact (no restore-keys) and names the platform,
     // Node version, every lockfile an install reads, and the connector lock.
+    // Windows never restores or saves the tree: the cache tar drops pnpm's links there.
     const restore = steps["Restore installed dependencies"]
     expect(restore).toContain("uses: actions/cache/restore@")
     expect(restore).toContain(
-      "if: (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
+      "if: runner.os != 'Windows' && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.installed-inputs.outputs.paths != ''"
     )
     expect(restore).not.toContain("restore-keys")
     // A restore error falls back to a full install instead of failing the job,
@@ -942,7 +943,7 @@ describe("release workflow", () => {
     const save = steps["Save installed dependencies"]
     expect(save).toContain("uses: actions/cache/save@")
     const list = steps["List installed files"]
-    expect(list).toContain("if: github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
+    expect(list).toContain("if: runner.os != 'Windows' && github.event_name == 'push' && matrix.artifact_key != 'macos-x64' && steps.installed-dependencies.outputs.cache-hit != 'true'")
     expect(list).toContain("continue-on-error: true")
     expect(list).toContain(
       "run: node scripts/verify-installed-dependencies.mjs --write-installed-files"

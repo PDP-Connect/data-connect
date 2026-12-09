@@ -53,7 +53,7 @@ import {
   approvalEndDateLabel,
   approvalEndDateLabelUtc,
   approvalBrowserZone,
-  approvalEndDayBounds,
+  approvalEndDayPrefill,
   approvalEndOfDay,
   approvalPickerNote,
   approvalZoneChanged,
@@ -133,12 +133,6 @@ function initialFieldSelection(sources: readonly ConsentSourceModel[]): FieldSel
     }
   }
   return state;
-}
-
-function todayPlusDays(days: number): string {
-  const d = new Date();
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
 }
 
 // One human format ("Dec 1, 2026") everywhere a date renders as text, so it
@@ -737,10 +731,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   // The bar measures the same pinned or not, so this never flips itself back.
   const [barPinned, setBarPinned] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const [expiry, setExpiry] = useState(() => {
-    const preset = model.grantExpiry.options.find((option) => option.id === model.grantExpiry.defaultId);
-    return preset?.days ? todayPlusDays(preset.days) : "";
-  });
+  const [expiry, setExpiry] = useState("");
   const [durationChoice, setDurationChoice] = useState(model.grantExpiry.defaultId);
   const noEndDate = durationChoice === "never";
   const accessMode = durationChoice === "once" ? "single_use" : "continuous";
@@ -780,6 +771,14 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const chooseLength = (value: string) => {
     choiceZone.current = endZone;
     setDurationChoice(value);
+    // A preset is a length, not a date value. Only fill the date when first opening the date picker.
+    if (value === "custom" && !expiry) {
+      const now = Date.now();
+      const timeZone = approvalBrowserZone();
+      choiceZone.current = timeZone;
+      setClock({ now, timeZone });
+      setExpiry(approvalEndDayPrefill(now, timeZone));
+    }
   };
   const chooseDay = (value: string) => {
     choiceZone.current = endZone;
@@ -1115,7 +1114,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   );
   const duration = (
     <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
-      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} now={clock?.now} />}
+      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} />}
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
       <p>{durationSentence}</p>
     </section>
@@ -1342,7 +1341,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 // only appears when it says something the picker itself can't — "Until I remove it"
 // disables and greys the date input, so that state needs a plain-text
 // confirmation the picker alone doesn't give.
-function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options, bounds, zone, now }: {
+function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options, bounds, zone }: {
   choice: string;
   setChoice: (value: string) => void;
   expiry: string;
@@ -1351,7 +1350,6 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options, bo
   /** The days "Pick a date" accepts in `zone` ("" for UTC), as the server checks them. */
   bounds: { min: string; max: string };
   zone: string;
-  now: number | undefined;
 }) {
   const { language } = usePersonDate();
   // Quick-fill chips come from the server's own bounded option set, so the
@@ -1360,12 +1358,7 @@ function GrantExpiryControls({ choice, setChoice, expiry, setExpiry, options, bo
   return <div className={styles.grantExpiryRow}>
     {[{id:"once",label:approvalDurationChoiceLabels["24h"],days:null}, ...options, {id:"custom",label:approvalDurationChoiceLabels.custom,days:null}].map(option =>
       <Button tone="outlined" className={styles.chip} aria-pressed={choice === option.id} key={option.id}
-        onClick={() => {
-          setChoice(option.id);
-          if (option.days !== null) setExpiry(todayPlusDays(option.days));
-          // The day the "90d" length would end on, in the person's zone: the first day of a window that starts then.
-          if (option.id === "custom" && !expiry) setExpiry(approvalEndDayBounds((now ?? Date.now()) + 90 * 86_400_000, zone || "UTC", 0).min);
-        }}>
+        onClick={() => setChoice(option.id)}>
         {option.id === "custom" && choice === "custom" && expiry ? humanDate(expiry, language) : option.label}
       </Button>)}
     {choice === "custom" ? <label className={styles.dateControl}>

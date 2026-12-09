@@ -1318,6 +1318,8 @@ function build(
 	if (/^\/v1\/state\//.test(template))
 		query = `connector_instance_id=${A.connectionId}`;
 	if (/^\/_ref\/clients/.test(template)) query = "owner=true";
+	if (template === "/_ref/app-access/connect-questions")
+		query = new URLSearchParams({ client_id: A.app.clientId }).toString();
 	if (/\/runs\/:runId\/observations/.test(template))
 		query = `connector_id=gmail&connector_instance_id=${A.connectionId}`;
 	if (template === "/_ref/dataset/size") query = "grain=connection";
