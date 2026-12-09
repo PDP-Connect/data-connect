@@ -19,7 +19,7 @@ import { REMOTE_ACCESS_SIGN_IN_NOTICE } from "./remote-access-words.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError, ReachabilityFailure } from "./reachability-errors.ts";
 import { withoutVendorName } from "./plain-text.ts";
-import { TEMPORARY_ADDRESS_LABEL, readerName } from "./way-text.ts";
+import { readerName } from "./way-text.ts";
 import type { ServiceEntry } from "./setup-services.ts";
 
 type Request = typeof requestReachability;
@@ -447,7 +447,7 @@ export function formatDisclosures(candidate: Candidate, language = DEFAULT_LANGU
   section("address", (address) => {
     wordEnum(address, "stability", {
       stable: "The address stays the same.",
-      ephemeral: TEMPORARY_ADDRESS_LABEL,
+      ephemeral: "The address changes each time.",
       unknown: "We can't tell whether the address stays the same.",
     }, "deal");
     // Describes how the address is allocated; reach, stability and the actual address are shown separately.

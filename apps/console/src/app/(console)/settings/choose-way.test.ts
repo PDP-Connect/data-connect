@@ -9,6 +9,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { WAY_IDS, lastingWayToSetUp, recommendedWay, wayList, wayRow } from "./choose-way.ts";
+import { offRemoteAccessConfig, validateRemoteAccessConfig } from "pdpp-reference-implementation/remote-access-config";
 import { stableAddressNeeded } from "./way-text.ts";
 import { STOPPED_SENTENCE, TEMPORARY_STOPPED_SENTENCE, stoppedSentence } from "./route-display.ts";
 import { pickUsage } from "./prepare-remote-access.ts";
@@ -102,14 +103,31 @@ test("without Tailscale the temporary address is recommended", () => {
   assert.equal(recommendedWay(inv(noTailscale), caps)?.providerId, "localhost-run");
 });
 
-const LABEL = "This address is temporary. In our tests it stopped within about ten minutes. Your assistant will need a new address each time. Good for a quick look, not for connecting an assistant you want to keep.";
+// The two reasons the server refuses a saved "Same Wi-Fi only" setting name the way exactly as the picker does, and say
+// nothing about a "LAN", a "private range" or an address "detected".
+test("the Same Wi-Fi only refusals use the way's title from the picker", () => {
+  // The title the picker shows for the library's same-Wi-Fi way, read through the picker row itself.
+  const name = wayRow(way("lan") as never, caps).title;
+  assert.equal(name, "Same Wi-Fi only");
+  const attempt = (lanHost: string | null) =>
+    validateRemoteAccessConfig({ ...offRemoteAccessConfig(), posture: "my_devices_only", my_devices_only: lanHost === null ? null : { lan_host: lanHost } });
+  const missing = attempt(null);
+  const publicAddress = attempt("203.0.113.9");
+  assert.ok(!missing.ok && !publicAddress.ok);
+  assert.equal(missing.message, `“${name}” needs this computer's address on your network, and DataConnect could not find one.`);
+  assert.equal(publicAddress.message, `“${name}” works only with an address on your own network. The address DataConnect found is a public one.`);
+  for (const result of [missing, publicAddress]) assert.doesNotMatch(result.message, /LAN|private range|detected|my devices/i);
+  assert.ok(attempt("192.168.1.20").ok, "an address on the person's own network is still accepted");
+});
 
-test("the label comes from the way's own data: a way declared to keep its address has none, one declared to change has it", () => {
-  const line = (id: string, over: Record<string, unknown>) => wayRow(way(id, over) as never, caps).line;
-  assert.doesNotMatch(line("localhost-run", stable), /temporary/);
-  assert.match(line("own-address", { addressStability: known("ephemeral") }), new RegExp(LABEL.replaceAll(".", "\\.")));
-  assert.match(line("tunnl-gg", { addressStability: known("ephemeral") }), new RegExp(`^Free\\. Needs a tunnl\\.gg account\\. ${LABEL.replaceAll(".", "\\.")}$`));
-  assert.doesNotMatch(line("tunnl-gg", stable), /temporary/);
+test("the private Tailscale way names its network and says who can connect, never \"my devices only\"", () => {
+  const row = allRows(inv(tailscaleReady)).find((item) => item.providerId === "tailscale-private")!;
+  assert.equal(row.title, "Tailscale · your Tailscale network");
+  assert.equal(
+    row.line,
+    "Free. Needs the Tailscale app on your phone and computer. Anyone your Tailscale network's access rules allow can connect. On a shared network, that can include other people."
+  );
+  assert.doesNotMatch(`${row.title} ${row.line}`, /devices only/i);
 });
 
 test("the stable hosted address names its account requirement", () => {
@@ -177,7 +195,8 @@ test("three ways up front in a fixed order, the rest under More ways, no develop
 test("the first three ways read as the design says", () => {
   const [temporary, kept, own] = wayList(inv(tailscaleReady), caps, { assistant: "ChatGPT" }).featured;
   assert.equal(temporary!.title, "Temporary address");
-  assert.equal(temporary!.line, `Free. No account. ${LABEL}`);
+  assert.equal(temporary!.line, "Free. No account. For a quick test only: the address can stop working within minutes.");
+  assert.doesNotMatch(temporary!.line, /restarts/);
   assert.equal(kept!.line, "Free account. Keeps the same address.");
   assert.equal(own!.title, "Your own address");
 });
@@ -627,15 +646,15 @@ test("for an internet assistant the temporary address sits last under Other ways
   assert.ok(!featured.some((row) => row.providerId === "localhost-run"), "never up front");
   assert.equal(featured.length, 3);
   assert.equal(more.at(-1)!.providerId, "localhost-run");
-  assert.equal(more.at(-1)!.line, `Free. No account. ${LABEL}`);
+  assert.equal(more.at(-1)!.line, "Free. No account. For a quick test only: the address can stop working within minutes, and you then have to add a new one to Claude.");
   const unnamed = wayList(inv(tailscaleReady), caps, forAssistant).more.at(-1)!;
-  assert.equal(unnamed.line, more.at(-1)!.line, "the label says your assistant whoever it is");
+  assert.match(unnamed.line, /add a new one to your assistant\.$/);
 });
 
 test("in Settings the temporary address stays in the list with the short line", () => {
   const { featured } = wayList(inv(tailscaleReady), caps, { assistant: "Claude" });
   assert.equal(featured[0]!.providerId, "localhost-run");
-  assert.equal(featured[0]!.line, `Free. No account. ${LABEL}`);
+  assert.equal(featured[0]!.line, "Free. No account. For a quick test only: the address can stop working within minutes.");
 });
 
 // R23 and R22a: facts a way states about itself. Absent means not known, and nothing is shown or reordered for it.

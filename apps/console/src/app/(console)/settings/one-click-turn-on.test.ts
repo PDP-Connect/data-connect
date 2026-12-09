@@ -1211,7 +1211,7 @@ test("real trial-consent action: Turn on shows the trial's own facts, and one cl
     icon(1, "eye");
     assert.match(factLines[1] ?? "", /The service that provides the temporary address can see what passes through\./);
     icon(2, "timer");
-    assert.match(factLines[2] ?? "", /Free\. This address is temporary\. In our tests it stopped within about ten minutes\. Your assistant will need a new address each time\. Good for a quick look, not for connecting an assistant you want to keep\./);
+    assert.equal(factLines[2], "Free. The address changes each time.", "no line about the address turning itself off");
     // The trial's own review heading and paragraph moved into the closed Details below the button.
     const details = card.querySelector("[data-disclosure]");
     assert.ok(details, "the card has one Details");

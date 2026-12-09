@@ -379,12 +379,12 @@ function isPrivateLanHost(hostname: string): boolean {
 function validateMyDevicesOnlyConfig(config: RemoteAccessConfig): { ok: true; config: RemoteAccessConfig } | InvalidOrigin {
   const lanHost = config.my_devices_only?.lan_host?.trim()
   if (!lanHost) {
-    return { ok: false, message: "My devices only requires a detected LAN address." }
+    return { ok: false, message: "“Same Wi-Fi only” needs this computer's address on your network, and DataConnect could not find one." }
   }
   if (!isPrivateLanHost(lanHost)) {
     return {
       ok: false,
-      message: "My devices only requires a private network address; the detected address is not on a private range.",
+      message: "“Same Wi-Fi only” works only with an address on your own network. The address DataConnect found is a public one.",
     }
   }
   const port = config.console_port
