@@ -15,6 +15,7 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import { isThisDeviceHost } from "../this-device-host.ts";
 import { labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import {
   connectionAccountLabels,
@@ -334,32 +335,15 @@ interface ClientWithRedirectUris {
   readonly metadata?: { redirect_uris?: string[] } | null;
 }
 
-const IPV4_OCTET_RE = /^\d{1,3}$/;
-
 function normalizeLoopbackHost(hostname: string): string {
   return hostname.toLowerCase().replace(/^\[|\]$/g, "");
-}
-
-function isIpv4LoopbackHost(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length !== 4 || parts[0] !== "127") {
-    return false;
-  }
-  return parts.every((part) => {
-    if (!IPV4_OCTET_RE.test(part)) {
-      return false;
-    }
-    const n = Number(part);
-    return Number.isInteger(n) && n >= 0 && n <= 255;
-  });
 }
 
 function isHttpLoopbackRedirect(url: URL): boolean {
   if (url.protocol !== "http:") {
     return false;
   }
-  const host = normalizeLoopbackHost(url.hostname);
-  return host === "localhost" || host === "::1" || isIpv4LoopbackHost(host);
+  return isThisDeviceHost(url.hostname);
 }
 
 function parseRedirectUri(value: string): URL | null {
