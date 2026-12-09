@@ -155,6 +155,7 @@ export function ConnectView({
           verifiedHost: app.verifiedHost,
           setUpOnServer: app.setUpOnServer === true,
           returnHost: knownAppPlace(app.place),
+          checked: app.identityChecked !== false,
         });
         return (
           <div key={app.pendingId}>
