@@ -32,14 +32,12 @@
   --site-h2--line-height: 1.06;
   --site-h2--weight: var(--text-title--font-weight);
   --site-h2--letter-spacing: -0.035em;
-  --site-h3: 1.125rem;
-  --site-h3--line-height: 1.3;
-  --site-h3--letter-spacing: -0.01em;
   --site-lede: clamp(1.125rem, 1.02rem + 0.45vw, 1.3125rem);
   --site-lede--line-height: 1.5;
   --site-body: 1rem;
+  /* Secondary text. The app's --text-body is 14px too, but the app raises it to 16px on phones, where it is
+     the main reading size; here it must stay below --site-body at every width. */
   --site-small: 0.875rem;
-  --site-tiny: 0.8125rem;
   --site-moment: clamp(1.1875rem, 1.05rem + 0.6vw, 1.5rem);
   --site-moment--line-height: 1.28;
   --site-moment--letter-spacing: -0.02em;
@@ -68,7 +66,6 @@
   --site-radius-paint: 24px;
   --site-radius-card: 20px;
   --site-radius-bubble: 18px;
-  --site-radius-small: 6px;
   --site-radius-tile: 26%;
   --site-frame-radius: 14px;
 
@@ -86,7 +83,6 @@
   --site-shadow-awake: 0 0 0 3px color-mix(in oklab, var(--card) 80%, transparent), 0 14px 28px -10px rgb(40 30 20 / 40%);
   --site-thread: color-mix(in oklab, var(--foreground) 46%, transparent);
   --site-thread-width: 1.5px;
-  --site-paper-shade: color-mix(in oklab, var(--muted) 55%, var(--background));
 
   /* The opening's stage. */
   /* The stage is shorter on a short screen, so the answer card shows without scrolling. */
@@ -125,7 +121,6 @@
   --site-chip-dev-saturation: 0.3;
   --site-swatch-width: 18px;
   --site-swatch-height: 12px;
-  --site-swatch-radius: 4px;
   --site-fill-time: 1.1s;
   --site-fill-trigger: 0px 0px -20% 0px;
   --site-chip-in: 0.32s;

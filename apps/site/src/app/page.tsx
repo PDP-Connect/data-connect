@@ -228,7 +228,7 @@ export default async function Page() {
           </a>
         </nav>
         <div className="site-bar__acts">
-          <ThemeToggle className="site-bar__theme" />
+          <ThemeToggle className={buttonVariants({ className: "site-bar__theme", variant: "ghost" })} />
           <a className="site-bar__github" href={REPO}>
             <GitHubMark />
             <span>GitHub</span>
@@ -497,7 +497,7 @@ export default async function Page() {
             <div className="site-terminal">
               <div className="site-terminal__bar">
                 <span className="site-terminal__name">your server</span>
-                <CopyButton className="site-terminal__copy" text={DOCKER_LINES.map((line) => line.replace(/\s*\\$/, "").trim()).join(" ")} />
+                <CopyButton className={buttonVariants({ className: "site-terminal__copy", variant: "ghost" })} text={DOCKER_LINES.map((line) => line.replace(/\s*\\$/, "").trim()).join(" ")} />
               </div>
               <pre className="site-terminal__code">
                 <code>

@@ -130,27 +130,37 @@ test("the scan catches what it is for", () => {
 const REPO_ROOT = join(SRC, "..", "..", "..");
 const BRAND_TOKENS_DIR = join(REPO_ROOT, "reference-implementation", "vendor", "brand", "styles", "tokens");
 
-/** What a rule on the site's main button may set: its size. Its look is the app's button (buttonVariants). */
-const CTA_SIZE_PROPERTIES = new Set(["min-height", "padding-inline", "font-size", "gap"]);
+/**
+ * The site's controls that are the app's button: the main buttons (site-cta, and site-cta--small), the light/dark
+ * toggle and the terminal's Copy. Their look comes from buttonVariants; the site's rules for them set size only.
+ */
+const APP_BUTTON_CLASSES = ["site-cta", "site-bar__theme", "site-terminal__copy"];
 
-/** The declarations, other than size, in every rule whose selector names .site-cta: "line: selector: property". */
-export function ctaRuleViolations(source: string): string[] {
+/** What a rule on one of those controls may set: its size. */
+const BUTTON_SIZE_PROPERTIES = new Set(["width", "min-width", "min-height", "padding", "padding-inline", "font-size", "gap"]);
+
+/** Whether a CSS selector (".name") or a class string ("name") names one of those classes; "name--x" counts too. */
+const namesButtonClass = (text: string, where: "selector" | "classes"): boolean =>
+  APP_BUTTON_CLASSES.some((name) => new RegExp(where === "selector" ? `\\.${name}(?![\\w])` : `(?<![\\w-])${name}(?![\\w])`).test(text));
+
+/** The declarations, other than size, in every rule whose selector names one of those controls: "line: selector: property". */
+export function buttonRuleViolations(source: string): string[] {
   const stripped = source.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " "));
   const found: string[] = [];
   for (const rule of stripped.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const [, selector = "", body = ""] = rule;
-    if (!/\.site-cta(?![\w-])|\.site-cta--/.test(selector)) continue;
+    if (!namesButtonClass(selector, "selector")) continue;
     const line = stripped.slice(0, (rule.index ?? 0) + selector.length).split("\n").length;
     for (const declaration of body.matchAll(/(?:^|;)\s*(-?-?[a-z-]+)\s*:/g)) {
       const property = declaration[1] ?? "";
-      if (!CTA_SIZE_PROPERTIES.has(property)) found.push(`${line}: ${selector.trim().replace(/\s+/g, " ")}: ${property}`);
+      if (!BUTTON_SIZE_PROPERTIES.has(property)) found.push(`${line}: ${selector.trim().replace(/\s+/g, " ")}: ${property}`);
     }
   }
   return found;
 }
 
-/** Each place a TSX source names site-cta outside a buttonVariants(...) call: "line: text". */
-export function ctaWithoutButtonVariants(source: string, fileName = "source.tsx"): string[] {
+/** Each place a TSX source names one of those controls' classes outside a buttonVariants(...) call: "line: text". */
+export function buttonClassWithoutButtonVariants(source: string, fileName = "source.tsx"): string[] {
   const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const found: string[] = [];
   const insideButtonVariants = (node: ts.Node): boolean => {
@@ -160,7 +170,7 @@ export function ctaWithoutButtonVariants(source: string, fileName = "source.tsx"
     return false;
   };
   const visit = (node: ts.Node) => {
-    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) && /(?<![\w-])site-cta(?![\w])/.test(node.text) && !insideButtonVariants(node)) {
+    if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) && namesButtonClass(node.text, "classes") && !insideButtonVariants(node)) {
       found.push(`${file.getLineAndCharacterOfPosition(node.getStart()).line + 1}: ${node.getText()}`);
     }
     ts.forEachChild(node, visit);
@@ -179,12 +189,10 @@ export const SITE_ONLY_VALUES: Readonly<Record<string, string>> = {
   "--site-radius-bubble": "corner of a chat bubble in the opening's moment cards",
   "--site-radius-card": "corner of the opening's answer card and the wall's area cards",
   "--site-radius-paint": "corner of a painted panel (opening picture, app frame, closing)",
-  "--site-radius-small": "corner of a mark in a card's 'From' row and of a page caption's focus ring",
   "--site-radius-tile": "corner of a service tile floating on the painting, as a share of its size",
   "--site-shadow-awake": "lift of a tile the opening's stage is drawing from",
   "--site-shadow-float": "shadow of a card or frame floating on the painting",
   "--site-shadow-tile": "shadow of a tile or chip resting on the painting",
-  "--site-swatch-radius": "corner of a legend swatch that shows a chip's two looks",
 };
 
 const LITERAL_COLOUR = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb)\(|\b(?:black|white)\b/i;
@@ -205,15 +213,15 @@ export function ownValueKind(name: string, value: string): string | null {
   return null;
 }
 
-test("every site-cta in the TSX gets its look from the app's button (buttonVariants)", () => {
+test("every site-cta, the light/dark toggle and Copy in the TSX get their look from the app's button (buttonVariants)", () => {
   for (const file of siteFiles(/\.tsx$/)) {
-    assert.deepEqual(ctaWithoutButtonVariants(readFileSync(file, "utf8"), file), [], relative(SRC, file));
+    assert.deepEqual(buttonClassWithoutButtonVariants(readFileSync(file, "utf8"), file), [], relative(SRC, file));
   }
 });
 
-test("every .site-cta rule sets size only; the look is the app's button", () => {
+test("every rule for .site-cta, the light/dark toggle or Copy sets size only; the look is the app's button", () => {
   for (const file of siteFiles(/\.css$/)) {
-    assert.deepEqual(ctaRuleViolations(readFileSync(file, "utf8")), [], relative(SRC, file));
+    assert.deepEqual(buttonRuleViolations(readFileSync(file, "utf8")), [], relative(SRC, file));
   }
 });
 
@@ -238,13 +246,19 @@ test("the site declares no custom property the brand's tokens declare", () => {
 });
 
 test("the brand checks catch what they are for", () => {
-  assert.notDeepEqual(ctaRuleViolations(".site-cta { min-height: var(--x); border-radius: var(--radius-pill); }"), []);
-  assert.notDeepEqual(ctaRuleViolations("@media (min-width: 560px) { .site-cta:hover { translate: 0 1px; } }"), []);
-  assert.notDeepEqual(ctaRuleViolations(".site-open .site-cta--small { background: var(--card); }"), []);
-  assert.deepEqual(ctaRuleViolations(".site-cta { gap: var(--a); min-height: var(--b); padding-inline: var(--c); font-size: var(--d); } .site-ctaish { color: red; }"), []);
-  assert.notDeepEqual(ctaWithoutButtonVariants('<a className="site-cta" />'), []);
-  assert.notDeepEqual(ctaWithoutButtonVariants("<a className={`site-cta ${x}`} />"), []);
-  assert.deepEqual(ctaWithoutButtonVariants('<a className={buttonVariants({ className: "site-cta", variant: "ghost" })} />'), []);
+  assert.notDeepEqual(buttonRuleViolations(".site-cta { min-height: var(--x); border-radius: var(--radius-pill); }"), []);
+  assert.notDeepEqual(buttonRuleViolations("@media (min-width: 560px) { .site-cta:hover { translate: 0 1px; } }"), []);
+  assert.notDeepEqual(buttonRuleViolations(".site-open .site-cta--small { background: var(--card); }"), []);
+  assert.deepEqual(buttonRuleViolations(".site-cta { gap: var(--a); min-height: var(--b); padding-inline: var(--c); font-size: var(--d); } .site-ctaish { color: red; }"), []);
+  assert.notDeepEqual(buttonClassWithoutButtonVariants('<a className="site-cta" />'), []);
+  assert.notDeepEqual(buttonClassWithoutButtonVariants("<a className={`site-cta ${x}`} />"), []);
+  assert.deepEqual(buttonClassWithoutButtonVariants('<a className={buttonVariants({ className: "site-cta", variant: "ghost" })} />'), []);
+  assert.notDeepEqual(buttonClassWithoutButtonVariants('<ThemeToggle className="site-bar__theme" />'), []);
+  assert.notDeepEqual(buttonClassWithoutButtonVariants('<CopyButton className="site-terminal__copy" text={t} />'), []);
+  assert.deepEqual(buttonClassWithoutButtonVariants('<CopyButton className={buttonVariants({ className: "site-terminal__copy", variant: "ghost" })} />'), []);
+  assert.notDeepEqual(buttonRuleViolations(".site-page .site-bar__theme { width: var(--a); border-radius: var(--radius-pill); }"), []);
+  assert.notDeepEqual(buttonRuleViolations(".site-terminal__copy:hover { background: var(--muted); }"), []);
+  assert.deepEqual(buttonRuleViolations(".site-page .site-terminal__copy { min-width: var(--a); min-height: var(--b); padding-inline: var(--c); font-size: var(--d); } .site-terminal__copyish { color: red; }"), []);
   assert.equal(ownValueKind("--a", "0 1px 2px rgb(0 0 0 / 5%)"), "colour");
   assert.equal(ownValueKind("--a", "color-mix(in oklab, var(--foreground) 12%, transparent)"), null);
   assert.equal(ownValueKind("--a", "color-mix(in oklab, var(--foreground) 12%, #fff)"), "colour");
