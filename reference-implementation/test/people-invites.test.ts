@@ -208,6 +208,24 @@ test("only one concurrent acceptance creates a person and gives them their own s
   assert.equal((await request(previewPath, { token: untouched.token })).status, 200);
 });
 
+test("a browser signed in here learns only whether the invite it holds is still open", async () => {
+  const { token } = await issue("Nia");
+  const signedIn = async (held: string) => {
+    const response = await request(previewPath, { token: held }, admin);
+    assert.equal(response.status, 409);
+    assert.equal(response.headers.get("Cache-Control"), "no-store");
+    return (await response.json() as { error: Record<string, unknown> }).error;
+  };
+  assert.deepEqual(await signedIn(token), { code: "already_signed_in", message: "Sign out to accept this invite.", invite: "open" });
+  assert.equal((await signedIn("made-up-token")).invite, "ended");
+  assert.equal((await accept(token, "nia")).status, 201);
+  assert.deepEqual(await signedIn(token), { code: "already_signed_in", message: "Sign out to accept this invite.", invite: "ended" });
+  // Accepting while signed in still says only that, with nothing about any invite.
+  const refused = await accept(token, "nia-again", admin);
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), { error: { code: "already_signed_in", message: "Sign out to accept this invite." } });
+});
+
 test("a name left as the invitation made it stays the admin's; an edited name is the person's own", async () => {
   const untouched = await issue("Pat");
   const edited = await issue("Quinn");

@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react"
 import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words"
 import { useState } from "react"
 import { FORGOT_PASSWORD_WORDS } from "pdpp-reference-implementation/forgot-password-words"
@@ -115,7 +116,7 @@ export function ProviderPasswordSetting({
               id="provider-password-sign-in-name"
               label="Sign-in name"
             >
-              <input
+              <IcInput
                 autoCapitalize="none"
                 autoComplete="username"
                 id="provider-password-sign-in-name"
@@ -128,10 +129,10 @@ export function ProviderPasswordSetting({
             </Field>
           ) : null}
           <Field id="provider-password-new" label="New password">
-            <input autoComplete="new-password" id="provider-password-new" minLength={PASSWORD_MIN_LENGTH} name="newPassword" required type="password" />
+            <IcInput autoComplete="new-password" id="provider-password-new" minLength={PASSWORD_MIN_LENGTH} name="newPassword" required type="password" />
           </Field>
           <Field help={`Use at least ${PASSWORD_MIN_LENGTH} characters.`} id="provider-password-confirm" label="Confirm new password">
-            <input autoComplete="new-password" id="provider-password-confirm" minLength={PASSWORD_MIN_LENGTH} name="confirmPassword" required type="password" />
+            <IcInput autoComplete="new-password" id="provider-password-confirm" minLength={PASSWORD_MIN_LENGTH} name="confirmPassword" required type="password" />
           </Field>
           {message ? <p role="alert">{message}</p> : null}
           <div className="rr-g-form__submit">

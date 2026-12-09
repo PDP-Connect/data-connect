@@ -201,10 +201,12 @@ test("offers provider sign-in through a native same-origin form when configured"
   );
 });
 
-test("sending the invite to the sign-in service keeps it until the person is found signed in, so Back finds it", async () => {
-  let signedIn = false;
+test("sending the invite to the sign-in service keeps it until the server says it was used, so Back finds it", async () => {
+  let signedIn: "no" | "open" | "ended" = "no";
   await withInvite(
-    () => (signedIn ? Response.json({ error: { code: "already_signed_in" } }, { status: 409 }) : Response.json(preview)),
+    () => (signedIn === "no"
+      ? Response.json(preview)
+      : Response.json({ error: { code: "already_signed_in", invite: signedIn } }, { status: 409 })),
     async (container, dom) => {
       const saved = () => dom.window.sessionStorage.getItem("dataconnect-invite-token");
       await act(async () => button(container, "Continue").click());
@@ -220,11 +222,15 @@ test("sending the invite to the sign-in service keeps it until the person is fou
       await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
       assert.equal(saved(), token);
 
-      // The person joined through the service: the server now answers the page as signed in, and that invite ends.
-      signedIn = true;
+      // The service's page was left, and someone signed in here another way: the invite is still open, so it stays.
+      signedIn = "open";
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy3));
+      assert.equal(saved(), token, "a sign-in that did not use this invite does not end it");
+
+      // The person joined through the service: the server says this invite is no longer open, and it ends.
+      signedIn = "ended";
       await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy3));
       assert.equal(saved(), null, "a person who joined with this invite does not keep it in the tab");
-      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-provider-token"), null);
     },
     `#token=${token}`,
     () => Response.json({ provider: { label: "Vana" }, csrfToken: "synthetic-csrf" })
@@ -675,13 +681,26 @@ function onlyValidTokenIsKnown(path: string, body: unknown) {
     : Response.json({ error: { code: "invite_unavailable", message: "This invite can't be used any more." } }, { status: 404 });
 }
 
-test("opening a made-up link does not replace the saved invite", async () => {
-  await withInvite(onlyValidTokenIsKnown, async (container, dom) => {
-    assert.match(container.textContent ?? "", expectedCopy1);
-    await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4), "#token=made-up-token");
-    // The made-up link was refused; the saved invite is still the real one.
-    await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy1));
-  });
+test("opening a link that can't be used ends the saved invite, so a refresh never shows the earlier one", async () => {
+  const asked: unknown[] = [];
+  await withInvite(
+    (path, body) => {
+      asked.push(body);
+      return onlyValidTokenIsKnown(path, body);
+    },
+    async (container, dom) => {
+      assert.match(container.textContent ?? "", expectedCopy1);
+      await refresh(dom, (again) => assert.match(again.textContent ?? "", expectedCopy4), "#token=made-up-token");
+      assert.equal(dom.window.sessionStorage.getItem("dataconnect-invite-token"), null);
+      // On a shared browser the earlier invite may be someone else's: the page stays on the link that was opened.
+      const before = asked.length;
+      await refresh(dom, (again) => {
+        assert.match(again.textContent ?? "", expectedCopy4);
+        assert.doesNotMatch(again.textContent ?? "", expectedCopy1);
+      });
+      assert.equal(asked.length, before, "nothing is saved, so nothing is asked");
+    }
+  );
 });
 
 test("a link that names a token but has none ends the saved invite", async () => {
