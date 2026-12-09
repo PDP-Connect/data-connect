@@ -18,9 +18,8 @@
 
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
 import type { AttentionLifecycle, AttentionRecord, NotificationState } from "../../runtime/attention.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
+import { requireAttentionConnectionId } from "../../runtime/attention-writer.ts";
 import { getStorageBackendKind, isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
-import { makeDefaultAccountConnectorInstanceId } from "./connector-instance-store.ts";
 
 const OPEN_LIFECYCLES = ["open", "acknowledged", "in_progress"];
 const VALID_LIFECYCLES = new Set([
@@ -87,7 +86,7 @@ interface UpsertArgs {
 
 interface UpsertInput {
   connectorId?: string | null;
-  connectorInstanceId?: string | null;
+  connectorInstanceId: string;
   /**
    * Compare-and-set guard. When set, an UPDATE of an existing row only happens
    * if that row's lifecycle is still one of these; otherwise the write is a
@@ -102,13 +101,13 @@ interface UpsertInput {
 
 interface ListInput {
   connectorId?: string | null;
-  connectorInstanceId?: string | null;
+  connectorInstanceId: string;
   limit?: number | null;
 }
 
 interface ExpireDueInput {
   connectorId?: string | null;
-  connectorInstanceId?: string | null;
+  connectorInstanceId: string;
   limit?: number | null;
   now?: string | null;
 }
@@ -153,14 +152,14 @@ export interface ConnectorAttentionStore {
   /**
    * System-wide due-attention expiry, scoped by nothing but lifecycle and
    * `expires_at` — the maintenance-sweep sibling of
-   * `expireDueAttentionForConnection` (which requires a `connectorId` and is
+   * `expireDueAttentionForConnection` (which requires an exact connection and is
    * still used only by an exact single-connection read). Same shape as
    * `cancelOpenAttentionForTerminalRuns` above: a bounded, ordered batch read
    * followed by one `UPDATE` per due row, safe to call from a periodic sweep
    * with no connection enumeration required.
    */
   expireAllDueAttention: (input?: ExpireAllDueInput) => Promise<AttentionRecord[]>;
-  expireDueAttentionForConnection: (input?: ExpireDueInput) => Promise<AttentionRecord[]>;
+  expireDueAttentionForConnection: (input: ExpireDueInput) => Promise<AttentionRecord[]>;
   /**
    * Exact single-record read, independent of lifecycle. The list readers above
    * all filter to open lifecycles, so they cannot distinguish a record that
@@ -173,7 +172,7 @@ export interface ConnectorAttentionStore {
     connectorInstanceIds: readonly (string | null | undefined)[],
     input?: { limit?: number | null; now?: string | null }
   ) => Promise<Map<string, AttentionRecord[]>>;
-  listOpenAttentionForConnection: (input?: ListInput) => Promise<(AttentionRecord | null)[]>;
+  listOpenAttentionForConnection: (input: ListInput) => Promise<(AttentionRecord | null)[]>;
   recordNotificationOutcomeById: (input: NotificationOutcomeInput) => Promise<AttentionRecord | null>;
   transitionAttention: (input: TransitionInput) => Promise<AttentionRecord | null>;
   upsertAttention: (input: UpsertInput) => Promise<AttentionRecord>;
@@ -195,10 +194,6 @@ function chunked<T>(values: readonly T[], size: number): T[][] {
     chunks.push(values.slice(start, start + size));
   }
   return chunks;
-}
-
-function defaultConnectorInstanceId(connectorId: string): string {
-  return makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, connectorId);
 }
 
 function nowIso(): string {
@@ -361,6 +356,7 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
                 SELECT 1
                   FROM spine_events AS terminal
                  WHERE terminal.run_id = attention.run_id
+                   AND terminal.connector_instance_id = attention.connector_instance_id
                    AND terminal.event_type IN (${TERMINAL_RUN_EVENT_TYPES.map(() => "?").join(", ")})
                  LIMIT 1
               )
@@ -422,12 +418,12 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
       connectorInstanceId,
       now,
       limit,
-    }: ExpireDueInput = {}): Promise<AttentionRecord[]> {
+    }: Partial<ExpireDueInput> = {}): Promise<AttentionRecord[]> {
+      const instance = requireAttentionConnectionId(connectorInstanceId, "expireDueAttentionForConnection");
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("expireDueAttentionForConnection: connectorId is required");
       }
-      const instance = nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(id);
       const updatedAt = nonEmptyString(now) || nowIso();
       const bounded = clampLimit(limit ?? EXPIRE_DUE_LIMIT);
       const rows = [
@@ -523,12 +519,12 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
       connectorId,
       connectorInstanceId,
       limit,
-    }: ListInput = {}): Promise<(AttentionRecord | null)[]> {
+    }: Partial<ListInput> = {}): Promise<(AttentionRecord | null)[]> {
+      const instance = requireAttentionConnectionId(connectorInstanceId, "listOpenAttentionForConnection");
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("listOpenAttentionForConnection: connectorId is required");
       }
-      const instance = nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(id);
       const bounded = clampLimit(limit);
       // REVIEWED-DYNAMIC: parameterized read over the store-owned table.
       // Bounded by `limit` (clamped to MAX_LIST_LIMIT) so a connection with
@@ -656,23 +652,23 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
       connectorInstanceId,
       onlyIfLifecycleIn,
     }: UpsertInput): Promise<AttentionRecord> {
+      const instance = requireAttentionConnectionId(connectorInstanceId, "upsertAttention");
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("upsertAttention: connectorId is required");
       }
-      const instance = nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(id);
       const args = encodeUpsertArgs(record, id, instance);
       // Compare-and-set on the stored lifecycle, evaluated by the database as
       // part of the same statement that writes. A guard in the caller cannot do
       // this: between its read and its write, an owner request can land, and the
       // write would then overwrite a decision the caller never saw.
-      const guard = onlyIfLifecycleIn?.length
-        ? ` WHERE connector_attention_records.lifecycle IN (${onlyIfLifecycleIn.map(() => "?").join(", ")})`
+      const lifecycleGuard = onlyIfLifecycleIn?.length
+        ? ` AND connector_attention_records.lifecycle IN (${onlyIfLifecycleIn.map(() => "?").join(", ")})`
         : "";
       const guardParams = onlyIfLifecycleIn?.length ? [...onlyIfLifecycleIn] : [];
       // REVIEWED-DYNAMIC: connector_attention_records is owned by this store
       // and is not represented in the static query registry yet.
-      execDynamicSqlAcknowledged(
+      const { changes } = execDynamicSqlAcknowledged(
         `INSERT INTO connector_attention_records(
            attention_id, dedupe_key, connector_id, connector_instance_id, connection_id,
            run_id, reason_code, lifecycle, sensitivity, expires_at, record_json, created_at, updated_at
@@ -688,7 +684,9 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
            sensitivity = excluded.sensitivity,
            expires_at = excluded.expires_at,
            record_json = excluded.record_json,
-           updated_at = excluded.updated_at${guard}`,
+           updated_at = excluded.updated_at
+          WHERE connector_attention_records.connector_id = excluded.connector_id
+            AND connector_attention_records.connector_instance_id = excluded.connector_instance_id${lifecycleGuard}`,
         [
           args.attentionId,
           args.dedupeKey,
@@ -706,16 +704,18 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
           ...guardParams,
         ]
       );
-      // A refused write leaves the stored row untouched; return what is actually
-      // stored so a caller cannot mistake its own candidate for the outcome.
-      if (guard) {
+      // A refused lifecycle update may return its original row, but never another connection's row.
+      if (changes === 0) {
         const stored = [
           ...iterateDynamicSqlAcknowledged<AttentionLifecycleRow>(
-            "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? LIMIT 1",
-            [args.attentionId]
+            "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? AND connector_id = ? AND connector_instance_id = ?",
+            [args.attentionId, id, instance]
           ),
         ][0];
-        return stored ? (rowToRecord(stored) as AttentionRecord) : record;
+        if (!stored) {
+          throw new Error("upsertAttention: attention ID is not available for this connection");
+        }
+        return rowToRecord(stored) as AttentionRecord;
       }
       return record;
     },
@@ -739,6 +739,7 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
               SELECT 1
                 FROM spine_events AS terminal
                WHERE terminal.run_id = attention.run_id
+                 AND terminal.connector_instance_id = attention.connector_instance_id
                  AND terminal.event_type = ANY($2::text[])
                LIMIT 1
             )
@@ -797,12 +798,12 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       connectorInstanceId,
       now,
       limit,
-    }: ExpireDueInput = {}): Promise<AttentionRecord[]> {
+    }: Partial<ExpireDueInput> = {}): Promise<AttentionRecord[]> {
+      const instance = requireAttentionConnectionId(connectorInstanceId, "expireDueAttentionForConnection");
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("expireDueAttentionForConnection: connectorId is required");
       }
-      const instance = nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(id);
       const updatedAt = nonEmptyString(now) || nowIso();
       const bounded = clampLimit(limit ?? EXPIRE_DUE_LIMIT);
       const result = await postgresQuery(
@@ -887,12 +888,12 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       connectorId,
       connectorInstanceId,
       limit,
-    }: ListInput = {}): Promise<(AttentionRecord | null)[]> {
+    }: Partial<ListInput> = {}): Promise<(AttentionRecord | null)[]> {
+      const instance = requireAttentionConnectionId(connectorInstanceId, "listOpenAttentionForConnection");
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("listOpenAttentionForConnection: connectorId is required");
       }
-      const instance = nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(id);
       const bounded = clampLimit(limit);
       const result = await postgresQuery(
         `SELECT attention_id, record_json
@@ -984,21 +985,21 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       connectorInstanceId,
       onlyIfLifecycleIn,
     }: UpsertInput): Promise<AttentionRecord> {
+      const instance = requireAttentionConnectionId(connectorInstanceId, "upsertAttention");
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("upsertAttention: connectorId is required");
       }
-      const instance = nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(id);
       const args = encodeUpsertArgs(record, id, instance);
       // See the SQLite twin: the guard belongs in the writing statement, because
       // a caller-side check and the write are two statements with a gap.
-      const guard = onlyIfLifecycleIn?.length
-        ? ` WHERE connector_attention_records.lifecycle IN (${onlyIfLifecycleIn
-            .map((_unused, index) => `$${14 + index}`)
+      const lifecycleGuard = onlyIfLifecycleIn?.length
+        ? ` AND connector_attention_records.lifecycle IN (${onlyIfLifecycleIn
+            .map((_unused, index) => `${14 + index}`)
             .join(", ")})`
         : "";
       const guardParams = onlyIfLifecycleIn?.length ? [...onlyIfLifecycleIn] : [];
-      await postgresQuery(
+      const { rowCount } = await postgresQuery(
         `INSERT INTO connector_attention_records(
            attention_id, dedupe_key, connector_id, connector_instance_id, connection_id,
            run_id, reason_code, lifecycle, sensitivity, expires_at, record_json, created_at, updated_at
@@ -1014,7 +1015,9 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
            sensitivity = EXCLUDED.sensitivity,
            expires_at = EXCLUDED.expires_at,
            record_json = EXCLUDED.record_json,
-           updated_at = EXCLUDED.updated_at${guard}`,
+           updated_at = EXCLUDED.updated_at
+          WHERE connector_attention_records.connector_id = EXCLUDED.connector_id
+            AND connector_attention_records.connector_instance_id = EXCLUDED.connector_instance_id${lifecycleGuard}`,
         [
           args.attentionId,
           args.dedupeKey,
@@ -1032,13 +1035,16 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
           ...guardParams,
         ]
       );
-      if (guard) {
+      if (rowCount === 0) {
         const stored = await postgresQuery(
-          "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1",
-          [args.attentionId]
+          "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1 AND connector_id = $2 AND connector_instance_id = $3",
+          [args.attentionId, id, instance]
         );
         const storedRow = stored.rows[0] as AttentionLifecycleRow | undefined;
-        return storedRow ? (rowToRecord(storedRow) as AttentionRecord) : record;
+        if (!storedRow) {
+          throw new Error("upsertAttention: attention ID is not available for this connection");
+        }
+        return rowToRecord(storedRow) as AttentionRecord;
       }
       return record;
     },

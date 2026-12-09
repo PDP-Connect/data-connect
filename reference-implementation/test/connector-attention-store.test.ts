@@ -32,11 +32,14 @@ import {
   projectConnectorSummaryConnectionHealth,
 } from "../server/ref-control.ts";
 import {
+  type ConnectorAttentionStore,
   createPostgresConnectorAttentionStore,
   createSqliteConnectorAttentionStore,
   getDefaultConnectorAttentionStore,
   resetDefaultConnectorAttentionStoreCache,
 } from "../server/stores/connector-attention-store.ts";
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { makeDefaultAccountConnectorInstanceId } from "../server/stores/connector-instance-store.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const REGEXP_1 = /terminal/;
@@ -408,6 +411,7 @@ test(
         actor_id: "chatgpt",
         actor_type: "runtime",
         data: {
+          connector_instance_id: "cin_chatgpt_a",
           reason: "controller_terminated_before_run_finished",
           source: { id: "chatgpt", kind: "connector" },
         },
@@ -1044,6 +1048,129 @@ if (POSTGRES_URL) {
       await postgresQuery("DELETE FROM connector_attention_records WHERE connector_instance_id = ANY($1::text[])", [
         [first, second],
       ]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
+}
+
+async function exerciseTwoOwnerAttentionIsolation(
+  store: ConnectorAttentionStore,
+  seedTerminal: (runId: string, instance: string | null) => Promise<void>
+): Promise<void> {
+  const scope = `attention_scope_${Date.now()}_${Math.round(Math.random() * 1e8)}`;
+  const a = makeDefaultAccountConnectorInstanceId(OWNER_AUTH_DEFAULT_SUBJECT_ID, scope);
+  const b = makeDefaultAccountConnectorInstanceId("synthetic-second-owner", scope);
+  const runId = `${scope}_run`;
+  const now = "2099-01-01T00:00:00.000Z";
+  const expires = "2099-01-01T00:01:00.000Z";
+  const atExpiry = "2099-01-01T00:02:00.000Z";
+  const prompt = (instance: string, suffix: string) =>
+    createAttention({
+      connection_id: instance,
+      dedupe_key: `${instance}:${suffix}`,
+      expires_at: expires,
+      id: `${scope}_${suffix}`,
+      now,
+      owner_action: "operate_attachment",
+      progress_posture: "blocked",
+      reason_code: "manual_action_required",
+      response_contract: "response_required",
+      run_id: runId,
+      sensitivity: "non_secret",
+    });
+  const first = prompt(a, "a");
+  const second = prompt(b, "b");
+  await store.upsertAttention({ connectorId: scope, connectorInstanceId: a, record: first });
+  await store.upsertAttention({ connectorId: scope, connectorInstanceId: b, record: second });
+
+  const unscoped = { connectorId: scope };
+  const missing = { code: "attention_connection_required" };
+  await assert.rejects(
+    () =>
+      store.upsertAttention({ ...unscoped, record: first } as Parameters<ConnectorAttentionStore["upsertAttention"]>[0]),
+    missing
+  );
+  await assert.rejects(
+    () =>
+      store.expireDueAttentionForConnection({
+        ...unscoped,
+        now: atExpiry,
+      } as Parameters<ConnectorAttentionStore["expireDueAttentionForConnection"]>[0]),
+    missing
+  );
+  await assert.rejects(
+    () =>
+      store.listOpenAttentionForConnection(
+        unscoped as Parameters<ConnectorAttentionStore["listOpenAttentionForConnection"]>[0]
+      ),
+    missing
+  );
+  await assert.rejects(
+    () => store.upsertAttention({ connectorId: scope, connectorInstanceId: b, record: { ...first, connection_id: b } }),
+    /attention ID is not available/u
+  );
+  assert.equal((await store.getAttentionById(first.id))?.connection_id, a);
+  await seedTerminal(runId, null);
+  await store.cancelOpenAttentionForTerminalRuns({ now });
+  assert.equal((await store.getAttentionById(first.id))?.lifecycle, "open");
+  assert.equal((await store.getAttentionById(second.id))?.lifecycle, "open");
+
+  await seedTerminal(runId, a);
+  await store.cancelOpenAttentionForTerminalRuns({ now });
+  assert.equal((await store.getAttentionById(first.id))?.lifecycle, "cancelled");
+  assert.equal((await store.getAttentionById(second.id))?.lifecycle, "open");
+  await store.expireDueAttentionForConnection({ connectorId: scope, connectorInstanceId: b, now: atExpiry });
+  assert.equal((await store.getAttentionById(second.id))?.lifecycle, "expired");
+}
+
+function terminalFixture(runId: string, instance: string | null) {
+  return {
+    actor_id: "fixture-controller",
+    actor_type: "controller" as const,
+    data: instance ? { connector_instance_id: instance } : {},
+    event_type: "run.abandoned",
+    object_id: runId,
+    object_type: "run",
+    run_id: runId,
+    status: "abandoned",
+  };
+}
+
+test(
+  "SQLite attention writes and terminal/expiry updates keep two owners isolated",
+  withTempDb(async () => {
+    await exerciseTwoOwnerAttentionIsolation(createSqliteConnectorAttentionStore(), async (runId, instance) => {
+      // Raw legacy spine rows can lack attribution; modern event APIs may reject that input.
+      getDb().prepare(
+        `INSERT INTO spine_events (
+          event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+          object_type, object_id, status, run_id, connector_instance_id, data_json, version
+        ) VALUES (?, 'run.abandoned', ?, ?, 'default', 'fixture-trace', 'controller', 'fixture-controller',
+          'run', ?, 'abandoned', ?, ?, '{}', 'v1')`
+      ).run(`${runId}:${instance ?? "unattributed"}`, "2099-01-01T00:00:00.000Z",
+        "2099-01-01T00:00:00.000Z", runId, runId, instance);
+    });
+  })
+);
+
+if (POSTGRES_URL) {
+  test("PostgreSQL attention writes and terminal/expiry updates keep two owners isolated", async () => {
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    try {
+      await exerciseTwoOwnerAttentionIsolation(createPostgresConnectorAttentionStore(), async (runId, instance) => {
+        const event = terminalFixture(runId, instance);
+        await postgresQuery(
+          `INSERT INTO spine_events (
+            event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+            object_type, object_id, status, run_id, connector_instance_id, data_json, version
+          ) VALUES ($1, $2, $3, $3, 'default', 'fixture-trace', $4, $5, $6, $7, $8, $9, $10, $11::jsonb, 'v1')`,
+          [`${runId}:${instance ?? "unattributed"}`, event.event_type, "2099-01-01T00:00:00.000Z",
+            event.actor_type, event.actor_id, event.object_type, event.object_id, event.status, runId, instance, JSON.stringify(event.data)]
+        );
+      });
+    } finally {
       await closePostgresStorage();
       closeDb();
     }

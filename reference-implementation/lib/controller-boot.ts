@@ -795,16 +795,19 @@ function repairTerminalRunHistoryDriftSqlite(): number {
       FROM run_history h
       JOIN spine_events t
         ON t.run_id = h.run_id
+       AND t.connector_instance_id = h.connector_instance_id
        AND t.event_type IN (${TERMINAL_EVENT_TYPES_SQL})
       WHERE h.status = 'running'
         AND h.run_id IS NOT NULL
         AND h.connector_instance_id IS NOT NULL
-        AND t.occurred_at = (
-          SELECT MIN(t2.occurred_at) FROM spine_events t2
+        AND t.event_id = (
+          SELECT t2.event_id FROM spine_events t2
           WHERE t2.run_id = h.run_id
+            AND t2.connector_instance_id = h.connector_instance_id
             AND t2.event_type IN (${TERMINAL_EVENT_TYPES_SQL})
+          ORDER BY t2.occurred_at ASC, t2.event_id ASC
+          LIMIT 1
         )
-      GROUP BY h.run_id, h.connector_instance_id
       `
     )
     .all() as DriftedRunRow[];
@@ -837,7 +840,7 @@ function repairTerminalRunHistoryDriftSqlite(): number {
 
 async function repairTerminalRunHistoryDriftPostgres(client: PgClient): Promise<number> {
   // Set-based on Postgres: DISTINCT ON picks the earliest terminal event
-  // per run, and the same `status = 'running'` fence keeps it idempotent.
+  // per connection and run, and the same `status = 'running'` fence keeps it idempotent.
   const { rowCount } = await client.query(
     `
     UPDATE run_history h
@@ -852,15 +855,17 @@ async function repairTerminalRunHistoryDriftPostgres(client: PgClient): Promise<
         terminal_reason = t.data_json->>'reason',
         facts_json = t.data_json
     FROM (
-      SELECT DISTINCT ON (run_id) run_id, event_type, status, occurred_at, data_json
+      SELECT DISTINCT ON (run_id, connector_instance_id)
+             run_id, connector_instance_id, event_type, status, occurred_at, data_json
       FROM spine_events
       WHERE event_type IN (${TERMINAL_EVENT_TYPES_SQL})
         AND run_id IS NOT NULL
-      ORDER BY run_id, occurred_at ASC
+        AND connector_instance_id IS NOT NULL
+      ORDER BY run_id, connector_instance_id, occurred_at ASC, event_id ASC
     ) t
     WHERE h.run_id = t.run_id
+      AND h.connector_instance_id = t.connector_instance_id
       AND h.status = 'running'
-      AND h.connector_instance_id IS NOT NULL
     `
   );
   return rowCount ?? 0;
