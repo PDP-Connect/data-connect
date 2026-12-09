@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The page names things a person meets in the app with the app's own words (product-words.ts). The checks read
+ * The page names things a person meets in the app with the app's own words (@pdpp/display/product-words, the list the app's menu and headings read). The checks read
  * the visible copy of the page's sources: JSX text and string literals, never identifiers, class names, comments
  * or addresses. Source-level, like site.invariants.test.ts: no server and no browser.
  */
@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import ts from "typescript";
-import { productNouns, productPageNames } from "./product-words.ts";
+import { productNouns, productPageNames } from "@pdpp/display/product-words";
 
 const APP = dirname(new URL(import.meta.url).pathname);
 const COPY_FILES = ["page.tsx", "life.ts", "layout.tsx", "live-catalog.tsx", "built-catalog.tsx"];

@@ -11,7 +11,7 @@ import { approvalHeadline, approvalLabels, approvalPickerNote } from "@pdpp/disp
 import { Check } from "lucide-react";
 import type { CSSProperties, ReactNode } from "react";
 import { ConnectorMark } from "../../../console/src/app/(console)/components/connector-mark.tsx";
-import { assistantInstructions, claudeCodeCommand } from "../../../console/src/app/(console)/connect/assistant-instructions.ts";
+import { assistantInstructions } from "../../../console/src/app/(console)/connect/assistant-instructions.ts";
 import { Row, RowGroup } from "../../../console/src/app/(console)/components/row.tsx";
 import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
@@ -458,11 +458,12 @@ export default async function Page() {
                           </li>
                         ))}
                       </ol>
-                      {assistant.name === "Claude Code" ? (
+                      {assistant.commandForAddress ? (
                         <p className="site-add__command">
-                          <code>{claudeCodeCommand(EXAMPLE_ADDRESS)}</code>
+                          <code>{assistant.commandForAddress(EXAMPLE_ADDRESS)}</code>
                         </p>
                       ) : null}
+                      {assistant.note ? <p className="site-add__note">{assistant.note}</p> : null}
                       {assistant.help ? (
                         <a className="site-more site-add__help" href={assistant.help}>
                           {assistant.name}’s own guide

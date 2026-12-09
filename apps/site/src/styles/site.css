@@ -1308,6 +1308,14 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   margin-top: var(--scale-12);
 }
 
+/* The app's own caveat for an assistant, said once under its steps. */
+.site-add__note {
+  margin-top: var(--scale-12);
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+}
+
 .site-add__help {
   margin-top: var(--scale-8);
   font-size: var(--site-small);
