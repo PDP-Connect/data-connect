@@ -1,9 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { exploreRecordTitle } from "../../../../explore/explore-presentation.ts";
 
 // Risk: a record that is not a conversation lists raw ids, objects and "true"/"false" in its details.
 // Oracle: the markup a person reads, for a mail-shaped record with a body, and for one without.
@@ -41,9 +44,6 @@ const streams = [
     },
   },
   { display: { feed_role: "part" }, name: "mail_bodies", primary_key: ["id"], relationships: [{ cardinality: "has_one", foreign_key: "mail_id", stream: "messages" }], schema: { properties: { id: { type: "string" }, mail_id: { type: "string" }, text: { type: "string", x_pdpp_role: "primary-title" } } } },
-  // A stream that declares no title field and carries no readable text: its records can only be named from their kind.
-  // Its declared label differs from any prettified form of the stream name, so the trail proves the manifest label is read.
-  { display: { label: "Calendar entries" }, name: "events", primary_key: ["id"], schema: { properties: { id: { type: "string" }, received_at: { format: "date-time", type: "string" } } } },
 ];
 const data: Record<string, unknown> = {
   author_kind: "user",
@@ -62,7 +62,10 @@ const data: Record<string, unknown> = {
   thread_ref: "3f2c9a10-0000-4000-8000-000000000000",
 };
 const body = { data: { id: "body-1", mail_id: "m-1", text: "Hello, the renewal is attached." }, emitted_at: "2026-12-04T09:00:00.000Z", id: "body-1", object: "record", stream: "mail_bodies", warnings: [] };
-const eventsData = { id: "evt-9", received_at: "2026-03-02T08:00:00.000Z" };
+const garmin = JSON.parse(readFileSync(new URL("../../../../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/garmin_browser/manifest.json", import.meta.url), "utf8"));
+const statusAt = "2026-03-02T08:00:00.000Z";
+const statusData = { id: "2026-03-02", date: "2026-03-02", last_night_average_ms: 48, weekly_average_ms: 51, status: "BALANCED" };
+let statusManifest = garmin;
 let withBody = true;
 // Since a missing live role no longer erases the installed declaration, a test about one actor field
 // takes the record's other declared actors out of the data, so only the field under test can name someone.
@@ -78,35 +81,37 @@ async function withOnlyActor<T>(field: string, run: () => Promise<T>): Promise<T
 let actorNames = ["from_name"];
 // Live field capabilities a test overrides for one field, merged over the defaults above:
 // a capability with no role, or an explicit denial, for a field the manifest declares.
-let liveOverrides: Record<string, { granted?: boolean; role?: string }> = {};
+let liveOverrides: Record<string, { granted?: boolean; role?: string; type?: string; currency?: string; currency_field?: string }> = {};
 
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
     connectorInstanceIdForConnection: () => "inst-1",
-    resolveConnectionForRecordsRoute: async () => ({ connection_id: "cin_1", connector_display_name: "Mail", connector_id: "c", display_name: null }),
+    resolveConnectionForRecordsRoute: async (id: string) => id === "cin_garmin"
+      ? { connection_id: id, connector_display_name: garmin.display_name, connector_id: garmin.connector_key, display_name: null }
+      : { connection_id: id, connector_display_name: "Mail", connector_id: "c", display_name: null },
   },
 });
 mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
   namedExports: {
     getRecord: async (_c: string, stream: string) => {
       if (stream === "mail_bodies") return body;
-      if (stream === "events") return { data: eventsData, emitted_at: eventsData.received_at, expanded: {}, id: "evt-9", object: "record", stream: "events", warnings: [] };
+      if (stream === "hrv") return { data: statusData, emitted_at: statusAt, expanded: {}, id: statusData.id, object: "record", stream, warnings: [] };
       return { data, emitted_at: data.received_at, expanded: withBody ? { body } : {}, id: "m-1", object: "record", stream: "messages", warnings: [] };
     },
     getStreamMetadata: async (_c: string, stream: string) =>
-      stream === "events"
-        ? { expand_capabilities: [], field_capabilities: {} }
+      stream === "hrv"
+        ? { expand_capabilities: [], field_capabilities: {}, consent_time_field: "date", cursor_field: "date" }
         : stream === "messages"
         ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { ...Object.fromEntries(actorNames.map((name) => [name, { granted: true, role: "actor" }])), subject: { role: "primary-title" }, ...liveOverrides } }
         : { expand_capabilities: [], field_capabilities: { text: { granted: true, role: "primary-title" } } },
-    listConnectorManifests: async () => [{ connector_id: "c", streams }],
+    listConnectorManifests: async () => [{ connector_id: "c", streams }, statusManifest],
     queryRecords: async () => ({ data: [], has_more: false, object: "list", warnings: [] }),
   },
 });
 
-async function render(stream = "messages", searchParams: Record<string, string> = {}, recordKey = "m-1") {
+async function render(stream = "messages", searchParams: Record<string, string> = {}, recordKey = "m-1", connector = "cin_1") {
   const { default: Page } = await import("./page.tsx");
-  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey, stream }), searchParams: Promise.resolve(searchParams) });
+  const element = await Page({ params: Promise.resolve({ connector, recordKey, stream }), searchParams: Promise.resolve(searchParams) });
   return renderToStaticMarkup(element as React.ReactElement);
 }
 
@@ -152,21 +157,27 @@ test("the page title is the declared title field verbatim: a mail record's subje
   }
 });
 
-test("a record whose stream declares no title field and has no readable text is titled by the human kind of its stream, never a raw id", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-07T12:00:00Z") });
-  const html = await render("events", {}, "evt-9");
-  // The kind row's title rule, on the page: "Events" to "Event", plus the date it is from.
-  assert.match(html, /<h1 class="rr-g-page__title">Event from Mar 2<\/h1>/);
-  assert.ok(!html.includes(">evt-9<"), "the raw record id is not read as text");
-  // The kind crumb in the trail is the manifest's declared label, not the wire name and not a prettified stream name.
-  assert.ok(breadcrumb(html).includes(">Calendar entries<"), "the trail names the kind by its declared label");
-  assert.ok(!breadcrumb(html).includes(">Events<"), "the trail does not fall back to a prettified stream name");
-  // The data source is named in the trail by its label, not its id.
-  assert.ok(breadcrumb(html).includes(">Mail<"), "the trail names the data source");
-  // The kind is named once: a record titled from its kind adds no redundant second kind crumb.
-  assert.equal((breadcrumb(html).match(/>Calendar entries</g) ?? []).length, 1, "the kind crumb is not repeated");
-  assert.ok(!html.includes(">events<"), "the raw stream name is not read as text");
-});
+for (const [declared, expected] of [[undefined, "Your Garmin HRV status"], ["Overnight reading", "Overnight reading"]] as const) {
+  test(`the record page and Explore agree on the nameless status title ${declared ? "with an authored singular" : "from the shipped kind"}`, async (t) => {
+    const now = Date.parse("2026-12-07T12:00:00Z");
+    t.mock.timers.enable({ apis: ["Date"], now });
+    statusManifest = declared ? { ...garmin, streams: garmin.streams.map((stream: { name: string; display?: object }) =>
+      stream.name === "hrv" ? { ...stream, display: { ...stream.display, singular_label: declared } } : stream) } : garmin;
+    try {
+      const html = await render("hrv", {}, statusData.id, "cin_garmin");
+      const [row] = await presentTimelineRecords([{
+        connector_id: garmin.connector_key, connector_instance_id: "inst-1", stream: "hrv", record_key: statusData.id,
+        object: "timeline_record", emitted_at: statusAt, semantic_time: statusData.date, data: statusData,
+      }], [], { listConnectorManifests: async () => [statusManifest] } as never);
+      assert.ok(row);
+      const title = `${expected} from Mar 2`;
+      assert.deepEqual([/<h1 class="rr-g-page__title">([^<]+)<\/h1>/.exec(html)?.[1], exploreRecordTitle({ ...row, now, language: "en-US" })], [title, title]);
+      assert.equal((breadcrumb(html).match(/>Your Garmin HRV status</g) ?? []).length, 1, "the trail names the kind once");
+    } finally {
+      statusManifest = garmin;
+    }
+  });
+}
 
 test("the breadcrumb names the record by the same title the page is titled with", async () => {
   withBody = true;
@@ -176,6 +187,25 @@ test("the breadcrumb names the record by the same title the page is titled with"
     assert.ok(breadcrumb(html).includes("Your March statement"), "the crumb carries the record's title");
   } finally {
     data.subject = "Lease renewal";
+  }
+});
+
+test("technical details use the declared currency of each amount", async () => {
+  Object.assign(data, { balance: 123456, balance_currency: "USD", fee: 250 });
+  liveOverrides = {
+    balance: { type: "currency_minor_units", currency_field: "balance_currency" },
+    fee: { type: "currency_minor_units", currency: "USD" },
+  };
+  try {
+    const html = await render("messages", { technical: "1" });
+    assert.match(html, /Technical details for this record/);
+    assert.match(html, />\$1,234\.56</);
+    assert.match(html, />\$2\.50</);
+  } finally {
+    delete data.balance;
+    delete data.balance_currency;
+    delete data.fee;
+    liveOverrides = {};
   }
 });
 

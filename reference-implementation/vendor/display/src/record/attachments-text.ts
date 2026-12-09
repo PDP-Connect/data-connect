@@ -1,6 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { ATTACHMENTS_ROLE } from "./declared-field-roles.ts";
+
+export { ATTACHMENTS_ROLE } from "./declared-field-roles.ts";
+
 /** A field that lists a record's file references, and the item property the manifest declares as the file's name (role "primary-title"). */
 export interface DeclaredAttachment {
   field: string;
@@ -62,8 +66,6 @@ export function attachmentsText(data: Record<string, unknown>, declared: readonl
   return shown.length === 2 ? `${shown[0]} and ${shown[1]}` : (shown[0] as string);
 }
 
-// Only explicitly declared arrays count. An item label's field also has to be declared.
-export const ATTACHMENTS_ROLE = "attachments";
 function asObject(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
@@ -77,6 +79,7 @@ function attachmentNameKey(items: unknown): string | undefined {
   const text = type === "string" || (Array.isArray(type) && type.length === 2 && type.includes("string") && type.includes("null"));
   return field?.x_pdpp_role === "primary-title" && text ? name : undefined;
 }
+// Only explicitly declared arrays count. An item label's field also has to be declared.
 export function attachmentFields(properties: Readonly<Record<string, unknown>> | undefined): DeclaredAttachment[] {
   return Object.entries(properties ?? {}).flatMap(([field, raw]) => {
     const schema = asObject(raw);

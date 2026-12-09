@@ -153,6 +153,24 @@
   letter-spacing: var(--title-tracking);
   color: var(--foreground);
 }
+.rr-g-page__source-name {
+  min-width: 0;
+}
+.rr-g-page__source-name .rr-g-page__title {
+  display: block;
+  -webkit-line-clamp: initial;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.rr-g-page__source-account {
+  margin: 0;
+  font-size: var(--text-second);
+  line-height: var(--leading-row);
+  color: var(--muted-foreground);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
 .rr-g-page__count {
   margin: 0;
   font-size: var(--text-second);

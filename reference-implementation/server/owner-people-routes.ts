@@ -111,6 +111,12 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly signInNameRequired: () => Promise<boolean>;
 }
 
+/** The sign-in service as a way in: named once a sign-in has proven the link, and said to wait until then. */
+function providerMethod(link: { readonly proven: boolean } | undefined, label: string | undefined): string | null {
+	if (link === undefined || label === undefined) return null;
+	return link.proven ? label : `${label} (waiting for their next sign-in)`;
+}
+
 function wantsHtml(req: Req): boolean {
 	return (
 		typeof req.headers.accept === "string" &&
@@ -368,7 +374,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 				listActiveOidcSubjects(activeProvider.revision),
 				listJoinedByRule(activeProvider.revision, activeProvider.issuer),
 			])
-			: [new Map<string, string | null>(), [] as JoinedByRule[]];
+			: [new Map<string, { contact: string | null; proven: boolean }>(), [] as JoinedByRule[]];
 		const joins = new Map(joinedByRule.map((join) => [join.subjectId, join]));
 		const actor = people.find((person) => person.subjectId === adminSubject(req));
 		const now = Math.floor(Date.now() / 1000);
@@ -381,10 +387,10 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			name: person.name,
 			signInName: person.signInName,
 			// The service's email (else username): the line under the name for a person who signs in through it.
-			signInContact: providerContacts.get(person.subjectId) ?? null,
+			signInContact: providerContacts.get(person.subjectId)?.proven ? providerContacts.get(person.subjectId)?.contact ?? null : null,
 			signInMethod: [
 				["disabled", "provider"].includes(deps.credentialSourceFor(person)) ? null : "Password",
-				providerContacts.has(person.subjectId) ? activeProvider?.label ?? null : null,
+				providerMethod(providerContacts.get(person.subjectId), activeProvider?.label),
 			].filter((method): method is string => method !== null).join(" and ") || "Unavailable",
 			isAdmin: person.isAdmin,
 			removedAt: person.removedAt,

@@ -11,12 +11,14 @@
  */
 
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { mock } from "node:test";
 import { getCACertificates, setDefaultCACertificates } from "node:tls";
 import { startHouseholdProviderFixture } from "../../e2e/household-provider-fixture.mjs";
@@ -32,8 +34,8 @@ import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, po
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { createOwnerPasswordVerifierStore, FirstPasswordFenceError } from "../server/stores/owner-password-verifier-store.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
-import { disableOidc, findOidcPersonSubject, hasActiveOidcLink, isOidcIdentityLinked, isPersonLinkedToActiveOidc, linkOidcIdentity, listActiveOidcSubjects, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
-import { createPeopleStore, type PeopleStore, type PersonRecord, setPersonAdmin } from "../server/stores/people-store.ts";
+import { disableOidc, findOidcLoginSubject, hasActiveOidcLink, isOidcIdentityLinked, isPersonLinkedToActiveOidc, isPersonWaitingOnActiveOidc, linkOidcIdentity, listActiveOidcSubjects, providerPasswordFence, readOidcConfig, unlinkOidcIdentity } from "../server/stores/people-oidc-store.ts";
+import { changePersonAccess, createPeopleStore, type PeopleStore, type PersonRecord, setPersonAdmin } from "../server/stores/people-store.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 import { peopleTest, registerCompletenessCheck } from "./helpers/people/known-red.ts";
 import { OWNER_PASSWORD, signInAs } from "./helpers/people/world.ts";
@@ -167,6 +169,9 @@ async function withProviderWorld(
 }
 
 /** One body on SQLite, or on the runner's PostgreSQL when it names one. */
+/** Where the storage `onConfiguredStorage` opened lives, for a server command run in its own process. */
+let storageForCommands: Record<string, string> = {};
+
 async function onConfiguredStorage(run: (reopen: () => Promise<void>) => Promise<void>): Promise<void> {
 	const directory = await mkdtemp(join(tmpdir(), "pdpp-provider-contract-"));
 	const previous = { required: process.env.PDPP_OWNER_AUTH_REQUIRED, dataDir: process.env.PDPP_DATA_DIR };
@@ -177,6 +182,7 @@ async function onConfiguredStorage(run: (reopen: () => Promise<void>) => Promise
 		if (configuredPostgresTestUrl) {
 			const databaseName = `pdpp_test_people_${randomBytes(4).toString("hex")}_1`;
 			await withTemporaryPostgresDatabase({ connectionString: configuredPostgresTestUrl, databaseName }, async (databaseUrl) => {
+				storageForCommands = { PDPP_DATABASE_URL: databaseUrl };
 				await initPostgresStorage({ backend: "postgres", databaseUrl });
 				try {
 					await run(async () => {
@@ -188,6 +194,7 @@ async function onConfiguredStorage(run: (reopen: () => Promise<void>) => Promise
 				}
 			});
 		} else {
+			storageForCommands = { PDPP_DB_PATH: join(directory, "pdpp.sqlite") };
 			await run(async () => {
 				closeDb();
 				await initDb(join(directory, "pdpp.sqlite"));
@@ -455,6 +462,38 @@ peopleTest("sign-in-page-leads-with-the-provider-and-keeps-the-password-one-step
 	const failedHtml = await failed.text();
 	assert.match(failedHtml, /name="password"/u);
 	assert.match(failedHtml, /Continue with Household/u);
+})));
+
+peopleTest("a-browser-back-from-the-service-too-late-gets-the-password-form-and-the-way-back", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const html = (url: URL, cookies: string) => fetch(url, { headers: { Accept: "text/html", Cookie: cookies }, redirect: "manual" });
+	const isSignInFallback = async (response: Response, what: string) => {
+		assert.equal(response.status, 400, what);
+		assert.ok(!response.headers.getSetCookie().some((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`)), `${what}: no one is signed in`);
+		const page = await response.text();
+		assert.match(page, /name="password"/u, `${what}: the password form`);
+		assert.match(page, /Continue with Household/u, `${what}: the way to try the service again`);
+	};
+
+	// A slow second step at the service outlasts the attempt.
+	const slow = await world.authorize(await world.post("/owner/provider/login", {}), "sam");
+	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	try {
+		mock.timers.tick(11 * 60 * 1000);
+		await isSignInFallback(await html(slow.callback, slow.browser), "an attempt that ran out of time");
+	} finally {
+		mock.timers.reset();
+	}
+	// The same answer again, or one this browser never started, is no more use, and no more of a dead end.
+	await isSignInFallback(await html(slow.callback, slow.browser), "an attempt already used");
+	const elsewhere = await world.authorize(await world.post("/owner/provider/login", {}), "sam");
+	await isSignInFallback(await html(elsewhere.callback, ""), "an attempt started in another browser");
+
+	// Someone already signed in goes back to their sign-in settings, told it did not finish.
+	const unknown = new URL(elsewhere.callback);
+	unknown.searchParams.set("state", "x".repeat(43));
+	const signedIn = await html(unknown, world.admin);
+	assert.equal(signedIn.status, 303);
+	assert.equal(locationOf(signedIn), "/settings/sign-in?link=invalid_provider_attempt");
 })));
 
 peopleTest("someone-the-provider-knows-but-nobody-invited-is-told-so-plainly", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
@@ -1086,7 +1125,7 @@ peopleTest("turning-the-provider-off-and-on-with-a-new-client-makes-members-link
 	assert.ok(await signInAs(world.origin, "maya", password), "the password works the whole time");
 })));
 
-peopleTest("links-made-before-they-carried-a-client-keep-the-active-client-only-with-evidence", () => onConfiguredStorage(async (reopen) => {
+peopleTest("links-made-before-they-carried-a-client-stay-unproven-at-upgrade-whoever-they-belong-to", () => onConfiguredStorage(async (reopen) => {
 	// An install that was already moved from one client to another before the column existed: take the column away,
 	// as an install from before it has it, and start the server again.
 	const sql = async (text: string, params: unknown[] = []) => {
@@ -1107,14 +1146,20 @@ peopleTest("links-made-before-they-carried-a-client-keep-the-active-client-only-
 	const owner = await people.findBySubject(ownerSubject);
 	assert.ok(owner);
 	const password = await createOwnerPasswordVerifier("a password for the upgrade test");
-	// The old rule's guard stopped a change of client only while someone had no password at all, so that alone says
-	// who joined after the last change. A password the sign-in page cannot use (no sign-in name) says nothing: the
-	// client could have been changed under such a person after they linked.
+	// The old rule's guard stopped a change of client only while someone who was not removed had no password. It says
+	// nothing of a person who was removed then and is restored now, and the database does not tell that person from
+	// one who was never removed. So nothing stored proves which client an old link was made under: the upgrade gives
+	// none of them one, and a link is proven later, by the person signing in through the service.
 	const ada = await people.createPerson({ isAdmin: false, name: "Ada", signInName: "ada", subjectId: "person_ada_upgrade", verifier: null });
 	const dee = await people.createPerson({ isAdmin: false, name: "Dee", signInName: null, subjectId: "person_dee_upgrade", verifier: password });
-	// A password and a name: they may well have linked under the client before this one.
 	const mia = await people.createPerson({ isAdmin: false, name: "Mia", signInName: "mia", subjectId: "person_mia_upgrade", verifier: password });
 	const bo = await people.createPerson({ isAdmin: false, name: "Bo", signInName: "bo", subjectId: "person_bo_upgrade", verifier: null });
+	// Taken out while the household moved to the new client, and put back since: the old rule let the move through.
+	const cy = await people.createPerson({ isAdmin: false, name: "Cy", signInName: "cy", subjectId: "person_cy_upgrade", verifier: null });
+	const access = (action: "remove" | "restore", target: string) =>
+		changePersonAccess({ action, actorSubject: ownerSubject, targetPersonId: target });
+	assert.equal((await access("remove", cy.personId)).kind, "changed");
+	assert.equal((await access("restore", cy.personId)).kind, "changed");
 	const link = (issuer: string, subject: string, personId: string) =>
 		sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [issuer, subject, personId]);
 	const oldShape = async () => {
@@ -1128,29 +1173,23 @@ peopleTest("links-made-before-they-carried-a-client-keep-the-active-client-only-
 		await link("https://id.example.test", "mia-subject", mia.personId);
 		await link("https://id.example.test", "owner-subject", owner.personId);
 		await link("https://other.example.test", "bo-subject", bo.personId);
+		await link("https://id.example.test", "cy-subject", cy.personId);
 	};
+	const subjects = ["ada-subject", "dee-subject", "mia-subject", "owner-subject", "bo-subject", "cy-subject"];
 
-	// The provider is on with the client it moved to (the household changed client before the upgrade). Whoever has
-	// no password joined after that move, so their link is the new client's. Everyone with any password may have
-	// linked before it: that is not known, so they link again, and the install's first admin, who signs in with the
-	// server's own password, does too.
+	// The provider is on with the client it moved to. No link made before the column has a client.
 	await sql(
 		"INSERT INTO people_oidc_config(slot, revision, issuer, client_id, label) VALUES ('active', 'upgrade-rev', 'https://id.example.test', 'client-now', 'Household')",
 	);
 	await oldShape();
 	await reopen();
-	assert.equal(await clientOf("ada-subject"), "client-now", "no password: joined after the last move");
-	assert.equal(await clientOf("dee-subject"), null, "a password the sign-in page cannot use proves nothing: the client may have changed under them");
-	assert.equal(await clientOf("mia-subject"), null, "could be the old client's");
-	assert.equal(await clientOf("owner-subject"), null);
-	assert.equal(await clientOf("bo-subject"), null, "a provider that is not the active one has no client to take");
-	// Starting again changes nothing: a later client is never given to links made before it.
+	for (const subject of subjects) assert.equal(await clientOf(subject), null, subject);
+	// Starting again changes nothing, and a later client is never given to links made before it.
 	await sql("UPDATE people_oidc_config SET client_id = 'client-later' WHERE slot = 'active'");
 	await reopen();
-	assert.equal(await clientOf("ada-subject"), "client-now");
-	assert.equal(await clientOf("mia-subject"), null);
+	for (const subject of subjects) assert.equal(await clientOf(subject), null, subject);
 
-	// With the provider off there is no client to take: every link has none.
+	// With the provider off there is no client to take either.
 	await sql("DROP TABLE people_oidc_config");
 	await sql(`CREATE TABLE people_oidc_config (
 		slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')), revision TEXT NOT NULL, issuer TEXT NOT NULL,
@@ -1159,10 +1198,128 @@ peopleTest("links-made-before-they-carried-a-client-keep-the-active-client-only-
 		tested_session_id_hash TEXT, tested_until BIGINT, tested_name TEXT, tested_contact TEXT)`);
 	await oldShape();
 	await reopen();
-	for (const subject of ["ada-subject", "dee-subject", "mia-subject", "owner-subject", "bo-subject"]) {
-		assert.equal(await clientOf(subject), null, subject);
-	}
+	for (const subject of subjects) assert.equal(await clientOf(subject), null, subject);
 }));
+
+peopleTest("an-unproven-link-is-proven-by-the-persons-own-sign-in-under-the-active-client-and-by-nothing-else", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const sql = async (text: string, params: unknown[] = []) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const clientOf = async (subject: string) => {
+		const text = "SELECT client_id FROM people_oidc_identities WHERE oidc_subject = ?";
+		const rows = isPostgresStorageBackend()
+			? (await postgresQuery<{ client_id: string | null }>(text.replace("?", "$1"), [subject])).rows
+			: getDb().prepare(text).all<{ client_id: string | null }>(subject);
+		assert.equal(rows.length, 1, `${subject} has a link`);
+		return rows[0]?.client_id;
+	};
+	const access = (action: "remove" | "restore", name: string) => {
+		const person = joined.get(name);
+		assert.ok(person);
+		return changePersonAccess({ action, actorSubject: ownerSubject, targetPersonId: person.personId });
+	};
+	const joined = new Map<string, PersonRecord>();
+	// Two people who joined through the service and have no password, as installs from before links carried a client have.
+	await joinThroughProvider(world, "Maya", "maya");
+	await joinThroughProvider(world, "Ben", "maya-other");
+	for (const person of await people.list()) joined.set(person.name, person);
+	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE issuer = ?", [fixture.issuer]);
+	assert.equal(await clientOf("household-maya"), null);
+
+	// One person's sign-in proves that person's link and no one else's.
+	const maya = await world.providerSignIn("maya");
+	assert.equal(maya.status, 303, "an unproven link signs its person in when the service proves the same subject");
+	assert.ok(cookieOf(maya, SESSION_COOKIE));
+	assert.equal(await clientOf("household-maya"), fixture.clientId, "her link is now proven under the active client");
+	assert.equal(await clientOf("household-maya-other"), null, "Ben's link is not touched by Maya's sign-in");
+
+	// A link nobody can sign in with (made for a subject the provider no longer issues) is never promoted by anyone's
+	// sign-in. This is the person taken out while the household changed client, and put back.
+	await sql(
+		"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)",
+		[fixture.issuer, "household-zed-under-an-earlier-client", (await people.createPerson({
+			isAdmin: false, name: "Zed", signInName: null, subjectId: "person_zed_earlier_client", verifier: null,
+		})).personId],
+	);
+	assert.equal(await clientOf("household-zed-under-an-earlier-client"), null);
+
+	// A person who is not active cannot be signed in, and the attempt proves nothing.
+	assert.equal((await access("remove", "Maya Other")).kind, "changed");
+	const away = await world.providerSignIn("maya-other");
+	assert.notEqual(away.status, 303);
+	assert.equal(cookieOf(away, SESSION_COOKIE), undefined);
+	assert.equal(await clientOf("household-maya-other"), null, "a person who is out is not proven by a sign-in");
+	assert.equal((await access("restore", "Maya Other")).kind, "changed");
+	assert.equal((await world.providerSignIn("maya-other")).status, 303);
+	assert.equal(await clientOf("household-maya-other"), fixture.clientId);
+	assert.equal(await clientOf("household-zed-under-an-earlier-client"), null, "the link for a subject nobody proved stays unproven");
+})));
+
+peopleTest("an-old-link-from-another-client-is-never-proven-by-a-sign-in-under-the-new-one", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture } = world;
+	const clientOf = async (subject: string) => {
+		const text = "SELECT client_id FROM people_oidc_identities WHERE oidc_subject = ?";
+		const rows = isPostgresStorageBackend()
+			? (await postgresQuery<{ client_id: string | null }>(text.replace("?", "$1"), [subject])).rows
+			: getDb().prepare(text).all<{ client_id: string | null }>(subject);
+		assert.equal(rows.length, 1, `${subject} has a link`);
+		return rows[0]?.client_id;
+	};
+	const sql = async (text: string, params: unknown[] = []) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	await joinThroughProvider(world, "Maya", "maya");
+	// The link names the subject the first client had for her. Then the household moves to a client that gives her
+	// another one, and the old link, which carries no client, must not be taken for the new client's.
+	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
+	await sql("UPDATE people_oidc_identities SET oidc_subject = ? WHERE oidc_subject = ?", ["household-maya-from-client-one", "household-maya"]);
+	assert.equal(await clientOf("household-maya-from-client-one"), null);
+	const stranger = await world.providerSignIn("maya");
+	assert.notEqual(stranger.status, 303, "the provider's subject for her under this client is not the one the old link has");
+	assert.equal(cookieOf(stranger, SESSION_COOKIE), undefined);
+	assert.equal(await clientOf("household-maya-from-client-one"), null, "an old link is never given the active client");
+	void fixture;
+})));
+
+peopleTest("settings-says-an-unproven-link-waits-for-the-next-sign-in-through-the-service", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { fixture, people } = world;
+	const sql = async (text: string, params: unknown[] = []) => {
+		let n = 0;
+		if (isPostgresStorageBackend()) await postgresQuery(text.replace(/\?/gu, () => `$${++n}`), params);
+		else getDb().prepare(text).run(...params);
+	};
+	const password = "a password for Maya";
+	const maya = await people.createPerson({
+		isAdmin: false, name: "Maya", signInName: "maya", subjectId: "person_maya_waits", verifier: await createOwnerPasswordVerifier(password),
+	});
+	const session = await signInAs(world.origin, "maya", password);
+	const state = async () => (await (await world.get("/owner/provider", session)).json()) as { linked?: boolean; waiting?: boolean };
+	assert.deepEqual(
+		{ linked: (await state()).linked, waiting: (await state()).waiting }, { linked: false, waiting: false }, "no link at all",
+	);
+	await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id) VALUES (?, ?, ?)", [fixture.issuer, "household-maya", maya.personId]);
+	const unproven = await state();
+	assert.equal(unproven.linked, false, "an unproven link is not shown as linked");
+	assert.equal(unproven.waiting, true, "it waits for her next sign-in through the service");
+	assert.equal((await world.providerSignIn("maya")).status, 303);
+	const proven = await state();
+	assert.equal(proven.linked, true);
+	assert.equal(proven.waiting, false);
+	// The same fact in People: the admin sees the service only once it is proven.
+	const methodOf = async () => {
+		const list = await (await world.get("/owner/people?view=management", world.admin)).json() as { people: Array<{ name: string; signInMethod: string }> };
+		return list.people.find((person) => person.name === "Maya")?.signInMethod;
+	};
+	assert.match(String(await methodOf()), /Household/u);
+	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
+	const waitingMethod = String(await methodOf());
+	assert.match(waitingMethod, /waiting/iu);
+})));
 
 peopleTest("a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { fixture, people } = world;
@@ -1206,10 +1363,13 @@ peopleTest("a-link-from-an-older-client-is-replaced-when-the-person-links-again-
 	assert.deepEqual(await holderOf("household-maya-old-client"), [], "the older subject is gone");
 	assert.equal((await world.providerSignIn("maya")).status, 303);
 
-	// A link with no client at all, to the very subject she proves now, is no obstacle either.
+	// A link with no client at all, to the very subject she proves now, waits for her next sign-in through the service,
+	// which proves it. Linking again over such a link is no obstacle either.
 	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
 	assert.equal(await linked(), false);
-	assert.notEqual((await world.providerSignIn("maya")).status, 303, "the old link signs no one in");
+	assert.equal((await world.providerSignIn("maya")).status, 303, "her own sign-in through the service proves the link");
+	assert.equal(await linked(), true);
+	await sql("UPDATE people_oidc_identities SET client_id = NULL WHERE oidc_subject = ?", ["household-maya"]);
 	const again = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, mayaSession), "maya");
 	assert.equal((await world.get(again.callback, `${mayaSession}; ${again.browser}`)).status, 200);
 	assert.equal(await linked(), true);
@@ -1229,28 +1389,53 @@ peopleTest("every-place-that-asks-whether-a-link-counts-gives-the-same-answer", 
 	const maya = await people.createPerson({
 		isAdmin: true, name: "Maya", signInName: "maya", subjectId: "person_maya_readers", verifier: await createOwnerPasswordVerifier(password),
 	});
-	const session = await signInAs(world.origin, "maya", password);
 	const active = await readOidcConfig("active");
 	assert.ok(active);
 	const identity = { issuer: fixture.issuer, subject: "household-maya" };
+	const access = async (action: "remove" | "restore") =>
+		assert.equal((await changePersonAccess({ action, actorSubject: ownerSubject, targetPersonId: maya.personId })).kind, "changed");
 
-	// Each reader of "is this person linked to the active provider", asked about the same stored row.
-	const readers = async () => ({
-		"the settings page": ((await (await world.get("/owner/provider", session)).json()) as { linked?: boolean }).linked === true,
-		"sign-in finds the person": (await findOidcPersonSubject(identity, active.revision)) === maya.subjectId,
-		"the subject is known": await isOidcIdentityLinked(identity),
-		"the list of people who sign in with it": (await listActiveOidcSubjects(active.revision)).has(maya.subjectId),
-		"the admin check": await hasActiveOidcLink(active.revision, maya.subjectId),
-		"the person's own link": await isPersonLinkedToActiveOidc(active.revision, maya),
-	});
-	for (const [state, client, counts] of [
-		["made under the active client", fixture.clientId, true],
-		["made under another client", "an-older-client", false],
-		["made before links carried a client", null, false],
+	// Each reader of "does this person's link count at the active provider", asked about the same stored row. The
+	// settings page is read with a session of Maya's own while she is in; a real sign-in through the service is asked
+	// last, because proving an unproven link is what it does.
+	const readers = async (out: boolean) => {
+		const settings = out ? null : await (await world.get("/owner/provider", await signInAs(world.origin, "maya", password))).json() as { linked?: boolean; waiting?: boolean };
+		const listed = (await listActiveOidcSubjects(active.revision)).get(maya.subjectId);
+		const answers: Record<string, boolean> = {
+			"settings says linked": settings?.linked === true,
+			"settings says waiting for the next sign-in": settings?.waiting === true,
+			"sign-in finds the person": (await findOidcLoginSubject(identity, active.revision)) === maya.subjectId,
+			"the subject is taken": await isOidcIdentityLinked(identity),
+			"People says linked": listed?.proven === true,
+			"People says waiting": listed?.proven === false,
+			"the admin check": await hasActiveOidcLink(active.revision, maya.subjectId),
+			"the person's own link": await isPersonLinkedToActiveOidc(active.revision, maya),
+			"the person's link is waiting": await isPersonWaitingOnActiveOidc(active.revision, maya),
+		};
+		const attempt = await world.authorize(await world.post("/owner/provider/login", {}), "maya");
+		const back = await world.get(attempt.callback, attempt.browser);
+		answers["a sign-in through the service issues a session"] = back.status === 303 && cookieOf(back, SESSION_COOKIE) !== undefined;
+		return answers;
+	};
+	const counted = ["settings says linked", "sign-in finds the person", "the subject is taken", "People says linked", "the admin check", "the person's own link", "a sign-in through the service issues a session"];
+	const waiting = ["settings says waiting for the next sign-in", "sign-in finds the person", "People says waiting", "the person's link is waiting", "a sign-in through the service issues a session"];
+	// A person taken out keeps their link for when they are put back, and it signs no one in meanwhile.
+	const keptWhileOut = ["the subject is taken", "People says linked", "the person's own link"];
+	for (const [state, client, out, restored, yes] of [
+		["made under the active client", fixture.clientId, false, false, counted],
+		["made under another client", "an-older-client", false, false, []],
+		["made before links carried a client", null, false, false, waiting],
+		["made under the active client, person taken out", fixture.clientId, true, false, keptWhileOut],
+		["made under the active client, person taken out and put back", fixture.clientId, false, true, counted],
+		["made under the client before a change, person taken out across it and put back", "an-older-client", false, true, []],
+		["made before links carried a client, person taken out and put back", null, false, true, waiting],
 	] as const) {
 		await sql("INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id) VALUES (?, ?, ?, ?)", [identity.issuer, identity.subject, maya.personId, client]);
-		const answers = await readers();
-		assert.deepEqual(answers, Object.fromEntries(Object.keys(answers).map((reader) => [reader, counts])), state);
+		if (out || restored) await access("remove");
+		if (restored) await access("restore");
+		const answers = await readers(out);
+		assert.deepEqual(answers, Object.fromEntries(Object.keys(answers).map((reader) => [reader, (yes as readonly string[]).includes(reader)])), state);
+		if (out) await access("restore");
 		await sql("DELETE FROM people_oidc_identities WHERE person_id = ?", [maya.personId]);
 	}
 })));
@@ -1347,6 +1532,26 @@ peopleTest("an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-
 	assert.equal((await signIn("jo", "jo's first password, set on the server")).status, 302, "the admin signs in by name with the new password");
 	assert.equal((await signIn("jo", "jo has no other password")).status, 401);
 	assert.equal((await people.findBySignInName("kit"))?.hasVerifier, false, "nobody else was given a password");
+
+	// Jo changes their own password after a second reset was decided on, before it writes: theirs stands.
+	const theirs = "jo's own password, chosen meanwhile";
+	const theirVerifier = JSON.stringify(await createOwnerPasswordVerifier(theirs));
+	const josSession = await signInAs(world.origin, "jo", "jo's first password, set on the server");
+	const changedBeforeWrite: typeof passwordStore = {
+		...passwordStore,
+		resetAdminCredential: async (write) => {
+			await sql("UPDATE people SET verifier_json = ? WHERE person_id = ?", [theirVerifier, jo.personId]);
+			return passwordStore.resetAdminCredential(write);
+		},
+	};
+	await assert.rejects(
+		resetAdminPassword({ installOwnerSubjectId: ownerSubject, newPassword: "a second reset that is never written", passwordStore: changedBeforeWrite, people, signInName: "jo" }),
+		refusedWith("changed_meanwhile"),
+	);
+	assert.equal((await signIn("jo", theirs)).status, 302, "the password Jo chose still works");
+	assert.equal((await signIn("jo", "a second reset that is never written")).status, 401);
+	assert.equal(await sessionIsLive(josSession), true, "nothing was signed out");
+
 	// A name is only for someone who has none.
 	await assert.rejects(reset({ person: jo, newSignInName: "jo-again" }), refusedWith("already_named"));
 	// The command line says the same thing: a name or --person, never both, and nothing it does not know.
@@ -1356,6 +1561,63 @@ peopleTest("an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-
 	assert.throws(() => parseResetArguments(["--person"]), /needs a value/u);
 	assert.throws(() => parseResetArguments(["--force"]), /Unknown option/u);
 })));
+
+peopleTest("with-an-environment-password-the-server-command-resets-another-admin-but-not-the-first", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
+	const { people } = world;
+	// This world's first admin signs in with the environment password, as an install configured that way does.
+	await joinThroughProvider(world, "Jo", "maya");
+	const jo = (await people.list()).find((person) => person.name === "Maya Rivera");
+	const owner = await people.findBySubject(ownerSubject);
+	assert.ok(jo && owner);
+	assert.equal((await setPersonAdmin(ownerSubject, jo.personId, true)).kind, "changed");
+	const environment = { PDPP_OWNER_PASSWORD: OWNER_PASSWORD };
+	await world.fixture.close();
+
+	// The first admin's way in is the environment password, so the command refuses them before it asks for anything.
+	const refused = await runResetCommand(["--person", owner.personId], environment);
+	assert.notEqual(refused.code, 0);
+	assert.match(refused.output, /PDPP_OWNER_PASSWORD is set/u);
+	assert.doesNotMatch(refused.output, /New owner password/u);
+
+	// Any other admin is reset as usual: the provider is down and Jo has neither a name nor a password.
+	const password = "jo's password, set with the server command";
+	const reset = await runResetCommand(["--person", jo.personId, "--new-sign-in-name", "jo"], environment, password);
+	assert.equal(reset.code, 0, reset.output);
+	assert.match(reset.output, /Owner password reset/u);
+	const signIn = (name: string, submitted: string) => fetch(new URL("/owner/login", world.origin), {
+		method: "POST", body: JSON.stringify({ signInName: name, password: submitted }),
+		headers: { Accept: "application/json", "Content-Type": "application/json" }, redirect: "manual",
+	});
+	assert.equal((await signIn("jo", password)).status, 302, "Jo signs in by name with the new password");
+	assert.equal((await people.findBySubject(ownerSubject))?.hasVerifier, owner.hasVerifier, "the first admin's password is not touched");
+})));
+
+/**
+ * Runs `pdpp reset-owner-password` the way a server's operator does: its own process, in a terminal (it reads
+ * passwords only from one), on this test's storage. Each password prompt is answered with `password` when given.
+ */
+async function runResetCommand(args: string[], environment: Record<string, string>, password?: string): Promise<{ code: number | null; output: string }> {
+	const packageDirectory = fileURLToPath(new URL("..", import.meta.url));
+	const quote = (word: string) => `'${word.replace(/'/gu, "'\\''")}'`;
+	const command = [process.execPath, "--import", "tsx", join(packageDirectory, "cli", "index.ts"), "reset-owner-password", ...args].map(quote).join(" ");
+	const child = spawn("script", ["-q", "-e", "-f", "-c", command, "/dev/null"], {
+		cwd: packageDirectory,
+		env: { ...process.env, PDPP_DATABASE_URL: "", DATABASE_URL: "", PDPP_DB_PATH: "", ...storageForCommands, ...environment },
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	let output = "";
+	let answered = 0;
+	const read = (chunk: Buffer) => {
+		output += chunk.toString("utf8");
+		const prompts = output.match(/owner password: /gu)?.length ?? 0;
+		for (; password !== undefined && answered < prompts; answered += 1) child.stdin.write(`${password}\r`);
+	};
+	child.stdout.on("data", read);
+	child.stderr.on("data", read);
+	const [code] = await once(child, "exit") as [number | null];
+	child.stdin.end();
+	return { code, output };
+}
 
 peopleTest("unlinking-rechecks-the-live-session-inside-the-fence", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const { admin, fixture, people } = world;

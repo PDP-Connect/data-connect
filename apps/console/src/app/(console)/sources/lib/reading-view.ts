@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { attachmentFields, attachmentsText, type DeclaredAttachment, parseTimestampValue } from "@pdpp/display";
+// #1245 owns the display package's index; the role-name type is read from its file until that lands.
+import type { DeclaredFieldRoleName } from "../../../../../../../reference-implementation/vendor/display/src/record/declared-field-roles.ts";
 
 /**
  * The reading view: a record whose children are text somebody wrote, read in order.
@@ -81,7 +83,7 @@ export interface ReadingEdge {
   pathField?: string;
 }
 
-function fieldWithRole(stream: ReadingStream, role: string): string | undefined {
+function fieldWithRole(stream: ReadingStream, role: DeclaredFieldRoleName): string | undefined {
   return Object.entries(stream.schema?.properties ?? {}).find(([, property]) => property?.x_pdpp_role === role)?.[0];
 }
 
@@ -164,12 +166,6 @@ export function readingParentOf(
     }
   }
   return null;
-}
-
-/** A kind's list name as one thing, for a link back to it: "Your conversations" becomes "conversation". */
-export function singularKind(label: string): string {
-  const plain = label.replace(/^your\s+/i, "").trim().toLowerCase();
-  return /s$/.test(plain) && !/ss$/.test(plain) ? plain.slice(0, -1) : plain;
 }
 
 // Only these code units are ever written as \uXXXX escapes by the safe-escape encoding.

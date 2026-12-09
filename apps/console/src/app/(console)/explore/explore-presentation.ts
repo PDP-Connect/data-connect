@@ -1,12 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { formatRelative, humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
+import { humanRecordTitle, humanizeFieldLabel, streamSingularLabel } from "@pdpp/display";
+import { formatReadDate, formatReadDateTime, readStoredTime, readTimeDayDistance } from "@pdpp/display/date-words";
+import { formatReadRelativeTime } from "@pdpp/display/relative-time";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
-import { DEFAULT_LANGUAGE, personDate, personDateTime } from "../history/day-cut.ts";
-import { recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
+import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
+import { recordCalendarDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
 
 export const EXPLORE_LOADING_MESSAGE = "Loading records.";
@@ -72,13 +74,7 @@ function firstHumanField(preview: ExplorerFeedEntry["preview"]): string | undefi
   return undefined;
 }
 
-/** "Threads" to "Thread", "Message bodies" to "Message body": the one record, not the kind. */
-function singularKind(label: string): string {
-  if (/ies$/i.test(label)) return `${label.slice(0, -3)}y`;
-  return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
-}
-
-type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" | "recordTitleLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName" | "sourceName" | "parentFacts">> & {
   snippet?: string | undefined;
   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
   zone?: ViewerTimeZone;
@@ -103,12 +99,12 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): string | undef
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
 export type TitleDates = { language: string; now?: number };
 
-function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
+function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string } {
   const named = namedRecordTitle(preview) ?? humanTitleText(parentFacts?.title);
   if (named) return { fromKind: false, title: named };
   const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || connectionDisplayName?.trim();
   if (!from) return { fromKind: true, title: "Untitled record" };
-  return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };
+  return { fromKind: true, title: `${recordTitleLabel ?? recordLabel ?? streamSingularLabel(stream)} from ${from}` };
 }
 
 /**
@@ -159,7 +155,7 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
 }
 
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt" | "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "sourceName" | "parentFacts">> & { snippet?: string | undefined }, now: number, zone: ViewerTimeZone, language: string) {
+export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt">, now: number, zone: ViewerTimeZone, language: string) {
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
@@ -178,18 +174,20 @@ export function exploreRecordCalendarDate(value: string, zone: ViewerTimeZone, l
  * time of day and reads as a date; within a week of `now`, an instant reads relative, as in every list.
  */
 export function exploreRecordMoment(value: string, now: number | undefined, zone: ViewerTimeZone, language: string): string {
-  if (writtenRecordDay(value)) return exploreRecordCalendarDate(value, zone, language, now);
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return "";
-  if (now !== undefined && Math.abs(ms - now) < 7 * 24 * 60 * 60 * 1000) return formatRelative(new Date(ms), now);
-  return personDateTime(ms, zone, language, now);
+  const read = readStoredTime(value);
+  if (read.kind === "unreadable") return "";
+  const options = { now: now ?? Date.now(), zone, language };
+  if (read.kind === "instant" && now !== undefined && readTimeDayDistance(read, now, zone) < 7) {
+    return formatReadRelativeTime(read, options);
+  }
+  return formatReadDateTime(read, zone, language, options.now);
 }
 
 /** Relative times describe instants. A written calendar value stays on its original day. */
 export function exploreRecordTime(value: string, now: number, zone: ViewerTimeZone, language: string): string {
-  const date = new Date(value);
-  const withinAWeek = Math.abs(date.getTime() - now) < 7 * 24 * 60 * 60 * 1000;
-  return withinAWeek && !writtenRecordDay(value) ? formatRelative(date, now) : exploreRecordCalendarDate(value, zone, language, now);
+  const read = readStoredTime(value);
+  if (read.kind === "unreadable") return "";
+  return read.kind === "calendar-day" ? formatReadDate(read, zone, language, now) : formatReadRelativeTime(read, { now, zone, language });
 }
 
 export function exploreCountLine(args: {

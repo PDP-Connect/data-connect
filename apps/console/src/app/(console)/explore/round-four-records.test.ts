@@ -27,7 +27,14 @@ test("round-4: shipped GitHub, Chase and Steam declarations determine names and 
     record("steam", "profile", {steamid: "76561198000000001", personaname: "Sam Plays"}),
     record("steam", "steam_level", {steamid: "76561198000000001", player_level: 4}),
   ], [], source);
-  assert.deepEqual(entries.map(entry => exploreRecordRow(entry, Date.UTC(2026, 11, 7), 0, "en-US").title), ["User from Nov 19", "User stat from Nov 19", "Balance from Nov 19", "Portal", "Sam Plays", "Steam level from Nov 19"]);
+  assert.deepEqual(entries.map(entry => exploreRecordRow(entry, Date.UTC(2026, 11, 7), 0, "en-US").title), [
+    "Your GitHub profile from Nov 19",
+    "Your GitHub profile metrics (daily) from Nov 19",
+    "Your Chase balance snapshot from Nov 19",
+    "Portal",
+    "Sam Plays",
+    "Your Steam level from Nov 19",
+  ]);
   // The shipped Chase balances stream declares a currency but no amount role, so its row shows no amount figure
   // and does not qualify by name or amount; never guess dollars from the field name.
   assert.equal(entries[2]!.preview?.amount, undefined);
@@ -39,7 +46,7 @@ test("round-4: shipped GitHub, Chase and Steam declarations determine names and 
   assert.equal(homeRecordRows([entry], 0).length, 0);
   const html = renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US",entry: entries[0]!, now: Date.parse("2026-11-28T12:00:00Z"), underDayHeading: true, zone: 0}));
   assert.doesNotMatch(html, /days ago|no name|User ·/);
-  assert.match(html, />User from Nov 19</);
+  assert.match(html, />Your GitHub profile from Nov 19</);
 });
 
 test("round-4: the kind-link address restricts Explore to that source and kind", async () => {
@@ -77,7 +84,7 @@ test("round-4: a manifest's singular summary noun names only its declared stream
   const manifest = {...manifests[2], mobile: {pageshim: {summary: {stream: "owned_games", singular: "game"}}}};
   const entries = await presentTimelineRecords([record("steam", "owned_games", {id: "1"}), record("steam", "profile", {steamid: "1"})], [], {listConnectorManifests: async () => [manifest]} as unknown as DashboardDataSource);
   assert.equal(exploreRecordRow(entries[0]!, Date.UTC(2026, 11, 7), 0, "en-US").title, "Game from Nov 19");
-  assert.equal(exploreRecordRow(entries[1]!, Date.UTC(2026, 11, 7), 0, "en-US").title, "Profile from Nov 19");
+  assert.equal(exploreRecordRow(entries[1]!, Date.UTC(2026, 11, 7), 0, "en-US").title, "Your Steam profile from Nov 19");
   const html = renderToStaticMarkup(React.createElement(RecordRow, { language: "en-US",entry: entries[0]!, now: 0, zone: 0}));
   assert.doesNotMatch(html, /Owned games ·/);
 });

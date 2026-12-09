@@ -14,7 +14,7 @@
 		},
 		"sign-out-removes-this-browsers-push-registration": {
 			"file": "people-risks.test.ts",
-			"reason": "The browser sign-out form sends only CSRF and leaves the signed-out person\u2019s push registration active. This test posts exactly what the form posts today, so it turns green only when the server drops that browser\u2019s registration on a CSRF-only sign-out; if the fix changes what the form sends, change this test with it.",
+			"reason": "The browser sign-out form sends only CSRF and leaves the signed-out person’s push registration active. This test posts exactly what the form posts today, so it turns green only when the server drops that browser’s registration on a CSRF-only sign-out; if the fix changes what the form sends, change this test with it.",
 			"slice": "S5",
 			"status": "green_guard"
 		},
@@ -324,6 +324,12 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
+		"a-browser-back-from-the-service-too-late-gets-the-password-form-and-the-way-back": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A browser that comes back from the service with an attempt the server cannot use (it ran out of time, was used already, or began in another browser) gets the sign-in page with the password form and the way to try the service again, never a raw error; someone already signed in goes back to their sign-in settings.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
 		"turning-the-provider-off-names-anyone-left-with-no-way-in-and-refuses-until-resolved": {
 			"file": "people-provider-contract.test.ts",
 			"reason": "The provider cannot be turned off while anyone has only the provider to sign in with; the page can name them, and once nobody is left out it turns off and passwords still work.",
@@ -456,15 +462,33 @@
 			"slice": "S5",
 			"status": "green_guard"
 		},
-		"links-made-before-they-carried-a-client-keep-the-active-client-only-with-evidence": {
+		"links-made-before-they-carried-a-client-stay-unproven-at-upgrade-whoever-they-belong-to": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "An install upgraded from before sign-in links recorded their client, after the household had already moved to another client: a link gets the active client only when its person has no password at all, which the old rule's own guard proves joined after the last move; every other link, including a password the sign-in page cannot use, is left to be made again, and with the service off none gets a client.",
+			"reason": "An install upgraded from before sign-in links recorded their client: no old link is given a client, whoever it belongs to, including a person taken out while the household changed client and put back, because nothing stored tells that person from one never taken out. With the service off none gets one either.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"an-unproven-link-is-proven-by-the-persons-own-sign-in-under-the-active-client-and-by-nothing-else": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A link with no client is given the active client only when its own person signs in through the service and the service proves that very subject, in the same write that makes the session. One person's sign-in never proves another's link, a subject nobody proved stays unproven, and a person who is out cannot be signed in or proven.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"an-old-link-from-another-client-is-never-proven-by-a-sign-in-under-the-new-one": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "A provider that gives each client its own subject for a person never proves an old link: the subject it proves under the new client is not the one the old link has, so the old link stays without a client and signs no one in.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"settings-says-an-unproven-link-waits-for-the-next-sign-in-through-the-service": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "Settings and People call a link linked only once it is proven. An unproven one is reported as waiting for the person's next sign-in through the service, never as linked.",
 			"slice": "S5",
 			"status": "green_guard"
 		},
 		"a-link-from-an-older-client-is-replaced-when-the-person-links-again-and-never-blocks-anyone": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "A sign-in link with no client, or from an older client, does not show as linked, does not stop someone else joining or linking the same subject, and is replaced when its person links again with their password.",
+			"reason": "A sign-in link from an older client does not show as linked, signs no one in and is replaced when its person links again with their password. One with no client does not show as linked either; its own person's next sign-in through the service proves it, and linking again replaces it. Neither stops someone else joining or linking the same subject.",
 			"slice": "S5",
 			"status": "green_guard"
 		},
@@ -476,7 +500,13 @@
 		},
 		"an-admin-who-joined-through-the-provider-and-was-promoted-gets-back-in-from-the-server-by-person-id": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "An admin who joined through the sign-in service and was made admin has no sign-in name and no password; the server's reset command finds them by person id and gives them a sign-in name with a first password while the service is down, refuses everyone else, and writes nothing when the person was demoted, paused or taken out between being chosen and the write.",
+			"reason": "An admin who joined through the sign-in service and was made admin has no sign-in name and no password; the server's reset command finds them by person id and gives them a sign-in name with a first password while the service is down, refuses everyone else, and writes nothing when the person was demoted, paused or taken out, or changed their own password, between being chosen and the write.",
+			"slice": "S5",
+			"status": "green_guard"
+		},
+		"with-an-environment-password-the-server-command-resets-another-admin-but-not-the-first": {
+			"file": "people-provider-contract.test.ts",
+			"reason": "The environment password is the way in for the install's first admin only, so the server reset command refuses that admin before asking for anything and resets any other admin as usual. Run as the real command, in its own process and terminal, on the test's storage.",
 			"slice": "S5",
 			"status": "green_guard"
 		},
@@ -488,7 +518,7 @@
 		},
 		"every-place-that-asks-whether-a-link-counts-gives-the-same-answer": {
 			"file": "people-provider-contract.test.ts",
-			"reason": "The same stored sign-in link, made under the active client, under another client or before links carried a client, is read as linked by the settings page, sign-in, the known-subject check, the list of people who sign in with the service, the admin check and the person's own check, or by none of them.",
+			"reason": "The same stored sign-in link, made under the active client, under another client or before links carried a client, with its person in, taken out, or taken out and put back, gets one answer from every reader: the settings page, People, sign-in, a real sign-in through the service that issues a session, the known-subject check, the admin check and the person's own checks. A current link counts everywhere; one with no client counts only as waiting for the person's next sign-in, which proves it; one under another client counts nowhere; a person taken out keeps their link and signs in with it nowhere.",
 			"slice": "S5",
 			"status": "green_guard"
 		}

@@ -98,6 +98,8 @@ export interface ExplorerFeedEntry {
   hasNameOrAmountRole?: boolean;
   /** Singular record noun supplied by a manifest summary for this exact stream. */
   recordLabel?: string | undefined;
+  /** The label for the fallback title of an unnamed record. */
+  recordTitleLabel?: string | undefined;
   feedRole?: "row" | "part" | "facet" | "account" | undefined;
   recordId: string;
   /** Present when the entry came from a search hit, drives the badge. */
@@ -203,6 +205,10 @@ export interface ExplorerPeekField {
   state: "visible" | "withheld";
   /** = capabilityByName(...).get(name)?.type — a plain optional-chain read. */
   type?: string | undefined;
+  /** Declared fixed currency (field_capabilities[].currency), carried so the inspector reads money like the card does. */
+  currency?: string | undefined;
+  /** Declared sibling field holding the currency (field_capabilities[].currency_field). */
+  currencyField?: string | undefined;
   valueJson: string | null;
 }
 
@@ -792,6 +798,8 @@ export function buildPeekFields(
   for (const name of stableFieldNames(data, capabilities)) {
     const cap = caps.get(name);
     const type = cap?.type;
+    const currency = cap?.currency ? { currency: cap.currency } : {};
+    const currencyField = cap?.currency_field ? { currencyField: cap.currency_field } : {};
     if (cap && !cap.granted) {
       fields.push({
         blobAffordance: blob?.fieldName === name ? blob : undefined,
@@ -810,6 +818,8 @@ export function buildPeekFields(
       name,
       state: "visible",
       type,
+      ...currency,
+      ...currencyField,
       valueJson: prettyFieldValue(data[name]),
     });
   }

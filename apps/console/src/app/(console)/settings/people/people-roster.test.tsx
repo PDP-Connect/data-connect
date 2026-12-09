@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { PeopleRosterModel } from "./people-model.ts";
+import { type PeopleRosterModel, peopleRoster } from "./people-model.ts";
 
 mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
 
@@ -124,4 +124,40 @@ test("a person who joined through the service by the rule says so, and says when
   assert.match(row("Alex Kim"), /Joined through Hearth on Dec 1, 2026/u);
   assert.match(row("Alex Kim"), /No longer in family \(as of Dec 8, 2026\)/u);
   assert.doesNotMatch(row("Jo Rivera"), /Joined through/u, "an invited person did not join by the rule");
+});
+
+test("a person whose size is not known yet shows no figure and no waiting word", async () => {
+  const { PeopleRoster } = await import("./people-roster.tsx");
+  // The server sends null until every one of a person's data sources has been measured.
+  const parsed = peopleRoster.parse({
+    people: [
+      {
+        id: "owner",
+        current: true,
+        canRestore: false,
+        name: "Sam Rivera",
+        signInName: "sam",
+        signInContact: null,
+        signInMethod: "Password",
+        role: "admin",
+        state: "active",
+        storageBytes: null,
+      },
+    ],
+    invites: [],
+  });
+  const { document } = new JSDOM(
+    renderToStaticMarkup(
+      <PeopleRoster
+        cancelInvite={async () => ({ ok: true })}
+        changePerson={async () => ({ ok: true })}
+        inviteAction={<button type="button">Invite someone</button>}
+        roster={{ ...parsed, now: 1_000_000 }}
+      />
+    )
+  ).window;
+  const row = document.querySelector("li")?.textContent ?? "";
+  assert.ok(row.includes("Sam Rivera") && row.includes("sam"), "the row still shows who they are");
+  assert.ok(!/calculating|measuring|counting|\bGB\b|\bMB\b|\bB\b/i.test(row), "no size and no waiting word");
+  assert.equal([...document.querySelectorAll("li p")].at(-1)?.textContent, "", "the empty cell stays so the columns line up");
 });

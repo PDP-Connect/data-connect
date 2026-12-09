@@ -3,7 +3,7 @@
 
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
 import { z } from "zod";
 import { TOO_MANY_ATTEMPTS } from "../provider-words.ts";
 
@@ -12,7 +12,7 @@ const slot = z.object({
   clientId: z.string(),
   hasClientSecret: z.boolean(),
   label: z.string(),
-  revision: z.string(),
+  revision: z.string().min(1),
   tested: z.boolean(),
 });
 const configSchema = z.object({
@@ -31,13 +31,15 @@ type Fields = Pick<z.infer<typeof slot>, "issuer" | "clientId" | "label">;
 export type ProviderProblemMessage = { message: string; configuredOrigin: string | null };
 /** `unconfirmed`: a change may have been saved, so what is offered is "Check", which reads the saved state again. */
 type Load = { config: Config } | { problem: ProviderProblemMessage; unconfirmed: boolean } | null;
-const base = "/owner/provider";
+const configPath = "/owner/provider/config";
+const enablePath = "/owner/provider/enable";
+const disablePath = "/owner/provider/disable";
+type WritePath = typeof configPath | typeof enablePath | typeof disablePath;
+const unconfirmedMessage = "Couldn’t confirm the change. It may have been saved.";
+const loadFailedMessage = "Couldn’t load the sign-in settings. Try again.";
 
 /** A request that has not finished, body included, by now is given up on. */
 const DEADLINE_MS = 10_000;
-
-const unconfirmedMessage = "Couldn’t confirm the change. It may have been saved.";
-const loadFailedMessage = "Couldn’t load the sign-in settings. Try again.";
 
 /**
  * Runs one request and everything read from its answer under a single deadline. The deadline ends the
@@ -125,8 +127,8 @@ function difference(left: Fields, right: Fields): boolean {
   return left.issuer !== right.issuer || left.clientId !== right.clientId || left.label !== right.label;
 }
 
-function request(path: string, payload?: object, signal?: AbortSignal) {
-  return fetch(`${base}${path}`, {
+function request(path: WritePath, payload?: object, signal?: AbortSignal) {
+  return fetch(path, {
     cache: "no-store",
     credentials: "same-origin",
     redirect: "error",
@@ -174,32 +176,27 @@ function toProblemMessage(error: unknown, fallback: string): ProviderProblemMess
   };
 }
 
-/** The message for a refusal the server sent; an address mismatch also carries the address to open. */
-function refusedMessage(
-  messages: ReadonlyMap<string, string>,
-  code: string,
-  fallback: string,
-  configuredOrigin: string | null
-): string | ProviderProblemMessage {
-  const message = messages.get(code) ?? fallback;
-  return code === "provider_origin_mismatch" && configuredOrigin ? { message, configuredOrigin } : message;
+async function problem(response: Response, fallback: string): Promise<ProviderSettingsError> {
+  const body = errorSchema.safeParse(await response.json().catch(() => null));
+  return providerProblem(body.success ? body.data.error : { code: "" }, fallback);
 }
 
-async function problem(response: Response, fallback: string): Promise<ProviderSettingsError> {
-  const parsed = errorSchema.safeParse(await response.json().catch(() => null));
-  const code = parsed.success ? parsed.data.error.code : "";
-  const message = saveProblems.get(code) ?? testProblems.get(code) ?? fallback;
-  const configuredOrigin =
-    code === "provider_origin_mismatch" && parsed.success
-      ? safeConfiguredOrigin(parsed.data.error.configured_origin)
-      : null;
+const problems: ReadonlyMap<string, string> = new Map([...testProblems, ...saveProblems]);
+
+function providerProblem(
+  { code, configured_origin }: z.infer<typeof errorSchema>["error"],
+  fallback: string,
+  messages: ReadonlyMap<string, string> = problems
+) {
+  const message = messages.get(code) ?? fallback;
+  const configuredOrigin = code === "provider_origin_mismatch" ? safeConfiguredOrigin(configured_origin) : null;
   return new ProviderSettingsError(message, code, configuredOrigin);
 }
 
 function readConfig(lifetime: AbortSignal, deadlineMs: number): Promise<Config> {
   return within(
     async (signal) => {
-      const response = await request("/config", undefined, signal);
+      const response = await request(configPath, undefined, signal);
       if (!response.ok) {
         throw await problem(response, loadFailedMessage);
       }
@@ -215,66 +212,128 @@ function readConfig(lifetime: AbortSignal, deadlineMs: number): Promise<Config> 
   );
 }
 
-/**
- * What a write on this page can come to. Only a refusal the server actually sent is "refused": the settings
- * were not changed. Anything else that goes wrong (no answer in time, a broken connection, an answer that
- * cannot be read) is "unknown": the change may have gone through, so nothing further is written until the
- * settings have been read again.
- */
-type Written<T> = { kind: "done"; value: T } | { kind: "refused"; code: string; configuredOrigin: string | null } | { kind: "unknown" };
+type WriteReply = { status: number; body: unknown };
+type WriteAcknowledgement = { kind: "confirmed"; revision?: string };
+type WriteFailure = { kind: "refused"; issue: ProviderSettingsError } | { kind: "unconfirmed" };
 
-async function write<T>(
-  path: string,
+// These owner routes and their shared guards refuse before changing the settings.
+const sharedRefusals = new Set([
+  "400 provider_origin_mismatch",
+  "401 conflicting_credentials",
+  "401 no_credential",
+  "401 person_removed",
+  "401 provider_admin_required",
+  "401 unknown_person",
+  "403 csrf_token_invalid",
+  "403 provider_admin_required",
+  "403 server_pages_need_session",
+  "403 unsupported_credential",
+  "404 provider_origin_unconfigured",
+]);
+const writeRefusals = {
+  [configPath]: new Set([
+    "400 invalid_provider_config",
+    "409 credential_encryption_key_file_unreadable",
+    "409 credential_encryption_key_invalid",
+    "409 credential_encryption_key_missing",
+    "409 credential_plaintext_invalid",
+  ]),
+  [enablePath]: new Set(["409 identity_taken", "409 provider_only_people", "409 stale"]),
+  [disablePath]: new Set([
+    "401 provider_link_password_required",
+    "409 provider_only_people",
+    "409 stale",
+    "429 provider_password_rate_limited",
+  ]),
+};
+const writeFallback = {
+  [configPath]: "Couldn’t save the sign-in settings. Try again.",
+  [enablePath]: "Couldn’t turn on the sign-in service. Try again.",
+  [disablePath]: "Couldn’t turn off the sign-in service. Try again.",
+};
+const writeMessages = {
+  [configPath]: problems,
+  [enablePath]: problems,
+  [disablePath]: new Map([...saveProblems, ...turnOffProblems]),
+};
+
+function classifyWrite(path: WritePath, reply: WriteReply | null): WriteAcknowledgement | WriteFailure {
+  if (!reply || reply.status >= 500) return { kind: "unconfirmed" };
+  if (path !== configPath && reply.status === 204) return { kind: "confirmed" };
+  if (path === configPath && reply.status === 201) {
+    const revision = revisionSchema.safeParse(reply.body);
+    if (revision.success) return { kind: "confirmed", revision: revision.data.revision };
+  }
+  const refusal = errorSchema.safeParse(reply.body);
+  if (refusal.success) {
+    const key = `${reply.status} ${refusal.data.error.code}`;
+    if (sharedRefusals.has(key) || writeRefusals[path].has(key)) {
+      return { kind: "refused", issue: providerProblem(refusal.data.error, writeFallback[path], writeMessages[path]) };
+    }
+  }
+  return { kind: "unconfirmed" };
+}
+
+/**
+ * One write and the read of what it left, each under the deadline. Only a refusal the server is known to send
+ * before changing anything is "refused". No answer in time, a broken connection, an answer that cannot be
+ * read, or a read-back that fails is "unconfirmed": the change may have gone through.
+ */
+async function writeSettings(
+  path: WritePath,
   payload: object,
   lifetime: AbortSignal,
   deadlineMs: number,
-  accept: (response: Response) => Promise<T | undefined>
-): Promise<Written<T>> {
+  onReadBack?: () => void
+): Promise<(WriteAcknowledgement & { config: Config }) | WriteFailure> {
+  let reply: WriteReply | null = null;
   try {
-    return await within(
-      async (signal): Promise<Written<T>> => {
+    reply = await within(
+      async (signal) => {
         const response = await request(path, payload, signal);
-        if (response.ok) {
-          const value = await accept(response);
-          return value === undefined ? { kind: "unknown" } : { kind: "done", value };
-        }
-        const body = errorSchema.safeParse(await response.json().catch(() => null));
-        return body.success
-          ? {
-              kind: "refused",
-              code: body.data.error.code,
-              configuredOrigin:
-                body.data.error.code === "provider_origin_mismatch"
-                  ? safeConfiguredOrigin(body.data.error.configured_origin)
-                  : null,
-            }
-          : { kind: "unknown" };
+        const { status } = response;
+        const body = status === 204 || status >= 500 ? null : await response.json().catch(() => null);
+        return { status, body };
       },
       lifetime,
       deadlineMs,
       unconfirmedMessage
     );
   } catch (error) {
-    if (lifetime.aborted) {
-      throw error;
-    }
-    return { kind: "unknown" };
+    if (lifetime.aborted) throw error;
+    // The request may have reached the server even if no answer came back in time.
   }
+  const outcome = classifyWrite(path, reply);
+  if (outcome.kind !== "confirmed") return outcome;
+  onReadBack?.();
+  const config = await readConfig(lifetime, deadlineMs).catch((error: unknown) => {
+    if (lifetime.aborted) throw error;
+    return null;
+  });
+  return config ? { ...outcome, config } : { kind: "unconfirmed" };
 }
 
-function saveDraft(fields: Fields, clientSecret: string, lifetime: AbortSignal, deadlineMs: number) {
-  return write(
-    "/config",
-    {
-      issuer: fields.issuer.trim(),
-      clientId: fields.clientId.trim(),
-      label: fields.label.trim(),
-      clientSecret,
-    },
-    lifetime,
-    deadlineMs,
-    async (response) => revisionSchema.safeParse(await response.json().catch(() => null)).data?.revision
-  );
+type FoldState = { open: boolean; revision: number };
+type FoldEvent =
+  | { type: "activated" | "test-started" | "test-passed" | "refused" | "edit" | "undo" | "test-cancelled" }
+  | { type: "toggled"; open: boolean; revision: number };
+
+function reduceFold(state: FoldState, event: FoldEvent): FoldState {
+  switch (event.type) {
+    case "activated":
+      return { open: false, revision: state.revision + 1 };
+    case "test-started":
+    case "test-passed":
+    case "refused":
+    case "edit":
+    case "test-cancelled":
+      return { open: true, revision: state.revision + 1 };
+    case "undo":
+      return state;
+    case "toggled":
+      // A queued toggle can report an older DOM state before React commits the new one.
+      return event.revision === state.revision && event.open !== state.open ? { ...state, open: event.open } : state;
+  }
 }
 
 function initialFeedback(testResult?: string): string | null {
@@ -299,15 +358,26 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   const [busy, setBusy] = useState(false);
   const [proof, setProof] = useState(false);
   const [needsTest, setNeedsTest] = useState(false);
+  const [fold, dispatchFold] = useReducer(reduceFold, { open: false, revision: 0 });
   // Aborted when the page is left; anything still waiting then ends quietly instead of setting state.
   const life = useRef(new AbortController());
+  const previouslyActive = useRef<boolean | null>(null);
+  // Set while a change may have been saved; kept on screen until a read of the settings succeeds, so a failed
+  // read never replaces "it may have been saved" with a plain read error.
+  const unconfirmed = useRef(false);
 
-  // What is known about the last change, kept on screen until a read of the settings succeeds, so a failed
-  // read never replaces "it may have been saved" or "it was turned on" with a plain read error.
-  const outcomeNote = useRef<string | null>(null);
-
-  function setLoaded(nextConfig: Config) {
-    outcomeNote.current = null;
+  function setLoaded(nextConfig: Config, returnedTestFailure = false) {
+    if (nextConfig.active) {
+      if (previouslyActive.current === false) {
+        dispatchFold({ type: "activated" });
+      } else if (returnedTestFailure) {
+        dispatchFold({ type: "refused" });
+      } else if (nextConfig.draft?.tested) {
+        dispatchFold({ type: "test-passed" });
+      }
+    }
+    previouslyActive.current = nextConfig.active !== null;
+    unconfirmed.current = false;
     setLoad({ config: nextConfig });
     setFields(savedFields(nextConfig));
     setSecretPresent(false);
@@ -315,16 +385,16 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
   }
 
   function loadFailed(error: unknown) {
-    const issue = toProblemMessage(error, loadFailedMessage);
-    setLoad({
-      problem: outcomeNote.current ? { message: outcomeNote.current, configuredOrigin: null } : issue,
-      unconfirmed: outcomeNote.current === unconfirmedMessage,
-    });
+    setLoad(
+      unconfirmed.current
+        ? { problem: { message: unconfirmedMessage, configuredOrigin: null }, unconfirmed: true }
+        : { problem: toProblemMessage(error, loadFailedMessage), unconfirmed: false }
+    );
   }
 
   /** The change may or may not have gone through: only reading the settings again can say. */
   function uncertain() {
-    outcomeNote.current = unconfirmedMessage;
+    unconfirmed.current = true;
     setLoad({ problem: { message: unconfirmedMessage, configuredOrigin: null }, unconfirmed: true });
   }
 
@@ -335,7 +405,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     readConfig(controller.signal, deadlineMs).then(
       (nextConfig) => {
         if (!controller.signal.aborted) {
-          setLoaded(nextConfig);
+          setLoaded(nextConfig, initialFeedback(testResult) !== null);
         }
       },
       (error: unknown) => {
@@ -361,9 +431,22 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     clearResultFromAddress();
   }
 
-  function changeField(field: keyof Fields, value: string) {
-    setFields((current) => ({ ...current, [field]: value }));
+  function refuse(message: string | ProviderProblemMessage, currentConfig = config) {
+    setFeedback(message);
+    if (currentConfig?.active) dispatchFold({ type: "refused" });
+  }
+
+  function edit(nextFields: Fields, nextSecretPresent: boolean, nextClearSecret: boolean) {
     clearFeedback();
+    if (!config?.active) return;
+    const stillEdited = nextSecretPresent || nextClearSecret || difference(nextFields, savedFields(config));
+    dispatchFold({ type: stillEdited ? "edit" : "undo" });
+  }
+
+  function changeField(field: keyof Fields, value: string) {
+    const nextFields = { ...fields, [field]: value };
+    setFields(nextFields);
+    edit(nextFields, secretPresent, clearSecret);
   }
 
   async function retry() {
@@ -372,7 +455,7 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     try {
       const next = await readConfig(lifetime, deadlineMs);
       if (!lifetime.aborted) {
-        setLoaded(next);
+        setLoaded(next, feedback !== null);
       }
     } catch (error) {
       if (!lifetime.aborted) {
@@ -388,79 +471,52 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     clearFeedback();
     const mustSave = !config.draft || changed;
     if (mustSave && existingSecret && !clientSecret && !clearSecret) {
-      setFeedback("Enter the client secret again, or choose to use a client without a secret.");
+      refuse("Enter the client secret again, or choose to use a client without a secret.");
       return;
     }
     const lifetime = life.current.signal;
+    if (config.active) dispatchFold({ type: "test-started" });
     setBusy(true);
-    let saved = false;
     try {
       let revision = config.draft?.revision;
+      let current: Config;
       if (mustSave) {
-        const written = await saveDraft(fields, clearSecret ? "" : clientSecret, lifetime, deadlineMs);
-        if (written.kind === "unknown") {
+        const outcome = await writeSettings(configPath, {
+          issuer: fields.issuer.trim(),
+          clientId: fields.clientId.trim(),
+          label: fields.label.trim(),
+          clientSecret: clearSecret ? "" : clientSecret,
+        }, lifetime, deadlineMs);
+        if (outcome.kind === "unconfirmed") {
           uncertain();
           return;
         }
-        if (written.kind === "refused") {
-          setFeedback(
-            refusedMessage(
-              new Map([...testProblems, ...saveProblems]),
-              written.code,
-              "Couldn’t save the sign-in settings. Try again.",
-              written.configuredOrigin
-            )
-          );
+        if (outcome.kind === "refused") {
+          refuse(outcome.issue);
           return;
         }
-        revision = written.value;
-        saved = true;
+        current = outcome.config;
+        revision = outcome.revision;
+      } else {
+        current = await readConfig(lifetime, deadlineMs);
       }
-
-      const current = await readConfig(lifetime, deadlineMs);
       if (lifetime.aborted) {
         return;
       }
       setLoaded(current);
       if (current.draft?.revision !== revision) {
-        setFeedback("The provider settings changed. Check them before testing again.");
+        refuse("The provider settings changed. Check them before testing again.", current);
         return;
       }
       setProof(true);
     } catch (error) {
       if (!lifetime.aborted) {
-        if (saved) {
-          // The draft was saved but what is on screen is now out of date, and nothing newer could be read.
-          uncertain();
-        } else {
-          setFeedback(toProblemMessage(error, "Couldn’t prepare the test sign-in. Try again."));
-        }
+        refuse(toProblemMessage(error, "Couldn’t prepare the test sign-in. Try again."));
       }
     } finally {
       if (!lifetime.aborted) {
         setBusy(false);
       }
-    }
-  }
-
-  /** Runs one write; whatever it comes to, the page ends up in a state whose next action is safe. */
-  async function settle<T>(
-    written: Written<T>,
-    lifetime: AbortSignal,
-    refusal: (code: string, configuredOrigin: string | null) => Promise<void> | void,
-    confirmed: string
-  ): Promise<void> {
-    if (lifetime.aborted) {
-      return;
-    }
-    if (written.kind === "unknown") {
-      // No form, no buttons: only "Check", which reads the saved settings and shows what is really there.
-      uncertain();
-    } else if (written.kind === "refused") {
-      await refusal(written.code, written.configuredOrigin);
-    } else {
-      outcomeNote.current = confirmed;
-      await retry();
     }
   }
 
@@ -472,17 +528,23 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     const lifetime = life.current.signal;
     setBusy(true);
     try {
-      const written = await write("/enable", { revision: config.draft.revision }, lifetime, deadlineMs, async () => true);
-      await settle(written, lifetime, (code, configuredOrigin) => {
-        if (code === "stale") {
-          setNeedsTest(true);
-        }
-        setFeedback(refusedMessage(saveProblems, code, "Couldn’t turn on the sign-in service. Try again.", configuredOrigin));
-      }, "The sign-in service is on, but the settings couldn’t be reloaded. Try again to see them.");
-    } catch (error) {
-      if (!lifetime.aborted) {
-        loadFailed(error);
+      const outcome = await writeSettings(
+        enablePath,
+        { revision: config.draft.revision },
+        lifetime,
+        deadlineMs,
+        () => setLoad(null)
+      );
+      if (outcome.kind === "unconfirmed") {
+        uncertain();
+      } else if (outcome.kind === "refused") {
+        if (outcome.issue.code === "stale") setNeedsTest(true);
+        refuse(outcome.issue);
+      } else {
+        setLoaded(outcome.config);
       }
+    } catch {
+      // Only leaving the page ends a write early; there is nothing left to show.
     } finally {
       if (!lifetime.aborted) {
         setBusy(false);
@@ -490,38 +552,36 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     }
   }
 
-  async function turnOff(currentPassword: string) {
+  /** Turns the service off. A refusal is returned to the turn-off form, which shows it beside the password. */
+  async function turnOff(currentPassword: string): Promise<ProviderProblemMessage | null> {
     if (!config?.active || busy) {
-      return;
+      return null;
     }
     clearFeedback();
     const lifetime = life.current.signal;
     setBusy(true);
     try {
-      const written = await write(
-        "/disable",
+      const outcome = await writeSettings(
+        disablePath,
         { revision: config.active.revision, currentPassword },
         lifetime,
         deadlineMs,
-        async () => true
+        () => setLoad(null)
       );
-      await settle(written, lifetime, async (code, configuredOrigin) => {
-        setFeedback(
-          refusedMessage(
-            new Map([...saveProblems, ...turnOffProblems]),
-            code,
-            "Couldn’t turn off the sign-in service. Try again.",
-            configuredOrigin
-          )
-        );
+      if (outcome.kind === "unconfirmed") {
+        uncertain();
+      } else if (outcome.kind === "refused") {
         // The list of people may have changed under the page: show the current one.
-        if (code === "provider_only_people" || code === "stale") {
+        if (outcome.issue.code === "provider_only_people" || outcome.issue.code === "stale") {
           const current = await readConfig(lifetime, deadlineMs);
           if (!lifetime.aborted) {
             setLoaded(current);
           }
         }
-      }, "The sign-in service is off, but the settings couldn’t be reloaded. Try again to see them.");
+        return outcome.issue;
+      } else {
+        setLoaded(outcome.config);
+      }
     } catch (error) {
       if (!lifetime.aborted) {
         loadFailed(error);
@@ -531,10 +591,10 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
         setBusy(false);
       }
     }
+    return null;
   }
 
   return {
-    turnOff,
     busy,
     changeField,
     changingRegistration,
@@ -543,20 +603,26 @@ export function useProviderSettings(testResult?: string, deadlineMs: number = DE
     existingSecret,
     feedback,
     fields,
+    fold,
     load,
     prepareTest,
     proof,
     providerProofLabel,
     retry,
     tested,
-    cancelProof: () => setProof(false),
+    turnOff,
+    toggleFold: (open: boolean) => dispatchFold({ type: "toggled", open, revision: fold.revision }),
+    cancelProof: () => {
+      setProof(false);
+      if (config?.active) dispatchFold({ type: "test-cancelled" });
+    },
     changeSecret: (present: boolean) => {
       setSecretPresent(present);
-      clearFeedback();
+      edit(fields, present, clearSecret);
     },
     changeClearSecret: (clear: boolean) => {
       setClearSecret(clear);
-      clearFeedback();
+      edit(fields, secretPresent, clear);
     },
   };
 }

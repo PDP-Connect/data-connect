@@ -77,7 +77,7 @@ export function ProviderLinkSetting({
   const open = asking && !load.linked
   return (
     <RowGroup id="provider-link" label="Ways to sign in">
-      <Row label="provider" name={load.label} second={load.linked ? "Linked" : "Not linked"} />
+      <Row label="provider" name={load.label} second={load.linked ? "Linked" : load.waiting ? "Waiting for your next sign-in" : "Not linked"} />
       {load.linked ? (
         load.hasPassword ? (
           unlinking ? (

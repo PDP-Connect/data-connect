@@ -87,6 +87,8 @@ export interface OwnerPasswordVerifierStore {
     readonly person: PersonRecord;
     readonly verifier: OwnerPasswordVerifier;
     readonly firstPassword: boolean;
+    /** The revision of the password the reset was decided on (`readPersonVerifierRevision`); null when they had none. */
+    readonly expectedRevision: string | null;
     readonly signInName?: string | undefined;
   }) => Promise<"written" | "changed" | "sign_in_name_taken">;
 }
@@ -189,6 +191,10 @@ async function writeFirstPasswordUnderFence(input: {
   }
 }
 
+function revisionOf(row: VerifierRow): string | null {
+  return row.verifier_json ? ownerPasswordVerifierRevision(row.verifier_json) : null;
+}
+
 /** The verifier revision the sign-in fence compares against; null when the person has none. */
 export async function readPersonVerifierRevision(subjectId: string): Promise<string | null> {
   const row = isPostgresStorageBackend()
@@ -196,7 +202,7 @@ export async function readPersonVerifierRevision(subjectId: string): Promise<str
         await postgresQuery<VerifierRow>("SELECT verifier_json FROM people WHERE subject_id = $1", [subjectId])
       ).rows[0]
     : getDb().prepare("SELECT verifier_json FROM people WHERE subject_id = ?").get<VerifierRow>(subjectId);
-  return row?.verifier_json ? ownerPasswordVerifierRevision(row.verifier_json) : null;
+  return row ? revisionOf(row) : null;
 }
 
 export function createOwnerPasswordVerifierStore(
@@ -394,7 +400,7 @@ export function createOwnerPasswordVerifierStore(
           .immediate()
       );
     },
-    async resetAdminCredential({ person, verifier, firstPassword, signInName }): Promise<"written" | "changed" | "sign_in_name_taken"> {
+    async resetAdminCredential({ person, verifier, firstPassword, expectedRevision, signInName }): Promise<"written" | "changed" | "sign_in_name_taken"> {
       const serialized = JSON.stringify(parseOwnerPasswordVerifier(verifier));
       const now = Math.floor(Date.now() / 1000);
       const verifierState = firstPassword ? "IS NULL" : "IS NOT NULL";
@@ -404,6 +410,11 @@ export function createOwnerPasswordVerifierStore(
           return await withPostgresTransaction(async (client) => {
             await lockOwnerPasswordVerifierRevision(client);
             await client.query("SET LOCAL synchronous_commit = on");
+            // A password changed since the reset was decided (the person changed it themself) is not overwritten.
+            const current = (
+              await client.query<VerifierRow>("SELECT verifier_json FROM people WHERE subject_id = $1 FOR UPDATE", [person.subjectId])
+            ).rows[0];
+            if (!current || revisionOf(current) !== expectedRevision) return "changed" as const;
             const update = await client.query(
               `UPDATE people SET verifier_json = $1, sign_in_name = COALESCE(sign_in_name, $3)
                WHERE subject_id = $2 AND ${ACTIVE_ADMIN} AND verifier_json ${verifierState} RETURNING person_id`,
@@ -424,6 +435,10 @@ export function createOwnerPasswordVerifierStore(
         return withDurableSqliteWrite((database) =>
           database
             .transaction((): "written" | "changed" => {
+              const current = database
+                .prepare("SELECT verifier_json FROM people WHERE subject_id = ?")
+                .get<VerifierRow>(person.subjectId);
+              if (!current || revisionOf(current) !== expectedRevision) return "changed";
               const update = database
                 .prepare(
                   `UPDATE people SET verifier_json = ?, sign_in_name = COALESCE(sign_in_name, ?)

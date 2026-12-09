@@ -24,6 +24,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { personDayWindow } from "@pdpp/display/date-words";
 import { load as loadSqliteVec } from "sqlite-vec";
 import {
   CONNECTOR_ID_RENAME_MIGRATION_ID,
@@ -46,7 +47,6 @@ import {
   resolveDatabaseEncryptionKey,
   type SqliteEncryptionOptions,
 } from "./sqlite-encryption.ts";
-import { FILL_LEGACY_LINK_CLIENT_SQL } from "./people-oidc-legacy-links.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
@@ -3025,12 +3025,13 @@ function rekeyRecordRejectionReplayKeys(raw: SqliteDatabase): void {
   }
 }
 
-/** Links made before they carried a client id: fill in only those with evidence, once, with the column (people-oidc-legacy-links.ts). */
+/**
+ * Links made before they carried a client id keep none. Nothing stored says which client made them (a person taken out
+ * while the household changed client and put back looks like one never taken out), so each is proven later, by its
+ * person signing in through the service under the active client.
+ */
 function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
-  raw.transaction(() => {
-    if (!addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT")) return;
-    raw.exec(FILL_LEGACY_LINK_CLIENT_SQL);
-  })();
+  addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(raw: SqliteDatabase): void {
@@ -7636,6 +7637,8 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.pragma("cache_size = -65536");
     }
 
+    raw.function("pdpp_history_day", { deterministic: true }, (at, zone) =>
+      typeof at === "string" && typeof zone === "string" ? personDayWindow(at, zone)?.day ?? null : null);
     const vectorIndexKind = loadVectorExtension(raw);
 
     // SQLite connection settings are not part of a serialized database. The
