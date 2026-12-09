@@ -449,7 +449,13 @@ export function activeAdminWhere(table = ""): string {
 const ACTIVE_PERSON = activePersonWhere();
 /** The one definition of "an admin who can act now": every write that needs one checks this, in its own transaction. */
 export const ACTIVE_ADMIN = activeAdminWhere();
-const LIVE_INVITE = "token_hash = ? AND expires_at > ?";
+/**
+ * A link that still works: not expired, not cancelled and not used. A cancelled or used invitation is closed
+ * rather than deleted, so the attempt key it was made with cannot make another while a retry of that attempt
+ * can still arrive. Once it would have expired the key is free again (createPeopleInvite), and the next
+ * create or cancel deletes it (sweepClosedInvites).
+ */
+const LIVE_INVITE = "token_hash = ? AND expires_at > ? AND closed_at IS NULL";
 
 async function hasOtherActiveAdmin(tx: FenceTransaction, personId: string): Promise<boolean> {
 	const [other] = await tx.query(
@@ -798,17 +804,18 @@ export async function createPeopleInvite(
 	adminSubject: string,
 	name: string,
 	attempt: InviteAttempt | undefined,
-): Promise<CreatedInvite | { readonly reused: true } | null>;
+): Promise<CreatedInvite | { readonly reused: true } | { readonly closed: true } | null>;
 export async function createPeopleInvite(
 	adminSubject: string,
 	name: string,
 	attempt?: InviteAttempt,
-): Promise<CreatedInvite | { readonly reused: true } | null> {
+): Promise<CreatedInvite | { readonly reused: true } | { readonly closed: true } | null> {
 	const inviteId = `inv_${randomBytes(16).toString("base64url")}`;
 	const token = attempt ? attemptToken(attempt, inviteId) : randomBytes(32).toString("base64url");
 	const keyHash = attempt ? attemptKeyHash(attempt) : null;
 	const expiresAt = nowSeconds() + INVITE_TTL_SECONDS;
 	const INVITER = `(SELECT person_id FROM people WHERE subject_id = ?)`;
+	await sweepClosedInvites();
 	if (keyHash) {
 		// A lapsed invitation from this admin's own earlier attempt would otherwise hold the key forever.
 		await run(
@@ -827,14 +834,16 @@ export async function createPeopleInvite(
 	);
 	if (changed === 1) return { id: inviteId, name, expiresAt, token };
 	if (!(attempt && keyHash)) return null;
-	const existing = await first<{ invite_id: string; name: string; expires_at: number | string; token_hash: string }>(
-		`SELECT invite_id, name, expires_at, token_hash FROM people_invites
+	const existing = await first<{ invite_id: string; name: string; expires_at: number | string; token_hash: string; closed_at: number | string | null }>(
+		`SELECT invite_id, name, expires_at, token_hash, closed_at FROM people_invites
 		 WHERE idempotency_key_hash = ? AND expires_at > ?
 		 AND inviter_id = (SELECT person_id FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})`,
 		[keyHash, nowSeconds(), adminSubject],
 	);
 	if (!existing) return null;
 	if (existing.name !== name) return { reused: true };
+	// The invitation this attempt made was cancelled or used since: the same press must not make a new one.
+	if (existing.closed_at !== null) return { closed: true };
 	// The replay recomputes the link rather than reading it, so it must be the link this invitation was made
 	// with. If the stored hash is for another token (made under another key, or changed), answering with the
 	// recomputed link would hand out a link that does not work and call it the original: refuse instead.
@@ -845,17 +854,23 @@ export async function createPeopleInvite(
 
 export async function listPeopleInvites() {
 	const rows = await sqlAll<InviteRow>(
-		"SELECT invite_id, name, expires_at FROM people_invites WHERE expires_at > ? ORDER BY expires_at, invite_id",
+		"SELECT invite_id, name, expires_at FROM people_invites WHERE expires_at > ? AND closed_at IS NULL ORDER BY expires_at, invite_id",
 		[nowSeconds()],
 	);
 	return rows.map(inviteDetails);
 }
 
+/** Delete cancelled or used invitations past their expiry: nothing reads them, and their key is free again. */
+async function sweepClosedInvites() {
+	await run("DELETE FROM people_invites WHERE closed_at IS NOT NULL AND expires_at <= ?", [nowSeconds()]);
+}
+
 export async function cancelPeopleInvite(adminSubject: string, inviteId: string): Promise<boolean> {
+	await sweepClosedInvites();
 	return (await run(
-		`DELETE FROM people_invites WHERE invite_id = ? AND expires_at > ?
+		`UPDATE people_invites SET closed_at = ? WHERE invite_id = ? AND expires_at > ? AND closed_at IS NULL
 		 AND EXISTS (SELECT 1 FROM people WHERE subject_id = ? AND ${ACTIVE_ADMIN})`,
-		[inviteId, nowSeconds(), adminSubject],
+		[nowSeconds(), inviteId, nowSeconds(), adminSubject],
 	)) === 1;
 }
 
@@ -1011,11 +1026,13 @@ async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly pr
 					// the target row can run before a wait for its row lock.
 					const claimed = (await client.query<{ name: string }>(
 						`WITH locked AS MATERIALIZED (
-							SELECT invite_id, expires_at FROM people_invites WHERE token_hash = $1 FOR UPDATE
+							SELECT invite_id, expires_at, closed_at FROM people_invites WHERE token_hash = $1 FOR UPDATE
 						)
-						DELETE FROM people_invites AS invite USING locked
+						UPDATE people_invites AS invite SET closed_at = FLOOR(EXTRACT(EPOCH FROM clock_timestamp()))::bigint
+						FROM locked
 						WHERE invite.invite_id = locked.invite_id
 							AND locked.expires_at > EXTRACT(EPOCH FROM clock_timestamp())
+							AND locked.closed_at IS NULL
 						RETURNING invite.name`,
 						[tokenHash],
 					)).rows[0];
@@ -1043,7 +1060,7 @@ async function joinPerson(input: { readonly proof: ServiceJoinProof; readonly pr
 				if (proof.kind === "invite") {
 					// BEGIN IMMEDIATE has acquired the writer lock before SQLite reads its clock.
 					const claimed = db.prepare(
-						"DELETE FROM people_invites WHERE token_hash = ? AND expires_at > unixepoch() RETURNING name",
+						"UPDATE people_invites SET closed_at = unixepoch() WHERE token_hash = ? AND expires_at > unixepoch() AND closed_at IS NULL RETURNING name",
 					).get<{ name: string }>(tokenHash);
 					if (!claimed) return undefined;
 					invitedName = claimed.name;

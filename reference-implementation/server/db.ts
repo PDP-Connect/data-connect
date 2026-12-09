@@ -1281,7 +1281,8 @@ CREATE TABLE IF NOT EXISTS people_invites (
   inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
   name       TEXT NOT NULL,
   expires_at INTEGER NOT NULL,
-  idempotency_key_hash TEXT
+  idempotency_key_hash TEXT,
+  closed_at  INTEGER
 );
 
 -- Who can join through the sign-in service without an invitation (R26). One row; with none, only people invited join.
@@ -7208,6 +7209,8 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   addColumnIfMissing(raw, "people", "sign_in_help_notice_link_id", "TEXT");
   addColumnIfMissing(raw, "people_install_state", "instance_identity_fingerprint", "TEXT");
   addColumnIfMissing(raw, "people_invites", "idempotency_key_hash", "TEXT");
+  // Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
+  addColumnIfMissing(raw, "people_invites", "closed_at", "INTEGER");
   raw.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL"
   );

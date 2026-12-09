@@ -42,15 +42,20 @@ async function postPeople(path: string, body: object): Promise<Response> {
   return response;
 }
 
+/** The server's refusal: its code and its words for the person, or the fallback words. */
+async function refusal(response: Response, fallback: string) {
+  const error = (await response.json().catch(() => null)) as { error?: { code?: unknown; message?: unknown } } | null;
+  return {
+    code: typeof error?.error?.code === "string" ? error.error.code : null,
+    message: typeof error?.error?.message === "string" ? error.error.message : fallback,
+  };
+}
+
 async function failure(response: Response, fallback: string) {
   if (response.status === 404) {
     return { ok: false as const, message: "That item is no longer available." };
   }
-  const error = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null;
-  return {
-    ok: false as const,
-    message: typeof error?.error?.message === "string" ? error.error.message : fallback,
-  };
+  return { ok: false as const, message: (await refusal(response, fallback)).message };
 }
 
 export async function changePerson(id: string, change: PeopleChange): Promise<PeopleActionResult> {
@@ -154,6 +159,11 @@ export async function createInvite(name: string, idempotencyKey: string): Promis
     return { ok: false, message: UNCONFIRMED_INVITE_WORDS, ambiguous: true };
   }
   if (response.status !== 201) {
+    if (response.status === 409) {
+      const { code, message } = await refusal(response, "Could not create an invitation. Try again.");
+      // The invitation this key made was cancelled or used since: the page settles the attempt.
+      return code === "invitation_closed" ? { ok: false, message, closed: true } : { ok: false, message };
+    }
     return failure(response, "Could not create an invitation. Try again.");
   }
   const invite = createdInvitation.safeParse(await response.json().catch(() => null));

@@ -1141,6 +1141,10 @@ ${elsewhere}
 			error(res, 409, "idempotency_key_reused", "That key was used for a different invitation.");
 			return;
 		}
+		if (invite && "closed" in invite) {
+			error(res, 409, "invitation_closed", "That invitation was cancelled or has been used. Make a new one if you still want to invite them.");
+			return;
+		}
 		if (!invite) {
 			error(res, 409, "first_invite_check_required", "Complete the ownership check before inviting someone.");
 			return;

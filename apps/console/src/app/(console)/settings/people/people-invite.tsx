@@ -19,9 +19,9 @@ import {
 import { Button, buttonClass } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { Field } from "../../components/field.tsx";
-import { keepInviteAttempt, readInviteAttempt, settleInviteAttempt, useInviteAttempt } from "./invite-attempt.ts";
+import { keepInviteAttempt, readInviteAttempts, settleInviteAttempt, useInviteAttempts } from "./invite-attempt.ts";
 import { createInvite } from "./people-actions.ts";
-import { BEFORE_INVITE_PATH, UNCONFIRMED_INVITE_WORDS } from "./people-model.ts";
+import { BEFORE_INVITE_PATH, type CreateInvitationResult, UNCONFIRMED_INVITE_WORDS } from "./people-model.ts";
 
 type InviteStep =
   | { kind: "closed" }
@@ -85,13 +85,14 @@ export function PeopleInvite({
   // An attempt whose answer was lost may have made an invitation. Its key lives outside this box
   // (invite-attempt.ts), so closing the box, the box moving to the page header once an invitation exists,
   // or a reload cannot lose it, and trying again with that name returns that invitation, with the same
-  // link, instead of making a second one. If the admin changes the name, that is a different invitation
-  // with its own key. The earlier one, if it was made, is not cancelled: it stays pending under
-  // Invitations (the list is refreshed when this box closes) until the admin cancels it, so nothing is
-  // revoked unseen.
-  const attempt = useInviteAttempt(inviterId);
+  // link, instead of making a second one. Another name is a different invitation with its own key, kept
+  // beside the first: the first name's key is still there when the admin comes back to it. An invitation
+  // that was made is not cancelled either: it stays pending under Invitations (the list is refreshed when
+  // this box closes) until the admin cancels it, so nothing is revoked unseen.
+  const attempts = useInviteAttempts(inviterId);
+  const latest = attempts.at(-1) ?? null;
   const [pending, startTransition] = useTransition();
-  const unconfirmed = attempt !== null && !pending;
+  const unconfirmed = latest !== null && !pending;
 
   useEffect(() => {
     if (startOpen) {
@@ -124,27 +125,28 @@ export function PeopleInvite({
     setMessage("");
     // Refresh only after closing. The solo header moves once the invitation exists.
     sentInvitation.current = true;
-    const earlier = readInviteAttempt(inviterId);
-    const resumed = earlier?.name === name ? earlier : null;
+    const resumed = readInviteAttempts(inviterId).find((kept) => kept.name === name) ?? null;
     const current = resumed ?? { key: newAttemptKey(), name };
     keepInviteAttempt(inviterId, current);
     startTransition(async () => {
-      const result = await createInvite(name, current.key).catch(() => ({
+      const result: CreateInvitationResult = await createInvite(name, current.key).catch(() => ({
         ok: false as const,
         message: UNCONFIRMED_INVITE_WORDS,
         ambiguous: true as const,
       }));
+      // Every outcome below is this attempt's: it settles only the entry sent with this key.
       if (result.ok) {
-        settleInviteAttempt(inviterId);
+        settleInviteAttempt(inviterId, current.key);
         setStep({ kind: "link", name, link: result.link });
         return;
       }
       setMessage(result.message);
-      // A refusal settles only an attempt this press started: then nothing was sent before it. A refusal of a
-      // resumed attempt (for example the shareable address is unavailable for now) says nothing about the
-      // earlier send whose answer was lost, so its key stays for the next press.
-      if (!(result.ambiguous || resumed)) {
-        settleInviteAttempt(inviterId);
+      // Settled when the outcome is known: the invitation this key made was cancelled or used since (the next
+      // press makes a new one), or this press started the attempt and was refused, so nothing was sent before
+      // it. A refusal of a resumed attempt (for example the shareable address is unavailable for now) says
+      // nothing about the earlier send whose answer was lost, so its key stays for the next press.
+      if (result.closed || !(result.ambiguous || resumed)) {
+        settleInviteAttempt(inviterId, current.key);
       }
     });
   }
@@ -157,7 +159,7 @@ export function PeopleInvite({
         <IcDialogPopup>
           <IcDialogTitle>{step.kind === "link" ? `Invite ${firstName(step.name)}` : "Invite someone"}</IcDialogTitle>
           <InvitePanel
-            attemptName={attempt?.name ?? ""}
+            attemptName={latest?.name ?? ""}
             desktop={desktop}
             hasOutsideAddress={outside}
             makeLink={makeLink}
@@ -166,6 +168,9 @@ export function PeopleInvite({
             unconfirmed={unconfirmed}
           />
           {message || unconfirmed ? <p role="alert">{message || UNCONFIRMED_INVITE_WORDS}</p> : null}
+          {step.kind === "name" && attempts.length > 1 ? (
+            <p>Also not confirmed: {attempts.slice(0, -1).map((kept) => kept.name).join(", ")}.</p>
+          ) : null}
         </IcDialogPopup>
       </IcDialogPortal>
     </IcDialog>

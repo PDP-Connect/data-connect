@@ -3143,9 +3143,12 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
         name       TEXT NOT NULL,
         expires_at BIGINT NOT NULL,
-        idempotency_key_hash TEXT
+        idempotency_key_hash TEXT,
+        closed_at  BIGINT
       );
       ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS idempotency_key_hash TEXT;
+      -- Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
+      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS closed_at BIGINT;
       CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash
         ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL;
 

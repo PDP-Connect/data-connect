@@ -88,3 +88,27 @@ test("an invitation saved before the connection was lost is reported as not conf
 	assert.match(String(again.link), /#token=/);
 	assert.equal((await invites()).length, 1, "no second invitation");
 });
+
+test("after the admin cancels an invitation whose answer was lost, the same press again is told so and makes nothing", async () => {
+	const actions = await consoleHarness.peopleActions();
+	const asAdmin = <T>(fn: () => Promise<T>) => consoleHarness.asSessionAt(world.people.A.sessionCookie, "home.example", fn);
+	const cancelledKey = "attempt-cancelled-0123456789abcdef01234";
+
+	dropNextInviteAnswer = true;
+	const lost = await asAdmin(() => actions.createInvite("Cleo Park", cancelledKey));
+	assert.equal(lost.ambiguous, true, "set-up: the answer was lost");
+	const [made] = (await invites()).filter((invite) => invite.name === "Cleo Park");
+	assert.ok(made, "set-up: the server saved it");
+	const cancelled = await fetch(new URL(`/owner/people/invites/${made.id}/cancel`, world.asUrl), {
+		body: "{}",
+		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: world.people.A.sessionCookie },
+		method: "POST",
+	});
+	assert.equal(cancelled.status, 204, "set-up: the admin cancelled it from the list");
+
+	const again = await asAdmin(() => actions.createInvite("Cleo Park", cancelledKey));
+	assert.equal(again.ok, false);
+	assert.equal(again.closed, true, "the page is told the attempt is settled, so its next press is a new invitation");
+	assert.match(String(again.message), /cancelled or has been used/);
+	assert.deepEqual((await invites()).filter((invite) => invite.name === "Cleo Park"), [], "the cancelled invitation is not made again");
+});

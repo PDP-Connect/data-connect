@@ -4,44 +4,47 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * An invitation this browser tab sent whose outcome it does not know: the name and the key sent with it. The
- * server returns the same invitation for the same key and name, so while this is kept, pressing again with that
- * name cannot make a second invitation.
+ * Invitations this browser tab sent whose outcome it does not know: for each, the name and the key sent with it.
+ * The server returns the same invitation for the same key and name, so while one is kept, pressing again with
+ * that name cannot make a second invitation.
  *
- * It lives in session storage, not in the invite box, because the box is not always the same component: for an
+ * They live in session storage, not in the invite box, because the box is not always the same component: for an
  * admin alone it sits under the roster, and once an invitation exists it moves to the page header, which mounts a
- * new box. Closing the box, that move, and a reload all keep it. Where session storage is blocked it lives in
- * memory for this page. One entry per admin, so another admin signing in on this tab never sees it.
+ * new box. Closing the box, that move, and a reload all keep them. One list per admin, so another admin signing
+ * in on this tab never sees it, and one entry per name, so starting another name does not lose an earlier one.
+ *
+ * This page's own copy is the one it reads. Session storage is only how the list survives a reload: where it
+ * refuses a write (blocked, or full) the page still holds what it wrote, and a stale stored value never wins.
  */
 export interface InviteAttempt {
   readonly key: string;
   readonly name: string;
 }
 
-const PREFIX = "pdpp.people.invite-attempt:";
-const memory = new Map<string, string>();
+const PREFIX = "pdpp.people.invite-attempts:";
+const NONE: readonly InviteAttempt[] = Object.freeze([]);
 const listeners = new Set<() => void>();
-const parsed = new Map<string, { raw: string | null; attempt: InviteAttempt | null }>();
+/** This page's copy, per window: a reload is a new window, which starts from what session storage kept. */
+const pages = new WeakMap<object, Map<string, readonly InviteAttempt[]>>();
+
+function page(): Map<string, readonly InviteAttempt[]> | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  let lists = pages.get(window);
+  if (!lists) {
+    lists = new Map();
+    pages.set(window, lists);
+  }
+  return lists;
+}
 
 function storage(): Storage | null {
   try {
-    return typeof window === "undefined" ? null : window.sessionStorage;
+    return window.sessionStorage;
   } catch {
     return null;
   }
-}
-
-function rawFor(inviterId: string): string | null {
-  const id = PREFIX + inviterId;
-  try {
-    const store = storage();
-    if (store) {
-      return store.getItem(id);
-    }
-  } catch {
-    // Storage refused: fall back to this page's memory.
-  }
-  return memory.get(id) ?? null;
 }
 
 function isAttempt(value: unknown): value is InviteAttempt {
@@ -53,55 +56,72 @@ function isAttempt(value: unknown): value is InviteAttempt {
   );
 }
 
-/** The kept attempt for this admin, the same object until it changes (React compares snapshots by identity). */
-export function readInviteAttempt(inviterId: string): InviteAttempt | null {
-  const raw = rawFor(inviterId);
-  const cached = parsed.get(inviterId);
-  if (cached && cached.raw === raw) {
-    return cached.attempt;
-  }
+function stored(inviterId: string): readonly InviteAttempt[] {
   let value: unknown = null;
   try {
+    const raw = storage()?.getItem(PREFIX + inviterId) ?? null;
     value = raw === null ? null : JSON.parse(raw);
   } catch {
-    // Not ours or damaged: no attempt.
+    // Unreadable, not ours or damaged: none kept.
   }
-  const attempt = isAttempt(value) ? { key: value.key, name: value.name } : null;
-  parsed.set(inviterId, { raw, attempt });
-  return attempt;
+  if (!Array.isArray(value)) {
+    return NONE;
+  }
+  const attempts = value.filter(isAttempt).map(({ key, name }) => ({ key, name }));
+  return attempts.length ? attempts : NONE;
 }
 
-function write(inviterId: string, attempt: InviteAttempt | null) {
-  const id = PREFIX + inviterId;
-  const raw = attempt ? JSON.stringify({ key: attempt.key, name: attempt.name }) : null;
-  if (raw === null) {
-    memory.delete(id);
-  } else {
-    memory.set(id, raw);
+/**
+ * The attempts this admin has no answer for, oldest first, as the same array until they change (React compares
+ * snapshots by identity).
+ */
+export function readInviteAttempts(inviterId: string): readonly InviteAttempt[] {
+  const lists = page();
+  if (!lists) {
+    return NONE;
   }
+  let attempts = lists.get(inviterId);
+  if (!attempts) {
+    attempts = stored(inviterId);
+    lists.set(inviterId, attempts);
+  }
+  return attempts;
+}
+
+function write(inviterId: string, attempts: readonly InviteAttempt[]) {
+  page()?.set(inviterId, attempts.length ? attempts : NONE);
   try {
-    const store = storage();
-    if (raw === null) {
-      store?.removeItem(id);
+    if (attempts.length) {
+      storage()?.setItem(PREFIX + inviterId, JSON.stringify(attempts));
     } else {
-      store?.setItem(id, raw);
+      storage()?.removeItem(PREFIX + inviterId);
     }
   } catch {
-    // Storage refused: the in-memory copy still serves this page.
+    // Storage refused: this page's copy still holds it; only a reload would lose it.
   }
   for (const listener of listeners) {
     listener();
   }
 }
 
-/** Keep an attempt before its request is sent, so a lost answer, a closed box or a reload cannot lose its key. */
+/**
+ * Keep an attempt before its request is sent, so a lost answer, a closed box or a reload cannot lose its key.
+ * It replaces an earlier attempt with the same name and becomes the latest.
+ */
 export function keepInviteAttempt(inviterId: string, attempt: InviteAttempt) {
-  write(inviterId, attempt);
+  const others = readInviteAttempts(inviterId).filter((kept) => kept.name !== attempt.name);
+  write(inviterId, [...others, { key: attempt.key, name: attempt.name }]);
 }
 
-/** Forget the attempt: only once its outcome is known. */
-export function settleInviteAttempt(inviterId: string) {
-  write(inviterId, null);
+/** Forget the attempt sent with this key, once its outcome is known. Other attempts stay. */
+export function settleInviteAttempt(inviterId: string, key: string) {
+  const attempts = readInviteAttempts(inviterId);
+  if (attempts.some((kept) => kept.key === key)) {
+    write(
+      inviterId,
+      attempts.filter((kept) => kept.key !== key)
+    );
+  }
 }
 
 function subscribe(listener: () => void) {
@@ -111,11 +131,11 @@ function subscribe(listener: () => void) {
   };
 }
 
-/** The kept attempt, re-rendering when it changes. None during server rendering. */
-export function useInviteAttempt(inviterId: string): InviteAttempt | null {
+/** The kept attempts, re-rendering when they change. None during server rendering. */
+export function useInviteAttempts(inviterId: string): readonly InviteAttempt[] {
   return useSyncExternalStore(
     subscribe,
-    () => readInviteAttempt(inviterId),
-    () => null
+    () => readInviteAttempts(inviterId),
+    () => NONE
   );
 }

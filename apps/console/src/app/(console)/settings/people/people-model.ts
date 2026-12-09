@@ -192,5 +192,8 @@ export type HelpSignInResult = ({ ok: true } & z.infer<typeof signInHelpLink>) |
 
 export type CreateInvitationResult =
   | ({ ok: true } & z.infer<typeof createdInvitation>)
-  /** `ambiguous`: the server may have made the invitation although no link came back. */
-  | { ok: false; message: string; ambiguous?: true };
+  /**
+   * `ambiguous`: the server may have made the invitation although no link came back. `closed`: the invitation
+   * this key made was cancelled or used since, so the key cannot make another.
+   */
+  | { ok: false; message: string; ambiguous?: true; closed?: true };
