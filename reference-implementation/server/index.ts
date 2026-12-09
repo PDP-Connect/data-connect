@@ -7742,7 +7742,6 @@ function buildRsApp(opts: ServerOpts = {}) {
     }
     return trustedRsResource(trustedBase);
   };
-  const rsOwnerAuthConfig = resolveOwnerAuthPlaceholderConfig(opts);
   const trustedMetadataHosts =
     opts.trustedMetadataHosts ?? (opts.ignoreAmbientPublicUrls ? null : process.env.PDPP_TRUSTED_HOSTS);
   const rsIntrospectionCredentials = opts.rsIntrospectionCredentials ?? readIntrospectionCredentialsFromEnv();

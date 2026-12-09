@@ -54,7 +54,7 @@ describe("the owner password window", () => {
     document.body.innerHTML = body;
     mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined } });
     const effect = document.getElementById("password-effect");
-    expect(effect?.textContent?.trim()).toBe("Everything signed in with the old password is signed out, including other browsers and command-line tokens. Apps you've allowed keep their access.");
+    expect(effect?.textContent?.trim()).toBe("Other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access.");
     const form = document.getElementById("password-form")!;
     expect(effect!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
