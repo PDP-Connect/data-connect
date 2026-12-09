@@ -2471,11 +2471,12 @@ peopleTest("an-add-password-request-works-once-and-a-replay-changes-nothing", ()
 peopleTest("an-add-password-request-is-short-lived", () => onConfiguredStorage(() => withProviderWorld(async (world) => {
 	const maya = await joinThroughProvider(world, "Maya", "maya");
 	const alex = await joinThroughProvider(world, "Alex", "maya-other");
-	// Both start together, at the same moment.
-	const inTime = await world.authorize(await addPassword(world, maya), "maya");
-	const late = await world.authorize(await addPassword(world, alex, { signInName: "alex" }), "maya-other");
+	// Freeze the clock before either request so provider round trips do not consume the expiry window.
 	mock.timers.enable({ apis: ["Date"], now: Date.now() });
+	let late: Awaited<ReturnType<World["authorize"]>>;
 	try {
+		const inTime = await world.authorize(await addPassword(world, maya), "maya");
+		late = await world.authorize(await addPassword(world, alex, { signInName: "alex" }), "maya-other");
 		mock.timers.tick(299 * 1000);
 		assert.equal((await world.get(inTime.callback, `${maya}; ${inTime.browser}`)).status, 200, "a return inside five minutes is accepted");
 		mock.timers.tick(2 * 1000);
