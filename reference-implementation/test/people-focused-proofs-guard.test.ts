@@ -38,9 +38,14 @@ test("a proof that runs the route through eachBackend and passes is accepted", (
 });
 
 test("a proof titled with the route alone, as a people-world test is, is accepted", () => {
-  const file = proofFile("world-style.test.ts", `test(${JSON.stringify(KEY)}, async () => {});`);
+  const file = proofFile("world-style.test.ts", `// startPeopleWorld supplies the store here.\ntest(${JSON.stringify(KEY)}, async () => {});`);
   assert.deepEqual(faults(file), []);
   assert.deepEqual(faults(file, { postgres: true }), []);
+});
+
+test("a bare route title counts only in a file that starts a people world", () => {
+  const file = proofFile("bare.test.ts", `test(${JSON.stringify(KEY)}, async () => {});`);
+  assert.match(faults(file).join("\n"), /starts a people world/);
 });
 
 test("a proof whose leaf is skipped, or titled for another route, is refused", () => {

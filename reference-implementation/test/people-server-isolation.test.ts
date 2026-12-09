@@ -362,7 +362,7 @@ test("person session cannot reach protected resource server routes without their
   });
 });
 
-test("every focused proof names a real route and runs: a passed leaf per configured store", () => {
+test("every focused proof names a real route and runs: a passed test for it, on the configured store", () => {
   const faults = focusedProofFaults({
     registry: focusedProofs,
     routeKeys: serverKeys,

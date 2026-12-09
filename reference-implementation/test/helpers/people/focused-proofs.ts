@@ -56,6 +56,7 @@ export function focusedProofFaults(
 ): string[] {
 	const faults: string[] = [];
 	const keysByFile = new Map<string, string[]>();
+	const startsWorld = new Set<string>();
 	for (const [key, file] of Object.entries(input.registry)) {
 		if (!input.routeKeys.includes(key)) {
 			faults.push(`${key}: a focused proof names a route the access manifest no longer lists`);
@@ -67,6 +68,7 @@ export function focusedProofFaults(
 		// The file-level checks run once per file, not once per route it proves.
 		if (!keysByFile.has(file)) {
 			const source = readFileSync(new URL(file.replace(/^test\//, ""), input.testDir), "utf8");
+			if (/startPeopleWorld/.test(source)) startsWorld.add(file);
 			if (!/startPeopleWorld|eachBackend|personActor|mintReadAuthority/.test(source)) {
 				faults.push(`${file}: set up two people with the shared people helpers`);
 			}
@@ -93,8 +95,9 @@ export function focusedProofFaults(
 			// when the runner's PostgreSQL lane runs the file. A test built on eachBackend names each store in its leaf title.
 			const stores = input.postgresConfigured ? ["SQLite", "PostgreSQL"] : ["SQLite"];
 			const perStore = stores.every((store) => passed.has(`${key} (${store})`));
-			if (!passed.has(key) && !perStore) {
-				faults.push(`${file}: no passed, unskipped test titled "${key}" (or "${key} (SQLite)" and "${key} (PostgreSQL)" through eachBackend)`);
+			// A bare title is a per-store proof only when the file starts a people world, which takes its store from the runner.
+			if (!(passed.has(key) && startsWorld.has(file)) && !perStore) {
+				faults.push(`${file}: no passed, unskipped test titled "${key}" in a file that starts a people world (or "${key} (SQLite)" and "${key} (PostgreSQL)" through eachBackend)`);
 			}
 		}
 	}
