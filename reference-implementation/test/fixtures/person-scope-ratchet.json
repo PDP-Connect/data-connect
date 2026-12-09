@@ -471,6 +471,7 @@
     "server/routes/ref-connection-confirm-coverage-horizon.ts#mountRefConnectionConfirmCoverageHorizon.app.post(callback)": 1,
     "server/routes/ref-connectors.ts#executeRunNow": 3,
     "server/routes/ref-connectors.ts#mountRefConnectionResetState.app.post(callback)": 1,
+    "server/routes/ref-connectors.ts#mountRefConnectionSearchIndexControl.register.app.post(callback)": 1,
     "server/routes/ref-connectors.ts#mountRefConnectionScheduleDelete.app.delete(callback)": 1,
     "server/routes/ref-connectors.ts#mountRefConnectionSchedulePause.app.post(callback)": 1,
     "server/routes/ref-connectors.ts#mountRefConnectionScheduleResume.app.post(callback)": 1,
@@ -907,8 +908,7 @@
     "server/queries/search/index-dirty/list-dirty.sql#(file)": 1,
     "server/queries/search/index-dirty/mark-dirty.sql#(file)": 1,
     "server/queries/search/index-dirty/mark-startup-failure.sql#(file)": 1,
-    "server/queries/search/index-dirty/park.sql#(file)": 1,
-    "server/queries/search/index-dirty/rearm.sql#(file)": 1,
+
     "server/queries/search/index-dirty/record-evidence.sql#(file)": 1,
     "server/queries/search/index-dirty/record-failure.sql#(file)": 1,
     "server/queries/search/index-dirty/startup-index-instances.sql#(file)": 1,
