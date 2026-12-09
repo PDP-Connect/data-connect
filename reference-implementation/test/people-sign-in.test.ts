@@ -200,7 +200,7 @@ test("the forgot-password page says what a new password takes, before anyone typ
 	assert.match(html, /<span id="r-pw-hint">At least 15 characters\.<\/span><button [^>]*data-show-password="r-pw"[^>]*>Show<\/button>/);
 });
 
-test("a new password that is too short is turned away with the same sentence on every page that asks for one", async () => {
+test("forgot password turns away a password that is too short with the shared sentence", async () => {
 	const tooShort = "short one";
 	const recover = await post("", "/owner/recover", { newPassword: tooShort, recoveryCode: "not-a-real-code" });
 	assert.equal(recover.status, 400);

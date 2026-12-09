@@ -23,7 +23,7 @@ import type { DelayProxy } from "./delay-proxy.ts"
 import { type Finding, outlineCheck, type PageFacts, pageChecks, textChecks, unexpectedConsoleErrors } from "./checks.ts"
 import { claimDirectory } from "./claims.ts"
 import { writeGallery } from "./gallery.ts"
-import { publicOriginHeaders, simulatePublicPostOrigin } from "./public-origin.ts"
+import { type PublicOriginForwarding, publicOriginHeaders, simulatePublicPostOrigin, withSceneBrowserContext } from "./public-origin.ts"
 import { observeRows } from "./observe.ts"
 import { forbiddenSeenScript, watchForbiddenText } from "./first-paint.ts"
 import type { Scene, ScenePage } from "./scene-types.ts"
@@ -527,25 +527,28 @@ async function capture(
     if (!account.ok()) throw new SceneError("scene", `The account check before the loading capture returned ${account.status()}`, "Check the scene's owner sign-in")
   }
   const storageState = await owner.storageState()
-  for (const sizeName of options.sizes) {
-    for (const theme of options.themes) {
-      const viewport = SIZES[sizeName]
-      const openContext = async (state: typeof storageState | undefined) => {
-        const made = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState: state, timezoneId: scene.timezoneId, viewport })
-        await simulatePublicPostOrigin(made, stack.baseUrl, scene.publicOrigin)
-        await made.addInitScript(NAME_SHIM)
-        await made.clock.setFixedTime(new Date(seeded.sceneNow()))
-        return made
-      }
-      const adminContext = await openContext(storageState)
-      const viewerContexts = new Map<string, BrowserContext>()
+  const captureViewport = async (sizeName: SizeName, theme: Theme) => {
+    const viewport = SIZES[sizeName]
+    const openContext = (state: typeof storageState | undefined) => browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin), colorScheme: theme, deviceScaleFactor: sizeName === "phone" ? 2 : 1, hasTouch: sizeName === "phone", storageState: state, timezoneId: scene.timezoneId, viewport })
+    const adminContext = await openContext(storageState)
+    // A person who joined looks in a context of their own; each has its own public-origin forwarding report.
+    const viewerContexts = new Map<string, { context: BrowserContext; forwarding: PublicOriginForwarding }>()
+    const openViewer = async (viewer: string) => {
+      const made = await openContext(viewer ? viewerStates.get(viewer) : undefined)
+      await made.addInitScript(NAME_SHIM)
+      await made.clock.setFixedTime(new Date(seeded.sceneNow()))
+      const opened = { context: made, forwarding: await simulatePublicPostOrigin(made, stack.baseUrl, scene.publicOrigin) }
+      viewerContexts.set(viewer, opened)
+      return made
+    }
+    const forwardingFailure = await withSceneBrowserContext(adminContext, stack.baseUrl, scene.publicOrigin, async () => {
+      await adminContext.addInitScript(NAME_SHIM)
+      await adminContext.clock.setFixedTime(new Date(seeded.sceneNow()))
       for (const [index, scenePage] of pages.entries()) {
         const viewer = scenePage.signedOut ? "" : scenePage.signedInAs
         let context = adminContext
         if (viewer !== undefined) {
-          const known = viewerContexts.get(viewer)
-          context = known ?? await openContext(viewer ? viewerStates.get(viewer) : undefined)
-          if (!known) viewerContexts.set(viewer, context)
+          context = viewerContexts.get(viewer)?.context ?? await openViewer(viewer)
         }
         let path = fillPath(scenePage.path, seeded)
         if (scenePage.pickerForm) {
@@ -880,9 +883,18 @@ async function capture(
           delete (pair[0] as ShotRecord & { outline?: PageFacts }).outline
         }
       }
-      await adminContext.close()
-      for (const made of viewerContexts.values()) await made.close()
+      for (const { context: made, forwarding } of viewerContexts.values()) {
+        forwarding.closing = true
+        await made.close()
+      }
+    })
+    const viewerForwardingFailed = [...viewerContexts.values()].some(viewer => viewer.forwarding.failed)
+    if (forwardingFailure || viewerForwardingFailed) {
+      failures.push({ code: "scene", hint: "Check the practice server's public-origin route", message: forwardingFailure ?? "A public-origin scene request could not be forwarded to its practice server.", scene: scene.id })
     }
+  }
+  for (const sizeName of options.sizes) {
+    for (const theme of options.themes) await captureViewport(sizeName, theme)
   }
   return { records, failures }
 }
