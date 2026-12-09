@@ -174,9 +174,10 @@ test("withDistinctMarks keeps one connector for each mark and still fills the ro
     .filter(([, keys]) => !shared.includes(keys[0] ?? ""))
     .slice(0, 3)
     .map(([svg, keys]) => ({ connector_key: keys[0] ?? "", svg }));
-  const rows = [shared[0], shared[1], ...others.map((entry) => entry.connector_key)].map((connectorKey) => ({ connectorKey }));
+  const [firstShared = "", secondShared = ""] = shared;
+  const rows = [firstShared, secondShared, ...others.map((entry) => entry.connector_key)].map((connectorKey) => ({ connectorKey }));
   const kept = withDistinctMarks(rows, 3);
-  assert.deepEqual(kept.map((row) => row.connectorKey), [shared[0], ...others.slice(0, 2).map((entry) => entry.connector_key)]);
+  assert.deepEqual(kept.map((row) => row.connectorKey), [firstShared, ...others.slice(0, 2).map((entry) => entry.connector_key)]);
   const marks = kept.map((row) => resolveConnectorIcon(row.connectorKey)?.svg);
   assert.equal(new Set(marks).size, marks.length, "no mark twice");
 });

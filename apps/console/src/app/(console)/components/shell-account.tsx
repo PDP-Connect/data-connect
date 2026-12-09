@@ -372,7 +372,7 @@ export function ShellAccountDrawerAction() {
  * the first name when it does not. A name is never cut mid-word and never ends in dots. The rest of a
  * longer name stays in the page for a screen reader. `key` the part by name: a new name starts whole.
  */
-function FittedName({ name, className }: { name: string; className: string }) {
+function FittedName({ name, className }: { name: string; className: string | undefined }) {
   const element = useRef<HTMLSpanElement>(null);
   const [firstOnly, setFirstOnly] = useState(false);
   // Before paint, while the whole name is on show: does it overflow the box it is in?
@@ -386,7 +386,7 @@ function FittedName({ name, className }: { name: string; className: string }) {
     window.addEventListener("resize", remeasure);
     return () => window.removeEventListener("resize", remeasure);
   }, []);
-  const [, first = name, rest = ""] = /^(\S+)(\s.*)?$/su.exec(name.trim()) ?? [];
+  const [, first = name, rest = ""] = /^(\S+)(\s[\s\S]*)?$/u.exec(name.trim()) ?? [];
   return <span className={className} ref={element}>
     {first}
     {rest ? <span className={firstOnly ? styles.hiddenRest : undefined}>{rest}</span> : null}
