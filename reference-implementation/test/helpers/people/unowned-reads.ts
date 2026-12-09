@@ -24,7 +24,20 @@ export const SECRET = {
 /** Whose connection holds which marker before it stops belonging to anyone. */
 export const HOLDER: Record<keyof typeof MARK, PersonId> = { gone: "A", nobody: "B" };
 
-export const OWNER_PATHS = ["session: Explore records", "script token: search", "app: search", "assistant: search", "app: messages"];
+/**
+ * Every kind of read, each of which must find its owner's marker while the connection is still theirs (the positive
+ * control): a reader that never finds anything cannot show, later, that a record was withheld.
+ */
+export const OWNER_PATHS = [
+	"session: Explore records",
+	"session: records timeline",
+	"script token: search",
+	"script token: messages",
+	"app: search",
+	"assistant: search",
+	"app: messages",
+	"assistant: messages",
+];
 
 /** Change the database as a removed data source or an old owner id left it: past the routes, which never do this. */
 export async function change(sql: string): Promise<void> {

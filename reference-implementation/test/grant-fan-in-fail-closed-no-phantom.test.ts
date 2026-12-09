@@ -22,7 +22,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
-import { listActiveBindingsForGrant, resolveFanInBindings } from "../server/connection-identity.ts";
+import { listActiveBindingsForGrant, listGrantedConnectionsForStream, resolveFanInBindings } from "../server/connection-identity.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import { listConnectorSummaries } from "../server/ref-control.ts";
@@ -148,5 +148,16 @@ test(
     assert.deepEqual(await read("person_fan_in_a"), ["cin_owned_by_a"], "control: its owner's grant reads it");
     assert.deepEqual(await read("person_fan_in_b"), [], "another person's grant does not");
     assert.deepEqual(await read(null), [], "a read that names no person does not");
+
+    // Schema discovery offers exactly what the read returns, by the same rule: never a connection it then refuses.
+    const offered = async (ownerSubjectId: string) =>
+      (await listGrantedConnectionsForStream({ authorizedInstanceIds: ["cin_owned_by_a"], connectorId: CONNECTOR_ID, ownerSubjectId })).map(
+        (connection) => connection.connection_id
+      );
+    assert.deepEqual(await offered("person_fan_in_a"), ["cin_owned_by_a"], "control: discovery offers its owner the connection");
+    assert.deepEqual(await offered("person_fan_in_b"), [], "discovery offers another person nothing the read would refuse");
+    getDb().prepare("DELETE FROM connector_instances WHERE connector_instance_id = ?").run("cin_owned_by_a");
+    assert.deepEqual(await read("person_fan_in_a"), [], "once its row is gone, its owner's grant reads nothing");
+    assert.deepEqual(await offered("person_fan_in_a"), [], "and discovery offers nothing");
   })
 );

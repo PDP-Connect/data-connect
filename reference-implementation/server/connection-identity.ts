@@ -428,8 +428,10 @@ export async function listActiveOwnerBindingsForConnectors({
  *   - `ownerSubjectId`: owner subject backing the grant.
  *   - `connectorId`: connector_id from the storage binding.
  *   - `authorizedInstanceIds`: per-stream `grant.streams[].instance_ids`
- *     authority. When present, these frozen ids are the result set; current
- *     instance rows may enrich display names but cannot revoke grant scope.
+ *     authority. When present, the result is the frozen ids the grant's read
+ *     returns (`resolveFanInBindings`, the same rule and inputs), so discovery
+ *     never offers a connection the read then refuses; current instance rows
+ *     may enrich display names.
  *
  * Used by `GET /v1/schema` to advertise the discoverable set of connections
  * per stream so grant-authorized clients can call subsequent reads with an
@@ -452,8 +454,13 @@ export async function listGrantedConnectionsForStream({
     return [];
   }
   if (authorizedInstanceIds) {
+    if (authorizedInstanceIds.length === 0) {
+      return [];
+    }
+    const { bindings } = await resolveFanInBindings({ authorizedInstanceIds, connectorId, ownerSubjectId });
+    const readable = new Set(bindings.map((binding) => binding.connectorInstanceId));
     const identities = await Promise.all(
-      [...new Set(authorizedInstanceIds)].map((connectorInstanceId) =>
+      [...new Set(authorizedInstanceIds)].filter((connectorInstanceId) => readable.has(connectorInstanceId)).map((connectorInstanceId) =>
         resolveRecordIdentityForBinding(connectorInstanceId, connectorId)
       )
     );
