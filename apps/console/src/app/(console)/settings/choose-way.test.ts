@@ -336,10 +336,11 @@ test("the review says who can read only where the way claims it, names the servi
     for (const text of traffic(providerId)) assert.ok(!/\bunknown\b/u.test(text), `${providerId}: ${text}`);
   }
 
-  // The short list above the button never picks a traffic line for a way that makes no claim.
+  // The short list above the button still sums up a way that makes no claim, with no traffic line in it.
   for (const providerId of ["tailscale-private", "own-address"]) {
     const short = shortFactLines(review(providerId));
-    assert.ok(!short || !short.shown.some((line) => line.kind === "traffic"), providerId);
+    assert.ok(short, providerId);
+    assert.ok(!short.shown.some((line) => line.kind === "traffic"), providerId);
   }
 });
 
