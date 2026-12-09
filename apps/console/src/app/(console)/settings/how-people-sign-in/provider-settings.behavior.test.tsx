@@ -790,6 +790,8 @@ test("a greyed Turn on names the empty boxes, then asks for the test, then goes 
   await withSettings(
     () => Response.json({ active: null, callback, csrfToken: "csrf", draft: null }),
     async (container, dom) => {
+      assert.equal(whyDisabled(container, dom, "Turn on your sign-in service"), "Fill in the three boxes above first.");
+      await setValue(dom, container.querySelector<HTMLInputElement>("#provider-label")!, "Pocket ID");
       assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Fill in Provider address and App ID first.");
       await setValue(dom, container.querySelector<HTMLInputElement>("#provider-issuer")!, "https://id.example.test");
       assert.equal(whyDisabled(container, dom, "Turn on Pocket ID"), "Fill in App ID first.");
