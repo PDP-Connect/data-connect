@@ -250,8 +250,8 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
         open={confirm !== undefined}
       >
         <DialogPortal>
-          <DialogBackdrop />
-          <DialogPopup>
+          <DialogBackdrop forceRender />
+          <DialogPopup presentation="sheet">
             <DialogTitle>
               {confirm ? `${confirm.change === "pause" ? "Pause" : "Remove"} ${confirm.name}?` : "Confirm change"}
             </DialogTitle>

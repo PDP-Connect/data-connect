@@ -181,15 +181,18 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 		title: string,
 		lede: string,
 		bodyHtml: string,
-		eyebrow = "Sign-in",
+		eyebrow: string | null = "Sign-in",
 	): void {
 		res.setHeader("Content-Type", "text/html; charset=utf-8");
 		res.status(status).send(
 			renderHostedDocument({
 				body: [
-					renderPageIntro({ eyebrow, lede, title }),
+					renderPageIntro({ ...(eyebrow ? { eyebrow } : {}), lede, title }),
 					bodyHtml,
 				].join("\n"),
+				// No label above the heading means the DataConnect page style:
+				// the app's logo mark, no "Secured by PDPP" footer.
+				consoleStyle: eyebrow === null,
 				providerName: deps.providerName,
 				themeChoice: readHostedThemeChoiceFromCookieHeader(req.headers.cookie),
 				title: `${deps.providerName} — ${title}`,
@@ -210,7 +213,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			res,
 			status,
 			"Forgot your password?",
-			"Enter your recovery code and choose a new password. Signing in again will be needed on every device.",
+			"Enter your recovery code and choose a new password. You will need to sign in again on every device.",
 			`<form class="hosted-ui-surface" method="POST" action="/owner/recover">
   ${renderCsrfHiddenField(csrf)}
   ${problem ? `<div class="hosted-ui-error" role="alert">${escapeHtml(problem)}</div>` : ""}
@@ -219,6 +222,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
   <div class="hosted-ui-field"><label for="r-pw">New password</label><input id="r-pw" type="password" name="newPassword" minlength="${OWNER_PASSWORD_MIN_LENGTH}" autocomplete="new-password" required /></div>
   <div class="hosted-ui-actions"><button type="submit" class="hosted-ui-button" data-variant="primary">Set new password</button></div>
 </form>`,
+			null,
 		);
 	}
 
@@ -238,6 +242,7 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 			"Save your new recovery code",
 			"This is the only time it is shown. If you forget your password again, it is the only way back in.",
 			`<p><code>${escapeHtml(code)}</code></p><p><a href="/owner/login">Sign in</a></p>`,
+			null,
 		);
 	}
 

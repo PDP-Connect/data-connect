@@ -14,7 +14,14 @@ export interface CiScope {
 }
 
 export const ciScope: CiScope = {
-  match: [/^approval-order-picker-large$/, /^large-account$/, /^home-/],
+  match: [
+    /^large-account$/,
+    /^people-(full|roster)$/,
+    /^before-invite-(pass|password|unowned)$/,
+    /^(invite-link|pause-person|remove-person|recover-password)$/,
+    /^signin-(single|several|provider|away)$/,
+    /^(approval-server-single-request|approval-two-sources|routes-app-request)$/,
+  ],
   skip: {},
 }
 
