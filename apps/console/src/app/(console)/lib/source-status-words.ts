@@ -285,6 +285,8 @@ function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
 }
 
 /** The one sentence for a copy DataConnect cannot yet check. The list row says "Synced {when}" only. */
+/** The cause of a failure is unknown. */
+export const UNKNOWN_CAUSE = "DataConnect doesn’t know why.";
 export const UNMEASURED_CAVEAT = "DataConnect can't yet tell whether it got everything. Nothing for you to do.";
 
 /** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
