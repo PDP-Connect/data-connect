@@ -134,6 +134,28 @@ test("a switch the server could not change stays where it was and says so", asyn
   });
 });
 
+test("a time the server sends that is not a time reads as no date line, never an error", () => {
+  const read = (row: Record<string, unknown>) => parseConnectorAutoUpdate({ data: { connectors: { amazon: row }, enabled: true }, object: "connector_auto_update" })?.connectors.get("amazon");
+  const good = "2026-12-05T09:00:00Z";
+  for (const bad of ["", "not a time", "2026-13-45"]) {
+    const row = read({
+      install_failed: { at: bad, digest: NEW_DIGEST, version: "1.3.0" },
+      may_be_cause: { affects_you: true, at: bad },
+      skipped: { affects_you: true, at: bad, digest: NEW_DIGEST, version: "1.3.0" },
+      skipped_digests: [{ digest: NEW_DIGEST }],
+      updated_at: bad,
+    });
+    assert.equal(row?.installFailed, null, `install_failed at "${bad}"`);
+    assert.equal(row?.mayBeCause, null);
+    assert.equal(row?.skipped, null);
+    assert.equal(row?.updatedAt, null);
+    assert.deepEqual(row?.skippedDigests, [NEW_DIGEST], "the skipped release is still never offered");
+  }
+  const row = read({ install_failed: { at: good, digest: NEW_DIGEST, version: null }, updated_at: good });
+  assert.equal(row?.installFailed?.at, good);
+  assert.equal(row?.updatedAt, good);
+});
+
 test("the server's switch answer: unset reads on, and anything unreadable reads as not known", () => {
   const read = parseConnectorAutoUpdate({ data: { connectors: {}, enabled: true }, object: "connector_auto_update" });
   assert.equal(read?.enabled, true);

@@ -52,6 +52,12 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value ? value : null;
 }
 
+/** A time a sentence will write as a date. One that is not a time reads as absent: the page then has no date line, and does not fail. */
+function dateText(value: unknown): string | null {
+  const at = text(value);
+  return at !== null && Number.isFinite(Date.parse(at)) ? at : null;
+}
+
 function readHeld(value: unknown): HeldUpdateView | null {
   const held = record(value);
   const at = text(held?.at);
@@ -73,13 +79,13 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
     const row = record(raw);
     if (!row) continue;
     const skipped = record(row.skipped);
-    const skippedAt = text(skipped?.at);
+    const skippedAt = dateText(skipped?.at);
     const skippedDigest = text(skipped?.digest);
     const failed = record(row.install_failed);
-    const failedAt = text(failed?.at);
+    const failedAt = dateText(failed?.at);
     const failedDigest = text(failed?.digest);
     const causeRow = record(row.may_be_cause);
-    const cause = text(causeRow?.at);
+    const cause = dateText(causeRow?.at);
     const blockedAt = text(record(row.blocked)?.at);
     connectors.set(autoUpdateKey(connectorId), {
       held: readHeld(row.held),
@@ -93,7 +99,7 @@ export function parseConnectorAutoUpdate(payload: unknown): ConnectorAutoUpdateV
           skippedDigest,
         ].filter((digest): digest is string => digest !== null)),
       ],
-      updatedAt: text(row.updated_at),
+      updatedAt: dateText(row.updated_at),
       updatedVersion: text(row.updated_version),
     });
   }

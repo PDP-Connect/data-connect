@@ -109,12 +109,19 @@ test("an owner can leave during Update all and find all three SQLite-backed resu
     }
     const returned = await fetch(url, { headers: { connection: "close" } });
     assert.equal(returned.status, 200);
-    const final = ((await returned.json()) as { data: unknown }).data as { id: string; rows: ManualUpdateRow[] };
+    const returnedBody = (await returned.json()) as { data: unknown };
+    const final = returnedBody.data as { id: string; rows: ManualUpdateRow[] };
     assert.equal(final.id, accepted.id);
     assert.deepEqual(started, ["one", "two", "three"]);
     assert.deepEqual(final.rows.map((row) => row.status), ["done", "failed", "done"]);
     assert.equal(final.rows[1]?.status === "failed" && final.rows[1].reason, "no_target");
     assert.equal(Object.hasOwn(final, "person"), false);
+    // Through the real boundary: the console reads the server's own answer, so a row or reason the server changes fails here.
+    const consoleLib = ["..", "..", "apps", "console", "src", "app", "(console)", "lib"].join("/");
+    const contract: { parseConnectorUpdateBatch: (body: unknown) => { rows: { connector_id: string; reason?: string; status: string }[] } | null } =
+      await import(`${consoleLib}/connector-install-contract.ts`);
+    const seen = contract.parseConnectorUpdateBatch(returnedBody);
+    assert.deepEqual(seen?.rows.map((row) => [row.connector_id, row.status, row.reason]), [["one", "done", undefined], ["two", "failed", "no_target"], ["three", "done", undefined]]);
 
     // Simulate a previous host shutting down after marking one row as updating.
     const store = state.manualBatch;

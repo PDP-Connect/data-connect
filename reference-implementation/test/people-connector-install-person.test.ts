@@ -287,6 +287,17 @@ test("a stopped sync is reported only to the person whose sync it was, an admin 
 		assert.equal(admin.row?.skipped?.affects_you, false, "an admin is not told another person's sync stopped");
 		assert.equal(admin.row?.may_be_cause?.affects_you, false);
 		for (const answer of [member, admin]) assert.doesNotMatch(answer.text, /owner_b|owner_local|owner_subject/, "no person is named");
+		// Through the real boundary: the console reads the server's own answer, so a field the server drops fails here.
+		const consoleLib = ["..", "..", "apps", "console", "src", "app", "(console)", "lib"].join("/");
+		const contract: {
+			autoUpdateFor: (view: unknown, key: string) => { mayBeCause: { affectsYou: boolean } | null; skipped: { affectsYou: boolean } | null } | null;
+			parseConnectorAutoUpdate: (body: unknown) => unknown;
+		} = await import(`${consoleLib}/connector-auto-update-contract.ts`);
+		const seen = (answer: { text: string }) => contract.autoUpdateFor(contract.parseConnectorAutoUpdate(JSON.parse(answer.text)), CONNECTOR);
+		assert.equal(seen(member)?.skipped?.affectsYou, true, "the console reads B's own stopped sync as B's");
+		assert.equal(seen(member)?.mayBeCause?.affectsYou, true);
+		assert.equal(seen(admin)?.skipped?.affectsYou, false, "the console reads another person's stopped sync as not the admin's");
+		assert.equal(seen(admin)?.mayBeCause?.affectsYou, false);
 		// A record from before owners were kept says it to nobody.
 		await real.autoUpdateState?.mutate(CONNECTOR, (state) => ({
 			...state,
