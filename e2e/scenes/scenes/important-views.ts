@@ -139,7 +139,7 @@ export const importantViewScenes = [
     pages: [{
       path: "/explore",
       beforeRecovery: "Loading records.",
-      captureFault: "loading-after-eight-seconds",
+      captureFault: "loading-after-deadline",
       delayRead: "^/_ref/connector-manifests(?:[?]|$)",
       expect: "This page didn’t finish loading.",
       also: ["Reload"],

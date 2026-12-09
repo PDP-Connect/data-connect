@@ -69,21 +69,23 @@ export function NeedsYou({ entries, label, id, children }: {
               const links = expanded ? undefined : entry.links;
               const note = entry.note ? <span className="rr-g-need-note">{entry.note}</span> : null;
               return (
-                <li data-need-kind={entry.kind} key={entry.id}>
-                  <Row
-                    action={<Button aria-expanded={expanded} aria-label={`${actionLabel} ${entry.name}`} onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{actionLabel}</Button>}
-                    expanded={expanded}
-                    name={entry.name}
-                    onClick={toggle}
-                    second={<>{entry.links ? null : entry.names}{links ? null : note}</>}
-                  >
-                    {expanded ? (
-                      <ul className="rr-g-needs-list">
-                        {entry.items.map((item) => <PrimaryNeed.Provider key={item.id} value={false}>{item.row}</PrimaryNeed.Provider>)}
-                      </ul>
-                    ) : null}
-                  </Row>
-                  {links ? <NeedNames links={links} limit={entry.nameLimit} note={note} /> : null}
+                <li className="rr-g-need-row" data-need-kind={entry.kind} key={entry.id}>
+                  <div className="rr-g-need-copy">
+                    <Row
+                      expanded={expanded}
+                      name={entry.name}
+                      onClick={toggle}
+                      showChevron={false}
+                      second={<>{entry.links ? null : entry.names}{links ? null : note}</>}
+                    />
+                    {links ? <NeedNames links={links} limit={entry.nameLimit} note={note} /> : null}
+                  </div>
+                  <Button aria-expanded={expanded} aria-label={`${actionLabel} ${entry.name}`} className="rr-g-need-action" onClick={toggle} tone={needActionTone(index === firstAction)} type="button">{actionLabel}</Button>
+                  {expanded ? (
+                    <ul className="rr-g-needs-list rr-g-need-more">
+                      {entry.items.map((item) => <PrimaryNeed.Provider key={item.id} value={false}>{item.row}</PrimaryNeed.Provider>)}
+                    </ul>
+                  ) : null}
                 </li>
               );
             })}
