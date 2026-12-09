@@ -64,7 +64,8 @@ export function ProviderPasswordSetting({
   const startAsking = () => setAsking(true)
   const stopAsking = () => setAsking(false)
 
-  const lead = <p className="rr-g-second">You sign in through your household’s sign-in service. You haven’t set a password of your own.</p>
+  const providerName = (load && typeof load === "object" && load.linked ? load.label.trim() : "") || "a sign-in service"
+  const lead = <p className="rr-g-second">You sign in through {providerName}. You haven’t set a password of your own.</p>
   if (load === null || load === "none") return lead
   if (load === "unreadable") {
     return (

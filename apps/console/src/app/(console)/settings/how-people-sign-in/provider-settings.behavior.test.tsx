@@ -804,6 +804,10 @@ test("uses the provider's own words for its fields, and names the provider only 
       const name = container.querySelector<HTMLInputElement>("#provider-label");
       assert.ok(name);
       assert.equal(name.value, "", "the name is typed, not pre-filled");
+      assert.equal(name.hasAttribute("placeholder"), false);
+      assert.match(text, /People see this on the sign-in page, as "Sign in with <name>"\./);
+      assert.match(text, /Works with Authentik, Authelia, Keycloak, Pocket ID and others that support OpenID Connect\./);
+      assert.ok(button(container, "Turn on the sign-in service"));
     }
   );
   // Once the provider has a name, the instruction uses it.
@@ -811,6 +815,7 @@ test("uses the provider's own words for its fields, and names the provider only 
     () => Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, label: "Keycloak" } }),
     (container) => {
       assert.match(container.textContent ?? "", /Return address · copy this into Keycloak/);
+      assert.ok(button(container, "Turn on Keycloak"));
     }
   );
 });

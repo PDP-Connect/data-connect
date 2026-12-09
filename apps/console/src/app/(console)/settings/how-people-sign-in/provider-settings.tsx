@@ -101,7 +101,8 @@ function SetupScreen({
     settings.prepareTest(String(form.get("clientSecret") ?? ""));
   }
 
-  const providerLabel = fields.label.trim() || "your sign-in service";
+  const buttonName = fields.label.trim();
+  const providerLabel = buttonName || "your sign-in service";
   // A sign-in service elsewhere cannot send anyone back to an address that works only on this computer.
   const reach = addressReach(callback).kind;
   const returnAddress = reach === "this-computer" || reach === "unusable" ? null : callback;
@@ -129,6 +130,7 @@ function SetupScreen({
             type="url"
             value={fields.issuer}
           />
+          <p className="rr-g-prose">Works with Authentik, Authelia, Keycloak, Pocket ID and others that support OpenID Connect.</p>
           <p className="rr-g-prose">Authentik: use the address for this app. Authelia: use its sign-in address.</p>
           <p className="rr-g-prose">Pocket ID: use its server address. Keycloak: use the address for your realm.</p>
         </Field>
@@ -175,12 +177,11 @@ function SetupScreen({
             Use a client without a secret
           </label>
         ) : null}
-        <Field id="provider-label" label="Name on the button">
+        <Field id="provider-label" label="Name on the button" help={'People see this on the sign-in page, as "Sign in with <name>".'}>
           <input
             disabled={settings.busy}
             id="provider-label"
             maxLength={100}
-            placeholder="Pocket ID"
             onChange={(event) => settings.changeField("label", event.currentTarget.value)}
             required
             value={fields.label}
@@ -194,7 +195,7 @@ function SetupScreen({
           canSave={settings.tested && !registrationBlocked}
           canTest={canTest}
           save={settings.enable}
-          saveLabel={active ? "Save" : `Turn on ${providerLabel}`}
+          saveLabel={active ? "Save" : buttonName ? `Turn on ${buttonName}` : "Turn on the sign-in service"}
         />
         {feedback ? <ProviderProblem value={feedback} /> : null}
         {feedback && dependentRefusals.has(typeof feedback === "string" ? feedback : feedback.message) ? <AddPasswordHint /> : null}

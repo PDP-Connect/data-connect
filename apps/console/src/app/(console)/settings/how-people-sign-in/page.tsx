@@ -24,7 +24,7 @@ export default async function ProviderSettingsPage({
 
   return (
     <RecordroomShellWithPalette>
-      <TaskPage intro="Use a sign-in service your people already use." title={title} trail={settingsTrail(title)}>
+      <TaskPage intro="If you already run a sign-in service, people can use it to sign in to DataConnect. Passwords keep working." title={title} trail={settingsTrail(title)}>
         {enabled
           // A person who signs in only through the service has no password of their own ("provider").
           ? <ProviderSettings hasPassword={password?.source != null && password.source !== "provider"} testResult={typeof test === "string" ? test : undefined} />

@@ -455,7 +455,7 @@ export function InviteFlow() {
     case "method":
       return (
         <TaskPage
-          intro={provider.kind === "available" ? "Use a sign-in service your home already uses, or set a password." : undefined}
+          intro={provider.kind === "available" ? `Sign in with ${provider.label}, or set a password.` : undefined}
           title="How do you want to sign in?"
         >
           <div className="rr-g-stack">
