@@ -278,6 +278,31 @@ test("a message past the scan is shown first and marked, then one line and a lin
   assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-tie"[^>]*>[\s\S]*?Read the conversation from the start/);
 });
 
+test("the reading notice and the link back to the parent use authored singulars", async () => {
+  const singulars: Record<string, string> = { conversations: "exchange", messages: "entry" };
+  manifestStreams = manifest.streams.map((stream) => {
+    const singular = singulars[stream.name];
+    const display = stream.display as { label?: string } | undefined;
+    return singular ? { ...stream, display: { ...display, singular_label: singular } } : stream;
+  });
+  try {
+    const reading = await render("conversations", "conv-tie", { around: "conv-tie:b-399" });
+    const own = await render("messages", "conv-big:alt-1");
+    const step = await render("messages", "conv-big:attach-1");
+    assert.deepEqual([
+      /This [^<]+/.exec(reading)?.[0],
+      /Read the [^<]+ from the start/.exec(reading)?.[0],
+      /Open the [^<]+/.exec(own)?.[0],
+      /Open the [^<]+/.exec(step)?.[0],
+    ], ["This entry is far into a long exchange.", "Read the exchange from the start", "Open the exchange", "Open the exchange"]);
+    assert.ok(step.includes("This is a behind-the-scenes step in this exchange. It has no text."));
+    const first = await render("conversations", "conv-big");
+    assert.match(first, /Later messages/);
+  } finally {
+    manifestStreams = manifest.streams;
+  }
+});
+
 test("the link to read from the start is a plain first page, and its next page carries on from it with no gap", async () => {
   const far = await render("conversations", "conv-tie", { around: "conv-tie:b-399" });
   const href = /href="([^"]*)"[^>]*>[\s\S]*?Read the conversation from the start/.exec(far)?.[1] ?? "";

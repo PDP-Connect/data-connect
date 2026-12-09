@@ -542,12 +542,12 @@ test("default initial and final approval show duration and the app’s promise a
       assert.doesNotMatch(html, /Each record also shows its ID/);
       const facts = [
         ">Who is asking</h2>",
-        ">What it can read</h2>",
         ">For how long</h2>",
         "Until you remove it.",
         ">After you allow</h2>",
         "Removing access stops new reads. Frozen approval client may keep what it has already read.",
         "Frozen approval client promises to delete its copy after 30 days.",
+        ">What it can read</h2>",
         ">Allow</button>",
       ];
       let previous = -1;
