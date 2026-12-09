@@ -204,6 +204,16 @@ async function withRemoteAccessDesktop(
   }
 }
 
+// The owner's session cookie, from signing in on this computer with the owner password.
+async function ownerSession(asUrl: string, password: string): Promise<string> {
+  const login = await fetch(`${asUrl}/owner/login`, {
+    body: JSON.stringify({ password }), headers: { "Content-Type": "application/json" }, method: "POST", redirect: "manual",
+  });
+  const cookie = login.headers.getSetCookie().find(value => value.startsWith("pdpp_owner_session="))?.split(";")[0];
+  assert.ok(cookie, `owner sign-in: ${login.status}`);
+  return cookie;
+}
+
 // A client or proxy may name https's default port; it is the same address.
 const LOCALHOST_RUN_EXPLICIT_PORT: RelayShape = {
   ...LOCALHOST_RUN,
@@ -242,9 +252,14 @@ test("a Temporary address whose proof is accepted is what discovery, the MCP cha
       verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
     }),
   });
+  // The desktop app always has an owner password, and Connect reads this address with the owner's
+  // session. While a route may carry requests from outside, the server takes no request as the owner's
+  // without one, not even from this computer.
+  const password = "temporary address owner password 3318";
   await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async ({ asUrl }) => {
+    const session = await ownerSession(asUrl, password);
     const toPaste = async () => {
-      const response = await fetch(`${asUrl}/_ref/server-address`, { headers: { Accept: "application/json" } });
+      const response = await fetch(`${asUrl}/_ref/server-address`, { headers: { Accept: "application/json", Cookie: session } });
       assert.equal(response.status, 200);
       return ((await response.json()) as { mcp_resource: string | null }).mcp_resource;
     };
@@ -258,16 +273,17 @@ test("a Temporary address whose proof is accepted is what discovery, the MCP cha
     for (const url of publishedAddresses(await readDiscoveryThroughConsole(LOCALHOST_RUN.consoleBase, LOCALHOST_RUN.headers))) {
       assert.equal(new URL(url).origin, origin, `${url} is not the Temporary address`);
     }
-  });
+  }, { ownerAuthPassword: password });
 });
 
 // The address a held route publishes and the rule for which requests come from this computer must
 // agree: a request that arrives through the route is from elsewhere. Once the route's proof is
 // accepted, discovery through the route names the public address (the address an app is given), and
 // an owner write through the same route, with no owner session, is refused, with or without an owner
-// password. The same write from this computer still goes through, so the refusal is about where the
-// request came from. Requests reach the listeners the way the console relays them: from loopback,
-// carrying the route's host as X-Forwarded-Host.
+// password. With a password, the same write with the owner's session goes through. With none, the
+// server takes no request as the owner's while the route may carry requests from outside, so the
+// write from this computer is refused too. Requests reach the listeners the way the console relays
+// them: from loopback, carrying the route's host as X-Forwarded-Host.
 for (const password of [null, "held route owner password 7731"] as const) {
   test(`through a held route whose proof is accepted, discovery names the public address and an owner write with no session is refused (${password ? "owner password set" : "no owner password"})`, async (t) => {
     const { readFileSync } = await import("node:fs");
@@ -316,9 +332,14 @@ for (const password of [null, "held route owner password 7731"] as const) {
       }
       const read = await fetch(`${asUrl}/_ref/connections`, { headers: viaRoute });
       assert.ok([401, 403].includes(read.status), `an owner read through the route: ${read.status}`);
-      if (!password) {
+      if (password) {
+        const signedIn = await register({ Cookie: await ownerSession(asUrl, password) });
+        assert.equal(signedIn.status, 201, `the same write with the owner's session: ${(await signedIn.text()).slice(0, 200)}`);
+      } else {
         const local = await register({});
-        assert.equal(local.status, 201, `the same write from this computer: ${(await local.text()).slice(0, 200)}`);
+        const localBody = await local.text();
+        assert.equal(local.status, 403, `the same write from this computer while the route is held: ${localBody.slice(0, 200)}`);
+        assert.equal((JSON.parse(localBody) as { error?: { code?: string } }).error?.code, "local_requests_only");
       }
     }, password ? { ownerAuthPassword: password } : {});
   });
