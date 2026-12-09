@@ -663,3 +663,37 @@ test("a first sync says the retry is coming only while the shared schedule rule 
   assert.doesNotMatch(never.note ?? "", /on its own/);
 });
 
+
+// The server's refusal removes every first-sync control that starts an ordinary manual sync, whichever outcome offers it.
+test("the server's refusal removes the retry from a stopped, a verified-empty, an unverified-empty and an unexplained failed first sync", () => {
+  const refused = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
+  const startsASync = (outcome: ReturnType<typeof firstSyncOutcome>) => "action" in (outcome.primary ?? {}) && (outcome.primary as { action?: string }).action === "retry";
+  const labels = ["stopped by the person", "verified empty", "unverified zero", "failed with no known cause"];
+  const outcomeWith = (label: string, manualStart: FirstSyncFacts["manualStart"]) => {
+    const facts: FirstSyncFacts = { ...noCounts, ...(manualStart === undefined ? {} : { manualStart }) };
+    switch (label) {
+      case "stopped by the person": return firstSyncOutcome(failed, "Amazon", { ...facts, failureReason: "owner_cancelled" });
+      case "verified empty": return firstSyncOutcome(status({ setup_state: "first_sync_verified_empty" }), "Amazon", facts);
+      case "unverified zero": return firstSyncOutcome(status({ setup_state: "first_sync_unverified_zero" }), "Amazon", facts);
+      default: return firstSyncOutcome(failed, "Amazon", facts);
+    }
+  };
+  for (const label of labels) {
+    assert.equal(startsASync(outcomeWith(label, refused)), false, `${label}: refused, no retry`);
+    assert.equal(startsASync(outcomeWith(label, { admitted: true })), true, `${label}: admitted, the retry stays`);
+    assert.equal(startsASync(outcomeWith(label, undefined)), true, `${label}: unknown refuses nothing`);
+    assert.equal(startsASync(outcomeWith(label, null)), true, `${label}: no answer refuses nothing`);
+  }
+});
+
+test("a slow-down on the last try hides no retry once the server admits a manual start, and only the refusal hides it", () => {
+  const slowed = (manualStart: FirstSyncFacts["manualStart"]) => firstSyncOutcome(failed, "Amazon", {
+    ...noCounts,
+    failureReason: "connector_reported_failed",
+    connectorError: { code: "rate_limited", message: "x", retryable: true } as never,
+    ...(manualStart === undefined ? {} : { manualStart }),
+  });
+  assert.deepEqual(slowed({ admitted: true }).primary, { action: "retry", label: "Try again" });
+  assert.deepEqual(slowed(undefined).primary, { action: "retry", label: "Try again" });
+  assert.notDeepEqual(slowed({ admitted: false, reason: "run_already_active", until: null }).primary, { action: "retry", label: "Try again" });
+});

@@ -1967,3 +1967,34 @@ test("an early sign-in page failure sends USAA to Needs you without prompting to
   assert.equal(answer.words, "USAA needs you to get past a page.");
   assert.equal(answer.action, null);
 });
+
+// Every action that starts an ordinary manual sync follows the server's answer, not only "Sync now".
+test("the server's refusal removes the first-sync retry as well as Sync now, and an admitted or unknown answer keeps it", () => {
+  const refused = { admitted: false as const, reason: "run_already_active", until: null };
+  const unverified = source({ ...fixture(6) });
+  assert.equal(sourceAnswer(unverified, { now: NOW }).action?.kind, "retry_first_sync", "no answer: the retry stays");
+  assert.equal(sourceAnswer({ ...unverified, manual_start: { admitted: true } }, { now: NOW }).action?.kind, "retry_first_sync");
+  const answer = sourceAnswer({ ...unverified, manual_start: refused }, { now: NOW });
+  assert.equal(answer.action, null, "refused: no control that starts a sync");
+  assert.equal(answer.needsYou, false, "with no control there is nothing for the person to press");
+});
+
+test("an ordinary sync refusal never hides a sign-in or key repair, which is not a sync", () => {
+  const refused = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-11-24T13:00:00Z" };
+  const rejected = failedAfterSource(JELLYFIN_FAILURE);
+  assert.equal(sourceStatusWords(rejected, { now: NOW }).action?.label, "Sign in again");
+  const withRefusal = sourceStatusWords({ ...rejected, manual_start: refused }, { now: NOW });
+  assert.equal(withRefusal.action?.label, "Sign in again", "the repair link stays while a sync is refused");
+  assert.equal(withRefusal.action?.kind, "repair_sign_in");
+  assert.equal(withRefusal.needsYou, true);
+});
+
+test("an unexplained failure promises the next check only while the shared rule says a retry is armed: a blocked back-off promises none", () => {
+  const blocked = {
+    ...(automaticSchedule as object),
+    next_due_at: "2026-12-01T14:00:00Z",
+    scheduler_backoff: { backoff_applied: true, consecutive_failures: 4, next_run_at: "2026-12-01T14:00:00Z", reason_class: "retry", recommended_health_state: "blocked" },
+  } as RefConnectorSummary["schedule"];
+  assert.match(sourceAnswer(unknownFailure(1, true), { now: NOW }).sentence.text, /will try again at the next check\./, "armed: promised");
+  assert.doesNotMatch(sourceAnswer({ ...unknownFailure(1, true), schedule: blocked }, { now: NOW }).sentence.text, /try again at the next check/, "blocked: not promised");
+});
