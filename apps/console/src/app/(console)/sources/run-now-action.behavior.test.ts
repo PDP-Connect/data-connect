@@ -17,7 +17,7 @@ let nextError: Error | null = null;
 const actions = (async () => {
   mock.module("next/cache", { namedExports: { revalidatePath: () => {} } });
   mock.module(new URL("../lib/owner-token.ts", import.meta.url).href, {
-    namedExports: { ReferenceServerUnreachableError: FakeUnreachableError },
+    namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), ReferenceServerUnreachableError: FakeUnreachableError },
   });
   mock.module(new URL("../lib/operator-runs.ts", import.meta.url).href, {
     namedExports: {

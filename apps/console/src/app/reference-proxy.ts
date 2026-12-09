@@ -4,6 +4,7 @@
 import { request as httpRequest } from "node:http";
 import { isIP } from "node:net";
 import { SERVICE_CHALLENGE_PATH } from "pdpp-reference-implementation/reachability-service-challenge";
+import { markIfFromElsewhere } from "../lib/forward-incoming-request.ts";
 import { preparingRecordsNote, referenceIsStarting } from "./(console)/lib/reference-ready.ts";
 
 export const dynamic = "force-dynamic";
@@ -91,6 +92,8 @@ export function buildProxyHeaders(request: Request, url: URL, path: readonly str
   headers.set("x-forwarded-host", request.headers.get("x-forwarded-host") || request.headers.get("host") || url.host);
   headers.set("x-forwarded-proto", forwardedProto(request, url));
   headers.set("x-forwarded-for", request.headers.get("x-forwarded-for") || "127.0.0.1");
+  // X-Forwarded-Host above replaces Host when the client sent one; the mark keeps Host's verdict.
+  markIfFromElsewhere(headers, request.headers, request.method);
   if (path.join("/") === "owner/login") {
     const clientIp = tunnelClientIp(request);
     if (clientIp) {

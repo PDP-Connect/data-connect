@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { JSDOM } from "jsdom";
@@ -101,14 +102,14 @@ test("a matching active search still offers Clear search", () => {
 
 test("a search with no matches hides connected services and shows the empty message", () => {
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "quuxzibble" }));
-  assert.match(html, /No services match/);
+  assert.match(html, /No data sources match/);
   assert.doesNotMatch(html, /data-testid="add-source-row-/);
 });
 
 test("service rows show method and existing account count with an explicit add action", () => {
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
   assert.match(html, />Sign in</);
-  assert.match(html, />2 connected</);
+  assert.match(html, />2 accounts connected</);
   assert.match(html, /href="\/data-sources\/add\/chase"[^>]*>Add another account</);
   assert.doesNotMatch(html, />Clear search</);
 });
@@ -207,7 +208,7 @@ test("a server with only computer services still draws the list, with no heading
   assert.equal(html.includes("On another computer"), false);
 });
 
-test("one service shows its separate labeled setup paths as rows, with no fold", () => {
+test("one data source shows each way as its own row, with no second choice to make", () => {
   const service = {
     ...chase,
     serviceId: "https://registry.pdpp.dev/sources/claude",
@@ -226,13 +227,15 @@ test("one service shows its separate labeled setup paths as rows, with no fold",
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query: "" }));
   assert.doesNotMatch(html, /[12] connected/u);
   assert.doesNotMatch(html, /<details|<summary/u);
-  assert.equal((html.match(/>Claude</gu) ?? []).length, 1);
-  assert.match(html, /How do you want to copy your Claude data\?/u);
+  assert.doesNotMatch(html, /How do you want to copy|Recommended/u);
+  // Each way is one row under the one name, and each row is one press to the way's own page.
+  assert.equal((html.match(/>Claude</gu) ?? []).length, 2);
+  for (const key of ["anthropic-live", "anthropic-export"]) {
+    assert.match(html, new RegExp(`data-testid="add-source-row-${key}"`, "u"));
+    assert.match(html, new RegExp(`href="/data-sources/add/${key}"`, "u"));
+  }
   assert.match(html, /From your signed-in browser/u);
-  assert.match(html, /Recommended · Copy records/u);
-  assert.match(html, /href="\/data-sources\/add\/anthropic-export"/u);
   assert.match(html, /Request a full export/u);
-  assert.doesNotMatch(html, /add-source-row-anthropic/u);
 });
 
 test("grouped search finds the displayed service name and connection way title", () => {
@@ -262,7 +265,7 @@ test("grouped search finds the displayed service name and connection way title",
   const waySearch = render("full export");
   assert.match(waySearch, />Request a full export</u);
   assert.match(waySearch, /href="\/data-sources\/add\/archive-package"/u);
-  assert.doesNotMatch(waySearch, /href="\/data-sources\/add\/archive-browser"|No services match/u);
+  assert.doesNotMatch(waySearch, /href="\/data-sources\/add\/archive-browser"|No data sources match/u);
 });
 
 test("a service with two unavailable ways stays grouped under Unavailable here", () => {
@@ -284,11 +287,60 @@ test("a service with two unavailable ways stays grouped under Unavailable here",
     ],
   };
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: unavailable, query: "" }));
-  assert.equal((html.match(/>Example Archive</gu) ?? []).length, 1);
+  assert.equal((html.match(/>Example Archive</gu) ?? []).length, 2);
   assert.match(html, /Unavailable here/);
   assert.match(html, /Browser not available/);
   assert.match(html, /Export not available/);
-  assert.doesNotMatch(html, /How do you want to copy|add-source-row-archive/);
+  assert.doesNotMatch(html, /How do you want to copy/);
+});
+
+test("one result states once whether it can be added: its method or its reason, never both", () => {
+  const [first] = model.rows;
+  assert.ok(first);
+  const computer = { ...first, group: "computer" as const, method: "Set up on your computer", accountCount: 0, way: undefined };
+  const addable = { ...computer, connectorKey: "claude-code", displayName: "Claude Code", block: null, action: { href: "/data-sources/add/claude-code", label: "Set up on your computer" } };
+  const stuck = { ...computer, connectorKey: "local-tool", displayName: "Local tool", action: null, block: { checkAgain: false, links: [], message: "Local tool is still in testing here." } };
+  const rowsOf = (html: string) => html.split(/<li\b/u).slice(1).filter((chunk) => chunk.includes('data-testid="add-source-row-'));
+  const stuckOnly = renderToStaticMarkup(React.createElement(AddSourceList, { model: { ...model, rows: [], blocked: [stuck] }, query: "" }));
+  const [stuckRow] = rowsOf(stuckOnly);
+  assert.ok(stuckRow?.includes("Local tool is still in testing here."));
+  assert.equal(stuckRow?.includes("Set up on your computer"), false);
+  const withAddable = renderToStaticMarkup(React.createElement(AddSourceList, { model: { ...model, rows: [addable], blocked: [] }, query: "" }));
+  const [addableRow] = rowsOf(withAddable);
+  assert.ok(addableRow?.includes("Set up on your computer"));
+  assert.equal(withAddable.includes("Unavailable here"), false);
+});
+
+test("the search box and the empty list call things data sources", () => {
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
+  assert.match(html, /placeholder="Search for a data source"/);
+  assert.doesNotMatch(html, /Search for a service/);
+  const empty = renderToStaticMarkup(React.createElement(AddSourceList, { model: { ...model, rows: [], blocked: [] }, query: "" }));
+  assert.match(empty, /No data sources can be added yet\./);
+  assert.match(empty, /href="\/settings\/data-source-updates"[^>]*>Open Data source updates</);
+  assert.doesNotMatch(empty, /service/i);
+});
+
+test("missing sign-in storage tells the person who runs the server how, and everyone else whom to ask", () => {
+  const withStorage = (youRunThisServer: boolean) => buildAddSourceList({
+    catalog: [{ ...ynab, requiresCredentialStorage: true }],
+    catalogTransientlyUnavailable: false,
+    existingAccountsUnavailable: false,
+    existingConnectionIds: {},
+    keyStorage: { settings: [], state: "needs_config", youRunThisServer },
+    lifecycleFor: (entry) => installed(entry.connectorKey),
+  });
+  const render = (admin: boolean) => renderToStaticMarkup(React.createElement(
+    AppRouterContext.Provider,
+    { value: { refresh: () => undefined } as never },
+    React.createElement(AddSourceList, { model: withStorage(admin), query: "YNAB" }),
+  ));
+  const member = render(false);
+  assert.match(member, /store sign-in details yet\. Ask the person who runs this server\./);
+  assert.doesNotMatch(member, /Open setup guide/);
+  const admin = render(true);
+  assert.match(admin, /Open setup guide/);
+  assert.doesNotMatch(admin, /Ask the person who runs this server/);
 });
 
 test("flat same-name rows expose different way descriptions and accessible link names", () => {
@@ -309,4 +361,15 @@ test("flat same-name rows expose different way descriptions and accessible link 
   assert.match(html, />From your signed-in browser</);
   assert.match(html, />With an access token</);
   assert.doesNotMatch(html, />Example \(Browser Sign-In\)</);
+});
+
+test("the existing-account action uses the wrapping trailing link on a phone", (t) => {
+  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
+  const dom = new JSDOM(html);
+  t.after(() => dom.window.close());
+  const action = dom.window.document.querySelector('[data-testid="add-source-row-chase"] .rr-g-add-way > .rr-g-row__trail > a');
+  assert.equal(action?.textContent, "Add another account");
+  const css = readFileSync(new URL("../../../../styles/grammar.css", import.meta.url), "utf8");
+  assert.match(css, /@media \(max-width: 600px\) \{\s*\.rr-g-record-name \{[^}]*\}\s*\.rr-g-row\.rr-g-add-way\[data-mark\] \{[^}]*fit-content\(45%\)/);
+  assert.match(css, /\.rr-g-add-way > \.rr-g-row__trail > a \{[^}]*white-space:\s*normal/);
 });

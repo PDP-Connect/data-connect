@@ -447,8 +447,14 @@ async function capture(
 ): Promise<{ records: ShotRecord[]; failures: SceneFailure[] }> {
   const records: ShotRecord[] = []
   const failures: SceneFailure[] = []
-  const storageState = await owner.storageState()
   const pages = scene.pages.filter(page => !options.pageFilter || options.pageFilter.test(page.path))
+  if (pages.some(page => page.captureFault === "loading-after-deadline")) {
+    // Finish the browser's account check before delaying the page's own read.
+    // Login can redirect before the browser has received its account CSRF cookie.
+    const account = await owner.request.get(`${stack.baseUrl}/owner/sessions?view=account`, { headers: { Accept: "application/json" } })
+    if (!account.ok()) throw new SceneError("scene", `The account check before the loading capture returned ${account.status()}`, "Check the scene's owner sign-in")
+  }
+  const storageState = await owner.storageState()
   // Who looks at each page: the admin, a person who joined, or nobody signed in.
   const viewerStates = new Map<string, Awaited<ReturnType<BrowserContext["storageState"]>>>()
   for (const viewer of new Set(pages.flatMap(page => (page.signedInAs && !page.signedOut ? [page.signedInAs] : []))))

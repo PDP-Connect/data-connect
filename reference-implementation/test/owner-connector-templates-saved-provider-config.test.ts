@@ -21,6 +21,7 @@ import test from "node:test";
 import { startServer as startServerUntyped } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -107,6 +108,10 @@ test("connector templates use the Google sign-in details saved in Settings, not 
     assert.ok(postgresUrl, "PostgreSQL test profile requires a dedicated database");
   }
 
+  const manifest = readShippedPolyfillManifest("google_calendar.json");
+  // The app settings page offers the settings of installed connectors, so the calendar connector is installed,
+  // then registered as the installer does.
+  const uninstall = await installReleasesForServer([manifest]);
   const server = await startServerUntyped({
     asPort: 0,
     autoEnrollEligibleSchedules: false,
@@ -123,7 +128,6 @@ test("connector templates use the Google sign-in details saved in Settings, not 
   const rsUrl = `http://localhost:${server.rsPort}`;
 
   try {
-    const manifest = readShippedPolyfillManifest("google_calendar.json");
     const registered = await fetch(`${asUrl}/connectors`, {
       body: JSON.stringify(manifest),
       headers: { "Content-Type": "application/json" },
@@ -164,5 +168,6 @@ test("connector templates use the Google sign-in details saved in Settings, not 
     assert.deepEqual(afterReadiness.blockers, []);
   } finally {
     await closeTestServer(server);
+    uninstall();
   }
 });

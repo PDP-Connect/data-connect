@@ -7,7 +7,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { addSourceBlockCopy, browserSetupBlock } from "./connect-copy.ts";
-import { CannotBeAddedHere, ConnectTask } from "./connect-parts.tsx";
+import { AccountNameField, CannotBeAddedHere, ConnectTask } from "./connect-parts.tsx";
 
 Object.assign(globalThis, { React });
 
@@ -53,4 +53,21 @@ test("unavailable sign-in options show retry instead of an incomplete form", asy
   assert.match(html, /Sign-in options could not be loaded/);
   assert.match(html, /Try again/);
   assert.doesNotMatch(html, /<form/);
+});
+
+test("missing sign-in storage shows whom to ask unless the server says this person runs it", () => {
+  const render = (admin: boolean) => renderToStaticMarkup(
+    <AppRouterContext.Provider value={{ refresh() {} } as never}>
+      <CannotBeAddedHere block={addSourceBlockCopy("Example", "sign-in-storage", [], admin)} connectorKey="example" name="Example" />
+    </AppRouterContext.Provider>,
+  );
+  assert.match(render(false), /store sign-in details yet\. Ask the person who runs this server\./);
+  assert.doesNotMatch(render(false), /Open setup guide/);
+  assert.match(render(true), /Open setup guide/);
+});
+
+test("the name box offers its example as an example, never as a name that looks typed", () => {
+  const html = renderToStaticMarkup(<AccountNameField accounts={[{ connectionId: "cin_a", displayName: "Steam" }]} fieldName="display_name" name="Steam" />);
+  assert.match(html, /placeholder="For example: Steam, work"/);
+  assert.doesNotMatch(html, /value=/);
 });

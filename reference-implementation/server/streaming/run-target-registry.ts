@@ -60,6 +60,7 @@
  *    not what idempotent re-PUT means.
  */
 
+import { isThisDeviceHost } from "../this-device-host.ts";
 import { createHash, timingSafeEqual } from "node:crypto";
 
 type JsonPrimitive = null | boolean | number | string;
@@ -267,8 +268,10 @@ interface RouteStringField {
 const DEFAULT_TTL_MS = 60 * 60 * 1000; // 1 hour
 const DEFAULT_SWEEP_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
 
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost"]);
-const NEKO_PRIVATE_HOSTS = new Set([...LOOPBACK_HOSTS, "neko"]);
+/** This device, or the private Compose service host `neko`. */
+function isNekoPrivateHost(host: string): boolean {
+  return host === "neko" || isThisDeviceHost(host);
+}
 const WS_PROTOCOLS = new Set(["ws:", "wss:"]);
 const HTTP_PROTOCOLS = new Set(["http:", "https:"]);
 const BEARER_TOKEN_PATTERN = /^Bearer\s+(.+)$/i;
@@ -447,7 +450,7 @@ function validateWsUrl(wsUrl: unknown): { host: string; port: string } {
   // chatgpt connector via PDPP_CHATGPT_REMOTE_CDP_URL) to register page
   // handoffs that point at neko's Chromium. base_url already permits
   // this host for the same reason; the asymmetry was an oversight.
-  if (!NEKO_PRIVATE_HOSTS.has(host)) {
+  if (!isNekoPrivateHost(host)) {
     throw new RunTargetError("run_target_non_loopback", "wsUrl host must be 127.0.0.1, localhost, or neko");
   }
   return { host, port: defaultPort(parsed) };
@@ -700,7 +703,7 @@ function assertNekoDescriptorApproved(
   { host, port, cdpHost, cdpPort, runId, interactionId }: NekoApprovalContext,
   isNekoDescriptorApproved: NekoDescriptorApproval | null
 ): void {
-  if (NEKO_PRIVATE_HOSTS.has(host) && (cdpHost === null || NEKO_PRIVATE_HOSTS.has(cdpHost))) {
+  if (isNekoPrivateHost(host) && (cdpHost === null || isNekoPrivateHost(cdpHost))) {
     return;
   }
   if (

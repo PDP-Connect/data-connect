@@ -51,7 +51,6 @@ export const signInCopy = {
 export const keyCopy = {
   picker: "Enter a key",
   lead: (name: string) => `${name} gives you a key that lets DataConnect read your data.`,
-  whereToFind: "Where to find it",
   storage: (name: string, home: DataHome) =>
     `Your key is stored encrypted ${dataHomePhrase(home)}. It is sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in keys yet.",
@@ -62,7 +61,6 @@ export const keyCopy = {
 } as const;
 
 export const savedSignInCopy = {
-  help: "Sign-in help",
   picker: signInCopy.detailsStep,
   storage: (name: string, home: DataHome) =>
     `Your sign-in details are stored encrypted ${dataHomePhrase(home)}. They are sent only to ${name}.`,
@@ -82,6 +80,20 @@ export const fileCopy = {
   addTo: (existingName: string) => `Add to ${existingName}`,
   separate: "Keep as a separate data source",
 } as const;
+
+/** The file is not the kind the data source declares (by its name or type, or by what is inside it). */
+export function isWrongFileKind(code: string | undefined): boolean {
+  return code === "import_file_unsupported" || code === "import_file_name_rejected";
+}
+
+/** "This isn’t a Strava account export." The label is the data source's own declared upload label. */
+export function notThisKindOfFile(label: string): string {
+  return `This isn’t ${/^[aeiou]/i.test(label.trim()) ? "an" : "a"} ${label.trim()}.`;
+}
+
+export function youChoseFile(fileName: string): string {
+  return `You chose: ${fileName}`;
+}
 
 /** Only authored sentences reach the form. Service messages can include paths or file contents. */
 export function fileRejectionCopy(code: string | undefined, name: string, fallback: string = fileCopy.unknownError): string {
@@ -172,7 +184,14 @@ export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect
 
 const chooseAnother = { href: "/data-sources/add", label: "Choose another data source" } as const;
 
-export function addSourceBlockCopy(name: string, kind: AddSourceBlockKind, settings?: readonly string[]): AddSourceBlock {
+/** Whoever does not run the server cannot change it: they are told whom to ask, and shown no setup steps. */
+export const askWhoRunsThisServer = "Ask the person who runs this server.";
+
+/**
+ * `youRunThisServer` is the server's own answer about the person asking; anything but a confirmed `true`
+ * (a member, an unread answer) is treated as "does not run it". It changes only the words and the link shown.
+ */
+export function addSourceBlockCopy(name: string, kind: AddSourceBlockKind, settings?: readonly string[], youRunThisServer = false): AddSourceBlock {
   switch (kind) {
     case "provider-settings":
       return {
@@ -181,13 +200,12 @@ export function addSourceBlockCopy(name: string, kind: AddSourceBlockKind, setti
         message: `Sign-in for ${name} needs to be set up on this server.`,
       };
     case "key-storage":
-    case "sign-in-storage":
-      return {
-        checkAgain: true,
-        links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }],
-        message: kind === "key-storage" ? keyCopy.storageNotReady : savedSignInCopy.storageNotReady,
-        settings,
-      };
+    case "sign-in-storage": {
+      const notReady = kind === "key-storage" ? keyCopy.storageNotReady : savedSignInCopy.storageNotReady;
+      return youRunThisServer
+        ? { checkAgain: true, links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }], message: notReady, settings }
+        : { checkAgain: true, links: [], message: `${notReady} ${askWhoRunsThisServer}` };
+    }
     case "browser-host":
       return { checkAgain: false, links: [chooseAnother], message: `This server can't open the browser ${name} needs.` };
     case "host":
@@ -237,14 +255,14 @@ export function browserSetupBlock(name: string, reason: ConnectorReadinessReason
 
 export const accountCopy = {
   nameLabel: "Name for this account",
-  /** e.g. "Amazon, work" */
-  namePlaceholder: (name: string) => `${name}, work`,
+  /** An example, worded as one so that it cannot be read as a typed name: "For example: Amazon, work". */
+  namePlaceholder: (name: string) => `For example: ${name}, work`,
   already: "You already have",
   addsAnother: "This adds another account.",
 } as const;
 
 export function newServiceNote(name: string): string {
-  return `${name} is new here. It works in our tests, but it has not been tried with many accounts yet.`;
+  return `${name} is new in DataConnect. It has not been tried with many accounts yet.`;
 }
 
 /** True for the tiers the design calls new: development and preview. */
@@ -256,7 +274,7 @@ export function isNewService(tier: string | null | undefined): boolean {
 export function acceptedFilesLine(extensions: readonly string[], names: readonly string[], maxBytes: number | null | undefined): string {
   const accepted = [...names, ...extensions].join(", ");
   const size = maxBytes ? `, up to ${formatBytes(maxBytes)} each` : "";
-  return `Accepted: ${accepted || "the file the service exports"}${size}.`;
+  return `Accepted: ${accepted || "the file the data source exports"}${size}.`;
 }
 
 export function formatBytes(bytes: number): string {
