@@ -496,7 +496,6 @@ test("with scripts on, Pick a date waits for a day the server accepts, and the g
     const box = mustExist(p.sourceBoxIn(mustExist(p.sources()[0], "source")), "source checkbox");
     box.checked = true;
     p.fire(box, "change");
-    tickConfirmation(p);
     const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
     const note = () => p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent;
     const endDate = mustExist(p.form.querySelector('input[name="grant_end_date"]'), "the date field");
@@ -514,6 +513,7 @@ test("with scripts on, Pick a date waits for a day the server accepts, and the g
     const end = `${date}T23:59:59.999Z`;
     endDate.value = date;
     p.fire(endDate, "change");
+    tickConfirmation(p); // The person ticks "This is what I want to share." once the day is picked.
     const digest = mustExist(await p.awaitDecisionDigest(), "the page hashes the picked day");
     assert.equal(allow.disabled, false);
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
@@ -595,10 +595,10 @@ test("with a picked day, Clear greys Allow and Don't allow issues nothing", asyn
     const box = mustExist(p.sourceBoxIn(mustExist(p.sources()[0], "source")), "source checkbox");
     box.checked = true;
     p.fire(box, "change");
-    tickConfirmation(p);
     const custom = mustExist(p.form.querySelector('input[name="grant_duration"][value="custom"]'), "Pick a date");
     custom.checked = true;
     p.fire(custom, "change");
+    tickConfirmation(p);
     await p.awaitDecisionDigest();
     const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
     assert.equal(allow.disabled, false);
