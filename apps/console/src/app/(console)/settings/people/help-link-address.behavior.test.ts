@@ -64,11 +64,12 @@ test("with no address left that another device can open, the admin is pointed to
 
   cookie = admin;
   const { helpSignIn } = await import("./people-actions.ts");
-  const { HELP_LINK_ADDRESS_GONE } = await import("../sign-in-help/sign-in-help-words.ts");
-  assert.deepEqual(await helpSignIn(b.id), { ok: false, message: HELP_LINK_ADDRESS_GONE });
-  // B has no recovery code here, so the advice must not depend on one.
-  assert.ok(!HELP_LINK_ADDRESS_GONE.includes("recovery code"), HELP_LINK_ADDRESS_GONE);
-  assert.ok(HELP_LINK_ADDRESS_GONE.includes("Forgot password page"), HELP_LINK_ADDRESS_GONE);
+  const { helpLinkAddressGone } = await import("../sign-in-help/sign-in-help-words.ts");
+  // The dialog names the person, as the People list shows them; the action only says why no link was made.
+  assert.deepEqual(await helpSignIn(b.id), { ok: false, addressGone: true });
+  // The ruled words (design lead, #1418). B has no recovery code here, so the advice does not depend on one.
+  assert.equal(helpLinkAddressGone("Bea"),
+    "Bea turned on sign-in help at an address this server no longer uses, so a link would not work. They can find other ways back in on the Forgot password page.");
 
   const activity = await (await fetch(new URL("/owner/sign-in-help/activity", world.asUrl), {
     headers: { Accept: "application/json", Cookie: admin },

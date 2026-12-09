@@ -3,7 +3,7 @@
 
 // The words a person reads about admin help, on the real pages, against a real server: the setting in
 // Settings › My sign-in, and the page a help link opens when it is opened in another browser or at an
-// address the server no longer uses. Only the browser around the link page is a stand-in (JSDOM); its calls go to
+// address other than the one where help was turned on. Only the browser around the link page is a stand-in (JSDOM); its calls go to
 // the real server with the cookie and the address that browser would send.
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
@@ -142,7 +142,7 @@ test("the admin-help words, on the real setting and link pages", async (t) => {
     assert.ok(!elsewhere.text.includes("recovery code"), elsewhere.text);
     assert.deepEqual(elsewhere.actions, otherWays);
     const moved = await openLink(world, link, "https://a-new-address.example", bBrowser);
-    assert.ok(moved.text.includes("This link no longer works, because this server’s address has changed."), moved.text);
+    assert.ok(moved.text.includes("This link works only at the address where you turned on sign-in help. Open it there."), moved.text);
     assert.ok(!moved.text.includes("recovery code"), moved.text);
     assert.deepEqual(moved.actions, otherWays);
   });
@@ -165,10 +165,10 @@ test("the admin-help words, on the real setting and link pages", async (t) => {
     assert.equal(page.hasPasswordField, false);
   });
 
-  await t.test("opened at an address the server no longer uses: the ruled sentence and one way on, the recovery code", async () => {
+  await t.test("opened at an address other than the one help was turned on at: the ruled sentence and one way on, the recovery code", async () => {
     const page = await openLink(world, link, "https://a-new-address.example", bBrowser);
     assert.ok(page.text.includes(words.LINK_ADDRESS_CHANGED), page.text);
-    assert.equal(words.LINK_ADDRESS_CHANGED, "This link no longer works, because this server’s address has changed. Use your recovery code to sign in.");
+    assert.equal(words.LINK_ADDRESS_CHANGED, "This link works only at the address where you turned on sign-in help. Open it there, or use your recovery code to sign in.");
     assert.deepEqual(page.actions, onlyRecovery);
     assert.equal(page.hasPasswordField, false);
   });
