@@ -11,13 +11,15 @@ mock.module("../../lib/ref-client.ts",{exports:{getRunStatus:async()=>status,get
 mock.module("server-only",{namedExports:{}});
 import * as navigation from "next/navigation";
 mock.module("next/navigation",{namedExports:{...navigation,useRouter:()=>({refresh(){},replace(){}})}});
-mock.module("../../history/server-day.ts",{exports:{readPersonLanguage: async () => "en-US", readPersonOffset:async()=>120}});
+mock.module("../../history/server-day.ts",{exports:{readPersonLanguage: async () => "en-US", readPersonClock: async () => ({ offset: 120, timeZone: "Europe/Helsinki" })}});
 mock.module("../../history/load-sources.ts",{exports:{loadHistorySources:async()=>[{id:"mail-account",connector:"gmail",name:"Gmail (work)",interruptedRunId}],sourceName:()=>"Gmail (work)"}});
 test("an old sync remains readable without retained events and does not invent kinds or a trigger",async()=>{
   const {loadOneSync}=await import("./load-one-sync.ts");
-  const {model,offset}=await loadOneSync("old-sync",{});
+  const {model,offset,zone}=await loadOneSync("old-sync",{});
+  assert.equal(zone, "Europe/Helsinki");
   assert.equal(offset,120); assert.equal(model?.outcome,"finished"); assert.equal(model?.total,14);
   assert.equal(model?.kinds,null); assert.equal(model?.trigger,null); assert.equal(model?.connection,"mail-account");
+  assert.equal(model?.permanentlyRejected, null);
 });
 test("the current handle's liveness overrides an older durable result",async()=>{
   status={object:"run_status",connector_id:"gmail",connector_instance_id:"mail-account",failure:null,links:{timeline:""},record_outcomes: { permanently_rejected: null, unaccounted_by_stream: {} },started_at:row.started_at,completed_at:null,status:"active",terminal_reason:null,trace_id:null};
@@ -57,6 +59,60 @@ test("a gap the run recorded still counts when the persisted missing list is pre
   assert.match(noStream.text, /Not copied this time/);
   status = { ...base, known_gaps: [] } as unknown as RunStatusEnvelope;
   assert.doesNotMatch((await text("gap-sync")).text, /Some records weren|set it aside/);
+});
+
+async function renderRejectionHistory(permanentlyRejected: number | null, copied = 14) {
+  interruptedRunId = undefined;
+  persisted = { ...row, id: "records-sync", outcome: "finished", records: copied, missing: [] };
+  status = {
+    object: "run_status",
+    connector_id: persisted.connector_id,
+    connector_instance_id: persisted.connection_id,
+    failure: null,
+    links: { timeline: "" },
+    record_outcomes: { permanently_rejected: permanentlyRejected, unaccounted_by_stream: {} },
+    started_at: persisted.started_at,
+    completed_at: persisted.completed_at,
+    status: "completed",
+    terminal_reason: null,
+    trace_id: null,
+  };
+  const { loadOneSync } = await import("./load-one-sync.ts");
+  const { OneSyncView } = await import("./one-sync-view.tsx");
+  const React = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  (globalThis as typeof globalThis & { React: typeof React }).React = React;
+  const { model, offset, language, zone, now } = await loadOneSync("records-sync", {});
+  assert.ok(model);
+  const markup = renderToStaticMarkup(React.createElement(OneSyncView, { model, offset, language, zone, now }));
+  const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(markup, /href="\/sync-history\/records-sync\/technical"[^>]*>Technical details<\/a>/);
+  return { model, text };
+}
+
+test("history shows the server's rejection count instead of Finished, with its Technical details link", async () => {
+  const { model, text } = await renderRejectionHistory(3);
+  assert.equal(model.permanentlyRejected, 3);
+  assert.equal(text.match(/DataConnect couldn’t save 3 records\./g)?.length, 1);
+  assert.doesNotMatch(text, /\bFinished\.|\bTry again\b|\bSync again\b/);
+  assert.match(text, /Copied 14 records\./);
+  const allRejected = await renderRejectionHistory(4, 0);
+  assert.match(allRejected.text, /DataConnect couldn’t save 4 records\./);
+  assert.doesNotMatch(allRejected.text, /Nothing to copy/);
+});
+
+test("history keeps Finished for a known zero rejected records", async () => {
+  const { model, text } = await renderRejectionHistory(0);
+  assert.equal(model.permanentlyRejected, 0);
+  assert.match(text, /Finished\./);
+  assert.doesNotMatch(text, /DataConnect couldn’t save/);
+});
+
+test("history does not claim a count when the server does not know how many it rejected", async () => {
+  const { model, text } = await renderRejectionHistory(null);
+  assert.equal(model.permanentlyRejected, null);
+  assert.match(text, /Finished\./);
+  assert.doesNotMatch(text, /DataConnect couldn’t save|0 records\b/);
 });
 
 test("finished sync fixtures place a kind exactly once and say only what its schedule can do", async () => {

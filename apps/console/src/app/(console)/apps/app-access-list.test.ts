@@ -87,7 +87,7 @@ test("the app's read time is the same on both sides of a hydration clock boundar
   assert.equal(hydrated, html);
 });
 
-test("Apps appends the nearest live deadline and keeps the existing row facts", () => {
+test("Apps appends the nearest live deadline, however far away, and keeps the existing row facts", () => {
   const [app] = buildAppPractice("one").apps;
   assert.ok(app);
   const [source] = app.sourceAccess;
@@ -99,7 +99,11 @@ test("Apps appends the nearest live deadline and keeps the existing row facts", 
   const permanent = { ...source, in_force: true, expires_at: null };
   const render = (sourceAccess: typeof app.sourceAccess, viewerClock: typeof clock | null = clock) =>
     renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now, clock: viewerClock, apps: [{ ...app, lastRead: null, sourceAccess }] }));
-  assert.match(render([late, permanent, soon]), /Never read · Gmail · Ends Dec 3 at 06:23/);
-  assert.doesNotMatch(render([late, permanent]), /Ends /);
+  // Times in the reader's language (ICU may put a narrow space before AM/PM).
+  const plain = (html: string) => html.replace(/\s/gu, " ");
+  assert.match(plain(render([late, permanent, soon])), /Never read · Gmail · Ends Dec 3 at 6:23 AM/);
+  // An end a week away is said too, not only one in the coming week.
+  assert.match(plain(render([late, permanent])), /Never read · Gmail · Ends Dec 10 at 12:00 PM/);
+  assert.doesNotMatch(render([permanent]), /Ends /);
   assert.doesNotMatch(render([soon], null), /Ends /);
 });

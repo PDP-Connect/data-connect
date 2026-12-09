@@ -2105,7 +2105,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE TABLE IF NOT EXISTS connectors (
         connector_id TEXT PRIMARY KEY,
         manifest JSONB NOT NULL,
-        created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
+        created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       );
 
       CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
@@ -2118,6 +2118,13 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE TABLE IF NOT EXISTS connector_installs (
         connector_id TEXT PRIMARY KEY,
         record_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS connector_auto_update_state (
+        state_key TEXT PRIMARY KEY,
+        state_json TEXT NOT NULL,
+        version INTEGER NOT NULL,
         updated_at TEXT NOT NULL
       );
 
@@ -2181,7 +2188,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         owner_subject_id TEXT PRIMARY KEY,
         pending_payload_bytes BIGINT NOT NULL DEFAULT 0 CHECK (pending_payload_bytes >= 0),
         pending_receipt_count BIGINT NOT NULL DEFAULT 0 CHECK (pending_receipt_count >= 0),
-        updated_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
+        updated_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       );
 
       CREATE TABLE IF NOT EXISTS record_rejections (
@@ -2816,7 +2823,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         token_kind TEXT NOT NULL,
         expires_at TEXT,
         revoked BOOLEAN NOT NULL DEFAULT FALSE,
-        created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
+        created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       );
       CREATE INDEX IF NOT EXISTS idx_pg_tokens_grant_id
         ON tokens(grant_id);
@@ -3119,8 +3126,10 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
         adopted_subject_id TEXT,
-        inviting_allowed_at BIGINT
+        inviting_allowed_at BIGINT,
+        instance_identity_fingerprint TEXT
       );
+      ALTER TABLE people_install_state ADD COLUMN IF NOT EXISTS instance_identity_fingerprint TEXT;
 
 
       CREATE TABLE IF NOT EXISTS people_invites (
@@ -3128,8 +3137,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         token_hash TEXT NOT NULL UNIQUE,
         inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
         name       TEXT NOT NULL,
-        expires_at BIGINT NOT NULL
+        expires_at BIGINT NOT NULL,
+        idempotency_key_hash TEXT,
+        closed_at  BIGINT
       );
+      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS idempotency_key_hash TEXT;
+      -- Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
+      ALTER TABLE people_invites ADD COLUMN IF NOT EXISTS closed_at BIGINT;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash
+        ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL;
 
       CREATE TABLE IF NOT EXISTS people_oidc_config (
         slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
@@ -3416,7 +3432,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         note TEXT,
         superseded_at TEXT,
         superseded_by_horizon_id TEXT,
-        created_at TEXT NOT NULL DEFAULT (now()::text)
+        created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       );
 
       -- At most one CURRENT (non-superseded) horizon per (connection, stream).
@@ -3458,7 +3474,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         replay_identity_json TEXT,
         payload_digest TEXT,
         event_id TEXT,
-        created_at TEXT NOT NULL DEFAULT (now()::text),
+        created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),
         PRIMARY KEY (run_id, stream)
       );
 
@@ -3981,7 +3997,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         query_digest TEXT NOT NULL,
         plan_hash TEXT NOT NULL,
         results_json JSONB NOT NULL,
-        created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
+        created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       );
 
       CREATE TABLE IF NOT EXISTS lexical_search_meta (
@@ -4010,7 +4026,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         query_digest TEXT NOT NULL,
         plan_hash TEXT NOT NULL,
         results_json JSONB NOT NULL,
-        created_at TEXT NOT NULL DEFAULT (now() AT TIME ZONE 'utc')::text
+        created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       );
 
       DO $$
@@ -4050,7 +4066,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         updated_at TEXT NOT NULL
       );
       INSERT INTO semantic_hnsw_index_build(build_key, state, updated_at)
-      VALUES ('semantic_hnsw', 'pending', (now() AT TIME ZONE 'utc')::text)
+      VALUES ('semantic_hnsw', 'pending', to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
       ON CONFLICT (build_key) DO NOTHING;
 
       CREATE TABLE IF NOT EXISTS semantic_search_backfill_progress (
@@ -5460,7 +5476,7 @@ async function updateSemanticHnswBuildState(
             started_at = COALESCE($3, started_at),
             completed_at = $4,
             last_error = $5,
-            updated_at = (now() AT TIME ZONE 'utc')::text
+            updated_at = to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
       WHERE build_key = 'semantic_hnsw'`,
     [
       values.state,
@@ -8955,7 +8971,7 @@ async function migratePostgresRetiredCollectionSourceField(client: PoolClient): 
           if (next.changed) {
             await client.query(`INSERT INTO connector_activation_source_identity_evidence
               (connector_id,old_activation_id,canonical_manifest_json,preserved_at)
-              VALUES($1,$2,$3,clock_timestamp()::text) ON CONFLICT DO NOTHING`,
+              VALUES($1,$2,$3,to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) ON CONFLICT DO NOTHING`,
             [connectorId, row.activation_id, next.oldCanonicalManifestJson]);
             await client.query(`UPDATE connector_activations SET record_json=$1,canonical_manifest_json=$2,
               manifest_revision=$3,activation_id=$4 WHERE connector_id=$5 AND activation_id=$6`,
@@ -9007,7 +9023,7 @@ async function migratePostgresRetiredCollectionSourceField(client: PoolClient): 
         return;
       }
       await client.query(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
-        VALUES($1,'complete',1,$2::bigint,clock_timestamp()::text,clock_timestamp()::text,clock_timestamp()::text)
+        VALUES($1,'complete',1,$2::bigint,to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'),to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
         ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=storage_migration_ledger.attempt_count+1,
           changed_rows=EXCLUDED.changed_rows,updated_at=EXCLUDED.updated_at,completed_at=EXCLUDED.completed_at`,
       [RETIRED_SOURCE_FIELD_MIGRATION_ID, changedRows]);

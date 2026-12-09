@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, fieldForRole, humanRecordTitle, humanizeFieldLabel, isPageCode, parseFieldRole, type PreviewKind, type RecordPreview, recordWebUrl, rowPrimary } from "@pdpp/display";
-import { isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { fieldPolicyOf, isFieldGranted, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { resolveRecordTitle } from "../../../../explore/explore-presentation.ts";
 import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
 import { declaredActorValues, readingActorDecision } from "../../../lib/reading-view.ts";
@@ -46,9 +46,8 @@ type DetailCapability = {
 };
 
 /**
- * The detail route receives both live access metadata and the connector's
- * installed declarations. The live grant wins (including explicit denials);
- * a missing live role does not erase the installed presentation declaration.
+ * Apply the same policy as the route before deriving any display value. A manifest may
+ * supply a role for a visible field; it cannot make a denied or unchecked field visible.
  */
 export function recordDetailModel(
   data: Record<string, unknown>,
@@ -60,6 +59,8 @@ export function recordDetailModel(
   fieldTypes?: Parameters<typeof buildRecordPreview>[2],
   identifiers: ReadonlySet<string> = new Set(),
 ) {
+  const policy = fieldPolicyOf({ field_capabilities: live });
+  const visible = omitWithheldFields(data, policy) ?? {};
   const fieldCapabilities = [...new Set([...Object.keys(live ?? {}), ...Object.keys(properties ?? {})])].map(name => {
     const capability = live?.[name];
     const property = properties?.[name];
@@ -67,15 +68,13 @@ export function recordDetailModel(
     return {
       currency: typeof capability?.currency === "string" ? capability.currency : undefined,
       currency_field: typeof capability?.currency_field === "string" ? capability.currency_field : undefined,
-      granted: isFieldGranted(capability),
+      granted: policy !== null && isFieldGranted(capability),
       name,
       role: typeof capability?.role === "string" ? capability.role : typeof declared === "string" ? declared : undefined,
       schema: property ?? capability?.schema,
       type: typeof capability?.type === "string" ? capability.type : undefined,
     };
   });
-  const denied = new Set(fieldCapabilities.filter(field => !field.granted).map(field => field.name));
-  const visible = denied.size ? Object.fromEntries(Object.entries(data).filter(([name]) => !denied.has(name))) : data;
   const declaredRoles = Object.fromEntries(fieldCapabilities.flatMap(({ granted, name, role }) => {
     const parsed = granted ? parseFieldRole(role) : null;
     return parsed ? [[name, parsed]] : [];

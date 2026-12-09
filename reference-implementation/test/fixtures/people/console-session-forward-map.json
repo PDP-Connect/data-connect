@@ -294,6 +294,10 @@
 			"AS GET /owner/session",
 			"AS POST /owner/people/first-invite"
 		],
+		"console action (console)/settings/people/people-actions.ts#claimUnassigned": [
+			"AS GET /owner/session",
+			"AS POST /owner/people/claim-unowned"
+		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
 			"AS GET /owner/login",
 			"AS GET /owner/people/invites",
@@ -408,6 +412,14 @@
 			"AS POST /owner/login",
 			"RS POST /v1/owner/connector-install/install-for-add"
 		],
+		"console action (console)/sources/add/connector-install-actions.ts#readConnectorUpdateBatchAction": [
+			"AS GET /owner/login",
+			"AS GET /owner/session",
+			"AS POST /oauth/owner_bearer",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/connector-install/update-batch",
+			"RS POST /v1/owner/connector-install/update-batch"
+		],
 		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": [
 			"AS GET /owner/login",
 			"AS GET /owner/session",
@@ -428,6 +440,21 @@
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"RS POST /v1/owner/connector-install/local-sources/select"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#setAutoUpdateAction": [
+			"AS GET /owner/login",
+			"AS GET /owner/session",
+			"AS POST /oauth/owner_bearer",
+			"AS POST /owner/login",
+			"RS POST /v1/owner/connector-install/auto-update/settings"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#startConnectorUpdateBatchAction": [
+			"AS GET /owner/login",
+			"AS GET /owner/session",
+			"AS POST /oauth/owner_bearer",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/connector-install/update-batch",
+			"RS POST /v1/owner/connector-install/update-batch"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": [
 			"AS GET /owner/login",
@@ -461,10 +488,12 @@
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -572,12 +601,14 @@
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -756,12 +787,14 @@
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/readiness",
@@ -784,6 +817,7 @@
 			"AS GET /_ref/connectors/:connectorId/manual-upload-setup",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
 			"AS GET /_ref/manual-upload/artifacts/:artifactId",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
@@ -792,6 +826,7 @@
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -801,12 +836,14 @@
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -816,6 +853,7 @@
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
@@ -824,6 +862,7 @@
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -859,12 +898,14 @@
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -881,6 +922,7 @@
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
 			"AS GET /_ref/device-exporters",
 			"AS GET /_ref/device-exporters/source-instances",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
@@ -889,6 +931,7 @@
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
 			"AS PUT /_ref/connectors/:connectorId/schedule",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -953,20 +996,23 @@
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
 			"AS PUT /_ref/connectors/:connectorId/schedule",
+			"RS GET /v1/owner/connector-install/auto-update",
+			"RS GET /v1/owner/connector-install/status",
 			"RS POST /v1/owner/connector-install/update"
 		],
 		"console page /data-sources/add": [
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
-			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
 			"RS GET /v1/owner/connector-templates"
 		],
@@ -975,6 +1021,7 @@
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
 			"AS GET /_ref/device-exporters/source-instances",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
@@ -982,6 +1029,7 @@
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -1130,6 +1178,7 @@
 			"AS GET /_ref/device-exporters/diagnostics",
 			"AS GET /_ref/event-subscriptions",
 			"AS GET /_ref/runs",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/password",
 			"AS GET /owner/session",
@@ -1140,6 +1189,7 @@
 			"AS POST /owner/logout",
 			"RS GET /v1/owner/app-config",
 			"RS GET /v1/owner/autostart",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
@@ -1152,18 +1202,23 @@
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
+			"RS GET /v1/owner/connector-install/auto-update",
 			"RS GET /v1/owner/connector-install/catalog",
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
+			"RS GET /v1/owner/connector-install/update-batch",
 			"RS GET /v1/owner/connector-templates",
+			"RS POST /v1/owner/connector-install/auto-update/settings",
 			"RS POST /v1/owner/connector-install/uninstall",
-			"RS POST /v1/owner/connector-install/update"
+			"RS POST /v1/owner/connector-install/update",
+			"RS POST /v1/owner/connector-install/update-batch"
 		],
 		"console page /settings/for-developers": [
 			"AS GET /owner/session",
@@ -1210,6 +1265,14 @@
 			"AS POST /owner/people/invites",
 			"AS POST /owner/people/invites/:inviteId/cancel",
 			"RS GET /v1/owner/reachability/state"
+		],
+		"console page /settings/people/before-invite": [
+			"AS GET /owner/people/first-invite",
+			"AS GET /owner/session",
+			"AS GET /owner/sessions",
+			"AS POST /owner/logout",
+			"AS POST /owner/people/claim-unowned",
+			"AS POST /owner/people/first-invite"
 		],
 		"console page /settings/remote-access": [
 			"AS GET /_ref/server-address",
@@ -1326,6 +1389,10 @@
 		],
 		"console route GET /api/connect-outcome": [
 			"AS GET /_ref/approvals/:approvalId/outcome",
+			"AS GET /owner/session"
+		],
+		"console route GET /api/connect-questions": [
+			"AS GET /_ref/app-access/connect-questions",
 			"AS GET /owner/session"
 		],
 		"console route GET /api/connect-read": [
@@ -1565,6 +1632,9 @@
 		"console action (console)/settings/people/people-actions.ts#checkFirstInvite": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
 		],
+		"console action (console)/settings/people/people-actions.ts#claimUnassigned": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
+		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
@@ -1677,6 +1747,9 @@
 		"console action (console)/sources/add/connector-install-actions.ts#installConnectorAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
 		],
+		"console action (console)/sources/add/connector-install-actions.ts#readConnectorUpdateBatchAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
 		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
 		],
@@ -1684,6 +1757,12 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#setAutoUpdateAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#startConnectorUpdateBatchAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#uninstallConnectorAction": [
@@ -1700,7 +1779,8 @@
 		],
 		"console action (console)/sources/add/service-ready-actions.ts#serviceReadinessAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/service-ready-actions.ts#serviceReadinessAction)"
 		],
 		"console action (console)/syncs/[runId]/actions.ts#cancelRunAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)"
@@ -1937,7 +2017,8 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/add-source-header.tsx#AddSourceTask)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/service-ready-actions.ts#serviceReadinessAction)"
 		],
 		"console page /data-sources/technical/history": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
@@ -2011,7 +2092,10 @@
 		],
 		"console page /settings/people": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
+		],
+		"console page /settings/people/before-invite": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/remote-access": [
@@ -2076,6 +2160,9 @@
 			"a dynamic import() the walk does not follow (lib/ask/mcp/console-mcp-handler.ts#respond)"
 		],
 		"console route GET /api/connect-outcome": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console route GET /api/connect-questions": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console route GET /api/connect-read": [
@@ -2344,6 +2431,10 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
+		"console action (console)/settings/people/people-actions.ts#claimUnassigned": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1"
+		],
 		"console action (console)/settings/people/people-actions.ts#createInvite": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
@@ -2469,6 +2560,12 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
+		"console action (console)/sources/add/connector-install-actions.ts#readConnectorUpdateBatchAction": [
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
+		],
 		"console action (console)/sources/add/connector-install-actions.ts#reloadConnectorLocalSourceAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
@@ -2482,6 +2579,18 @@
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console action (console)/sources/add/connector-install-actions.ts#selectConnectorLocalSourceAction": [
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#setAutoUpdateAction": [
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
+			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
+		],
+		"console action (console)/sources/add/connector-install-actions.ts#startConnectorUpdateBatchAction": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -2715,6 +2824,7 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /data-sources/:connector": [
@@ -2725,6 +2835,7 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /data-sources/:connector/:stream": [
@@ -2891,6 +3002,11 @@
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@1",
 			"app/(console)/settings/reachability-forward.ts#forwardReachability@2"
 		],
+		"console page /settings/people/before-invite": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1"
+		],
 		"console page /settings/remote-access": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
@@ -2951,6 +3067,10 @@
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
 		"console route GET /api/connect-outcome": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
+		],
+		"console route GET /api/connect-questions": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],

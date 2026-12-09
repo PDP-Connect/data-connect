@@ -9,10 +9,11 @@ name: reference-implementation postgres
 # `people/*` stack branch, or a design/set1-on-integration-* branch (a
 # PostgreSQL-only break is caught on the PR), on every push to `integration`
 # (a merge that breaks it is seen on the merge commit), on the batch PR from
-# `integration` into `main`, and on PRs that change the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
+# `integration` into `main`, and on PRs that change the lane itself. Its `reference-implementation postgres passed`
+# job is a required check on integration (.github/required-checks.json). A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
-# `npm run test:postgres` starts a disposable cluster through test-sandbox
+# `pnpm run test:postgres` starts a disposable cluster through test-sandbox
 # (scripts/test-sandbox/README.md). The hosted runner has no bubblewrap
 # network namespace, so the cluster listens on the VM's own 127.0.0.1:55447;
 # the VM is disposable, which is what TEST_SANDBOX_PG_UNSAFE_HOST=1 accepts.
@@ -178,17 +179,17 @@ jobs:
 
       # The browser tests launch Patchright's bundled Chromium, as the app does.
       - name: Install Patchright Chromium
-        run: npx --no-install patchright install chromium
+        run: pnpm exec patchright install chromium
 
       - name: Build workspace packages
         if: steps.reference-dependencies.outputs.cache-hit == 'true'
-        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # pnpm install runs workspace prepare scripts on a cache miss. The installed
         # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
@@ -207,7 +208,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
           PDPP_WEB_BUILD_WORKERS: "1"
           NEXT_PUBLIC_ASK_E2E: ""
-        run: npm --prefix apps/console run build
+        run: pnpm --dir apps/console run build
 
       - name: Save Console build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/integration' && matrix.shard == 4 && steps.build-console.outcome == 'success' && steps.console-cache.outputs.cache-hit != 'true'
@@ -250,7 +251,7 @@ jobs:
             TEST_SANDBOX_SLICE_MEM=$(awk "/^MemTotal:/ { print int(\$2 * 1024 * 0.9) }" /proc/meminfo)
             export TEST_SANDBOX_SLICE_CPU TEST_SANDBOX_SLICE_MEM
             rm -f "${RUNNER_TEMP}/postgres-lane.success"
-            npm --prefix reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
+            pnpm --dir reference-implementation run test:postgres 2>&1 | tee "${RUNNER_TEMP}/postgres-lane.log"
             printf "%s\\n" success > "${RUNNER_TEMP}/postgres-lane.success"
           '
 
@@ -273,7 +274,7 @@ jobs:
             [ "$(ip -o link show | wc -l)" = 1 ] && ip -o link show | grep -qE "^[0-9]+: lo[:@]" \
               || { echo "::error::the private network must have lo and nothing else"; exit 1; }
             exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
-              npm --prefix reference-implementation run test:postgres:private-network
+              pnpm --dir reference-implementation run test:postgres:private-network
           '
 
       - name: Upload shard accounting receipt
@@ -291,7 +292,7 @@ jobs:
         timeout-minutes: 10
         env:
           TEST_SANDBOX_PG_UNSAFE_HOST: "1"
-        run: npm run test:seam:pr89 -- --backend postgresql
+        run: pnpm run test:seam:pr89 --backend postgresql
 
       - name: Upload verified PR89 receipt
         if: matrix.shard == 0
@@ -362,13 +363,13 @@ jobs:
 
       - name: Build workspace packages
         if: steps.reference-dependencies.outputs.cache-hit == 'true'
-        # npm ci runs workspace prepare scripts on a cache miss. The installed
+        # pnpm install runs workspace prepare scripts on a cache miss. The installed
         # tree cache does not store those outputs, so rebuild only after a hit.
         run: |
-          npm --prefix packages/connector-protocol run build
-          npm --prefix packages/collector-runtime run build
-          npm --prefix reference-implementation/vendor/read-core run build
-          npm --prefix reference-implementation/vendor/mcp-server run build
+          pnpm --dir packages/connector-protocol run build
+          pnpm --dir packages/collector-runtime run build
+          pnpm --dir reference-implementation/vendor/read-core run build
+          pnpm --dir reference-implementation/vendor/mcp-server run build
 
       - name: Remove stale console build output
         run: rm -rf apps/console/.next
@@ -380,7 +381,7 @@ jobs:
       - name: Build default Console output for comparison
         env:
           NEXT_TELEMETRY_DISABLED: "1"
-        run: npm --prefix apps/console run build
+        run: pnpm --dir apps/console run build
 
       - name: Verify custom Console distDir at runtime
         env:
@@ -470,3 +471,25 @@ jobs:
           [[ "$RUN_LANE" == true ]] || { echo "::error::missing PostgreSQL lane decision"; exit 1; }
           [[ "$SHARD_RESULT" == success ]] || { echo "::error::one or more shards reported $SHARD_RESULT"; exit 1; }
           [[ "$DISTDIR_RESULT" == success ]] || { echo "::error::custom Console distDir proof reported $DISTDIR_RESULT"; exit 1; }
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: reference-implementation postgres passed
+    needs:
+      - gate
+      - test-postgres-shard
+      - affected-feedback
+      - verify-console-distdir
+      - test-postgres
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

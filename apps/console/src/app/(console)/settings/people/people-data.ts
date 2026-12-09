@@ -7,7 +7,7 @@ import { notFound } from "next/navigation";
 import type { projectRoute } from "pdpp-reference-implementation/reachability-projection";
 import { addressReach } from "../../connect/remote-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
-import { getAsInternalUrl, getReferencePublicOrigin, withOwnerSessionCookie } from "../../lib/owner-token.ts";
+import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "../../lib/owner-token.ts";
 import { forwardReachability } from "../reachability-forward.ts";
 import { hasCurrentRouteProof } from "../route-display.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
@@ -26,7 +26,7 @@ export async function requestPeople(
   deadlineMs: number = PEOPLE_REQUEST_DEADLINE_MS
 ): Promise<Response> {
   try {
-    return await fetch(
+    return await referenceFetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",
@@ -75,6 +75,22 @@ export async function loadPeople() {
     roster: { ...roster.data, now: Math.floor(Date.now() / 1000) },
     firstInvite: firstInvite.data,
   };
+}
+
+/** The first-invite check as the admin's own page reads it, after the page's admin guard. A member's session gets a 404 and sees "not found". */
+export async function loadFirstInvite(path: string) {
+  const response = await requestPeople("/owner/people/first-invite");
+  if (response.status === 401) {
+    await redirectToOwnerLogin(path);
+  }
+  if (response.status === 404) {
+    notFound();
+  }
+  if (!response.ok) {
+    return null;
+  }
+  const state = firstInviteState.safeParse(await response.json().catch(() => null));
+  return state.success ? state.data : null;
 }
 
 // On a desktop, the listener can be loopback-only even after a separate

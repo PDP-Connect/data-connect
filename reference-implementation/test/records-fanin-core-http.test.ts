@@ -182,7 +182,7 @@ async function grantToken(ctx: Ctx, instanceIds: string[], grantVersion?: "0.2.0
   const approved = await http(`${ctx.asUrl}/consent/approve`, {
     body: JSON.stringify({
       approval_review_revision: review.body.approval_review_revision,
-      request_uri: par.body.request_uri,
+      confirm_reviewed_decision: "1", request_uri: par.body.request_uri,
     }),
     headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",

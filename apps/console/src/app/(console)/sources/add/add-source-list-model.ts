@@ -7,15 +7,13 @@ import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { connectorInstallHostBlock, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
-import { browserBoundWithStoredCredentials, sourceSetupAction, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
+import { browserBoundWithStoredCredentials, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
 import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, keyCopy, savedSignInCopy, type SetupLink } from "./connect-copy.ts";
 
-/** How a service connects, from what its connector declares; the list is grouped and ordered by it. */
+/** How a data source connects, from what its connector declares. The list is one A to Z list; only "computer" has its own block. */
 export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer";
-
-const SETUP_GROUP_ORDER: Readonly<Record<SetupGroup, number>> = { "sign-in": 0, key: 1, file: 2, unspecified: 3, "computer": 4 };
 
 export interface AddSourceRow {
   readonly accountCount: number;
@@ -50,7 +48,12 @@ export interface AddSourceListModel {
 
 export type KeyStorageReadiness =
   | { readonly state: "ready" | "unchecked" }
-  | { readonly state: "needs_config"; readonly settings: readonly string[] };
+  | {
+    readonly state: "needs_config";
+    readonly settings: readonly string[];
+    /** The server's own answer about the person asking; only a confirmed `true` shows setup steps. */
+    readonly youRunThisServer?: boolean;
+  };
 
 export interface AddSourceListInput {
   readonly catalogLoading?: boolean;
@@ -97,13 +100,13 @@ function hasAddPath(
   catalogTransientlyUnavailable: boolean,
   card: SourceSetupCardModel,
 ): boolean {
-  if (lifecycle?.browserSetupUnavailable || (sourceSetupAction(entry) === null && !card.setupAwaitsPackage)) {
+  if (lifecycle?.browserSetupUnavailable || card.setupPath === "absent") {
     return false;
   }
   if (!catalogTransientlyUnavailable && isUninstallableCatalogEntry(entry, lifecycle)) {
     return false;
   }
-  return !card.unavailable;
+  return card.state !== "no_setup_path" && card.state !== "blocked";
 }
 
 export function canBeAdded(
@@ -124,19 +127,19 @@ export function addSourceOffer(
   const card = sourceSetupCardModel(entry, lifecycle, catalogTransientlyUnavailable);
   const block = (kind: AddSourceBlockKind, settings?: readonly string[]) => ({
     card,
-    block: addSourceBlockCopy(entry.displayName, kind, settings),
+    block: addSourceBlockCopy(entry.displayName, kind, settings, keyStorage?.state === "needs_config" && keyStorage.youRunThisServer === true),
   });
   if (entry.readiness?.reason === "catalog_loading") {
     return { block: browserSetupBlock(entry.displayName, entry.readiness.reason), card };
   }
-  if (entry.deploymentReadiness.state === "unchecked" || card.packageAvailabilityUnknown) return block("unchecked");
+  if (entry.deploymentReadiness.state === "unchecked" || card.state === "status_unknown") return block("unchecked");
   if (entry.disposition === "provider_auth_deployment_blocked" && entry.deploymentReadiness.state === "needs_config") {
     return block("provider-settings");
   }
   if (lifecycle?.browserSetupUnavailable) {
     return block("browser-host");
   }
-  if (signInBlocked(entry, card.packageNeedsInstall)) {
+  if (signInBlocked(entry, card.state === "needs_install")) {
     return { block: browserSetupBlock(entry.displayName, entry.readiness?.reason ?? null), card };
   }
   if (hasAddPath(entry, lifecycle, catalogTransientlyUnavailable, card)) {
@@ -179,7 +182,7 @@ export function isKeySetup(entry: ConnectorCatalogEntry): boolean {
   return entry.setupModality === "static_secret" && !browserBoundWithStoredCredentials(entry);
 }
 
-/** A connector that declares no way of connecting the list knows is `unspecified`: it keeps its place by name after the files. */
+/** A connector that declares no way of connecting the list knows is `unspecified`: it has no method line. */
 export function setupGroup(entry: ConnectorCatalogEntry): SetupGroup {
   if (entry.modality === "browser_bound" || entry.setupModality === "provider_authorization") return "sign-in";
   switch (entry.setupModality) {
@@ -200,7 +203,8 @@ const SETUP_METHOD: Readonly<Record<Exclude<SetupGroup, "key">, string | null>> 
 
 function setupMethod(entry: ConnectorCatalogEntry): string | null {
   const group = setupGroup(entry);
-  if (group === "key") return entry.singlePastedKey ? keyCopy.picker : savedSignInCopy.picker;
+  // A way whose declared kind is a key says so, even when it also asks for something else (an account id).
+  if (group === "key") return entry.declaresKey ? keyCopy.picker : savedSignInCopy.picker;
   return SETUP_METHOD[group];
 }
 
@@ -242,8 +246,9 @@ export function existingSourceHref(connectorKey: string, connectionId: string): 
   return `/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
 }
 
+/** Names in A to Z order, ignoring case and reading numbers as numbers ("Library 2" before "Library 10"). */
 function compareByName(a: { displayName: string }, b: { displayName: string }): number {
-  return a.displayName.localeCompare(b.displayName);
+  return a.displayName.localeCompare(b.displayName, "en", { numeric: true, sensitivity: "base" });
 }
 
 /** One alias choice for the list and every route that opens a service. */
@@ -327,7 +332,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       way,
     };
     // Keep known services visible when the catalog couldn't confirm a package.
-    if (block && !firstAccount && !card.packageAvailabilityUnknown) blocked.push(row);
+    if (block && !firstAccount && card.state !== "status_unknown") blocked.push(row);
     else rows.push(row);
   }
   // A saved service that left the catalog has no entry to judge: it keeps its own row, by saved name, with its accounts.
@@ -347,20 +352,8 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       publicTier: "development",
     });
   }
-  // Give a colliding name one setup-group position before sorting ways.
-  // A pairwise override of the old comparator would not be transitive.
-  const groupByVisibleName = new Map<string, number>();
-  for (const row of rows) {
-    if (!row.collisionWay) continue;
-    const key = visibleNameKey(row.displayName);
-    const rank = SETUP_GROUP_ORDER[row.group];
-    groupByVisibleName.set(key, Math.min(rank, groupByVisibleName.get(key) ?? rank));
-  }
-  const position = (row: AddSourceRow) => row.collisionWay
-    ? groupByVisibleName.get(visibleNameKey(row.displayName)) ?? SETUP_GROUP_ORDER[row.group]
-    : SETUP_GROUP_ORDER[row.group];
   const nameThenWay = (a: AddSourceRow, b: AddSourceRow) => compareByName(a, b) || wayRank(a) - wayRank(b);
-  rows.sort((a, b) => position(a) - position(b) || nameThenWay(a, b));
+  rows.sort(nameThenWay);
   blocked.sort(nameThenWay);
   return {
     accountsNotInCatalog: [...accounts.keys()].some((key) => !groups.has(key)),
@@ -406,25 +399,25 @@ export const ADD_SOURCE_COPY = {
   backToSources: { href: "/data-sources", label: "Back to Data sources" },
   addAnother: "Add another account",
   clearSearch: "Clear search",
-  empty: "No services are installed on this server yet.",
+  empty: "No data sources can be added yet.",
   heading: "Add a data source",
   lead: "Choose where to copy data from.",
-  loadFailed: "Couldn't load the list of services.",
+  loadFailed: "Couldn't load the list of data sources.",
   catalogUnreachable: "DataConnect needs the internet to add a data source. Check your connection, then try again.",
-  catalogBusy: "DataConnect is already checking the list of services.",
+  catalogBusy: "DataConnect is already checking the list of data sources.",
   catalogLoading: "Checking what can be installed…",
   computerSetup: "On your computer",
   computerSetupNote: "These run a short command on the computer that has the data.",
   openSetup: "Open setup",
   retry: "Try again",
-  searchPlaceholder: "Search for a service",
-  dataSourceUpdates: { href: "/settings/data-source-updates", label: "Open data source updates" },
+  searchPlaceholder: "Search for a data source",
+  dataSourceUpdates: { href: "/settings/data-source-updates", label: "Open Data source updates" },
   stale: "Showing the last available list.",
   unavailable: "Unavailable here",
-  unavailableNote: "Check why each service is unavailable and follow the setup steps where shown.",
+  unavailableNote: "Check why each data source is unavailable and follow the setup steps where shown.",
   viewAccounts: "View accounts",
 } as const;
 
 export function noMatchCopy(query: string): string {
-  return `No services match ‘${query}’. Importing a file? Search for the service the file came from.`;
+  return `No data sources match ‘${query}’. Importing a file? Search for the data source the file came from.`;
 }

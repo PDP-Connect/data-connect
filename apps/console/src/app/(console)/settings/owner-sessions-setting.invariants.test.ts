@@ -24,7 +24,7 @@ test("sign-out and access-token revocation ask for confirmation first", async ()
 test("signed-in device times use relative dates and technical fields stay in Details", async () => {
   const src = await readFile(SETTING_FILE, "utf8")
   // RAISE-RULES.md 4 and 6: no raw date strings; technical session data stays folded.
-  assert.match(src, /formatRelative\(new Date\(milliseconds\), Date\.now\(\)\)/)
+  assert.match(src, /relativeTime\(typeof value === "number" \? value \* 1000 : value, \{ now, language, zone \}\)/)
   assert.match(src, /<details className="rr-g-text-small text-muted-foreground">[\s\S]*?IP address/)
   assert.doesNotMatch(src, /toISOString\(\)/)
 })

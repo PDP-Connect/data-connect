@@ -61,7 +61,7 @@ export const browseScenes = [
     journey: "apps",
     pages: [{ expect: "will no longer be able to read your data", name: "app-remove", path: "/apps/{grant:g}", press: "Remove access" }],
     step: 6,
-    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"] } }],
+    steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "Scene Assistant", source: "steam", streams: ["owned_games", "profile"], returnTarget: "web" } }],
     title: "An app's page: the question after pressing Remove access",
   }),
 ] as const

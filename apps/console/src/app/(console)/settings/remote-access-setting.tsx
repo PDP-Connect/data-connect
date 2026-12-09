@@ -13,7 +13,7 @@ import type {
   projectRoute,
   projectRuntimeReview,
 } from "pdpp-reference-implementation/reachability-projection";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Field } from "../components/field.tsx";
 import { migrateLegacySetupReservations } from "../../../lib/legacy-setup-reservations.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
@@ -38,6 +38,7 @@ import {
   toDisplayError,
 } from "./diagnostics.tsx";
 import { usePersonDate } from "../history/person-date-context.tsx";
+import { relativeTime } from "@pdpp/display/relative-time";
 import { formatLocalTime, plain } from "./plain-text.ts";
 import { isOpenThroughRoute } from "./remote-origin.ts";
 import { type ActionKind, CLEANUP_UNCONFIRMED, ERROR_MESSAGES, publicError, SERVICE_DETAILS } from "./reachability-errors.ts";
@@ -71,6 +72,7 @@ import {
 } from "./choose-way.ts";
 import { AllowCard, TurnOnCard, TurningOnChecklist, checklistStep } from "./turn-on.tsx";
 import { Button } from "../components/button.tsx";
+import { BoundedLoading } from "../components/bounded-loading.tsx";
 import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.ts";
 import { restartDataConnect } from "./failure-recovery.ts";
 import { passwordStatus, usePasswordWindow } from "./password-gate.ts";
@@ -78,6 +80,17 @@ import { technicalCapabilityLabel, technicalPasswordState } from "./technical/te
 import { enumLabel } from "../lib/enum-labels.ts";
 import { OperationCodes, RouteAddressDetails } from "./route-details.tsx";
 import { ValueReading } from "./value-reading.tsx";
+import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
+import { readSameWifiPauseReason } from "../lib/same-wifi-paused.ts";
+
+// The desktop preserves the Console URL across a managed stack restart, even if
+// the origin changes. This marker opens the list only: it carries no way or approval.
+const CHOOSE_REMOTE_ACCESS_WAY = "choose-remote-access-way";
+// The marker is read once per mount from the URL the desktop restart preserves; this page
+// rewrites it only alongside its own state, so nothing needs to subscribe to URL changes.
+const noUrlSubscription = () => () => {};
+const readChooseWayFromUrl = () => new URLSearchParams(window.location.search).get(CHOOSE_REMOTE_ACCESS_WAY) === "1";
+const serverHasNoUrl = () => null;
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -289,6 +302,11 @@ export function RemoteAccessSetting({
   // when preparation starts for one. After that a catalog poll changes only
   // which way carries the Recommended badge, never the way being prepared.
   const [pinned, setPinned] = useState<string | null>(null);
+  // The server render cannot read the browser URL. Do not choose a default until
+  // the first client read, or a remount could prepare it ahead of the marker.
+  const urlChoosesWayManually = useSyncExternalStore(noUrlSubscription, readChooseWayFromUrl, serverHasNoUrl);
+  const [choseWayManuallyHere, setChoseWayManuallyHere] = useState(false);
+  const chooseWayManually: boolean | null = choseWayManuallyHere ? true : urlChoosesWayManually;
   // Ways whose own setup ended blocked on an administrator step.
   const [blocks, setBlocks] = useState<Blocks>({});
   // Why the console moved off a way the owner was on.
@@ -333,7 +351,7 @@ export function RemoteAccessSetting({
   const [closingPage, setClosingPage] = useState(false);
   // A far-away stop whose request died with no answer from the host: the route may still be on.
   // `checked` is what a read of the host said afterwards; it never assumes the stop worked.
-  const [stopUnconfirmed, setStopUnconfirmed] = useState<{ routeId: string; checked: "none" | "still-on" | "no-answer" } | null>(null);
+  const [stopUnconfirmed, setStopUnconfirmed] = useState<{ routeId: string; checked: "none" | "still-on" | "no-answer"; checkedWhen?: string } | null>(null);
   // Track the displayed address and keep its change notice through later polls.
   const [seenAddress, setSeenAddress] = useState<{ origin: string; changed: boolean } | null>(null);
   // Set by Turn on again: turn on as soon as the next review is ready, but only if it shows the
@@ -616,7 +634,7 @@ export function RemoteAccessSetting({
   const pinnedWay = inventory && pinned ? inventory.providers.find((item) => item.providerId === pinned) : undefined;
   // Once a way is selected it stays selected: if the computer can no longer run it, the page shows it blocked
   // with the reason. Moving to another way is the person's choice, never the page's.
-  const way = pinnedWay ?? (pinned === null ? recommended : undefined);
+  const way = pinnedWay ?? (pinned === null && chooseWayManually === false ? recommended : undefined);
   const wayBlocked = pinned !== null && (!way || wayUnusable(way, capabilities, blocks));
   const wayUsage = way && !wayBlocked ? pickUsage(way, capabilities) : null;
   const wayId = way?.providerId ?? pinned;
@@ -628,6 +646,8 @@ export function RemoteAccessSetting({
   const wayIdNow = useRef<string | null>(null);
   wayIdNow.current = wayId;
 
+  const lanPaused = host.known && Boolean(host.value.lanPaused);
+  const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
   const mutationBlocked = busy || stale || state.starting;
   // The password is the only gate on an address reachable from the internet,
   // so nothing can be turned on until the owner has chosen one.
@@ -747,7 +767,7 @@ export function RemoteAccessSetting({
       (outcome === "done" && state.routes.length > 0 && operation.kind !== "start"));
   const recoveryPending = state.recovery?.pending === true;
   const recoveryBlocked = Boolean(state.recovery?.blockedBy);
-  const readyToPrepare = idle && platformConfirmed && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null;
+  const readyToPrepare = !lanPaused && idle && platformConfirmed && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null;
 
   // A way that can no longer run stops whatever was under way for it: a late answer must not start it.
   useEffect(() => {
@@ -1160,8 +1180,11 @@ export function RemoteAccessSetting({
     setCheckingStop(true);
     // The answer belongs to the notice that was on screen when Check again was pressed. A newer stop
     // clears or replaces that notice, so a late answer changes nothing.
-    const record = (checked: "still-on" | "no-answer") =>
-      setStopUnconfirmed((current) => (current === notice ? { ...notice, checked } : current));
+    const record = (checked: "still-on" | "no-answer") => {
+      const at = Date.now();
+      const checkedWhen = relativeTime(at, { now: at, ...dates });
+      setStopUnconfirmed((current) => (current === notice ? { ...notice, checked, checkedWhen } : current));
+    };
     const ticket = beginStateRead();
     try {
       const { read, applied } = await readStateFenced(ticket);
@@ -1240,6 +1263,34 @@ export function RemoteAccessSetting({
       if (!result.ok) throw new ReachabilityFailure(publicError("owner_password_required", result.message, "change"));
     }, "change");
   }
+  async function turnOffPausedLan(showWays: boolean) {
+    if (!host.known || !host.value.lanPaused) return;
+    await turnOff(async () => {
+      if (showWays) {
+        // Record view-only intent before writing Off: the desktop can restart
+        // the page before this request returns, including when the reply is lost.
+        const url = new URL(window.location.href);
+        url.searchParams.set(CHOOSE_REMOTE_ACCESS_WAY, "1");
+        window.history.replaceState(window.history.state, "", url);
+        selection.current += 1;
+        turnOnAfterCheck.current = null;
+        shownReview.current = null;
+        setPinned(null);
+        setPrep({ status: "idle" });
+        setPrepError(null);
+        setChanged(null);
+        setChoseWayManuallyHere(true);
+      }
+      const updated = await send<HostSettings>("/host-settings", {
+        expectedRevision: host.value.revision,
+        mode: "off",
+        port: null,
+        acknowledgeDisconnect: true,
+      });
+      setHost({ known: true, value: updated });
+    });
+  }
+
   async function savePort() {
     if (!host.known) return;
     await edit(async () => {
@@ -1335,7 +1386,7 @@ export function RemoteAccessSetting({
     (state.journalUnreadable ?? 0) > 0;
   const permissionsBlocked = (error ?? prepError)?.code === "unsafe_state_path";
   // Under the list when the list is on screen, so the selected way always has its block there; else where it always was.
-  const actionAreaShown = idle && !passwordMissing && !(operation && outcome === "did-not-turn-on");
+  const actionAreaShown = !lanPaused && idle && (!passwordMissing || chooseWayManually === true) && !(operation && outcome === "did-not-turn-on");
   const recoveryBlock = recoveryPending || recoveryBlocked;
   const recoveryNotice = (
     <>
@@ -1357,6 +1408,8 @@ export function RemoteAccessSetting({
     void checkEarlierAddresses();
   });
   const showOffStatus = !firstAddress && (possiblyLive || !addressWarning);
+  const checkingInventory = !inventory && !error && !stale;
+  const checkingComputer = <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p>;
   const serviceLabel = wayLabel ?? "the service";
   const done = prep.status === "done" && prep.providerId === wayId && wayUsage !== null ? prep.result : null;
   const content = (
@@ -1414,7 +1467,7 @@ export function RemoteAccessSetting({
         <div className="grid gap-2 rounded-xl border p-4" role="status">
           <p className="rr-g-text-body">
             {stopUnconfirmed.checked === "still-on"
-              ? "Checked just now: remote access is still on. Turn it off again below."
+              ? `Checked ${stopUnconfirmed.checkedWhen}: remote access is still on. Turn it off again below.`
               : stopUnconfirmed.checked === "no-answer"
                 ? "We couldn't reach the host to check. Remote access may still be on."
                 : "We couldn't confirm that remote access turned off. It may still be on. If this page stops loading, that does not show it is off: check again from this computer."}
@@ -1467,15 +1520,30 @@ export function RemoteAccessSetting({
       {cleanupUnconfirmed && visibleRoutes.length === 0 ? (
         <p className="rr-g-text-body text-muted-foreground" role="status">{CLEANUP_UNCONFIRMED}</p>
       ) : null}
-      {inventory || error ? null : (
-        <p className="rr-g-text-body text-muted-foreground" role="status">{stale ? "Remote access can't start on this computer." : "Checking this computer…"}</p>
-      )}
+      {checkingInventory ? (
+        <BoundedLoading>{checkingComputer}</BoundedLoading>
+      ) : !inventory && !error && stale ? (
+        <p className="rr-g-text-body text-muted-foreground" role="status">Remote access can't start on this computer.</p>
+      ) : null}
       {inventory?.providers.map(provider => provider.configuration.known === false ? (
         <EarlierSetupCard key={provider.providerId} provider={provider} migration={provider.configuration.migration} request={request} disabled={mutationBlocked} onChange={refresh} />
       ) : null)}
       {firstAddress ? <Text as="p" role="status" size="small" weight="medium">This server has no address yet.</Text> : null}
       {!(recoveryBlock && actionAreaShown) ? recoveryNotice : null}
-      {showOffStatus && idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
+      {lanPaused ? (
+        <div className="rr-g-stack">
+          <SameWifiPausedNotice reason={lanPauseReason} />
+          <div className="rr-g-buttons">
+            <Button tone="outlined" disabled={mutationBlocked} onClick={() => void turnOffPausedLan(false)} type="button">
+              Turn off
+            </Button>
+            <Button tone="outlined" disabled={mutationBlocked} onClick={() => void turnOffPausedLan(true)} type="button">
+              Choose another way
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {showOffStatus && !lanPaused && !chooseWayManually && idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
         <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} />
       ) : null}
       {actionAreaShown ? (
@@ -1499,7 +1567,10 @@ export function RemoteAccessSetting({
                   </Button>
                 </section>
               ) : null}
-              {(readyToPrepare || !capabilitiesRead) && !done && !prepError ? <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p> : null}
+              {!done && !prepError ? (
+                readyToPrepare ? checkingComputer
+                  : !checkingInventory && !capabilitiesRead ? <BoundedLoading>{checkingComputer}</BoundedLoading> : null
+              ) : null}
               <RecoveryContext.Provider value={recover}>
                 {prepError && !error ? <ErrorNotice action="prepare" error={prepError} /> : null}
               </RecoveryContext.Provider>
@@ -1728,7 +1799,7 @@ export function RemoteAccessSetting({
               </Fragment>
             );
           }
-          const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic" });
+          const cardProof = (attention === "cleanup-unconfirmed" || route.cleanup.state === "unconfirmed") ? null : routeCardProofLine(route, now, { synthetic: state.evidenceSource === "synthetic", ...dates });
           const needsOwner = headline === NEEDS_YOU;
           const routeWithWay = { ...route, addressStability: routeProvider?.addressStability };
           const actionSentence = needsActionSentence(routeWithWay, { headline, attention, proofRefreshUnsupported: unsupportedRefresh });
