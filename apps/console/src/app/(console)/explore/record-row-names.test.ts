@@ -240,7 +240,7 @@ test("source-list rows show a declared thread title and event date; a failed chi
   ], [gmailSource], ds);
   const [named, unnamed, one] = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US"));
   assert.equal(named?.title, "Weekend plans");
-  assert.equal(named?.subtitle, "Dec\u00a03");
+  assert.equal(named?.subtitle, undefined, "the record is placed on the day it declares, so the second line does not repeat it");
   assert.equal(unnamed?.title, "Your conversation from Dec\u00a03", "an unassociated number is not a child count");
   assert.equal(one?.title, "Your conversation from Dec\u00a03");
 });
@@ -262,8 +262,8 @@ test("source-list byline prefers a declared person name, then a declared email, 
     record("example", "notes", "id", { ...named, nickname: "opaque_actor_123", mailbox: "", opaque: "person_abc123" }),
   ], [], { listConnectorManifests: async () => [manifest] } as never);
   const subtitles = entries.map(entry => exploreRecordRow(entry, NOW_ROW, 0, "en-US").subtitle);
-  assert.deepEqual(subtitles, ["From Ada Lovelace · Dec\u00a03", "From ada@example.com · Dec\u00a03", "Dec\u00a03"]);
-  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, "Asia/Tokyo", "en-GB").subtitle, "From Ada Lovelace · 4\u00a0Dec");
+  assert.deepEqual(subtitles, ["From Ada Lovelace · Dated Dec\u00a03", "From ada@example.com · Dated Dec\u00a03", "Dated Dec\u00a03"]);
+  assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, "Asia/Tokyo", "en-GB").subtitle, "From Ada Lovelace · Dated 4\u00a0Dec");
 });
 
 test("Home, Explore and the source page's Newest records name from a child through the one lookup", () => {
@@ -490,7 +490,7 @@ test("a source-list row keeps the record's own time; a declared date is said, la
   assert.equal(row.subtitle, "From Ada Lovelace · Dated Dec\u00a03");
   assert.equal(exploreRecordRow({ ...entry, declaredListSender: undefined }, NOW_ROW, 0, "en-US").subtitle, "Dated Dec\u00a03");
   const html = renderToStaticMarkup(React.createElement(RecordRow, { entry, language: "en-US", now: NOW_ROW, sourceList: true, zone: 0 }));
-  assert.match(html, /<time dateTime="[^"]*">[^<]*Dec[^<]*1/u, "the time cell still shows the placement day");
+  assert.match(html, /rr-g-row__time"><span>4 days ago</u, "the time cell still shows the placement time");
   assert.match(html, /Dated Dec\u00a03/u);
   // The same day: the time cell already says it, so the second line does not repeat it.
   const sameDay = { ...entry, declaredListEventAt: "2026-12-01T22:00:00Z" };
