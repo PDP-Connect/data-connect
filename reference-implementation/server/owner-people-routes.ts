@@ -10,7 +10,7 @@
  *   GET  /owner/recover                    the "Forgot password?" page
  *   POST /owner/recover                    recovery code + new password; ends that person's sessions and tokens
  *   POST /owner/recovery-code              signed in + current password: make a new recovery code, shown once
- *   POST /owner/me/name                    signed in: change your own name ("Your name"); takes no person id
+ *   POST /owner/me/name                    signed in (or the only person, with sign-in off): change your own name; takes no person id
  *   GET  /owner/people/first-invite        has the first-invite check passed?
  *   POST /owner/people/first-invite        pick the admin's sign-in name, run the check, record the result
  */
@@ -107,6 +107,8 @@ export interface PeopleRouteDeps<R extends Req, S extends Res> {
 	readonly people: PeopleStore;
 	readonly providerName: string;
 	readonly readOpenAdministrator?: NonNullable<ReadAuthorityDeps["recheckOpenAdministrator"]>;
+	/** Set only when sign-in is off and the install allows that: the install's only active person, or null. */
+	readonly readOpenPerson?: () => Promise<{ readonly sub: string } | null>;
 	readonly readSession: (req: R) => Promise<OwnerSessionPayload | null>;
 	readonly requireSignedIn: (
 		req: R,
@@ -302,19 +304,29 @@ export function attachPeopleRoutes<R extends Req, S extends Res>(
 	});
 
 	// A person names themself. The session decides whose name changes: nothing in the request can name anyone
-	// else, so there is no person id to check. A paused or removed person has no live session, and the store
-	// refuses them too, for a request that was already on its way.
+	// else, so there is no person id to check. With sign-in off, the person is the one the account view already
+	// shows: the install's only active person, and nobody when there are none or several. A paused or removed
+	// person has no live session, and the store refuses them too, for a request that was already on its way.
 	post("/owner/me/name", async (req, res) => {
 		if (!deps.csrfAuthorized(req, res)) return;
-		const current = await deps.requireSignedIn(req, res);
-		if (!current) return;
+		let current: { readonly sub: string } | null;
+		if (deps.readOpenPerson) {
+			current = await deps.readOpenPerson();
+			if (!current) {
+				error(res, 403, "person_unavailable", "Turn on sign-in to change your name.");
+				return;
+			}
+		} else {
+			current = await deps.requireSignedIn(req, res);
+			if (!current) return;
+		}
 		const name = personNameFromInput(field(req, "name"));
 		if (name === null) {
 			error(res, 400, "invalid_name", INVALID_PERSON_NAME_MESSAGE);
 			return;
 		}
 		if (!(await deps.people.setOwnName(current.sub, name))) {
-			error(res, 403, "person_unavailable", "Sign in again to change your name.");
+			error(res, 403, "person_unavailable", deps.readOpenPerson ? "Turn on sign-in to change your name." : "Sign in again to change your name.");
 			return;
 		}
 		res.setHeader("Cache-Control", "no-store");

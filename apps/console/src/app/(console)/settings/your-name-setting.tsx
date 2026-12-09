@@ -26,6 +26,7 @@ export function YourNameSetting({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (busy) return
     setBusy(true)
     setMessage(null)
     try {
@@ -52,6 +53,7 @@ export function YourNameSetting({
           id="your-name"
           maxLength={100}
           onChange={event => setValue(event.target.value)}
+          readOnly={busy}
           required
           type="text"
           value={value}

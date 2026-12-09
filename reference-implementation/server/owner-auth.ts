@@ -2082,12 +2082,16 @@ export function createOwnerAuthPlaceholder({
       ...(onPersonAdminAccessLost ? { onPersonAdminAccessLost } : {}),
       people,
       providerName,
-      // Only the two roster-page reads may use the open administrator.
-      // Writes and invite acceptance still use the signed-in session reader.
+      // Only the two roster-page reads may use the open administrator, and only the own-name write may use the
+      // open person, the one the account view shows. Other writes and invite acceptance use the signed-in session.
       ...(!enabled && allowUnauthenticatedWhenDisabled ? {
         readOpenAdministrator: async () => {
           const { person, isAdmin } = await readOpenPersonRole();
           return person && isAdmin ? { sub: person.subjectId } : null;
+        },
+        readOpenPerson: async () => {
+          const { person } = await readOpenPersonRole();
+          return person ? { sub: person.subjectId } : null;
         },
       } : {}),
       readSession: session.readSession,

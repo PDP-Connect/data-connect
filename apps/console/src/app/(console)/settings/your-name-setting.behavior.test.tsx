@@ -92,3 +92,25 @@ test("a refused name shows the server's reason, keeps what was typed, and leaves
     assert.equal(rechecks(), 0)
   })
 })
+
+test("the name cannot be edited or sent again while a save is on its way", async () => {
+  const sent: string[] = []
+  let finish: (result: SaveYourNameResult) => void = () => undefined
+  await withSetting("Sam", (name) => {
+    sent.push(name)
+    return new Promise<SaveYourNameResult>(resolve => { finish = resolve })
+  }, async (root, dom) => {
+    const input = root.querySelector<HTMLInputElement>("input#your-name")
+    const form = root.querySelector("form")
+    assert.ok(input && form)
+    await type(dom, input, "Sam Rivera")
+    await submit(dom, form)
+    assert.equal(input.readOnly, true, "what was sent is what stays in the field")
+    assert.equal(root.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true)
+    await submit(dom, form)
+    assert.deepEqual(sent, ["Sam Rivera"], "a second submit while saving sends nothing")
+    await act(async () => finish({ ok: true }))
+    assert.equal(input.readOnly, false)
+    assert.equal(root.querySelector('[role="status"]')?.textContent, "Saved.")
+  })
+})

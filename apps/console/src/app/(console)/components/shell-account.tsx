@@ -115,6 +115,8 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
     let confirmedSignOut = false;
     // A tab that was hidden (not unloaded or frozen) keeps its page. It is rechecked in the background on return.
     let recheckOnReturn = false;
+    // A recheck asked for while a read was on its way runs once that read ends.
+    let recheckAfterRead = false;
     let sessionChangeDetected = false;
 
     function handleSessionChange() {
@@ -253,6 +255,10 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
             checking = false;
             setChecking(false);
             if (recheckOnReturn && document.visibilityState !== "hidden") resumeIfVisible();
+            if (recheckAfterRead && !checking) {
+              recheckAfterRead = false;
+              onRecheckRequested();
+            }
           }
         });
     }
@@ -298,8 +304,14 @@ export function OwnerAccountProvider({ children, onSessionChange }: { children: 
       }
     }
 
+    // A page that just changed the account (a new name) asks for a fresh read. One already on its way may have
+    // started before the change, so the request waits for it and reads again after it.
     function onRecheckRequested() {
-      if (document.visibilityState === "hidden" || checking) return;
+      if (document.visibilityState === "hidden") return;
+      if (checking) {
+        recheckAfterRead = true;
+        return;
+      }
       refreshAccount(accountVisible);
     }
 

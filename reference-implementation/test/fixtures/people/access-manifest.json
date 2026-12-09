@@ -1732,7 +1732,7 @@
 			"class": "person",
 			"evidence": "test",
 			"result": "green_guard",
-			"reason": "Takes no person id: the caller's own session decides whose name changes. The two-person test has B send A's person id, subject and sign-in name with the request, and only B's name changes; a paused or removed person is refused.",
+			"reason": "Takes no person id: the caller's own session decides whose name changes. The two-person test has B send A's person id, subject and sign-in name with the request, and only B's name changes; a paused or removed person is refused. With sign-in off it changes only the install's only active person, the one the account view shows, and refuses with none or several (people-read-open-mode.test.ts, with-sign-in-off-only-the-one-active-person-sets-their-name).",
 			"test": {
 				"file": "test/people-invites.test.ts",
 				"name": "each person changes only their own name, and every reader shows it"

@@ -27,8 +27,9 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
     : ownerSessions.enabled
       ? await Promise.all([hasValidLocalOwnerCredentialRevealProofCookie(), loadOwnerPasswordState(), loadOwnerPasswordSet()])
       : [false, null, false] as const
-  // Each signed-in person names themself here; the practice pages have no person to name.
-  const yourName = !practice && ownerSessions.enabled ? await loadYourName() : undefined
+  // Each person names themself here: the signed-in person, or with sign-in off the install's only person. The account
+  // view decides who that is and has no answer when nobody can be chosen; the practice pages have no person to name.
+  const yourName = practice ? undefined : await loadYourName()
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="Password and sign-in" trail={settingsTrail("Password and sign-in")}>
