@@ -40,6 +40,22 @@ export function technicalLists(sources: readonly ConsentSourceModel[]) {
   return sources.flatMap(source => source.streams.filter(stream => stream.inventoryOnly).map(stream => ({ source, stream })));
 }
 
+/**
+ * The one rule for every bulk action (source tick, Select all, Clear, Enter on a source). Ticking reaches the
+ * ordinary lists only, so no bulk action opts a person into a technical list; that takes its own checkbox.
+ * Unticking and Clear take everything back, so a person who clears is never left with a list still chosen
+ * out of sight in the fold.
+ */
+export function withBulkChoice(source: ConsentSourceModel, checked: boolean, current: Readonly<Record<string, boolean>> = {}): Record<string, boolean> {
+  return Object.fromEntries(source.streams.map(stream => [stream.name, checked ? (stream.inventoryOnly ? Boolean(current[stream.name]) : true) : false]));
+}
+
+/** What a source tick stands for: every ordinary list is chosen (a source of only technical lists has none to tick). */
+export function ordinaryListsChosen(source: ConsentSourceModel, current: Readonly<Record<string, boolean>> = {}): boolean {
+  const ordinary = source.streams.filter(stream => !stream.inventoryOnly);
+  return ordinary.length > 0 && ordinary.every(stream => current[stream.name]);
+}
+
 export function technicalListLabel(count: number, language = "en-US"): string {
   return countWords(count, { one: "technical list", other: "technical lists" }, language);
 }

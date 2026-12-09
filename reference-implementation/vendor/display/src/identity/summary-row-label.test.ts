@@ -10,28 +10,28 @@ const RUN_ID_PATTERN = /run_\d/;
 const RUN_PREFIX_PATTERN = /^run_/;
 
 test("runRowLabel leads with the connector, never the run id", () => {
-  assert.equal(runRowLabel({ connector_id: "github" }), "GitHub");
-  const label = runRowLabel({ connector_id: "slack" } as Record<string, unknown>);
-  assert.equal(label, "slack");
+  const run = { connector_id: "northwind_ledger", source: { id: "cedar", kind: "connector" }, run_id: "run_1780463950373" };
+  const label = runRowLabel(run);
+  assert.equal(label, "Northwind Ledger");
   assert.ok(!RUN_ID_PATTERN.test(label));
 });
 
 test("runRowLabel falls back source -> provider -> 'Run'", () => {
-  assert.equal(runRowLabel({ source: { id: "ynab", kind: "connector" } }), "ynab");
+  assert.equal(runRowLabel({ source: { id: "cedar-notebook", kind: "connector" } }), "Cedar Notebook");
   assert.equal(runRowLabel({ provider_id: "acme" }), "provider acme");
   assert.equal(runRowLabel({}), "Run");
   assert.equal(runRowLabel({ connector_id: "   " }), "Run");
 });
 
 test("runRowLabel uses the source display label without technical kind prefixes", () => {
-  const label = runRowLabel({ source: { id: "gmail", kind: "connector" } });
-  assert.equal(label, "Gmail");
+  const label = runRowLabel({ source: { id: "cedar-notebook", kind: "connector" } });
+  assert.equal(label, "Cedar Notebook");
   assert.ok(!label.includes(":"));
 });
 
 test("traceRowLabel prefers source, then provider, then client, then kind", () => {
-  assert.equal(traceRowLabel({ source: { id: "github", kind: "connector" } }), "GitHub");
-  assert.equal(traceRowLabel({ provider_id: "github" }), "GitHub");
+  assert.equal(traceRowLabel({ source: { id: "cedar-notebook", kind: "connector" }, provider_id: "northwind_ledger" }), "Cedar Notebook");
+  assert.equal(traceRowLabel({ provider_id: "northwind_ledger" }), "Northwind Ledger");
   assert.equal(traceRowLabel({ client: { client_name: "Claude" }, client_id: "cli_42" }), "Claude");
   assert.equal(traceRowLabel({ client_id: "abc123" }), "client abc123");
   assert.equal(traceRowLabel({ kinds: ["", "  ", "record.write"] }), "record.write");
@@ -39,8 +39,8 @@ test("traceRowLabel prefers source, then provider, then client, then kind", () =
 });
 
 test("grantRowLabel prefers source, then connector, then client, then provider", () => {
-  assert.equal(grantRowLabel({ source: { id: "slack", kind: "connector" } }), "slack");
-  assert.equal(grantRowLabel({ connector_id: "gmail" }), "Gmail");
+  assert.equal(grantRowLabel({ source: { id: "cedar-notebook", kind: "connector" }, connector_id: "northwind_ledger" }), "Cedar Notebook");
+  assert.equal(grantRowLabel({ connector_id: "northwind_ledger" }), "Northwind Ledger");
   assert.equal(grantRowLabel({ client: { client_name: "Claude" }, client_id: "cli_42" }), "Claude");
   assert.equal(grantRowLabel({ client_id: "cli_42" }), "client cli_42");
   assert.equal(grantRowLabel({ provider_id: "p9" }), "provider p9");

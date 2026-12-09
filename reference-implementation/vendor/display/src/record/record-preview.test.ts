@@ -202,3 +202,33 @@ test("row names reject raw UUID and structured fallbacks but retain an authored 
   assert.equal(rowPrimary(null, "Saved post"), "Saved post");
   assert.equal(rowPrimary({kind: "titled", title: "Declared name"}, "Saved post"), "Declared name");
 });
+
+test("record previews omit page code from generic fields and declared text slots", () => {
+  const markup = "<section>Page source</section>";
+  const script = "window.pageData={ready:true};";
+  const prose = "See https://example.test/guide#start for the steps.";
+  const data = { markup, script, prose };
+  assert.deepEqual(buildRecordPreview("generic", data)?.fields?.map(field => field.name), ["prose"]);
+  const typed = buildRecordPreview("titled", data, undefined, { markup: "primary-title", script: "secondary" });
+  assert.equal(typed?.body, undefined);
+  assert.equal(typed?.titleFallback?.bodyFirstLine, undefined);
+  assert.notEqual(typed?.title, markup);
+  const rich = buildRecordPreview("generic", data, undefined, { markup: "primary-title" }, [], undefined, {
+    markup: { contentMediaType: "text/markdown" },
+  });
+  assert.equal(rich?.title, markup);
+});
+
+test("record previews keep messages that mention tags or code in ordinary text", () => {
+  for (const comment of [
+    "<Alice> hi there",
+    "<task>summarize this</task>",
+    "const x = 5 is that ok",
+    "var total = 3; why",
+    "/* comment */ text",
+    "<div class='x'> why is this broken?",
+  ]) {
+    const preview = buildRecordPreview("generic", { comment });
+    assert.deepEqual(preview?.fields?.map(field => field.value), [comment]);
+  }
+});

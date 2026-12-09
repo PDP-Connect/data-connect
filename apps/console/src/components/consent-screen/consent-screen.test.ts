@@ -57,7 +57,7 @@ test("a repeated source name is stripped from the account label", () => {
 });
 
 test("trust explanation is visible with no extra press", () => {
-  assert.match(CLIENT_SOURCE, /\{unverifiedAppWarning\}/);
+  assert.match(CLIENT_SOURCE, /\{identity\.warning\}/);
   assert.doesNotMatch(CLIENT_SOURCE, /What does this mean/);
 });
 
