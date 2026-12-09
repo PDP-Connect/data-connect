@@ -369,13 +369,12 @@ peopleTest("hosted-open-mode-refuses-ambiguous-people", async () => {
 // picker: a challenge parked for another person is not found by the request's
 // identity, so nothing is decided or issued for it.
 async function parkChallenge(ownerSubjectId: string, id: string): Promise<void> {
-	await createConsentChallengeStore().create({
+	await createConsentChallengeStore().create(scopeFor(ownerSubjectId), {
 		authorizeParams: { client_id: "direct-decision-client", redirect_uri: "https://client.example.test/cb", response_type: "code" },
 		client: { application_type: "web", client_id: "direct-decision-client", client_name: "Direct decision test", grant_types: ["authorization_code"], redirect_uris: ["https://client.example.test/cb"], response_types: ["code"], token_endpoint_auth_method: "none" },
 		createdAt: Date.now(),
 		expiresAt: Date.now() + 10 * 60_000,
 		id,
-		ownerSubjectId,
 		renderModelInputs: {},
 	});
 }
@@ -402,7 +401,7 @@ test("the decision handler refuses another person's challenge without the picker
 		const otherText = await other.text();
 		assert.equal(other.status, 404, `the decision handler admitted another person's challenge (${other.status}: ${otherText})`);
 		assert.ok(!otherText.includes("redirect_url") && !otherText.includes("code="), "a refused decision issued no redirect, code or token");
-		assert.ok(await createConsentChallengeStore().readPending("cc_direct_other", SECOND), "the refused challenge is still pending for its own person, not consumed");
+		assert.ok(await createConsentChallengeStore().readPending(scopeFor(SECOND), "cc_direct_other"), "the refused challenge is still pending for its own person, not consumed");
 	} finally {
 		await closeTestServer(server);
 		if (second.length > 0) await sqlAll("UPDATE people SET removed_at = ? WHERE subject_id = ? RETURNING subject_id", [secondRemovedAt ?? null, SECOND]);

@@ -63,6 +63,8 @@ import {
   STREAM_FACTS_FOLD_LOGIC_VERSION,
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-07-18T00:00:00.000Z";
@@ -184,7 +186,7 @@ function factsFor(evidence: { stream_latest_facts?: unknown } | null): StreamFac
 test("bounded first pass: maxEvents:1 processes AT MOST one event (never the whole in-flight batch) and stays stale/incomplete", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       runId: "run_1",
@@ -201,7 +203,7 @@ test("bounded first pass: maxEvents:1 processes AT MOST one event (never the who
       streams: [{ checkpoint: "committed", collected: 1, stream: "labels" }],
     });
 
-    const result = await foldConnectorSummaryStreamFacts(["cin_a"], { maxEvents: 1 });
+    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_a"], { maxEvents: 1 });
     assert.equal(result.incomplete, true, "the pass genuinely did not converge (3 events exist, budget is 1)");
     assert.equal(
       result.resumeAfterSeq,
@@ -232,7 +234,7 @@ test("bounded first pass: maxEvents:1 processes AT MOST one event (never the who
     );
     assert.ok(facts.messages, "the one event folded is genuinely the first one (messages), not an arbitrary later one");
 
-    const evidence = await getConnectorSummaryEvidence("cin_a");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
     assert.ok(evidence, "evidence row for cin_a must exist");
     assert.equal(evidence.terminal_facts.state, "stale", "the public read model surfaces the same unreliable state");
     assert.equal(evidence.terminal_facts.reason_code, "terminal_fold_incomplete");
@@ -242,7 +244,7 @@ test("bounded first pass: maxEvents:1 processes AT MOST one event (never the who
 test("bounded upgrade replay from a pre-existing (pre-versioning) row: maxEvents:1 never mixes old-logic and new-logic facts", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       runId: "run_1",
@@ -283,7 +285,7 @@ test("bounded upgrade replay from a pre-existing (pre-versioning) row: maxEvents
     // Bounded to 1 event: the upgrade replay (which starts EMPTY, per
     // rowIsFoldLogicVersionBehind) can only fold ONE of the two events this
     // round.
-    const result = await foldConnectorSummaryStreamFacts(["cin_a"], { maxEvents: 1 });
+    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_a"], { maxEvents: 1 });
     assert.equal(result.incomplete, true);
     assert.equal(result.resumeAfterSeq, 1, "the replay processed AT MOST one event this round");
 
@@ -320,7 +322,7 @@ test("bounded upgrade replay from a pre-existing (pre-versioning) row: maxEvents
 test("exact replacement: a converged pass with genuinely zero facts clears stream_latest_facts_json to NULL, not a COALESCE-preserved stale value", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     // Seed a row with OLD-logic leftover facts and an OLD version, but NO
     // terminal events exist for it at all.
     getDb()
@@ -344,7 +346,7 @@ test("exact replacement: a converged pass with genuinely zero facts clears strea
     // No terminal events exist anywhere -> maxSeq === null -> the bootstrap
     // path (stampZeroCheckpointForBootstrap) fires, which must write a
     // genuinely fresh NULL, not silently keep the stale leftover.
-    const result = await foldConnectorSummaryStreamFacts(["cin_a"]);
+    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_a"]);
     assert.equal(result.incomplete, false);
 
     const row = evidenceRow("cin_a");
@@ -363,7 +365,7 @@ test("exact replacement: a converged pass with genuinely zero facts clears strea
 test("multi-round resume: bounded (maxEvents:2) rounds accumulate and only the genuinely converged final round reads current", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     for (let i = 0; i < 5; i += 1) {
       seedTerminalEvent({
         connectorInstanceId: "cin_a",
@@ -373,7 +375,7 @@ test("multi-round resume: bounded (maxEvents:2) rounds accumulate and only the g
     }
 
     // Round 1: bounded to 2 events, genuinely incomplete (5 total exist).
-    const round1 = await foldConnectorSummaryStreamFacts(["cin_a"], { maxEvents: 2 });
+    const round1 = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_a"], { maxEvents: 2 });
     assert.equal(round1.incomplete, true);
     assert.equal(round1.resumeAfterSeq, 2, "round 1 processed AT MOST its own 2-event budget");
     const afterRound1 = evidenceRow("cin_a");
@@ -386,7 +388,7 @@ test("multi-round resume: bounded (maxEvents:2) rounds accumulate and only the g
     // Round 2: another bounded call, same scope — RESUMES from round 1's
     // checkpoint (does not restart), accumulating rather than losing round
     // 1's progress. Bounded to 2 more events -> still incomplete (2+2=4 < 5).
-    const round2 = await foldConnectorSummaryStreamFacts(["cin_a"], { maxEvents: 2 });
+    const round2 = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_a"], { maxEvents: 2 });
     assert.equal(round2.incomplete, true, "still short of the full 5-event history");
     assert.equal(round2.resumeAfterSeq, 4, "round 2 resumed from 2, not restarted from 0");
     const afterRound2 = evidenceRow("cin_a");
@@ -405,7 +407,7 @@ test("multi-round resume: bounded (maxEvents:2) rounds accumulate and only the g
 
     // Round 3: unbounded — genuinely converges (reaches the full 5-event
     // history) and only THEN may read current.
-    const round3 = await foldConnectorSummaryStreamFacts(["cin_a"]);
+    const round3 = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_a"]);
     assert.equal(round3.incomplete, false, "round 3 genuinely reaches the full history");
     const afterRound3 = evidenceRow("cin_a");
     assert.equal(
@@ -418,7 +420,7 @@ test("multi-round resume: bounded (maxEvents:2) rounds accumulate and only the g
     const factsAfterRound3: StreamFactsByStream = JSON.parse(afterRound3.stream_latest_facts_json);
     assert.equal(Object.keys(factsAfterRound3).length, 5, "all 5 streams present after full convergence");
 
-    const evidence = await getConnectorSummaryEvidence("cin_a");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
     assert.ok(evidence, "evidence row for cin_a must exist");
     assert.equal(evidence.terminal_facts.state, "current");
     const finalFacts = factsFor(evidence);
@@ -432,7 +434,7 @@ test("multi-round resume: bounded (maxEvents:2) rounds accumulate and only the g
 test("exact-boundary convergence: a maxEvents budget that exactly equals the remaining history still reads current, not falsely incomplete", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     for await (const i of [0, 1, 2]) {
       seedTerminalEvent({
         connectorInstanceId: "cin_a",
@@ -447,7 +449,7 @@ test("exact-boundary convergence: a maxEvents budget that exactly equals the rem
     // loop continues to a SECOND iteration — where `cursor >= maxSeq` must
     // fire FIRST, before the budget check, so this reads as genuinely
     // converged rather than budget-exhausted.
-    const result = await foldConnectorSummaryStreamFacts(["cin_a"], { maxEvents: 3 });
+    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_a"], { maxEvents: 3 });
     assert.equal(
       result.incomplete,
       false,
@@ -474,7 +476,7 @@ test("exact-boundary convergence: a maxEvents budget that exactly equals the rem
 test("future-version row: this binary fails it closed at READ time only — the durable row is byte-for-byte unchanged, and a compatible reader still sees it current", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       runId: "run_1",
@@ -508,7 +510,7 @@ test("future-version row: this binary fails it closed at READ time only — the 
     // This (older, version-3) binary runs an ordinary fold pass over this
     // scope. It must NOT fold, replay, or durably mutate this row in any
     // way — not even to mark it unreliable.
-    const result = await foldConnectorSummaryStreamFacts(["cin_a"]);
+    const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_a"]);
     assert.equal(result.participants, 0, "the future-version row never participates in this binary's fold");
 
     const afterRow = evidenceRow("cin_a");
@@ -522,7 +524,7 @@ test("future-version row: this binary fails it closed at READ time only — the 
     // getConnectorSummaryEvidence) fails the row closed in memory only —
     // it must present unreliable terminal facts to ITS OWN callers without
     // ever having touched the stored row.
-    const evidence = await getConnectorSummaryEvidence("cin_a");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
     assert.ok(evidence, "evidence row for cin_a must exist");
     assert.equal(
       evidence.terminal_facts.state,
@@ -549,7 +551,7 @@ test("future-version row: this binary fails it closed at READ time only — the 
 test("future-version row: a rollback-then-forward-return sequence never durably regresses the row, and the newer binary's later write still lands", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     seedTerminalEvent({
       connectorInstanceId: "cin_a",
       runId: "run_1",
@@ -584,7 +586,7 @@ test("future-version row: a rollback-then-forward-return sequence never durably 
     // runs several ordinary fold passes over this scope while "rolled
     // back" — none of them may touch the row.
     for await (const i of [0, 1, 2]) {
-      const result = await foldConnectorSummaryStreamFacts(["cin_a"]);
+      const result = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE, ["cin_a"]);
       assert.equal(result.participants, 0, `rollback pass ${i} must not participate`);
     }
     const afterRollback = evidenceRow("cin_a");

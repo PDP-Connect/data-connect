@@ -43,6 +43,8 @@ import {
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2026-07-17T00:00:00.000Z";
 
@@ -138,7 +140,7 @@ test(
     // N=1
     seedSqliteUnrelatedConnections(1);
     seedSqliteTargetConnection();
-    await reconcileConnectorSummaryEvidence(null); // warm every row once
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null); // warm every row once
     const { result: summary1, calls: calls1 } = await countRawPrepareCalls(() =>
       getConnectorSummaryForRoute("cin_route_target")
     );
@@ -152,7 +154,7 @@ test(
     // N=25 — same target connection, 25 unrelated siblings instead of 1.
     seedSqliteUnrelatedConnections(25);
     seedSqliteTargetConnection();
-    await reconcileConnectorSummaryEvidence(null); // warm every row once
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null); // warm every row once
     const { result: summary25, calls: calls25 } = await countRawPrepareCalls(() =>
       getConnectorSummaryForRoute("cin_route_target")
     );
@@ -254,7 +256,7 @@ test("real PostgreSQL: getConnectorSummaryForRoute (discovery + fold + synthesis
     await cleanupPostgres();
     await seedPostgresUnrelatedConnections(1);
     await seedPostgresTargetConnection();
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const { result: summary1, calls: calls1 } = await countPoolQueries(() =>
       getConnectorSummaryForRoute("cin_route_target_pg")
     );
@@ -264,7 +266,7 @@ test("real PostgreSQL: getConnectorSummaryForRoute (discovery + fold + synthesis
     await cleanupPostgres();
     await seedPostgresUnrelatedConnections(25);
     await seedPostgresTargetConnection();
-    await reconcileConnectorSummaryEvidence(null);
+    await reconcileConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, null);
     const { result: summary25, calls: calls25 } = await countPoolQueries(() =>
       getConnectorSummaryForRoute("cin_route_target_pg")
     );

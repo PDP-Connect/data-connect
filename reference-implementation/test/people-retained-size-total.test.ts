@@ -13,6 +13,7 @@ import {
   applyRetainedSizeDeltaWithin,
   applyRetainedSizeRecordDelta,
   listPeopleRetainedBytes,
+  listPersonRetainedBytes,
   listPersonalRetainedSizeConnections,
   listPersonalRetainedSizeTop,
   markRetainedSizeConnectionDirty,
@@ -127,19 +128,19 @@ async function contract(dialect: Dialect) {
   assert.equal(measured.get("person_partial"), 0, "rebuild measures canonical data rather than projection-only deltas");
   assert.equal(measured.get("person_dirty"), 0);
   const measuredOwner = personScopeFromCheckedSubject("person_a", "read_authority");
-  assert.deepEqual(await listPeopleRetainedBytes(measuredOwner), new Map([["person_a", original]]));
+  assert.deepEqual(await listPersonRetainedBytes(measuredOwner), new Map([["person_a", original]]));
   await exec(dialect, "INSERT INTO people (person_id, subject_id, name, created_at) VALUES (?, ?, ?, ?)",
     ["person_without_connections", "person_without_connections", "No connections", 0]);
   const emptyOwner = personScopeFromCheckedSubject("person_without_connections", "read_authority");
-  assert.deepEqual(await listPeopleRetainedBytes(emptyOwner), new Map([["person_without_connections", 0]]));
+  assert.deepEqual(await listPersonRetainedBytes(emptyOwner), new Map([["person_without_connections", 0]]));
   // One person's scope, as the People list with sign-in off reads it, while someone else holds nonzero storage and
   // someone has no source at all: only that person's own figure comes back, from both halves of the query.
   assert.deepEqual(
-    await listPeopleRetainedBytes(personScopeFromCheckedSubject("person_zero", "read_authority")),
+    await listPersonRetainedBytes(personScopeFromCheckedSubject("person_zero", "read_authority")),
     new Map([["person_zero", 0]]),
     "another person's nonzero storage and a person with no sources stay out",
   );
-  assert.deepEqual(await listPeopleRetainedBytes(measuredOwner), new Map([["person_a", original]]), "a person with no sources stays out");
+  assert.deepEqual(await listPersonRetainedBytes(measuredOwner), new Map([["person_a", original]]), "a person with no sources stays out");
   const measuredRow = await storedSize(dialect, "cin_people_a");
   assert.ok(measuredRow?.measured_at);
 
@@ -246,9 +247,9 @@ async function blobOwnerMarker(dialect: Dialect) {
     ["blob_shared", CONNECTOR_ID, "cin_b_second"]);
   const scope = personScopeFromCheckedSubject("person_b", "owner_session");
   const check = async (how: string) => {
-    const ids = (await listPersonalRetainedSizeConnections("person_b")).map((row) => row.connector_instance_id);
+    const ids = (await listPersonalRetainedSizeConnections(scope)).map((row) => row.connector_instance_id);
     assert.deepEqual(ids, ["cin_b_owner"], `${how}: the blob-owning connection is listed; the truly empty one is not`);
-    const top = (await listPersonalRetainedSizeTop("person_b", { scope: "connection", measure: "total_retained_bytes", limit: 10 })).map((row) => row.connector_instance_id);
+    const top = (await listPersonalRetainedSizeTop(scope, { scope: "connection", measure: "total_retained_bytes", limit: 10 })).map((row) => row.connector_instance_id);
     assert.deepEqual(top, ["cin_b_owner"], `${how}: and ranked`);
     assert.equal((await listPeopleRetainedBytes(rosterScope)).get("person_b"), 0, `${how}: measured zero, not blank`);
   };
