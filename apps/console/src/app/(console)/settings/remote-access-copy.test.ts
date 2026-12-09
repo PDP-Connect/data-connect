@@ -533,7 +533,7 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
 
 const pausedWords = [
   ["no_network", "DataConnect can’t find a network on this computer that “Same Wi-Fi only” can use right now. It turns back on by itself when there is one."],
-  ["public_address", "This network gave this computer a public address, so “Same Wi-Fi only” stays off here. It turns back on by itself when this computer is on your own network again."],
+  ["public_address", "This network gave this computer an address that “Same Wi-Fi only” can’t use. It turns back on by itself when this computer is on your own network again."],
 ] as const;
 
 for (const [reason, sentence] of pausedWords) {

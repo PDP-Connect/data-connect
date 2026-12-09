@@ -353,7 +353,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
             value={targets.mcpUrl}
           />
         ) : sameWifiPaused !== undefined ? (
-          <SameWifiPausedNotice reason={sameWifiPaused} />
+          <SameWifiPausedNotice reason={sameWifiPaused} technical />
         ) : (
           <>
             <p className="rr-g-text-small text-muted-foreground">
