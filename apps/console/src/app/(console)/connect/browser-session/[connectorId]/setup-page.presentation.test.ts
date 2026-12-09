@@ -72,3 +72,14 @@ test("browser-session copy examples use plain words in start, repair, unavailabl
 		/\b(?:PDPP|verdict|coverage|fleet|projection|grant|bearer|manifest|run|stream|connector|instance|reference server)\b/i;
 	for (const sample of samples) assert.doesNotMatch(sample, banned);
 });
+
+// The sign-in form and the key form share one field list: a field is marked "optional" only when it declares required: false.
+test("the browser sign-in form draws its fields through the shared field list", async () => {
+	const [bodies, route] = await Promise.all([
+		readFile(PAGE_FILE, "utf8"),
+		readFile(fileURLToPath(new URL("./page.tsx", import.meta.url)), "utf8"),
+	]);
+	assert.match(bodies, /<CredentialFields[\s\S]{0,160}fields=\{capture\.fields\}/);
+	assert.match(route, /required: field\.required/);
+	assert.doesNotMatch(bodies, /Where to find|Sign-in help|this page/);
+});
