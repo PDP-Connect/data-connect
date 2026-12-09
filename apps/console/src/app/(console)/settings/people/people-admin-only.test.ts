@@ -104,6 +104,7 @@ test("every People action reports a member's 404 as a refusal and returns no lin
 test("a passed check hands the page the admin's counts", async () => {
   const { checkFirstInvite } = await import("./people-actions.ts");
   answerEvery(200, {
+    displayName: "Sam Rivera",
     invitingAllowed: true,
     object: "first_invite_check",
     ownership: { counts: { sources: 2, apps: 1, tokens: 3 }, passed: true, summary: "Everything here is yours: 2 sources.", unowned: {} },

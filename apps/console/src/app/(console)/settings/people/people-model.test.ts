@@ -18,12 +18,13 @@ test("a passed check names the admin's data sources, apps and tokens as the appr
 
 test("the server's check answer keeps its counts, and an already-passed check has none", () => {
   const passed = firstInviteOutcome.parse({
+    displayName: "Sam Rivera",
     invitingAllowed: true,
     signInName: "sam",
     ownership: { summary: "Everything here is yours: 2 sources.", counts: { sources: 2 }, passed: true, unowned: {} },
   });
   assert.deepEqual(passed.ownership?.counts, { sources: 2 });
-  const again = firstInviteOutcome.parse({ invitingAllowed: true, signInName: "sam", ownership: null });
+  const again = firstInviteOutcome.parse({ displayName: "Sam Rivera", invitingAllowed: true, signInName: "sam", ownership: null });
   assert.equal(again.ownership, null);
 });
 
