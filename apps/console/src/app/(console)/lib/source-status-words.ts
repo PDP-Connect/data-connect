@@ -649,12 +649,16 @@ function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSumma
   const sentence = stopSentence(stop, name, { copied: null, final, retryByItself, savingLimitMs: source.saving_stalled_after_ms, fileExport: source.source_kind === "manual" });
   // The button stays beside a retry that is coming, for a stop DataConnect's own tries can end; otherwise it follows `offersSyncAgain`.
   // With nothing coming (the last try failed, or no schedule is armed) the step is the person's, and Home counts the source.
-  const syncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(), stop.bounded === true && !retryByItself) : null;
+  const wouldOfferSyncAgain = (offersSyncAgain(stop, retryByItself) || (stop.bounded === true && stop.button)) && canActOnSource(source);
+  const stepIsRequired = stop.bounded === true && !retryByItself;
+  const syncAgain = wouldOfferSyncAgain && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(), stepIsRequired) : null;
+  // No answer from the server withholds the button, not the fact: the tries are spent and the next step is still the person's.
+  const needsOwner = wouldOfferSyncAgain && stepIsRequired && manualStartUnknown(source) ? true : undefined;
   // While a try is coming the stop is DataConnect's to fix, not a problem to show; the last failed try is a fault for Home.
   const problem = stop.bounded === true && retryByItself ? false : stop.failure;
   // The stop's own entry says which button is preferred (none, for a stop only an update or the runtime fixes). That is
   // a suggestion: the page's generic "Sync now" stays whenever the server admits one.
-  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, genericStart: true, sentence: { text: sentence, slot: null }, problem }, isUnknownStop(stop) ? "unexplained" : "explained");
+  return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, ...(needsOwner ? { needsOwner } : {}), genericStart: true, sentence: { text: sentence, slot: null }, problem }, isUnknownStop(stop) ? "unexplained" : "explained");
 }
 
 /**
@@ -732,7 +736,7 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
-  return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && (cause.action === "Sign in again" ? canActOnSource(source) : canStartSync(source)) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
+  return { needsOwner: cause.needsPerson || (failed && (canStartSync(source) || (canActOnSource(source) && manualStartUnknown(source))) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && (cause.action === "Sign in again" ? canActOnSource(source) : canStartSync(source)) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
 export type SourceGapClass = "needs_person" | "automatic_retry" | "not_retried" | "informational";
