@@ -29,7 +29,7 @@ test("a cut-off sync's page says the cut-off sentence once", async () => {
 
 test("a cut-off sync's page still shows a different current line", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
-  const model = await cutOffModel({ currentSource: { currentState: "Now: Sync again to copy the rest. See Northwind for the next step.", currentAnswer: { action: null } } });
+  const model = await cutOffModel({ currentSource: { currentState: "Now: Sync again to copy the rest.", currentAnswer: { action: null } } });
   const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   assert.match(textOf(html), /Sync again to copy the rest/);
 });

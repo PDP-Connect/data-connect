@@ -164,6 +164,7 @@ export function ConnectView({
           verifiedHost: app.verifiedHost,
           setUpOnServer: app.setUpOnServer === true,
           returnHost: knownAppPlace(app.place),
+          checked: app.identityChecked !== false,
         });
         return (
           // Each request is one stack, so it keeps the group's row spacing under "Review requests".

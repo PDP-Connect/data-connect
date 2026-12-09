@@ -13,15 +13,16 @@
  *     plain-object response body (only the keys that are present); leaves
  *     non-object bodies (null / array) untouched.
  *
- * Pure — a tiny header duck-type shim stands in for a Fetch Headers object. No
- * DB, no server, no fixtures.
+ * These tests need no DB or server; the transport tests replace Fetch with in-memory responses.
  */
 
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { runProvider } from "../cli/commands/provider.ts";
+import { parseArgs } from "../cli/lib/args.ts";
 import { appendQuery } from "../cli/lib/common.ts";
-import { attachReferenceQueryMetadata, extractReferenceQueryMetadata } from "../cli/lib/fetch.ts";
+import { attachReferenceQueryMetadata, extractReferenceQueryMetadata, fetchJson } from "../cli/lib/fetch.ts";
 
 // Real Fetch Headers built from a plain map.
 function headers(map: Record<string, string> = {}): Headers {
@@ -106,3 +107,78 @@ test("attachReferenceQueryMetadata: leaves non-object bodies untouched", () => {
   const arr = [1, 2, 3];
   assert.equal(attachReferenceQueryMetadata(arr, headers({ "Request-Id": "r" })), arr, "array passthrough (same ref)");
 });
+
+test("parseArgs keeps the entire value after an inline flag's first equals sign", () => {
+  const { flags, positionals } = parseArgs(["--purpose=Check category=monthly", "--", "record=one"]);
+  assert.equal(flags.purpose, "Check category=monthly");
+  assert.deepEqual(positionals, ["record=one"]);
+});
+
+test("unsupported output format is rejected before a registration request", async (t) => {
+  const request = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("registration must not start");
+  });
+  await assert.rejects(runProvider(["register", "-", "--rs-url", "https://reference.invalid", "--format=wrong"]), {
+    name: "PdppUsageError",
+    message: "Unsupported format: wrong",
+    exitCode: 2,
+  });
+  assert.equal(request.mock.callCount(), 0);
+  for (const format of ["json", "jsonl", "table"]) {
+    assert.equal(parseArgs([`--format=${format}`]).flags.format, format);
+  }
+  for (const formatFlag of ["--format=", "--format"]) {
+    assert.throws(() => parseArgs([formatFlag]), {
+      name: "PdppUsageError",
+      message: "Unsupported format: ",
+      exitCode: 2,
+    });
+  }
+});
+
+for (const formatFlag of ["--format=", "--format"]) {
+  test(`empty or bare ${formatFlag} is rejected before a registration request`, async (t) => {
+    const request = t.mock.method(globalThis, "fetch", async () => {
+      throw new Error("registration must not start");
+    });
+    await assert.rejects(runProvider(["register", "-", "--rs-url", "https://reference.invalid", formatFlag]), {
+      name: "PdppUsageError",
+      message: "Unsupported format: ",
+      exitCode: 2,
+    });
+    assert.equal(request.mock.callCount(), 0);
+  });
+}
+
+test("a successful response whose body stops arriving reports a typed network error", async (t) => {
+  t.mock.method(globalThis, "fetch", async () => unfinishedResponse(200));
+  await assert.rejects(fetchJson("https://reference.invalid"), {
+    name: "PdppCliError",
+    message: "Network request failed: connection ended",
+    exitCode: 1,
+  });
+});
+
+for (const [status, exitCode] of [[401, 3], [403, 4], [404, 5]] as const) {
+  test(`an interrupted error body keeps HTTP ${status}, its exit code and request IDs`, async (t) => {
+    t.mock.method(globalThis, "fetch", async () => unfinishedResponse(status));
+    await assert.rejects(fetchJson("https://reference.invalid"), {
+      name: "PdppHttpError",
+      status,
+      exitCode,
+      requestId: "fixture-request",
+      referenceTraceId: "fixture-trace",
+    });
+  });
+}
+
+function unfinishedResponse(status: number): Response {
+  return new Response(new ReadableStream({
+    start(controller) {
+      controller.error(new TypeError("connection ended"));
+    },
+  }), {
+    status,
+    headers: { "Request-Id": "fixture-request", "PDPP-Reference-Trace-Id": "fixture-trace" },
+  });
+}

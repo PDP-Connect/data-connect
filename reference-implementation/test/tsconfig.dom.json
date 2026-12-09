@@ -1,5 +1,5 @@
 {
-  // Isolated program for the one test file that legitimately needs jsdom's
+  // Isolated program for the test files that legitimately need jsdom's
   // real DOM surface (document, Event, ResizeObserver, ...). Kept OUT of
   // the main tsconfig.json program (see that file's `exclude`) because
   // `@types/jsdom`'s ambient `/// <reference lib="dom" />` is a program-
@@ -43,5 +43,5 @@
     "checkJs": false,
     "allowImportingTsExtensions": true
   },
-  "include": ["run-interaction-stream-remote-surface-session.test.ts"]
+  "include": ["run-interaction-stream-remote-surface-session.test.ts", "hosted-ui-new-password.dom.test.ts"]
 }

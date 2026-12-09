@@ -67,7 +67,7 @@ export function createOwnerPasswordCheck({
       if (retryAfterSeconds !== null) {
         return { retryAfterSeconds, status: "rate_limited" }
       }
-      let matched = false
+      let matched: boolean
       if (password) {
         matched = sameString(submitted, password)
       } else {

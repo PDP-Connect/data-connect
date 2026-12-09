@@ -257,6 +257,7 @@ export const coverage = {
     // "Try again" on the row: the sync action under its retry label.
     sync: ["row-13-count-mismatch"],
     cooldown_wait: notYet("a source cooling down after rate limiting"),
+    reinstall_needed: notYet("a source whose installed connector files no longer verify"),
     device_wait: { none: "Needs a collector on another device (no stand-in, DEPENDENCIES.md row 15)" },
   } satisfies Record<PrimaryRowAction["kind"], Entry>,
   SourceRowMenuItem: {

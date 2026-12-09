@@ -105,3 +105,55 @@ test("an identity listed for a different client is never displayed on device app
   assert.doesNotMatch(html, /Desk Helper|desk\.example/);
   assert.match(html, /Approve only if you started this yourself a moment ago\./);
 });
+
+// A single-source consent request: the saved review keeps the name the request gave, which is not a read of who asks now.
+const consentReview = {
+  approval_id: "apr_dev",
+  approval_review: {
+    access_mode: "continuous",
+    ai_training_consented: false,
+    client: { client_display: { name: "Concert Finder" }, client_id: "client_dev", registration_mode: "pre_registered_public" },
+    expires_at: "2026-08-11T12:10:00.000Z",
+    client_claims: {},
+    purpose_code: "https://pdpp.dev/purpose/ai_training",
+    purpose_description: "Rank concerts.",
+    resolved_streams: [{ fields: ["name"], instance_ids: ["cin_music_primary"], name: "top_artists", resources: [] }],
+    retention: { max_duration: "P30D", on_expiry: "delete" },
+    selection_preset: "music-profile",
+    source: { id: "spotify", kind: "connector" },
+    source_declaration: {
+      accepted_revision_reference: "rev-1", digest: "sha256:d", publisher_attribution: { id: "https://p.example/f", status: "unverified" },
+      resource_authority: { authority_binding: "https://spotify.example/pdpp", status: "verified" }, version: "reference.source-declaration.v1",
+    },
+    subject: { id: "owner_local" },
+    version: "reference.approval-review.v1",
+  },
+  approval_review_revision: "reference.approval-review.v1:sha256:r",
+  batch: false,
+  kind: "consent",
+  object: "approval_review",
+  request_uri: "urn:pdpp:pending-consent:dc_reviewed",
+};
+const consentRow = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", client_id: "client_dev", kind: "consent", object: "approval", batch: false, created_at: "2026-08-11T12:00:00.000Z", ...extra });
+const couldNotCheck = (html: string) => {
+  assert.match(html, /Could not check who is asking\./);
+  assert.doesNotMatch(html, /Says it is|No address given|go back to|verified at/);
+};
+
+test("a consent request listed with no client read says it could not check who asks", async () => {
+  const saved = review;
+  review = consentReview;
+  try {
+    listed = { data: [consentRow({ client: null })] };
+    couldNotCheck(await render());
+    listed = "fails";
+    couldNotCheck(await render());
+    // A client that was read is shown as read.
+    listed = { data: [consentRow({ client: { display_name: "Concert Finder", registered_at: null, return_host: "concert.example", verified_domain: null } })] };
+    const html = await render();
+    assert.match(html, /Says it is Concert Finder\./);
+    assert.doesNotMatch(html, /Could not check who is asking/);
+  } finally {
+    review = saved;
+  }
+});

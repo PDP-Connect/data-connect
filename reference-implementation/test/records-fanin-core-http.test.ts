@@ -212,7 +212,8 @@ async function traverse(
   { afterPage }: { afterPage?: (index: number) => Promise<void> } = {}
 ): Promise<Traversal> {
   const pages: Json[] = [];
-  const { changes_since: _first, ...continuation } = query;
+  const continuation = { ...query };
+  delete continuation.changes_since;
   let next: Record<string, string | number> = query;
   for (let i = 0; i < 400; i += 1) {
     const result = await read(ctx, token, next);

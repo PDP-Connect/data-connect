@@ -37,8 +37,11 @@ test("two reads of facts in a row are identical", { skip: !consoleBuildId(repoRo
           const seeded = await seedScene(scene, stack, owner)
           const first = await worldFacts(stack, owner.request, seeded.connections)
           const second = await worldFacts(stack, owner.request, seeded.connections)
-          const { sceneTime: _a, ...one } = first
-          const { sceneTime: _b, ...two } = second
+          type ComparableFacts = Omit<typeof first, "sceneTime"> & { sceneTime?: typeof first.sceneTime }
+          const one: ComparableFacts = { ...first }
+          const two: ComparableFacts = { ...second }
+          delete one.sceneTime
+          delete two.sceneTime
           assert.deepEqual(two, one)
           // The facts read what the steps made: two Steam sources, Steam installed at 1.0.0.
           assert.ok(Array.isArray(one.sources) && one.sources.length === 2)
