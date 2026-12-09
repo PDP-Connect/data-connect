@@ -1399,7 +1399,8 @@ async function refuseForeignStateGrant(
 ): Promise<boolean> {
   if (grantId === null) return false;
   try {
-    const subjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
+    // The caller's own person: the one the verified token names (getOwnerTokenSubjectId reads the same field).
+    const subjectId = req.tokenInfo?.subject_id;
     if (subjectId && (await ctx.getGrantSubjectId(grantId)) === subjectId) return false;
   } catch (err) {
     ctx.handleError(res, err);
