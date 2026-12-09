@@ -14,8 +14,6 @@ export class ReachabilityError extends Error {
    * journal records its exact handle, the same way it records a library error's partial route.
    */
   readonly route?: import("@tnunamak/gozar").RouteView;
-  /** For `host_path_too_long`: the folder, its length, the longest allowed, and the setting that changes it. */
-  readonly socketPath?: { folder: string; bytes: number; limit: number; change: string };
   /** For `host_home_unusable`: the sentence for the owner: which folder, and what to do. */
   readonly homeProblem?: string;
   constructor(code: string, route?: import("@tnunamak/gozar").RouteView, cause?: unknown, reason: UnsupportedReason | null = null) {
@@ -24,6 +22,11 @@ export class ReachabilityError extends Error {
     this.reason = reason;
     if (route) this.route = route;
   }
+}
+
+/** Only a fresh library snapshot can name the authority 0.5.12 actually digests. */
+export function hasOperationalScope(scope: { operationalScope?: unknown } | null | undefined): boolean {
+  return typeof scope?.operationalScope === "string" && scope.operationalScope.trim().length > 0;
 }
 
 // These checks reject wrong-kind input before invoking the library. Gozar must
@@ -38,6 +41,7 @@ export function requireSetupApproval(action: SetupAction, input: unknown): Setup
   }
   if (
     action.consent.scope.kind !== "setup" ||
+    !hasOperationalScope(action.consent.scope) ||
     action.consent.scope.actionId !== action.id ||
     action.consent.scope.actionDigest !== action.digest ||
     action.consent.scope.disclosureRevision !== action.disclosure.revision
@@ -74,6 +78,7 @@ export function requireRouteApproval(candidate: RouteCandidate, input: unknown):
     throw new ReachabilityError("consent_details_unavailable");
   }
   if (
+    !hasOperationalScope(candidate.consent.scope) ||
     !candidate.candidateToken ||
     approval.candidateToken !== candidate.candidateToken ||
     approval.disclosureRevision !== candidate.disclosure.revision ||

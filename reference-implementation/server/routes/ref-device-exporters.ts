@@ -35,6 +35,7 @@ import {
 } from "../../operations/local-device-terminal-collection.ts";
 import { mapWithConcurrency } from "../concurrency.ts";
 import { type DeviceAttemptContext, fingerprintDeviceAttemptManifest } from "../device-ingest-attempt-context.ts";
+import { declaredRecordEventTimeField } from "../semantic-time-coercion.ts";
 import { parseDeviceScopeRequest, resolveEnrollmentScope } from "../enrollment-scope-narrowing.ts";
 import { deriveReferenceFreshness } from "../freshness.ts";
 import { presentHeartbeatHealth } from "../heartbeat-lease.ts";
@@ -1355,7 +1356,7 @@ function attemptStreamFacts(rawStreams: unknown[]): Record<string, DeviceAttempt
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       continue;
     }
-    const stream = value as Record<string, unknown>;
+    const stream = value as Record<string, unknown> & { schema?: { properties?: Record<string, unknown> } };
     if (typeof stream.name !== "string" || !stream.name) {
       continue;
     }
@@ -1368,6 +1369,7 @@ function attemptStreamFacts(rawStreams: unknown[]): Record<string, DeviceAttempt
       consentTimeField:
         typeof stream.consent_time_field === "string" && stream.consent_time_field ? stream.consent_time_field : null,
       cursorField: typeof stream.cursor_field === "string" && stream.cursor_field ? stream.cursor_field : null,
+      eventTimeField: declaredRecordEventTimeField(stream),
       lexicalFields: declaredFields(search?.lexical_fields),
       primaryKey: normalizePrimaryKey(stream.primary_key),
       semanticFields: declaredFields(search?.semantic_fields),

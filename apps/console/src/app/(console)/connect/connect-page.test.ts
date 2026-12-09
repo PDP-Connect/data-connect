@@ -131,7 +131,7 @@ test("a page that could not tell who is asking gives owner setup advice to no on
       } else {
         assert.match(html, /DataConnect could not check how this server is reached\./);
       }
-      assert.match(html, new RegExp(`href="/connect${appId ? `\\?app=${appId}` : ""}"[^>]*>Try again<`));
+      assert.match(html, new RegExp(`<a class="[^"]*pdpp-btn[^"]*" href="/connect${appId ? `\\?app=${appId}` : ""}">Try again<`), "Try again is a button to the same address");
       assert.doesNotMatch(html, /Check the server address|Get an address|Server setup guide|give this server an address|Other ways|If someone else runs this server/);
     }
   }
@@ -166,9 +166,19 @@ test("the same-computer chooser identifies the assistant that can use the addres
 test("a request-only refused or expired outcome is shown before the assistant chooser", () => {
   for (const state of ["refused", "expired"] as const) {
     const html = render({ origin: "https://data.example", apps: [], outcome: { state, name: "Example", address: null } });
-    assert.match(html, state === "refused" ? /You did not allow Example/ : /The request from Example ran out/);
+    assert.match(html, state === "refused" ? /You did not allow this app\./ : /The request from an app ran out\./);
     assert.doesNotMatch(html, /Choose the assistant you use/);
   }
+});
+
+test("the name an unchecked request gave appears on Connect only inside 'Says it is <name>.'", () => {
+  for (const state of ["refused", "expired", "approved"] as const) {
+    const html = render({ origin: "https://data.example", apps: [], appId: "chatgpt", outcome: { state, name: "Example", address: null } });
+    assert.match(html, /Says it is Example\./, state);
+    assert.doesNotMatch(html.replace(/Says it is Example\./g, ""), /Example/, `${state}: the title and sentences say "this app", not the name`);
+  }
+  const none = render({ origin: "https://data.example", apps: [], outcome: { state: "refused", name: null, address: null } });
+  assert.match(none, /An app that gave no name\./);
 });
 test("internet assistants wait for an address while the desktop command uses the declared resource", () => {
   for (const app of assistants) {
@@ -274,6 +284,23 @@ test("a verified pending request shows the verified address and offers setup ste
   assert.doesNotMatch(html, /aria-label="Server address"/);
   assert.match(html, /Show setup steps/);
   assert.doesNotMatch(html, /data-state="done"/);
+});
+
+test("a pending request whose own details could not be read says what the app says it is, and that DataConnect cannot tell where you go", () => {
+  const html = render({ origin: "https://data.example", apps: [waiting({ name: "Notes", nameGiven: true, identityChecked: false, place: "notes.example" })], appId: "chatgpt" });
+  assert.match(html, /Says it is Notes\./);
+  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /Approve only if you started this yourself a moment ago\./);
+  assert.doesNotMatch(html.replace(/Says it is Notes\./g, ""), /Notes/, "the claimed name appears only in 'Says it is'");
+  assert.doesNotMatch(html, /Could not check who is asking|verified at|notes\.example|go back to/);
+  assert.match(html, /href="\/apps\/approvals\/request-1"/);
+});
+
+test("a verified pending request names its return address apart from the address DataConnect checked", () => {
+  const html = render({ origin: "https://data.example", apps: [waiting({ place: "elsewhere.example", verified: true, verifiedHost: "chatgpt.com" })], appId: "chatgpt" });
+  assert.match(html, /ChatGPT · verified at chatgpt\.com/);
+  assert.match(html, /After you approve, you go back to elsewhere\.example\./);
+  assert.doesNotMatch(html, /verified at elsewhere/);
 });
 
 test("a request is shown as it describes itself, not matched to the chosen assistant", () => {
@@ -427,7 +454,9 @@ const approvedAccessSecondLine = />What it can read<\/span><span[^>]*>([^<]+)<\/
 for (const [count, expected] of [
   [1, "Steam"],
   [2, "Steam and Gmail"],
-  [5, "Steam, Gmail, and 3 more data sources"],
+  [3, "Steam, Gmail and Calendar"],
+  [4, "Steam, Gmail and 2 more"],
+  [5, "Steam, Gmail and 3 more"],
 ] as const) {
   test(`the approved access row shows "${expected}"`, () => {
     const app = {
@@ -442,12 +471,15 @@ for (const [count, expected] of [
   });
 }
 
-test("listed and recently approved grants show the same capped source summary", () => {
+test("only the completion row changes the scope summary; both rows keep the same access page", () => {
   const app = { ...access, name: "ChatGPT", hrefId: "grant-summary", place: "example.com", verified: false,
     sources: ["Steam", "Gmail", "Calendar", "Photos"] };
   const props = { origin: "https://data.example", apps: [app], appId: "chatgpt" };
-  for (const html of [render(props), render({ ...props, waited: app.clientIds })]) {
-    assert.ok(html.includes("Steam, Gmail, and 2 more data sources"));
+  const listed = render(props);
+  assert.ok(listed.includes("Steam, Gmail, and 2 more data sources"));
+  const completed = render({ ...props, waited: app.clientIds });
+  assert.equal(completed.match(approvedAccessSecondLine)?.[1], "Steam, Gmail and 2 more");
+  for (const html of [listed, completed]) {
     assert.ok(!html.includes("Calendar, Photos"));
     assert.ok(html.includes('href="/apps/grant-summary"'));
   }

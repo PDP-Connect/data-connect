@@ -40,24 +40,10 @@ import {
 import type {
   RefConnectionHealthCondition,
   RefConnectionHealthSnapshot,
-  RefDetailGapBacklog,
   RefRenderedVerdict,
   RefSchedule,
 } from "./ref-client.ts";
 import type { ConnectorOverview } from "./rs-client.ts";
-
-function backlog(overrides: Partial<RefDetailGapBacklog> = {}): RefDetailGapBacklog {
-  return {
-    max_attempt_count: 0,
-    next_attempt_at: null,
-    pending: 0,
-    pending_is_floor: false,
-    pending_other: 0,
-    pending_other_is_floor: false,
-    recovered: null,
-    ...overrides,
-  };
-}
 
 test("formatForwardDisposition renders checking coverage as neutral, not resumable", () => {
   const out = formatForwardDisposition("checking");
@@ -836,55 +822,46 @@ test("derivePrimaryRowAction keeps Sync now for an existing browser-bound connec
   assert.equal(derivePrimaryRowAction({ connectorId: "amazon", hasLocalDeviceProgress: false }).kind, "sync");
 });
 
-test("derivePrimaryRowAction disables ordinary sync during source-pressure cooldown", () => {
+test("derivePrimaryRowAction words the server's provider-pressure refusal as a cooldown, with the time the server gave", () => {
   const action = derivePrimaryRowAction({
     connectorId: "chatgpt",
     hasLocalDeviceProgress: false,
-    health: snapshot({
-      next_attempt_at: "2026-06-10T22:30:00.000Z",
-      reason_code: "source_pressure",
-      state: "cooling_off",
-    }),
+    manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: "2026-06-10T22:30:00.000Z" },
+    now: new Date("2026-06-10T22:10:00.000Z"),
   });
   assert.equal(action.kind, "cooldown_wait");
   if (action.kind === "cooldown_wait") {
     assert.equal(action.label, "Cooling off");
-    assert.match(action.detail, /2026-06-10T22:30:00\.000Z/);
-    assert.match(action.detail, /retained/i);
+    assert.equal(action.detail, "DataConnect can sync it again in 20 minutes.", "the time is in the shared date words, not a raw timestamp");
+    assert.doesNotMatch(action.detail, /2026-06-10T/);
+  }
+  const untimed = derivePrimaryRowAction({ connectorId: "chatgpt", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "provider_pressure_cooldown", until: null } });
+  assert.equal(untimed.kind, "cooldown_wait");
+  if (untimed.kind === "cooldown_wait") assert.equal(untimed.detail, "DataConnect can’t start a sync yet.", "no time given: no promise of a scheduled retry");
+});
+
+test("derivePrimaryRowAction infers nothing: an admitted or missing answer and any other refusal keep the sync kind", () => {
+  for (const manualStart of [undefined, null, { admitted: true as const }, { admitted: false as const, reason: "run_already_active", until: null }]) {
+    assert.equal(derivePrimaryRowAction({ connectorId: "github", hasLocalDeviceProgress: false, manualStart }).kind, "sync", JSON.stringify(manualStart));
   }
 });
 
-test("derivePrimaryRowAction disables ordinary sync when source-pressure backlog coexists with a blocked headline state", () => {
-  const action = derivePrimaryRowAction({
-    connectorId: "chatgpt",
-    hasLocalDeviceProgress: false,
-    health: snapshot({
-      detail_gap_backlog: backlog({
-        max_attempt_count: 10,
-        pending: 100,
-        pending_is_floor: true,
-      }),
-      next_attempt_at: "2026-06-11T14:17:24.984Z",
-      reason_code: "connector_reported_failed",
-      state: "blocked",
-    }),
-  });
-  assert.equal(action.kind, "cooldown_wait");
-  if (action.kind === "cooldown_wait") {
-    assert.equal(action.label, "Cooling off");
-    assert.ok(action.detail.includes("at least 100 pending provider-pressure gaps"));
-    assert.ok(action.detail.includes("ordinary sync may be rejected"));
-    assert.ok(action.detail.includes("retained"));
-  }
+test("derivePrimaryRowAction words the cooldown's time in the person's own language and zone", () => {
+  const now = new Date("2026-12-01T13:10:00Z");
+  const manualStart = { admitted: false as const, reason: "provider_pressure_cooldown", until: "2026-12-01T13:30:00Z" };
+  const german = derivePrimaryRowAction({ connectorId: "github", hasLocalDeviceProgress: false, manualStart, now, language: "de-DE", zone: "Europe/Berlin" });
+  assert.equal(german.kind === "cooldown_wait" && german.detail, "DataConnect can sync it again in 20 Minuten.");
+  const english = derivePrimaryRowAction({ connectorId: "github", hasLocalDeviceProgress: false, manualStart, now });
+  assert.equal(english.kind === "cooldown_wait" && english.detail, "DataConnect can sync it again in 20 minutes.");
 });
 
-test("derivePrimaryRowAction keeps ordinary sync for non-pressure cooling-off", () => {
-  const action = derivePrimaryRowAction({
-    connectorId: "github",
-    hasLocalDeviceProgress: false,
-    health: snapshot({ reason_code: "scheduler_backoff_active", state: "cooling_off" }),
-  });
-  assert.equal(action.kind, "sync");
+test("derivePrimaryRowAction words an install the server refuses to run: what stopped this attempt and what to do", () => {
+  const invalid = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_install_invalid", until: null }, displayName: "Steam" });
+  assert.deepEqual(invalid, { kind: "reinstall_needed", detail: "DataConnect couldn't verify the installed files for Steam. Steam needs to be installed again before it can sync." });
+  const missing = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_not_installed", until: null }, displayName: "Steam" });
+  assert.deepEqual(missing, { kind: "reinstall_needed", detail: "Steam needs to be installed again before it can sync." });
+  const unnamed = derivePrimaryRowAction({ connectorId: "steam", hasLocalDeviceProgress: false, manualStart: { admitted: false, reason: "connector_install_invalid", until: null } });
+  assert.equal(unnamed.kind === "reinstall_needed" && unnamed.detail.startsWith("DataConnect couldn't verify the installed files for This data source."), true);
 });
 
 test("derivePrimaryRowAction keeps local-device push mode non-clickable even for a browser-bound key", () => {

@@ -19,6 +19,7 @@
  */
 import { lstatSync, mkdirSync, realpathSync, renameSync, type Stats, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readStoredTime } from "../../vendor/display/src/time/read-stored-time.ts";
 import type { ConnectorInstallRecord } from "./index.ts";
 import { checkConfinedFile, readConfinedFile } from "./local-source.ts";
 import type { ManualUpdateBatch, ManualUpdateBatchStore } from "./update-batch.ts";
@@ -31,7 +32,7 @@ export type AutoUpdatePhaseName =
   | "verifying-rollback-sync";
 
 export interface HeldUpdate {
-  readonly at: string;
+  readonly at: string | null;
   readonly digest: string;
   /** Legacy rows without a base are reclassified on the next unattended round. */
   readonly fromDigest?: string;
@@ -41,7 +42,7 @@ export interface HeldUpdate {
 }
 
 export interface SkippedDigest {
-  readonly at: string;
+  readonly at: string | null;
   /** Why it was skipped. `two_tries`: two rollbacks and the older version failed between them, so the update may be innocent. Unset reads as `stopped_sync`. */
   readonly cause?: "stopped_sync" | "two_tries";
   readonly digest: string;
@@ -53,7 +54,7 @@ export interface SkippedDigest {
 /** The first settled run of one source after a swap. It is written once and never replaced. */
 export interface FirstRunEvidence {
   readonly runId: string | null;
-  readonly startedAt: string;
+  readonly startedAt: string | null;
   readonly status: "failed" | "succeeded";
 }
 
@@ -83,8 +84,8 @@ export interface AutoUpdatePhase {
   readonly previousSucceeded: Readonly<Record<string, boolean>>;
   /** ISO time the swap started. A run started at or after it ran on `digest`: the swap needs the lifecycle lock, no run is in flight. */
   readonly since: string;
-  /** ISO time the unattended update installed, kept through the rollback phase for the sentence. */
-  readonly updatedAt: string;
+  /** Time the unattended update installed, kept through rollback. Null means the date is unknown. */
+  readonly updatedAt: string | null;
   readonly version: string | null;
 }
 
@@ -92,14 +93,14 @@ export interface ConnectorAutoUpdateState {
   /** Unattended installs per digest. At most two. The second waits until the version before it synced successfully again. */
   attempts?: Readonly<Record<string, { /** Sources whose restored sync must recover before an unattended retry. */ readonly affectedSourceIds?: readonly string[]; readonly awaitingOldSuccess: boolean; readonly count: number; /** After a rollback the older version failed too. Kept, so a skip after a second rollback says which case it was. */ readonly olderFailed?: boolean; /** The digest that was restored and failed too. Only a sync on it, after it was activated, clears the wait. */ readonly restoredDigest?: string; /** When the old version was found failing too: only a sync after this time clears the wait. */ readonly since?: string }>> | undefined;
   /** Updates whose automatic install failed (not one postponed by a held lock). Settings says so until that version or a newer one installs. */
-  failedAttempt?: { readonly at: string; readonly digest: string; readonly fromDigest?: string; readonly version: string | null } | undefined;
+  failedAttempt?: { readonly at: string | null; readonly digest: string; readonly fromDigest?: string; readonly version: string | null } | undefined;
   /** The update held for the owner: the one the classifier would not install on its own. */
   held?: HeldUpdate | undefined;
   intent?: SwapIntent | undefined;
   /** A first sync failed after an update and rollback itself failed: that update may be the cause. */
-  maybeCause?: { readonly at: string; readonly digest: string; /** As on `SkippedDigest`: whose sync failed. */ readonly ownerSubjectIds?: readonly string[] } | undefined;
+  maybeCause?: { readonly at: string | null; readonly digest: string; /** As on `SkippedDigest`: whose sync failed. */ readonly ownerSubjectIds?: readonly string[] } | undefined;
   /** Reconciliation found state it could not place. No unattended swap happens for this connector until the owner updates by hand. */
-  blocked?: { readonly at: string; readonly reason: string } | undefined;
+  blocked?: { readonly at: string | null; readonly reason: string } | undefined;
   phase?: AutoUpdatePhase | undefined;
   /** The previous-install history row: the install the last swap replaced. Rollback restores it. */
   previous?: ConnectorInstallRecord | undefined;
@@ -107,8 +108,8 @@ export interface ConnectorAutoUpdateState {
   rollbacks?: Readonly<Record<string, number>> | undefined;
   /** The set of digests never offered or installed again. A newer digest is not in it, so it stays eligible. */
   skipped?: readonly SkippedDigest[] | undefined;
-  /** ISO time of the last install of this connector, manual or automatic. */
-  updatedAt?: string | undefined;
+  /** Time of the last install of this connector, manual or automatic; null when unknown. */
+  updatedAt?: string | null | undefined;
   /** The version string installed at `updatedAt`. */
   updatedVersion?: string | null | undefined;
 }
@@ -136,8 +137,8 @@ export class AutoUpdateStateConflictError extends Error {
 
 export interface AutoUpdateStateStore {
   readonly manualBatch?: ManualUpdateBatchStore;
-  /** Every connector's state. Used by the owner's pages. */
-  all: () => Promise<Record<string, ConnectorAutoUpdateState>>;
+  /** Readable state; only the owner's display may include independently validated skips from an unreadable row. */
+  all: (view?: "display") => Promise<Record<string, ConnectorAutoUpdateState>>;
   /** Replaces one connector's state when its version is still `expectedVersion`. False when another writer got there first. `undefined` removes it. */
   compareAndWrite: (connectorId: string, expectedVersion: number, state: ConnectorAutoUpdateState | undefined) => Promise<boolean>;
   connector: (connectorId: string) => Promise<ConnectorAutoUpdateState>;
@@ -176,7 +177,20 @@ type Validator = (value: unknown) => boolean;
 const object = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const text: Validator = (value) => typeof value === "string" && value.trim() !== "";
-const date: Validator = (value) => typeof value === "string" && Number.isFinite(Date.parse(value));
+export function readAutoUpdateInstantMs(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const time = readStoredTime(value);
+  return time.kind === "instant" ? time.ms : null;
+}
+
+// These dates describe facts. A bad date does not erase the fact itself.
+const displayTime = (value: unknown): string | null =>
+  typeof value === "string" && readAutoUpdateInstantMs(value) !== null ? value : null;
+
+// Check decision timestamps without changing the saved value a compare-and-swap may name.
+function requireDecisionTime(key: string, value: string): void {
+  if (readAutoUpdateInstantMs(value) === null) throw new AutoUpdateStateUnreadableError(key);
+}
 const digest: Validator = (value) => typeof value === "string" && /^sha256:[0-9a-f]{64}$/u.test(value);
 const bool: Validator = (value) => typeof value === "boolean";
 const count: Validator = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -189,39 +203,39 @@ const fields = (shape: Readonly<Record<string, Validator>>): Validator => (value
   object(value) && Object.entries(shape).every(([key, check]) => check(value[key]));
 
 const previousRecord = fields({
-  activatedAt: date, bindings: object, configDigest: text, connectorId: text, digest,
+  activatedAt: text, bindings: object, configDigest: text, connectorId: text, digest,
   entrypointPath: text, entrypointSha256: text, manifest: object, manifestPath: text,
   manifestSha256: text, provenancePath: text, provenanceSha256: text,
   registry: oneOf("ghcr.io"), repository: text, root: text, sourceDeclarationSha256: optional(text),
   tier: versionString, version: versionString,
 });
-const causeFields = { at: date, digest };
-const candidateFields = { ...causeFields, fromDigest: optional(digest), version: versionString };
+const candidateFields = { digest, fromDigest: optional(digest), version: versionString };
+const skippedDigest = fields({
+  digest, cause: optional(oneOf("stopped_sync", "two_tries")), ownerSubjectIds: optional(arrayOf(text)), version: versionString,
+});
 const connectorFields: Readonly<Record<string, Validator>> = {
-  attempts: optional(eachValue(fields({ affectedSourceIds: optional(arrayOf(text)), awaitingOldSuccess: bool, count, olderFailed: optional(bool), restoredDigest: optional(digest), since: optional(date) }))),
-  blocked: optional(fields({ at: date, reason: text })),
+  attempts: optional(eachValue(fields({ affectedSourceIds: optional(arrayOf(text)), awaitingOldSuccess: bool, count, olderFailed: optional(bool), restoredDigest: optional(digest), since: optional(text) }))),
+  blocked: optional(fields({ reason: text })),
   failedAttempt: optional(fields(candidateFields)),
   held: optional(fields({ ...candidateFields, kinds: arrayOf(text), reason: oneOf(...HOLD_PRECEDENCE) })),
   intent: optional(fields({
     affectedSourceIds: optional(arrayOf(text)),
     fromDigest: digest, kind: oneOf("auto", "rollback"), previousSucceeded: eachValue(bool),
-    replaced: optional(previousRecord), startedAt: date, toDigest: digest, toVersion: versionString,
+    replaced: optional(previousRecord), startedAt: text, toDigest: digest, toVersion: versionString,
   })),
-  maybeCause: optional(fields({ ...causeFields, ownerSubjectIds: optional(arrayOf(text)) })),
+  maybeCause: optional(fields({ digest, ownerSubjectIds: optional(arrayOf(text)) })),
   phase: optional(fields({
     affectedSourceIds: optional(arrayOf(text)),
     digest, evidence: eachValue(fields({
-      runId: (value) => value === null || text(value), startedAt: date, status: oneOf("failed", "succeeded"),
+      runId: (value) => value === null || text(value), status: oneOf("failed", "succeeded"),
     })),
     fromDigest: digest, name: oneOf("verifying-first-sync", "verifying-rollback-sync"),
-    previousSucceeded: eachValue(bool), since: date, updatedAt: date, version: versionString,
+    previousSucceeded: eachValue(bool), since: text, version: versionString,
   })),
   previous: optional(previousRecord),
   rollbacks: optional(eachValue(count)),
-  skipped: optional(arrayOf(fields({
-    ...causeFields, cause: optional(oneOf("stopped_sync", "two_tries")), ownerSubjectIds: optional(arrayOf(text)), version: versionString,
-  }))),
-  updatedAt: optional(date),
+  skipped: optional(arrayOf(skippedDigest)),
+  updatedAt: () => true,
   updatedVersion: optional(versionString),
 };
 
@@ -240,7 +254,45 @@ function parseState(key: string, json: string): ConnectorAutoUpdateState {
   if (!Object.keys(value).every((field) => Object.hasOwn(connectorFields, field) && connectorFields[field]?.(value[field]))) {
     throw new AutoUpdateStateUnreadableError(key);
   }
-  return value as ConnectorAutoUpdateState;
+  const state = value as ConnectorAutoUpdateState;
+  if (state.blocked) state.blocked = { ...state.blocked, at: displayTime(state.blocked.at) };
+  if (state.held) state.held = { ...state.held, at: displayTime(state.held.at) };
+  if (state.failedAttempt) state.failedAttempt = { ...state.failedAttempt, at: displayTime(state.failedAttempt.at) };
+  if (state.maybeCause) state.maybeCause = { ...state.maybeCause, at: displayTime(state.maybeCause.at) };
+  if (state.skipped) state.skipped = normalizeSkippedDates(state.skipped);
+  if (Object.hasOwn(value, "updatedAt")) state.updatedAt = displayTime(value.updatedAt);
+  if (state.intent) {
+    requireDecisionTime(key, state.intent.startedAt);
+    if (state.intent.replaced) requireDecisionTime(key, state.intent.replaced.activatedAt);
+  }
+  if (state.phase) {
+    requireDecisionTime(key, state.phase.since);
+    state.phase = {
+      ...state.phase,
+      evidence: Object.fromEntries(Object.entries(state.phase.evidence).map(([id, run]) => [
+        id, { ...run, startedAt: displayTime(run.startedAt) },
+      ])),
+      updatedAt: displayTime(state.phase.updatedAt),
+    };
+  }
+  if (state.previous) requireDecisionTime(key, state.previous.activatedAt);
+  for (const attempt of Object.values(state.attempts ?? {})) {
+    if (attempt.since !== undefined) requireDecisionTime(key, attempt.since);
+  }
+  return state;
+}
+
+function normalizeSkippedDates(skipped: readonly SkippedDigest[]): SkippedDigest[] {
+  return skipped.map((entry) => ({ ...entry, at: displayTime(entry.at) }));
+}
+
+function readSkippedForDisplay(key: string, json: string): SkippedDigest[] {
+  try {
+    const skipped = parseObject(key, json).skipped;
+    return Array.isArray(skipped) ? normalizeSkippedDates(skipped.filter(skippedDigest) as SkippedDigest[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 function createStore(rows: RowBackend): AutoUpdateStateStore {
@@ -292,14 +344,18 @@ function createStore(rows: RowBackend): AutoUpdateStateStore {
       },
       compareAndWrite: (version, batch) => rows.put(MANUAL_BATCH_KEY, JSON.stringify(batch), version),
     },
-    async all() {
+    async all(view) {
       const out: Record<string, ConnectorAutoUpdateState> = {};
       for (const row of await rows.list()) {
         if (!row.key.startsWith(CONNECTOR_PREFIX)) continue;
+        const connectorId = row.key.slice(CONNECTOR_PREFIX.length);
         try {
-          out[row.key.slice(CONNECTOR_PREFIX.length)] = parseState(row.key, row.json);
+          out[connectorId] = parseState(row.key, row.json);
         } catch {
-          // An unreadable row is shown as no state; the updater itself fails closed on it.
+          // Operations never see a partial row. The UI may still suppress a known skipped release.
+          if (view !== "display") continue;
+          const skipped = readSkippedForDisplay(row.key, row.json);
+          if (skipped.length) out[connectorId] = { skipped };
         }
       }
       return out;
@@ -422,7 +478,16 @@ export function isSkippedDigest(state: ConnectorAutoUpdateState, digest: string)
   return (state.skipped ?? []).some((entry) => entry.digest === digest);
 }
 
-/** The newest skipped entry, for the sentences that name one date. */
+/** Newest by known instant for the owner summary. Without dates keep a stable entry; membership never uses this order. */
 export function newestSkipped(state: ConnectorAutoUpdateState): SkippedDigest | undefined {
-  return [...(state.skipped ?? [])].sort((a, b) => b.at.localeCompare(a.at))[0];
+  let newest: SkippedDigest | undefined;
+  let newestMs: number | null = null;
+  for (const entry of state.skipped ?? []) {
+    const ms = readAutoUpdateInstantMs(entry.at);
+    if (!newest || (ms !== null && (newestMs === null || ms > newestMs))) {
+      newest = entry;
+      newestMs = ms;
+    }
+  }
+  return newest;
 }

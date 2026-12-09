@@ -60,7 +60,7 @@ test("POST /oauth/authorize/mcp-package reports an active-binding storage failur
         throw new Error("injected storage failure");
       },
       listRegisteredConnectorIds: async () => [],
-      listStreamsWithRecords: async () => [],
+      listKnownEmptyStreams: async () => [],
       projectBindingForWire: () => null,
     },
     consentStore: {} as never,
@@ -197,7 +197,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
       isInternalConnectorId: () => false,
       listActiveBindingsForGrant: async () => [{ connector_id: "connector_under_test", status: "active" }],
       listRegisteredConnectorIds: async () => [],
-      listStreamsWithRecords: async () => [],
+      listKnownEmptyStreams: async () => [],
       projectBindingForWire: () => null,
     },
     consentStore: {} as never,

@@ -707,6 +707,21 @@ test("a waiting request from an app that gave no name says who it is, and Review
   assert.deepEqual(byId("a7")?.identity, { title: "Says it is Acme Notes.", address: "No address given.", summary: "Says it is Acme Notes. No address given.", warning: "Approve only if you started this yourself a moment ago." });
 });
 
+test("a request whose identity could not be read is not named from an earlier stand-in, and says it was not checked", () => {
+  const unread = { ...approval("a4", "https://notes.example/client.json", "2026-11-24T11:57:00Z"), client: null };
+  const reg = {
+    client_id: "https://notes.example/client.json", client_name: "notes.example", client_name_source: "client_id" as const,
+    return_host: "notes.example", return_host_from: "web_redirect" as const, returns_to_this_computer: false,
+    domain_control_verified: false, reads_last_7_days: 0, sources: [],
+  };
+  const rows = buildHomeViewModel({ ...(base({ approvals: [unread], appRegistrations: [reg] })), language: "en-US" }).needs;
+  const row = rows.filter((need) => need.kind !== "group").find((need) => need.id === "approval:a4");
+  assert.equal(row?.name, "An app that gave no name");
+  assert.equal(row?.identity?.title, "An app that gave no name.");
+  assert.equal(row?.identity?.address, "DataConnect can't tell where you go after you approve.");
+  assert.doesNotMatch(row?.identity?.summary ?? "", /Could not check|notes\.example/);
+});
+
 test("a waiting request's app name is shortened when very long and treated as missing when blank", () => {
   const long = { ...approval("a6", "cli_long", "2026-11-24T11:57:00Z"), client: { display_name: "A".repeat(500), registered_at: null, return_host: null, verified_domain: null } };
   const blank = { ...approval("a5", "cli_blank", "2026-11-24T11:58:00Z"), client: { display_name: "   ", registered_at: null, return_host: null, verified_domain: null } };
@@ -1179,6 +1194,22 @@ test("a failed source in Needs you says what happens next, with the same cause s
   assert.equal(data.needs.length, 1);
 });
 
+// Risk: Home offered Update to an invited member, whose press the server refuses (Dot, #1479; the design lead's ruling 13).
+test("a stop only an update fixes is under Needs you with Update for an admin, and asks a member to get an admin", () => {
+  const broke = { code: "selector_broke", message: "selector missing", origin: null, retryable: false, recovery_hint: { action: "update_selector" } };
+  const stopped = statusSource(20, "Steam", {
+    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: broke } as never,
+  });
+  const home = (viewerCanUpdateConnectors: boolean) => buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [stopped] } })), updateReadyFor: () => true, viewerCanUpdateConnectors, language: "en-US" });
+  const admin = home(true).needs.find((need) => need.name === "Steam");
+  assert.ok(admin && admin.kind !== "group");
+  assert.equal(admin.actionLabel, "Update");
+  const member = home(false);
+  assert.equal(member.needs.find((need) => need.name === "Steam"), undefined, "not under Needs you for a member");
+  assert.match(JSON.stringify(member.dataSources), /Ask an admin to update it\./);
+  assert.doesNotMatch(JSON.stringify(member), /"actionLabel":"Update"/);
+});
+
 test("a source that is only waiting for a sync has no next-step line", () => {
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [statusSource(4, "Amazon")] } })), language: "en-US" });
   assert.equal(data.needs[0]?.syncNote, null);
@@ -1196,9 +1227,11 @@ test("Home does not claim the totals could not be checked when they came from a 
   assert.equal(complete.recordCount, "0");
   assert.equal(complete.warning, false);
   assert.equal(complete.summaryError, true);
+  assert.equal(complete.summaryShown, true, "a complete source read leaves a summary on screen");
   const paged = buildHomeViewModel({ ...(base({ summary: null, summaryFailed: true, sourcePage: { hasMore: true, kind: "ok", sources: [] } })), language: "en-US" });
   assert.equal(paged.recordCount, null);
   assert.equal(paged.warning, true);
+  assert.equal(paged.summaryShown, false, "with no total there is no summary to call stale");
 });
 
 // Round 11 (F1): an empty Data sources list never contradicts the count or the Needs you rows.
@@ -1443,6 +1476,23 @@ test("Home names the first two sources in a group, then how many more", () => {
     statusSource(4, name, { connection_health: health({ last_success_at: `2026-09-0${index + 1}T12:00:00Z` }) }));
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
   assert.equal(data.needs[0]?.detail, "Ava’s messages, Old books, and 2 more");
+});
+
+test("Home omits a saved caption only when its inventory proves a single live account", () => {
+  const office = statusSource(20, "Parcel service - Office", {
+    connection_id: "parcel-office",
+    connector_id: "parcel",
+    connector_display_name: "Parcel service",
+    status: "active",
+  });
+  const other = { ...office, connection_id: "parcel-home", display_name: "Parcel service - Home" };
+  const model = (sources: RefConnectorSummary[], hasMore: boolean) => buildHomeViewModel(
+    { ...base({ sourcePage: { hasMore, kind: "ok", sources } }), language: "en-US" },
+  );
+  assert.equal(model([office], false).dataSources[0]?.name, "Parcel service");
+  assert.equal(model([office], true).dataSources[0]?.name, "Parcel service - Office");
+  assert.deepEqual(new Set(model([office, other], false).dataSources.map(row => row.name)),
+    new Set(["Parcel service - Home", "Parcel service - Office"]));
 });
 
 test("Home distinguishes collector accounts in the same Needs you group", () => {
@@ -1792,4 +1842,21 @@ test("the subtitle words a read that is today for the viewer as today's hours, n
     homeActivityLine({ apps, records: null, counts: "counts", now, offset: 540, clock: { offset: 540, timeZone: "Asia/Tokyo" }, person: tokyo }),
     "ChatGPT read your Slack 3 hours ago.",
   );
+});
+
+// Risk: Home offered Update to a member, whose press the server refuses; an omitted permission must mean no (Dot, #1458).
+test("Home offers Update for a stop only an update fixes to an admin, and to nobody whose permission is not given", () => {
+  const broke = { code: "selector_broke", message: "selector missing", origin: null, retryable: false, recovery_hint: { action: "update_selector" } };
+  const stopped = statusSource(20, "Steam", {
+    last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: broke } as never,
+  });
+  const home = (permission: { viewerCanUpdateConnectors?: boolean }) => buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [stopped] } })), updateReadyFor: () => true, ...permission, language: "en-US" });
+  const admin = home({ viewerCanUpdateConnectors: true }).needs.find((need) => need.name === "Steam");
+  assert.ok(admin && admin.kind !== "group");
+  assert.equal(admin.actionLabel, "Update");
+  for (const permission of [{ viewerCanUpdateConnectors: false }, {}]) {
+    const model = home(permission);
+    assert.equal(model.needs.find((need) => need.name === "Steam"), undefined, `not under Needs you: ${JSON.stringify(permission)}`);
+    assert.doesNotMatch(JSON.stringify(model), /"actionLabel":"Update"/);
+  }
 });

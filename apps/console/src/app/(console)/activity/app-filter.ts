@@ -11,8 +11,8 @@ function offered(app: AppAccess): boolean {
 }
 
 function unnamed(app: AppAccess): boolean {
-  // Practice models and older fixtures may not carry the declaration bit.
-  return app.hasUsableDeclaredName === false || (app.hasUsableDeclaredName === undefined
+  // Practice models and older fixtures may not carry whether the app gave a name.
+  return app.nameGiven === false || (app.nameGiven === undefined
     && (app.name === UNKNOWN_APP_NAME || pendingApprovalAppName(app.name, "") === ""));
 }
 

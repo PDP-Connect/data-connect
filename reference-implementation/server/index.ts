@@ -104,6 +104,7 @@ import {
   reconcileConnectorUninstalls,
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
+import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
 import { connectorHasActiveRun, previousSyncsOfConnector, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
@@ -219,7 +220,7 @@ import {
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
 import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
-import { canonicalConnectorKey, isInternalConnectorId } from "./connector-key.ts";
+import { canonicalConnectorKey, isConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
   createResumableConnectorMaintenanceSweep,
@@ -292,6 +293,7 @@ import {
   buildProtectedResourceMetadata,
   buildSemanticRetrievalCapability,
   forwardedPublicOrigin,
+  heldOriginOverConfigured,
   heldRoutePublicOrigin,
   isLocalOrPrivateRequestOrigin,
   isPrivateNetworkHost,
@@ -317,7 +319,7 @@ import {
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
 import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
@@ -444,7 +446,9 @@ import {
 import {
   applyRetainedSizeBlobDelta,
   markRetainedSizeTopRowsStale,
+  listKnownEmptyStreams,
   listRetainedSizeStreams,
+  readArchivedEntryFacts,
 } from "./retained-size-read-model.ts";
 import {
   createAgentConnectAttemptStore,
@@ -482,13 +486,8 @@ import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
 import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
 import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
-import { OPERATIONS_FOLDER, ReachabilityOperations } from "./reachability/operations.ts";
 import { mountServiceChallenge } from "./reachability/service-challenge.ts";
-import {
-  REACHABILITY_RESTART_RECONCILE_DEADLINE_MS,
-  REACHABILITY_SHUTDOWN_DEADLINE_MS,
-} from "./reachability/service.ts";
-import { ReachabilitySetups } from "./reachability/setups.ts";
+import { REMOTE_ACCESS_RELEASE_DEADLINE_MS } from "./reachability/remote-access-route.ts";
 import { mountOwnerReachability } from "./routes/owner-reachability.ts";
 import { mountOwnerAppConfig } from "./routes/owner-app-config.ts";
 import { createOwnerShowOnTodayStore } from "./stores/owner-show-on-today-store.ts";
@@ -996,10 +995,6 @@ interface ServerOpts {
   reachableFromOutside?: () => boolean;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
-  /** Test seam for detached startup recovery; production uses the retry policy defaults. */
-  reachabilityRecoveryRetry?: Partial<import("./reachability/service.ts").RecoveryRetry>;
-  /** The operation journal shared by the owner routes and the shutdown path. */
-  reachabilityOperations?: ReachabilityOperations;
   acceptedCollectorProtocolVersions?: readonly string[];
   /** Internal onboarding handoff. This value is never accepted from the PAR request. */
   acceptedProviderNativeRevision?: {
@@ -1864,6 +1859,20 @@ function resolveReachableFromOutside(opts: ServerOpts): () => boolean {
 // Without a request: the configured (or loopback runtime) address. With one: the address of
 // a route this server holds when the request arrived for it and configuration names only
 // loopback, so a desktop's remote route publishes its own address without a restart.
+// The address this server gives apps when no request names one: what Connect offers to paste.
+// The configured address, unless configuration names only loopback and the server holds a route
+// whose proof it accepts: then that route's published origin, from the same list discovery
+// matches requests against. With no such route, the configured (loopback) address.
+function resolveAppResourceBase(opts: ServerOpts): () => string | null {
+  const configured =
+    opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+  const publishedOrigins = resolvePublishedOrigins(opts);
+  return () => {
+    const base = configured();
+    return heldOriginOverConfigured(publishedOrigins()[0] ?? null, base) ?? base;
+  };
+}
+
 function resolveServerTrustedResourceBase(opts: ServerOpts): (req?: unknown) => string | null {
   const configured =
     opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
@@ -3191,15 +3200,6 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
     });
   }
   return out;
-}
-
-function manifestProviderIdentityGroup(manifest: ConnectorManifest): string | null {
-  const raw = (
-    manifest as unknown as {
-      capabilities?: { auth?: { provider_identity_group?: unknown } | null };
-    }
-  ).capabilities?.auth?.provider_identity_group;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
 /**
@@ -5483,6 +5483,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listBindingsForLabels: ({ connectorId, ownerSubjectId }: { connectorId: string; ownerSubjectId: string }) =>
       listOwnerVisibleConnectorInstances(ownerSubjectId, connectorId),
     listRegisteredConnectorIds,
+    listKnownEmptyStreams,
     listStreamsWithRecords: async ({
       connectorId,
       connectorInstanceId,
@@ -5496,6 +5497,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       });
       return rows.filter((row) => Number(row.record_count || 0) > 0).map((row) => String(row.stream));
     },
+    readArchivedEntryFacts,
     projectBindingForWire,
   };
   const explicitAsBaseUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);
@@ -5509,6 +5511,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // consentStore.initiateGrant delegation, same createHostedMcpGrantPackage
   // delegation, same auth-code staging and redirect.
   const trustedResourceBase = resolveServerTrustedResourceBase(opts);
+  const appResourceBase = resolveAppResourceBase(opts);
   mountAsAuthorize(app, {
     asPublicUrl: opts.asPublicUrl || null,
     ...(opts.clientLogoFetchDependencies ? { clientLogoFetchOptions: opts.clientLogoFetchDependencies } : {}),
@@ -5974,7 +5977,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deleteCimdDocument,
     getCimdDocument,
     getMcpResource: () => {
-      const base = trustedResourceBase();
+      const base = appResourceBase();
       return base ? trustedMcpResource(base) : null;
     },
     ...(opts.resolveSameWifiPaused ? { resolveSameWifiPaused: opts.resolveSameWifiPaused } : {}),
@@ -7426,6 +7429,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
       (consentStore as unknown as Record<string, (...args: unknown[]) => unknown>).initiateGrant?.(body, {
         ...(opts2 && typeof opts2 === "object" ? opts2 : {}),
+        ...(opts.cimdFetchDependencies ? { cimdFetchDependencies: opts.cimdFetchDependencies } : {}),
         ...(opts.acceptedProviderNativeRevision &&
         requestSelectsSource(body, opts.acceptedProviderNativeRevision.sourceId)
           ? {
@@ -8772,6 +8776,17 @@ function buildRsApp(opts: ServerOpts = {}) {
     getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
     getOwnerTokenSubjectId,
     handleError,
+    listConnectorDefinitionFacts: async (req: ReqLike) => {
+      // Templates remain available to members; only a checked admin bearer can see removal controls.
+      const checked = await resolveReadAuthority(
+        { people: createPeopleStore(), readSession: async () => null },
+        { purpose: "server_page_by_bearer", req: { headers: req.headers ?? {}, tokenInfo: req.tokenInfo ?? null }, source: "request" },
+      );
+      return listConnectorDefinitionFacts(
+        checked.ok && isMintedReadAuthority(checked.authority) && checked.authority.access === "server_pages_only" &&
+        checked.authority.reader.kind === "admin_owner_bearer"
+      );
+    },
     listRegisteredConnectorIds,
     projectStorageDisplayName,
     readinessResolver: ownerConnectorReadinessResolver,
@@ -8830,6 +8845,21 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
+    removeDefinition: (value: string, revision: string, req: unknown) => {
+      const authority = (req as { readAuthority?: ReadAuthority }).readAuthority;
+      if (!isMintedReadAuthority(authority) || authority.access !== "server_pages_only" || authority.reader.kind !== "admin_session") {
+        return Promise.resolve({ kind: "not_admin" } as const);
+      }
+      const connectorId = canonicalConnectorKey(value);
+      if (!connectorId || !isConnectorKey(connectorId)) {
+        return Promise.resolve({ kind: "not_found" } as const);
+      }
+      // The guard checks the actor, including the sole local admin when sign-in is off. The store
+      // still decides whether this person is an active admin inside the removal transaction.
+      return removeConnectorDefinition(connectorId, revision, personScopeFromCheckedSubject(authority.reader.subjectId, "read_authority"));
+    },
+    listDefinitionRemovals: listConnectorDefinitionRemovals,
+    requireAdminBearer: requireInstallAdminBearer,
     callerSubject: callerInstallSubject,
     canContinueManualUpdate: async (person: string) => {
       // A batch started by an admin stops continuing when that person stops being a live admin.
@@ -8859,9 +8889,9 @@ function buildRsApp(opts: ServerOpts = {}) {
     unavailable: opts.reachability?.unavailable,
     passwordSet: opts.reachability?.passwordSet,
     statePaths: opts.reachability?.statePaths,
-    operations: opts.reachabilityOperations ?? new ReachabilityOperations(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), OPERATIONS_FOLDER), !!opts.reachability?.service),
-    setups: new ReachabilitySetups(path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), "reachability-setups")),
-    usage: opts.reachability?.usage ?? (() => { throw Object.assign(new Error("unsupported"), { code: "unsupported" }); }),
+    hostCapabilities: opts.reachability?.hostCapabilities,
+    hostSettings: opts.reachability?.hostSettings,
+    hostSettingsDisconnect: opts.reachability?.hostSettingsDisconnect,
     requireToken, requireOwner, requireAdmin: requireInstallAdmin, requireAdminBearer: requireInstallAdminBearer,
   } as unknown as Parameters<typeof mountOwnerReachability>[1]);
   mountOwnerRemoteAccess(app, {
@@ -10296,41 +10326,22 @@ async function startServerOwned(
     // The owner gate the routes would expose: open (no sign-in) means a route stays refused.
     ownerSignInOn: () => recoveryAuthBridge.current?.enabled === true,
     profile: opts.reachabilityProfile,
-    ...(opts.reachabilityRecoveryRetry !== undefined ? { recoveryRetry: opts.reachabilityRecoveryRetry } : {}),
     rsPort: requestedRsPort,
   }).catch((err) => {
     logger.warn({ code: (err as { code?: string }).code }, "Remote access host is unavailable");
     reachabilityHostFailed = true;
     return undefined;
   });
-  const reachabilityOperations = new ReachabilityOperations(
-    path.join(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"), OPERATIONS_FOLDER),
-    !!reachability?.service
-  );
-  // The routes this host opened itself; a reachability service the caller passed in is the caller's to close.
+  // The route this host opened itself; a route the caller passed in is the caller's to release.
   const ownedReachability = opts.reachability ? undefined : reachability?.service;
   if (ownedReachability) {
     owner.own("reachability", async () => {
-      await ownedReachability.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
+      await ownedReachability.release(REMOTE_ACCESS_RELEASE_DEADLINE_MS);
     });
   }
   owner.checkpoint("reachability setup");
-  // A crash or SIGKILL leaves the last owner's route behind. Close it with its
-  // retained handle before any start is accepted. The call raises the start
-  // fence synchronously and returns at once; readiness does not wait for the
-  // close, only a Turn on does (refused until the pass settles).
-  void reachability?.service
-    ?.reconcileAfterRestart(REACHABILITY_RESTART_RECONCILE_DEADLINE_MS, reachabilityOperations)
-    .then((restart) => {
-      if (restart.confirmed.length || restart.unconfirmed.length) {
-        logger.info(
-          { confirmed: restart.confirmed.length, unconfirmed: restart.unconfirmed.length },
-          "reachability restart reconcile finished"
-        );
-      }
-    })
-    .catch(() => logger.warn("reachability restart reconcile failed"));
-  // The service now answers for every route it holds, including the restart reconcile it just began.
+  // The route now answers for itself: until its first settle (after the resource server binds) it
+  // says a request may come from outside.
   reachabilitySettled = true;
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.reachabilitySetup);
   const rsApp = buildRsApp({
@@ -10375,7 +10386,6 @@ async function startServerOwned(
     providerName,
     referenceRevision: opts.referenceRevision,
     reachability,
-    reachabilityOperations,
     reachabilityContract,
     resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
@@ -10404,12 +10414,13 @@ async function startServerOwned(
   runtimeContext.selfCallRsUrl = `http://${selfCallUrlHost}:${rsPort}`;
   await controller.promoteBrowserSurfaceLeasesAfterBoot();
   logger.info({ port: rsPort, url: `http://${bindUrlHost}:${rsPort}` }, "resource server listening");
-  // Until this settles, and after it fails, what the library holds is unknown, so no request is proven local.
+  // The library finishes what an earlier run left and brings back a route the owner left on. It needs the
+  // resource server listening. Until it settles, and after it fails, no request is proven local.
   const reachabilityRecoveryDone: Promise<void> =
     !opts.reachability && reachability?.service
-      ? reachability.service.recoverFromLibrary().then(
+      ? reachability.service.boot().then(
           () => undefined,
-          () => logger.warn("reachability library recovery remains unknown")
+          () => logger.warn("remote access could not settle what an earlier run left")
         )
       : Promise.resolve();
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
@@ -10797,7 +10808,6 @@ async function startServerOwned(
     releaseDeliveryWorkerLease(0);
   });
   rsServer.once("close", () => {
-    if (!opts.reachability) reachability?.service?.closeObservers();
     releaseDeliveryWorkerLease(1);
   });
   // Restore missing installs after schedule hydration. A restored implementation
@@ -10930,13 +10940,13 @@ async function startServerOwned(
     // evidence-sweep round — see connector-maintenance-sweep.ts).
     stopConnectorMaintenanceSweep,
     stopPostgresDerivedIndexMaintenance,
-    // Settles when the boot listing of the reachability library has succeeded or failed.
+    // Settles when remote access has settled what an earlier run left, or failed to.
     reachabilityRecoveryDone,
-    // Closes the routes this host owns. The CLI shutdown path awaits it before
+    // Hands the route back to the library for the next start. The CLI shutdown path awaits it before
     // storage closes; it is bounded and idempotent.
     stopReachability: async () => {
       if (!opts.reachability && reachability?.service) {
-        await reachability.service.shutdown(REACHABILITY_SHUTDOWN_DEADLINE_MS, reachabilityOperations);
+        await reachability.service.release(REMOTE_ACCESS_RELEASE_DEADLINE_MS);
       }
     },
   };
@@ -12222,9 +12232,10 @@ if (isMainModule(import.meta.url, process.argv[1])) {
           finish();
         }
       });
-    // Close the remote-access routes this process owns beside the HTTP drain.
-    // Its wait is bounded by the close deadline plus the journal grace;
-    // returning does not guarantee its journal writes landed.
+    // Release the remote-access route this process owns beside the HTTP drain:
+    // the route and the owner's choice stay for the next start. The wait is
+    // bounded by REMOTE_ACCESS_RELEASE_DEADLINE_MS plus one second; what the
+    // library has not finished by then, the next start's settle finishes.
     const reachabilityClosed = (server.stopReachability?.() ?? Promise.resolve()).catch((err) => {
       cliLogger.warn({ err }, "remote access route close failed during shutdown");
     });

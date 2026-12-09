@@ -541,6 +541,11 @@ CREATE TABLE IF NOT EXISTS connectors (
   created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+CREATE TABLE IF NOT EXISTS connector_definition_origins (
+  connector_id TEXT PRIMARY KEY REFERENCES connectors(connector_id) ON DELETE CASCADE,
+  origin TEXT NOT NULL CHECK (origin IN ('shipped', 'added_on_server'))
+);
+
 -- Content digest of the manifest first accepted under each (connector, version),
 -- kept independent of which revision is current so a superseded version's
 -- accepted content is still protected from equivocation.
@@ -2903,6 +2908,23 @@ CREATE TABLE IF NOT EXISTS provider_app_config (
   updated_at     TEXT NOT NULL,
   PRIMARY KEY (identity_group, logical_key)
 );
+
+CREATE TABLE IF NOT EXISTS connector_definition_app_settings (
+  identity_group TEXT NOT NULL,
+  logical_key TEXT NOT NULL,
+  connector_id TEXT NOT NULL REFERENCES connectors(connector_id) ON DELETE CASCADE,
+  PRIMARY KEY (identity_group, logical_key),
+  FOREIGN KEY (identity_group, logical_key) REFERENCES provider_app_config(identity_group, logical_key) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS connector_definition_removals (
+  id TEXT PRIMARY KEY,
+  actor_person_id TEXT REFERENCES people(person_id) ON DELETE SET NULL,
+  display_name TEXT NOT NULL,
+  occurred_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_connector_definition_removals_history
+  ON connector_definition_removals(occurred_at DESC, id DESC);
 `;
 
 /** Test seam: called with the text of every statement the server prepares (the first time it prepares it). */
@@ -6914,6 +6936,17 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  addColumnIfMissing(raw, "connectors", "definition_incarnation", "TEXT");
+  // A fresh definition must not reuse the marker of an identical deleted row.
+  // The schema transaction holds the writer lock while legacy rows get a marker.
+  raw.exec(`
+    UPDATE connectors SET definition_incarnation=lower(hex(randomblob(16))) WHERE definition_incarnation IS NULL;
+    CREATE TRIGGER IF NOT EXISTS connector_definition_incarnation_insert
+    AFTER INSERT ON connectors WHEN NEW.definition_incarnation IS NULL
+    BEGIN
+      UPDATE connectors SET definition_incarnation=lower(hex(randomblob(16))) WHERE connector_id=NEW.connector_id;
+    END;
+  `);
   addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
   addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");

@@ -58,9 +58,9 @@ export const redesignScenes = [
     pages: assistantPage("See what it wants to read"),
   }),
   ...([
-    ["approved", "approved", "ChatGPT can read your data now"],
-    ["refused", "denied", "You did not allow ChatGPT"],
-    ["expired", "expired", "The request from ChatGPT ran out"],
+    ["approved", "approved", "This app can read your data now"],
+    ["refused", "denied", "You did not allow this app"],
+    ["expired", "expired", "The request from an app ran out"],
   ] as const).map(([name, status, expect]) => defineScene({
     id: `assistant-outcome-${name}`,
     title: `Connect: a ${name} request`,
@@ -101,6 +101,33 @@ export const redesignScenes = [
     title: "An app can read and has a question to copy",
     steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
     pages: [{ path: assistantPath, expect: "Field Journal Assistant can read your data now", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r" } }],
+  }),
+  // Reuse the disposable account picker and one approval; explicit accounts make these distinct readable names.
+  ...([3, 4] as const).map(count => {
+    const accounts = [
+      { as: "studio", name: "Steam Studio", id: "76561190000000001" },
+      { as: "weekend", name: "Steam Weekend", id: "76561190000000002" },
+      { as: "travel", name: "Steam Travel", id: "76561190000000003" },
+      { as: "family", name: "Steam Family", id: "76561190000000004" },
+    ].slice(0, count)
+    return defineScene({
+      id: count === 3 ? "assistant-completion-three-sources" : "assistant-completion-four-sources",
+      title: count === 3 ? "Connect completion names all three readable sources" : "Connect completion names two of four readable sources and counts the rest",
+      advertisedOrigin: publicOrigin,
+      publicOrigin,
+      steps: [
+        ...accounts.map(account => steam(account.as, steamRun(2), account.name, account.id)),
+        { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"], accounts: accounts.map(account => account.as), review: true } },
+        { approveRequest: "r" },
+      ],
+      pages: [{
+        path: `${assistantPath}&request={approval:r}`,
+        expect: "Field Journal Assistant can read your data now",
+        also: ["What it can read", ...(count === 3 ? accounts.map(account => account.name) : ["and 2 more"])],
+        absent: ["more data sources"],
+        expectedConsole: [missingBackgroundReachability],
+      }],
+    })
   }),
   defineScene({
     id: "assistant-first-read",

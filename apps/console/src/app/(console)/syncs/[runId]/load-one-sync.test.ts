@@ -51,19 +51,19 @@ test("a gap the run recorded still counts when the persisted missing list is pre
   };
   status = { ...base, known_gaps: [setAside] } as unknown as RunStatusEnvelope;
   const empty = await text("gap-sync");
-  assert.match(empty.text, /Finished\. Some records weren(?:&#x27;|')t copied\./, "an empty persisted list does not hide the run's own gap");
+  assert.match(empty.text, /finished\. Some records weren’t copied\./, "an empty persisted list does not hide the run's own gap");
   assert.match(empty.text, /set it aside/);
   status = { ...base, known_gaps: [{ ...setAside, stream: undefined }] } as unknown as RunStatusEnvelope;
   const noStream = await text("gap-sync");
-  assert.match(noStream.text, /Finished\. Some records weren(?:&#x27;|')t copied\./, "a gap with no stream counts");
+  assert.match(noStream.text, /finished\. Some records weren’t copied\./, "a gap with no stream counts");
   assert.match(noStream.text, /Not copied this time/);
   status = { ...base, known_gaps: [] } as unknown as RunStatusEnvelope;
   assert.doesNotMatch((await text("gap-sync")).text, /Some records weren|set it aside/);
 });
 
-async function renderRejectionHistory(permanentlyRejected: number | null, copied = 14) {
+async function renderRejectionHistory(permanentlyRejected: number | null, copied = 14, outcome: "finished" | "failed" = "finished") {
   interruptedRunId = undefined;
-  persisted = { ...row, id: "records-sync", outcome: "finished", records: copied, missing: [] };
+  persisted = { ...row, id: "records-sync", outcome, records: copied, missing: [] };
   status = {
     object: "run_status",
     connector_id: persisted.connector_id,
@@ -94,24 +94,34 @@ test("history shows the server's rejection count instead of Finished, with its T
   const { model, text } = await renderRejectionHistory(3);
   assert.equal(model.permanentlyRejected, 3);
   assert.equal(text.match(/DataConnect couldn’t save 3 records\./g)?.length, 1);
-  assert.doesNotMatch(text, /\bFinished\.|\bTry again\b|\bSync again\b/);
+  assert.match(text, /This sync finished\. DataConnect couldn’t save 3 records\./);
+  assert.doesNotMatch(text, /\bTry again\b|\bSync again\b/i);
   assert.match(text, /Copied 14 records\./);
   const allRejected = await renderRejectionHistory(4, 0);
   assert.match(allRejected.text, /DataConnect couldn’t save 4 records\./);
   assert.doesNotMatch(allRejected.text, /Nothing to copy/);
 });
 
-test("history keeps Finished for a known zero rejected records", async () => {
+test("a failed sync says how many records the server rejected once, beside its own cause", async () => {
+  const { model, text } = await renderRejectionHistory(3, 14, "failed");
+  assert.equal(model.outcome, "failed");
+  assert.equal(text.match(/DataConnect couldn’t save 3 records\./g)?.length, 1);
+  assert.match(text, /could not finish/, "the failed sentence is still the page's one sentence");
+  const none = await renderRejectionHistory(0, 14, "failed");
+  assert.doesNotMatch(none.text, /DataConnect couldn’t save/);
+});
+
+test("history keeps the finished sentence for a known zero rejected records", async () => {
   const { model, text } = await renderRejectionHistory(0);
   assert.equal(model.permanentlyRejected, 0);
-  assert.match(text, /Finished\./);
+  assert.match(text, /finished\./);
   assert.doesNotMatch(text, /DataConnect couldn’t save/);
 });
 
 test("history does not claim a count when the server does not know how many it rejected", async () => {
   const { model, text } = await renderRejectionHistory(null);
   assert.equal(model.permanentlyRejected, null);
-  assert.match(text, /Finished\./);
+  assert.match(text, /finished\./);
   assert.doesNotMatch(text, /DataConnect couldn’t save|0 records\b/);
 });
 
@@ -137,7 +147,7 @@ test("finished sync fixtures place a kind exactly once and say only what its sch
   const terminal = { ...thirteen, knownGaps: [setAside], kinds: [{ kind: "messages", count: 1 }] };
   const ended = html(terminal);
   assert.match(ended, /copied 1 record(?:<|\s)/);
-  assert.match(ended, /Finished\. Some records weren(?:&#x27;|')t copied\./);
+  assert.match(ended, /finished\. Some records weren’t copied\./);
   assert.match(ended, /set it aside/);
   const { SYNC_DETAIL_STATES } = await import("../../history/practice.ts");
   const fixtures = SYNC_DETAIL_STATES.map(state => oneSyncPractice(state));
@@ -157,20 +167,20 @@ test("each finished-run place and both finished headlines read in the ruled word
   const base = { ...oneSyncPractice("finished"), kindNames: { messages: "Messages", attachments: "Attachments" } };
   const text = (model: typeof base) => renderToStaticMarkup(React.createElement(OneSyncView, { model, language: "en-US", offset: 0, practice: true })).replace(/&#x27;/g, "'");
   const clean = text(base);
-  assert.match(clean, /Finished\. It took /);
-  assert.match(clean, /What it brought/);
-  assert.doesNotMatch(clean, /weren't copied|Still to come|Not copied this time|Needs you/);
+  assert.match(clean, /It finished\. It took /);
+  assert.match(clean, /What it copied/);
+  assert.doesNotMatch(clean, /weren’t copied|Still to come|Not copied this time|Needs you/);
   const needsYou = text({ ...base, missing: [{ name: "Messages", stream: "messages", canRetry: false }],
     currentSource: { id: "practice-source-4", connector: "northwind", name: "Northwind", lastRunId: base.id, latestGapClasses: [{ stream: "messages", kind: "needs_person" }] } });
   assert.match(needsYou, /Needs you/);
-  assert.doesNotMatch(needsYou, /Finished\./, "a kind that needs the person keeps the needs-you headline");
+  assert.doesNotMatch(needsYou, /finished\./, "a kind that needs the person keeps the needs-you headline");
   const partial = text({ ...base, kinds: [{ kind: "messages", count: 13 }], knownGaps: [{ kind: "detail_gap", reason: "upstream_error", stream: "messages", recovery_hint: { action: "not_retriable", retryable: false } }] });
-  assert.match(partial, /What it brought/);
+  assert.match(partial, /What it copied/);
   assert.match(partial, /Some could not be copied\./);
-  assert.match(partial, /Finished\. Some records weren't copied\./);
+  assert.match(partial, /finished\. Some records weren’t copied\./);
   const pendingNone = text({ ...base, kinds: [], total: 0, retryArmed: true, knownGaps: [{ kind: "detail_gap", reason: "rate_limited", stream: "messages", recovery_hint: { retryable: true } }] });
   assert.match(pendingNone, /Still to come/);
-  assert.match(pendingNone, /Finished\. It took /, "a kind still to come does not make the run incomplete");
+  assert.match(pendingNone, /It finished\. It took /, "a kind still to come does not make the run incomplete");
   assert.doesNotMatch(pendingNone, /Nothing to copy/, "a run with a kind still to come does not say there was nothing to copy");
   const notCopied = text({ ...base, kinds: [], total: 0, knownGaps: [{ kind: "stream_gap", reason: "upstream_error", stream: "attachments", recovery_hint: { retryable: true } }] });
   assert.match(notCopied, /Not copied this time/);

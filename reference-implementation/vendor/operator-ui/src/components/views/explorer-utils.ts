@@ -10,7 +10,7 @@
  */
 
 import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
-import type { RecordKind, RecordPreview } from "@pdpp/display";
+import type { RecordKind, RecordPlacement, RecordPreview } from "@pdpp/display";
 import { personDayHeading } from "@pdpp/display/date-words";
 import type { BucketSeries } from "../../explore/over-time-chart.ts";
 import type { SetDescriptor } from "../../explore/set-descriptor.ts";
@@ -29,6 +29,8 @@ export interface ExplorerConnectionFacet {
   connectorId: string;
   /** Display name; falls back to `connector_display_name` then `connector_id`. */
   displayName: string;
+  /** The manifest's own words for a kind, by stream name; a stream with none is absent. */
+  streamLabels?: Readonly<Record<string, string>> | undefined;
   /** Streams visible on this connection, used to build the stream facet line. */
   streams: string[];
 }
@@ -75,6 +77,7 @@ export interface ExplorerFeedEntry {
    * event/creation time.
    */
   displayIsSemantic: boolean;
+  placement?: RecordPlacement | null;
   /** The displayed event time when it is more precise than the timeline’s sort key. */
   eventAt?: string | undefined;
   emittedAt: string;

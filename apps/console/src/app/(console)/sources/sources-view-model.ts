@@ -1,8 +1,9 @@
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { countForm, countWords, formatCount } from "@pdpp/display/plain-words";
 import { isFailedRunStatus, isFinishedWellRunStatus, isFinishedWithGapsRunStatus } from "@pdpp/display/run-status";
-import { groupKnownStopped, needKind, sourceActionSurface } from "../lib/need-groups.ts";
+import { needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
+import type { ConnectorDefinitionOrigin } from "../lib/connector-definition.ts";
 import { sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -34,7 +35,8 @@ import { sourceRecordCount } from "../lib/source-record-count.ts";
  */
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import type { FusedSourceStatus, StreamManifestEntry } from "@pdpp/display";
+import { archivedEntryLine, type FusedSourceStatus, type StreamManifestEntry } from "@pdpp/display";
+import type { PersonZone } from "../history/day-cut.ts";
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import {
   deriveSourceDisplayNameFallback,
@@ -49,7 +51,7 @@ import {
 } from "pdpp-reference-implementation/connection-setup-plan";
 import { formatStreamCollectionFacts, indexCollectionReportByStream } from "../lib/collection-report.ts";
 import { isConnectorNotInstalled } from "../lib/connector-implementation.ts";
-import { sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
+import { archivedEntryName, soleLiveConnectionIds, sourceAccountLabels, sourceConnectionDisplayName } from "../lib/connection-display-name.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import type { FormattedNextAction } from "../lib/next-action.ts";
 import type {
@@ -68,11 +70,12 @@ import {
   isSetupFailedSource,
   isSetupInProgressConnector,
   projectSourceActionability,
+  sourceInventoryLiveness,
   type SourceOwnerActionCue,
   type SourcePrimaryVerdictAction,
   type SourceStatusFlag,
 } from "../lib/source-actionability.ts";
-import { ENTER_THE_CODE, manifestCredentialKind, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
+import { ENTER_THE_CODE, manifestCredentialKind, manualStartWithheld, type SourceStatusWords, sourceStatusWords } from "../lib/source-status-words.ts";
 import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../lib/total-records-label.ts";
 import { summarizeVersionChurn } from "../lib/version-churn-summary.ts";
 
@@ -158,6 +161,7 @@ export interface SourceInstanceView {
   sourceKind: RefConnectorSummary["source_kind"];
   /** Connector type id (e.g. "gmail"), used for sync + add-source. */
   connectorId: string;
+  definitionOrigin?: ConnectorDefinitionOrigin | undefined;
   /**
    * The reference reports no implementation to run this connector
    * (`connector_implementation.state: "not_installed"`), so it cannot sync
@@ -165,6 +169,8 @@ export interface SourceInstanceView {
    * `false`, never a guess.
    */
   connectorNotInstalled: boolean;
+  /** The server refused a manual start or could not say (`manual_start` refused or `null`); the one fact that hides the menu's "Sync now". */
+  manualStartWithheld: boolean;
   /** The instance-scoped selector the sync action prefers. */
   connectorInstanceId: string | null;
   /** Deep link to the in-app connection detail page (the always-safe target). */
@@ -220,6 +226,8 @@ export interface SourceInstanceView {
   rowTitle: string;
   /** The person's own label or account, drawn quietly under the title; null when it only repeats the service. */
   rowLabel: string | null;
+  /** An archived entry's line under its name: what it saved and over which days. Null for every other source. */
+  archiveLine: string | null;
   /**
    * The server's own honest sentence for WHY this setup failed — e.g. "This
    * setup attempt expired while waiting for you to finish signing in" for a
@@ -384,7 +392,7 @@ export function sourceRowMenuItems(instance: SourceInstanceView, interactive = t
     instance.sourceScope !== "paused" && instance.sourceScope !== "draft" && !instance.isRunning;
   const items: SourceRowMenuItem[] = [];
 
-  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere) {
+  if (canSyncFromServer && !rowStartsSync && !serverActionBelongsElsewhere && !instance.manualStartWithheld) {
     items.push({ kind: "sync", label: "Sync now" });
   }
   if (instance.manualUploadHref) {
@@ -561,7 +569,7 @@ function streamNamesForSource(
 function formatSourceListFacts(summary: RefConnectorSummary, language: string, streamCountOverride: number | null = null): string {
   const projected = sourceRecordCount(summary);
   const recordsLabel = projected.count === null
-    ? formatTotalRecordsLabel(summary.total_records, summary.total_records_state, summary.total_records === 1 ? "record" : "records")
+    ? formatTotalRecordsLabel(summary.total_records, summary.total_records_state, countForm(summary.total_records, { one: "record", other: "records" }))
     : countWords(projected.count, { one: "record", other: "records" }, language);
   const streamCountRaw = streamCountOverride ?? summary.stream_count ?? summary.streams.length;
   const streamCount = Number.isFinite(streamCountRaw) ? Math.max(0, Math.floor(streamCountRaw)) : 0;
@@ -640,10 +648,17 @@ export function toSourceInstanceView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     accountLabel?: string | null;
+    singleton?: boolean;
     manifests?: readonly SourceManifestLike[];
     language?: string;
     now?: Date;
     offset?: number;
+    /** Whether an update is ready for a connector; read by the page only when a stop needs one. Absent means not read. */
+    updateReadyFor?: (connectorId: string) => boolean | undefined;
+    /** Whether the person reading may update connectors for everyone; absent means no (see `SourceStatusOptions`). */
+    viewerCanUpdateConnectors?: boolean;
+    /** The viewer's named zone, for dates that may fall on either side of a daylight-saving change. */
+    zone?: PersonZone;
   } = {}
 ): SourceInstanceView {
   const connectorId = summary.connector_id;
@@ -691,7 +706,10 @@ export function toSourceInstanceView(
   });
   const kind = service;
   const accountLabel = options.accountLabel ?? sourceAccountLabels([summary]).get(summary.connection_id);
-  const displayName = sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
+  // Inside the Archived group an entry is its service, then the account it had: "Steam", "GitHub · scene-account".
+  const displayName = archived
+    ? archivedEntryName(service, accountLabel)
+    : options.singleton ? service : sourceConnectionDisplayName({ ...summary, connector_display_name: service }, accountLabel);
 
   const listKind = listKindForDisplayName(displayName, kind);
   let accountLine: string;
@@ -706,7 +724,7 @@ export function toSourceInstanceView(
     accountLine = formatSourceListFacts(summary, language, summary.streams.length);
   }
   const { primaryVerdictAction } = actionability;
-  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
+  const statusWordsNow = sourceStatusWords(summary, { serviceName: service, now: options.now ?? new Date(),language:options.language,offset:options.offset,updateReady: options.updateReadyFor?.(connectorId),viewerCanUpdateConnectors: options.viewerCanUpdateConnectors,streams: manifest?.streams as StreamManifestEntry[] | undefined,credentialKind: manifestCredentialKind(manifest) });
   const nextAction = primaryVerdictAction?.ownerRunnable ? null : actionability.nextAction;
   const { ownerActionCue } = actionability;
   const status = actionability.renderedStatus;
@@ -775,6 +793,7 @@ export function toSourceInstanceView(
     connectorId,
     connectorInstanceId,
     connectorNotInstalled,
+    manualStartWithheld: manualStartWithheld(summary),
     detailHref: sourceDetailHrefFor(routeId, summary),
     displayName,
     icon: options.connectorIcons?.[connectorId] ?? manifest?.icon ?? null,
@@ -801,8 +820,12 @@ export function toSourceInstanceView(
     setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
     needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
     lastRunFailed: summary.last_run?.status === "failed",
-    rowTitle: kind,
-    rowLabel: accountLabel || null,
+    // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
+    rowTitle: archived || options.singleton ? displayName : kind,
+    rowLabel: archived || options.singleton ? null : accountLabel || null,
+    archiveLine: archived
+      ? archivedEntryLine(summary.archive, { language, now: (options.now ?? new Date()).getTime(), zone: options.zone ?? options.offset ?? 0 })
+      : null,
     setupFailedForwardStatement: setupFailed ? (summary.rendered_verdict?.forward_statement ?? null) : null,
     status,
     statusWords: statusWordsNow,
@@ -902,16 +925,22 @@ export function toSourcesView(
   options: {
     connectorIcons?: Readonly<Record<string, ConnectorIconLike | null | undefined>>;
     manifests?: readonly SourceManifestLike[];
+    inventoryComplete?: boolean;
     language?: string;
     now?: Date;
     offset?: number;
+    updateReadyFor?: (connectorId: string) => boolean | undefined;
+    viewerCanUpdateConnectors?: boolean;
+    /** The viewer's named zone, for dates that may fall on either side of a daylight-saving change. */
+    zone?: PersonZone;
   } = {}
 ): SourceInstanceView[] {
   const now = options.now ?? new Date();
   const viewOptions = { ...options, now };
   const labels = sourceAccountLabels(summaries);
+  const singletons = soleLiveConnectionIds(summaries, options.inventoryComplete === true, sourceInventoryLiveness);
   return summaries.map(summary => toSourceInstanceView(summary, {
-    ...viewOptions, accountLabel: labels.get(summary.connection_id),
+    ...viewOptions, accountLabel: labels.get(summary.connection_id), singleton: singletons.has(summary.connection_id),
   }));
 }
 

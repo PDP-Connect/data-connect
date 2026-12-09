@@ -18,7 +18,7 @@ test("motion declarations and utilities use shared tokens", () => {
  for (const file of files) {
   if (literalAllowlist.has(file)) continue;
   const text = readFileSync(file,"utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-  if (/(?:transition|animation)(?:-duration|-timing-function)?:[ \t]*["\']?[^;\n"}]*\b\d+(?:\.\d+)?m?s\b|\bduration-\d+\b/.test(text)) violations.push(file);
+  if (/(?:transition|animation)(?:-duration|-timing-function)?:[ \t]*["']?[^;\n"}]*\b\d+(?:\.\d+)?m?s\b|\bduration-\d+\b/.test(text)) violations.push(file);
   if (file.endsWith(".tsx") && /\bduration-\(/.test(text)) violations.push(`${file}: a duration without an explicit motion property`);
  }
  assert.deepEqual(violations, []);

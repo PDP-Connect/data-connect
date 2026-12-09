@@ -307,8 +307,9 @@ async function runShoot() {
   const themes = (flags.get("theme") ?? ["light", "dark"]) as Theme[]
   if (sizes.some(size => !(size in SIZES))) fail("usage", `Unknown size in ${sizes.join(",")}`, "Use --size phone,desktop")
   if (themes.some(theme => theme !== "light" && theme !== "dark")) fail("usage", `Unknown theme in ${themes.join(",")}`, "Use --theme light,dark")
-  const deviceScaleFactor = Number(flag("device-scale") ?? 1)
-  if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor <= 0) fail("usage", "Device scale must be positive", "Use --device-scale 2")
+  const askedScale = flag("device-scale")
+  const deviceScaleFactor = askedScale === undefined ? undefined : Number(askedScale)
+  if (deviceScaleFactor !== undefined && (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor <= 0)) fail("usage", "Device scale must be positive", "Use --device-scale 2")
   const out = resolve(flag("out") ?? DEFAULT_OUT)
   const result = await shoot({
     chromium: findChromium(),
@@ -465,7 +466,7 @@ async function facts() {
           const owner = await browser.newContext()
           await signIn(owner, stack)
           const seeded = await seedScene(scene, stack, owner)
-          await signIn(owner, stack)
+          await signIn(owner, stack, seeded.adminSignInName)
           const result = { facts: await worldFacts(stack, owner.request, seeded.connections), scene: scene.id }
           if (flag("out")) writeFileSync(resolve(process.env.INIT_CWD ?? process.cwd(), flag("out") as string), `${JSON.stringify(result, null, 2)}\n`)
           emit(result, () => JSON.stringify(result, null, 2))

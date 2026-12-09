@@ -16,6 +16,7 @@ import { readSourceName, serviceKey, sourceName, type HistorySource } from "../h
 import type { NamedAppDay } from "../history/history-apps.ts";
 import { newestFirst } from "../lib/newest-read.ts";
 import { appFilterOptions } from "./app-filter.ts";
+import { connectorRemovalSentence, type ConnectorRemovalDay } from "./connector-removal-activity.ts";
 
 const TIMES = { one: "time", other: "times" };
 const RECORDS = { one: "record", other: "records" };
@@ -81,7 +82,7 @@ export function accessChangeHref(app: AppAccess): string | null {
   return app.grantIds.length ? `/apps/${encodeURIComponent(app.hrefId)}` : null;
 }
 /** Everything the Activity list can show; the page's empty state reads this same list, so the two cannot disagree. */
-export function activityItems({rows,changes,apps,sources,params={}}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];params?:Record<string,string|undefined>}) {
+export function activityItems({rows,changes,apps,sources,removals=[],params={}}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];removals?:ConnectorRemovalDay[];params?:Record<string,string|undefined>}) {
   const byClient = new Map(apps.flatMap(app => app.clientIds.map(id => [id,app] as const)));
   const repeats = new Map<string,AccessChange & {count:number}>();
   for(const change of changes) {
@@ -94,6 +95,8 @@ export function activityItems({rows,changes,apps,sources,params={}}: {rows:Named
     ...rows.filter(row => params.only_access !== "true" && row.reads).map(row => ({ day: row.day, at: row.last_at ?? "", key: `read-${row.app.hrefId}`, row })),
     ...rows.filter(row => row.permission_refusals).map(row => ({ day: row.day, at: row.last_refusal_at ?? row.last_at ?? "", key: `refused-${row.app.hrefId}`, refusal: row })),
     ...[...repeats.values()].map(change => ({ day: change.day, at: change.at, key: change.id, change })),
+    ...(params.app || params.connection_id || params.only_access === "true" ? [] : removals)
+      .map(removal => ({ day: removal.day, at: removal.at, key: `connector-removal-${removal.id}`, removal })),
   ].sort((a,b) => newestFirst(a.at, b.at));
 }
 function limitedSourceList(names: readonly string[], limit: number, language: string): string {
@@ -110,9 +113,9 @@ export function readSourcesPhrase(row: NamedAppDay, sources: HistorySource[], la
   if (!names.length) { return null; }
   return limitedSourceList(names, 2, language);
 }
-export function activityDayGroups({rows,changes,apps,sources,offset,zone=offset,now=Date.now(),language,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];offset:number;zone?:PersonZone;now?:number;language:string;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
+export function activityDayGroups({rows,changes,apps,sources,removals,offset,zone=offset,now=Date.now(),language,params={},demo,days=10_000}: {rows:NamedAppDay[];changes:AccessChange[];apps:AppAccess[];sources:HistorySource[];removals?:ConnectorRemovalDay[];offset:number;zone?:PersonZone;now?:number;language:string;params?:Record<string,string|undefined>;demo?:string;days?:number}): ListGroupData[] {
   const byClient = new Map(apps.flatMap(app => app.clientIds.map(id => [id,app] as const)));
-  const items = activityItems({rows,changes,apps,sources,params});
+  const items = activityItems({rows,changes,apps,sources,removals,params});
   const appTitle = (app: AppAccess) => apps.some(other => other !== app && other.name === app.name) ? `${app.name} · ${app.place}` : app.name;
   return visibleDays(items,days).map(day => ({
     id: day,
@@ -125,6 +128,9 @@ export function activityDayGroups({rows,changes,apps,sources,offset,zone=offset,
       if ("refusal" in item && item.refusal) {
         return { id: item.key, title: `${appTitle(item.refusal.app)} asked for something it may not read`, second: `Refused ${countWords(item.refusal.permission_refusals, TIMES, language)}`, href: appDayHref(item.refusal,demo,params.connection_id), time: personHistoryTime(item.at,zone,language,now) };
       }
+      if ("removal" in item && item.removal) {
+        return { id: item.key, title: connectorRemovalSentence(item.removal), time: personHistoryTime(item.at,zone,language,now) };
+      }
       const change = (item as {change: AccessChange & {count:number}}).change;
       const app = byClient.get(change.client_id) as AppAccess;
       const repeated = change.count > 1;
@@ -132,15 +138,18 @@ export function activityDayGroups({rows,changes,apps,sources,offset,zone=offset,
     }),
   }));
 }
-export function ActivityDays(props: Parameters<typeof activityDayGroups>[0]) {
-  return <RowGroups groups={activityDayGroups(props)} />;
+export function ActivityDays({ removalsTruncated = false, ...props }: Parameters<typeof activityDayGroups>[0] & { removalsTruncated?: boolean | undefined }) {
+  return <>
+    {removalsTruncated ? <p className="rr-g-second" role="status">Some data source removals aren’t shown because the list reached its limit.</p> : null}
+    <RowGroups groups={activityDayGroups(props)} />
+  </>;
 }
 export { appFilterOptions } from "./app-filter.ts";
-export function ActivityView({ rows, changes, apps, sources, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
+export function ActivityView({ rows, changes, apps, sources, removals, removalsTruncated, offset, zone=offset, now, language, days = 7, params = {}, demo, firstDay, beforeDay, loadMore }: {
   firstDay?:string|null;beforeDay?:string|null;loadMore?:(cursor:string)=>Promise<HistoryPageChunk>;
-  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; offset: number; zone?: PersonZone; now?: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
+  rows: NamedAppDay[]; changes: AccessChange[]; apps: AppAccess[]; sources: HistorySource[]; removals?: ConnectorRemovalDay[]; removalsTruncated?: boolean | undefined; offset: number; zone?: PersonZone; now?: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
-  const hasItems=activityItems({rows,changes,apps,sources,params}).length>0;
+  const hasItems=activityItems({rows,changes,apps,sources,removals,params}).length>0;
   /** Earlier days or an app that has read: the page may be quiet today without the account being quiet. */
   const hasHistory=hasItems || Boolean(beforeDay) || apps.some(app=>Boolean(app.lastRead));
   const hasConnectedApp = apps.some((app) =>
@@ -158,6 +167,6 @@ export function ActivityView({ rows, changes, apps, sources, offset, zone=offset
         />
       </RowGroup>
     )}
-    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} offset={offset} zone={zone} now={now} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
+    <AppendHistory key={JSON.stringify(params)} initial={{content:<ActivityDays rows={rows} changes={changes} apps={apps} sources={sources} removals={removals} removalsTruncated={removalsTruncated} offset={offset} zone={zone} now={now} language={language} params={params} demo={demo} days={days} />,next:beforeDay ?? null,firstDay}} load={loadMore} label="Earlier" />
   </ListPage>;
 }

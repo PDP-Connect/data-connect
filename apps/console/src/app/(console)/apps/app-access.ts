@@ -10,6 +10,7 @@ import {
   type SourceDisplayInput,
 } from "@pdpp/display";
 import { personDay } from "../history/day-cut.ts";
+import { requestIdentityUnreadable } from "./request-identity.ts";
 import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { newestFirst, newestRead } from "../lib/newest-read.ts";
@@ -37,8 +38,10 @@ export interface AppAccess {
   hrefId: string;
   lastRead: string | null;
   name: string;
-  /** Distinguish an accepted declared name from display fallbacks such as a return host. */
-  hasUsableDeclaredName?: boolean;
+  /** False when the name shown is a stand-in (a host taken from the app's address, or none), not one the app gave. */
+  nameGiven?: boolean;
+  /** A waiting request only: false when this request's own identity could not be read, so nothing is claimed about it. */
+  identityChecked?: boolean;
   neverRead?: boolean;
   pendingId?: string;
   place: string;
@@ -400,6 +403,8 @@ export function groupGrantAccessByApp(
     const place = registration.returns_to_this_computer && registration.return_host_from !== "client_id"
       ? "this computer"
       : registration.return_host && registration.return_host_from === "web_redirect" ? canonicalHost(registration.return_host) : "no address given";
+    // A name made from the client id's host is a stand-in: it is shown, but it is not a name the app gave.
+    const nameGiven = name !== "" && registration.client_name_source !== "client_id";
     const origin = verifiedAppOrigin(registration);
     const verifiedHost = origin ? canonicalHost(new URL(origin).host) : null;
     const key = appRowKey(registration, origin !== null, name);
@@ -412,7 +417,7 @@ export function groupGrantAccessByApp(
         hrefId: "",
         lastRead: null,
         name: pendingApprovalAppName(name, verifiedHost ?? (place === "no address given" ? UNKNOWN_APP_NAME : place)),
-        hasUsableDeclaredName: pendingApprovalAppName(name, "") !== "",
+        nameGiven,
         place: verifiedHost ?? place,
         verified: verifiedHost !== null,
         verifiedHost,
@@ -432,6 +437,7 @@ export function groupGrantAccessByApp(
       if (name) named.add(key);
     }
     app.clientIds.push(registration.client_id);
+    app.nameGiven = (app.nameGiven ?? true) && nameGiven;
     app.returnsToRegisteredWebAddress = (app.returnsToRegisteredWebAddress ?? true) && registration.return_host_from === "web_redirect";
     const rowSurvives = (row: AppAccess["sourceAccess"][number]): boolean => {
       if (!inventory) return true;
@@ -611,7 +617,10 @@ export function groupGrantAccessByApp(
       clientIds: request.client_id ? [request.client_id] : [],
       grantIds: [],
       hrefId: request.approval_id,
-      name: pendingApprovalAppName(request.client ? request.client.display_name : known?.name),
+      // This request's own details first. Only when they could not be read, the last name an app really gave: never a stand-in.
+      name: pendingApprovalAppName(request.client ? request.client.display_name : known?.nameGiven ? known.name : null),
+      nameGiven: request.client ? Boolean(request.client.display_name?.trim()) : known?.nameGiven === true,
+      identityChecked: !requestIdentityUnreadable(request),
       place: request.client?.return_host ?? "no address given",
       verified: Boolean(request.client?.verified_domain),
       verifiedHost: request.client?.verified_domain ?? null,

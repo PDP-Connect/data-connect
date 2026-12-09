@@ -11,8 +11,6 @@ import { test } from "node:test";
 import { dashboardRoutes, sandboxRoutes } from "@pdpp/operator-ui/components/views/routes";
 
 // Explore brief decision 5: the whole row peeks on desktop and opens the record on a phone.
-const MOBILE_ROW_LINK_RE = /className=\{`\$\{rowClassName\} rr-x-row--mobile`\}[\s\S]{0,80}href=\{detailHref\}/;
-const DESKTOP_ROW_PEEK_BUTTON_RE = /className=\{`\$\{rowClassName\} rr-x-row--desktop`\}[\s\S]{0,240}onClick=\{onSelect\}/;
 // The forbidden meta re-render of the secondary (= rowSecondary, which the shared
 // RecordIdentity cell already shows). Its presence = the double-rendered secondary bug.
 const META_SECONDARY_SNIPPET_RE = /rr-x-row__snippet-text">\{snippet\}/;
