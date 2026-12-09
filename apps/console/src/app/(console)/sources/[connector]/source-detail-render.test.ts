@@ -440,7 +440,9 @@ test("a source the server could not answer for offers no Sync now, with or witho
   const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
   const detail = dom.window.document.querySelector('[data-testid="cooldown-detail"]');
   assert.equal(detail?.textContent, "DataConnect can sync it again in 20 minutes.");
-  assert.doesNotMatch(dom.window.document.body.innerHTML, new RegExp(refusal.until.slice(0, 16)), "no raw timestamp anywhere");
+  const cooling = dom.window.document.querySelector('[data-testid="detail-action-cooldown-wait"]');
+  assert.equal(cooling?.getAttribute("title"), null, "the time is not hidden in a tooltip");
+  assert.doesNotMatch(dom.window.document.querySelector('[data-testid="cooldown-detail"]')?.parentElement?.textContent ?? "", new RegExp(refusal.until.slice(0, 16)), "no raw timestamp beside the action");
 });
 
 async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>) {

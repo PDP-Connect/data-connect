@@ -65,10 +65,10 @@ function installService(ids: readonly string[] = ["github"]) {
         }))
       ),
     dataDir,
-    installArtifact: (root) => {
+    installArtifact: (root, entry) => {
       mkdirSync(join(root, "profile"), { recursive: true });
       mkdirSync(join(root, "dist"), { recursive: true });
-      writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify(MANIFEST));
+      writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ ...MANIFEST, connector_id: entry.connector_id }));
       writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
       writeFileSync(join(root, "provenance.json"), "{}\n");
     },
