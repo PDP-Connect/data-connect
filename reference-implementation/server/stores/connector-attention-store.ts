@@ -19,6 +19,14 @@
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
 import type { AttentionLifecycle, AttentionRecord, NotificationState } from "../../runtime/attention.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
+import {
+  type PersonScope,
+  type SystemScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  requireSystemScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
 import { getStorageBackendKind, isPostgresStorageBackend, postgresQuery } from "../postgres-storage.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./connector-instance-store.ts";
 
@@ -149,9 +157,10 @@ interface ExpireAllDueInput {
 }
 
 export interface ConnectorAttentionStore {
-  cancelOpenAttentionForTerminalRuns: (input?: ReconcileTerminalRunsInput) => Promise<AttentionRecord[]>;
+  /** Install-wide sweep: cancels open attention tied to terminal runs. No person filter. */
+  cancelOpenAttentionForTerminalRuns: (scope: SystemScope, input?: ReconcileTerminalRunsInput) => Promise<AttentionRecord[]>;
   /**
-   * System-wide due-attention expiry, scoped by nothing but lifecycle and
+   * Install-wide due-attention expiry, scoped by nothing but lifecycle and
    * `expires_at` — the maintenance-sweep sibling of
    * `expireDueAttentionForConnection` (which requires a `connectorId` and is
    * still used only by an exact single-connection read). Same shape as
@@ -159,24 +168,25 @@ export interface ConnectorAttentionStore {
    * followed by one `UPDATE` per due row, safe to call from a periodic sweep
    * with no connection enumeration required.
    */
-  expireAllDueAttention: (input?: ExpireAllDueInput) => Promise<AttentionRecord[]>;
-  expireDueAttentionForConnection: (input?: ExpireDueInput) => Promise<AttentionRecord[]>;
+  expireAllDueAttention: (scope: SystemScope, input?: ExpireAllDueInput) => Promise<AttentionRecord[]>;
+  expireDueAttentionForConnection: (scope: PersonScope, input?: ExpireDueInput) => Promise<AttentionRecord[]>;
   /**
    * Exact single-record read, independent of lifecycle. The list readers above
    * all filter to open lifecycles, so they cannot distinguish a record that
    * never existed from one the owner resolved — a caller that must not
    * re-open a resolved record needs to see the resolved row itself.
    */
-  getAttentionById: (attentionId: string) => Promise<AttentionRecord | null>;
+  getAttentionById: (scope: PersonScope, attentionId: string) => Promise<AttentionRecord | null>;
   /** Page-scoped durable evidence keyed by exact connector_instance_id. */
   listOpenAttentionByConnectorInstanceIds: (
+    scope: PersonScope,
     connectorInstanceIds: readonly (string | null | undefined)[],
     input?: { limit?: number | null; now?: string | null }
   ) => Promise<Map<string, AttentionRecord[]>>;
-  listOpenAttentionForConnection: (input?: ListInput) => Promise<(AttentionRecord | null)[]>;
-  recordNotificationOutcomeById: (input: NotificationOutcomeInput) => Promise<AttentionRecord | null>;
-  transitionAttention: (input: TransitionInput) => Promise<AttentionRecord | null>;
-  upsertAttention: (input: UpsertInput) => Promise<AttentionRecord>;
+  listOpenAttentionForConnection: (scope: PersonScope, input?: ListInput) => Promise<(AttentionRecord | null)[]>;
+  recordNotificationOutcomeById: (scope: PersonScope, input: NotificationOutcomeInput) => Promise<AttentionRecord | null>;
+  transitionAttention: (scope: PersonScope, input: TransitionInput) => Promise<AttentionRecord | null>;
+  upsertAttention: (scope: PersonScope, input: UpsertInput) => Promise<AttentionRecord>;
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -345,10 +355,11 @@ function applyNotificationOutcomeToRecord(
 export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
   return {
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared ConnectorAttentionStore contract.
-    async cancelOpenAttentionForTerminalRuns({
+    async cancelOpenAttentionForTerminalRuns(scope: SystemScope, {
       now,
       limit,
     }: ReconcileTerminalRunsInput = {}): Promise<AttentionRecord[]> {
+      requireSystemScope(scope);
       const updatedAt = nonEmptyString(now) || nowIso();
       const bounded = clampLimit(limit ?? TERMINAL_RUN_ATTENTION_RECONCILE_LIMIT);
       const rows = [
@@ -384,7 +395,8 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
     },
 
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared ConnectorAttentionStore contract.
-    async expireAllDueAttention({ now, limit }: ExpireAllDueInput = {}): Promise<AttentionRecord[]> {
+    async expireAllDueAttention(scope: SystemScope, { now, limit }: ExpireAllDueInput = {}): Promise<AttentionRecord[]> {
+      requireSystemScope(scope);
       const updatedAt = nonEmptyString(now) || nowIso();
       const bounded = clampLimit(limit ?? EXPIRE_DUE_LIMIT);
       const rows = [
@@ -417,12 +429,14 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
     },
 
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared ConnectorAttentionStore contract.
-    async expireDueAttentionForConnection({
+    async expireDueAttentionForConnection(scope: PersonScope, {
       connectorId,
       connectorInstanceId,
       now,
       limit,
     }: ExpireDueInput = {}): Promise<AttentionRecord[]> {
+      requirePersonScope(scope);
+      const filter = sqlitePersonConnectionFilter(scope);
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("expireDueAttentionForConnection: connectorId is required");
@@ -439,9 +453,10 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
               AND lifecycle IN (${OPEN_LIFECYCLES.map(() => "?").join(", ")})
               AND expires_at IS NOT NULL
               AND expires_at <= ?
+              AND ${filter.sql}
             ORDER BY updated_at DESC
             LIMIT ?`,
-          [id, instance, ...OPEN_LIFECYCLES, updatedAt, bounded]
+          [id, instance, ...OPEN_LIFECYCLES, updatedAt, ...filter.binds, bounded]
         ),
       ];
       const expired: AttentionRecord[] = [];
@@ -453,8 +468,9 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
         execDynamicSqlAcknowledged(
           `UPDATE connector_attention_records
               SET lifecycle = ?, updated_at = ?, record_json = ?
-            WHERE attention_id = ?`,
-          ["expired", updatedAt, JSON.stringify(next), row.attention_id]
+            WHERE attention_id = ?
+              AND ${filter.sql}`,
+          ["expired", updatedAt, JSON.stringify(next), row.attention_id, ...filter.binds]
         );
         expired.push(next);
       }
@@ -462,7 +478,9 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
     },
 
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared ConnectorAttentionStore contract.
-    async getAttentionById(attentionId: string): Promise<AttentionRecord | null> {
+    async getAttentionById(scope: PersonScope, attentionId: string): Promise<AttentionRecord | null> {
+      requirePersonScope(scope);
+      const filter = sqlitePersonConnectionFilter(scope);
       const id = nonEmptyString(attentionId);
       if (!id) {
         throw new Error("getAttentionById: attentionId is required");
@@ -473,8 +491,8 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
       // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
       const row = [
         ...iterateDynamicSqlAcknowledged<AttentionLifecycleRow>(
-          "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? LIMIT 1",
-          [id]
+          `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? AND ${filter.sql} LIMIT 1`,
+          [id, ...filter.binds]
         ),
       ][0];
       return row ? (rowToRecord(row) as AttentionRecord) : null;
@@ -482,9 +500,12 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
 
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared ConnectorAttentionStore contract.
     async listOpenAttentionByConnectorInstanceIds(
+      scope: PersonScope,
       connectorInstanceIds,
       { limit, now }: { limit?: number | null; now?: string | null } = {}
     ): Promise<Map<string, AttentionRecord[]>> {
+      requirePersonScope(scope);
+      const filter = sqlitePersonConnectionFilter(scope);
       const ids = exactConnectorInstanceIds(connectorInstanceIds);
       if (!ids.length) {
         return new Map();
@@ -501,8 +522,9 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
              FROM connector_attention_records
              WHERE connector_instance_id IN (${chunk.map(() => "?").join(", ")})
                AND ${buildSqliteOpenPredicate(OPEN_LIFECYCLES)}
+               AND ${filter.sql}
            ) SELECT connector_instance_id, attention_id, record_json FROM ranked WHERE row_number <= ? ORDER BY connector_instance_id, row_number`,
-            [...chunk, ...OPEN_LIFECYCLES, readAt, bounded]
+            [...chunk, ...OPEN_LIFECYCLES, readAt, ...filter.binds, bounded]
           ),
         ];
         for (const row of rows) {
@@ -519,11 +541,13 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
     },
 
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared ConnectorAttentionStore contract.
-    async listOpenAttentionForConnection({
+    async listOpenAttentionForConnection(scope: PersonScope, {
       connectorId,
       connectorInstanceId,
       limit,
     }: ListInput = {}): Promise<(AttentionRecord | null)[]> {
+      requirePersonScope(scope);
+      const filter = sqlitePersonConnectionFilter(scope);
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("listOpenAttentionForConnection: connectorId is required");
@@ -540,9 +564,10 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
             WHERE connector_id = ?
               AND connector_instance_id = ?
               AND ${buildSqliteOpenPredicate(OPEN_LIFECYCLES)}
+              AND ${filter.sql}
             ORDER BY updated_at DESC
             LIMIT ?`,
-          [id, instance, ...OPEN_LIFECYCLES, nowIso(), bounded]
+          [id, instance, ...OPEN_LIFECYCLES, nowIso(), ...filter.binds, bounded]
         ),
       ];
       return rows.map(rowToRecord);
@@ -559,13 +584,15 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
      * requires the unresolved owner action to remain visible.
      */
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared ConnectorAttentionStore contract.
-    async recordNotificationOutcomeById({
+    async recordNotificationOutcomeById(scope: PersonScope, {
       attentionId,
       outcome,
       reason,
       now,
       onlyIfUnresolvedAndUnrecorded,
     }: NotificationOutcomeInput): Promise<AttentionRecord | null> {
+      requirePersonScope(scope);
+      const filter = sqlitePersonConnectionFilter(scope);
       const id = nonEmptyString(attentionId);
       if (!id) {
         throw new Error("recordNotificationOutcomeById: attentionId is required");
@@ -575,8 +602,8 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
       // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
       const row = [
         ...iterateDynamicSqlAcknowledged<AttentionLifecycleRow>(
-          "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? LIMIT 1",
-          [id]
+          `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? AND ${filter.sql} LIMIT 1`,
+          [id, ...filter.binds]
         ),
       ][0];
       if (!row) {
@@ -599,9 +626,10 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
           ? `UPDATE connector_attention_records SET record_json = ?
               WHERE attention_id = ?
                 AND lifecycle = 'open'
-                AND json_extract(record_json, '$.notification_updated_at') IS NULL`
-          : "UPDATE connector_attention_records SET record_json = ? WHERE attention_id = ?",
-        [JSON.stringify(next), id]
+                AND json_extract(record_json, '$.notification_updated_at') IS NULL
+                AND ${filter.sql}`
+          : `UPDATE connector_attention_records SET record_json = ? WHERE attention_id = ? AND ${filter.sql}`,
+        [JSON.stringify(next), id, ...filter.binds]
       );
       if (guarded && changed.changes !== 1) {
         // Refused. Return what is stored so the caller sees the outcome that
@@ -609,8 +637,8 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
         // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
         const stored = [
           ...iterateDynamicSqlAcknowledged<AttentionLifecycleRow>(
-            "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? LIMIT 1",
-            [id]
+            `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? AND ${filter.sql} LIMIT 1`,
+            [id, ...filter.binds]
           ),
         ][0];
         return stored ? (rowToRecord(stored) as AttentionRecord) : null;
@@ -619,7 +647,9 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
     },
 
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared ConnectorAttentionStore contract.
-    async transitionAttention({ attentionId, to, now }: TransitionInput): Promise<AttentionRecord | null> {
+    async transitionAttention(scope: PersonScope, { attentionId, to, now }: TransitionInput): Promise<AttentionRecord | null> {
+      requirePersonScope(scope);
+      const filter = sqlitePersonConnectionFilter(scope);
       const id = nonEmptyString(attentionId);
       if (!id) {
         throw new Error("transitionAttention: attentionId is required");
@@ -632,8 +662,8 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
       // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
       const row = [
         ...iterateDynamicSqlAcknowledged<AttentionLifecycleRow>(
-          "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? LIMIT 1",
-          [id]
+          `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? AND ${filter.sql} LIMIT 1`,
+          [id, ...filter.binds]
         ),
       ][0];
       if (!row) {
@@ -644,39 +674,47 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
       execDynamicSqlAcknowledged(
         `UPDATE connector_attention_records
             SET lifecycle = ?, updated_at = ?, record_json = ?
-          WHERE attention_id = ?`,
-        [to, updatedAt, JSON.stringify(next), id]
+          WHERE attention_id = ?
+            AND ${filter.sql}`,
+        [to, updatedAt, JSON.stringify(next), id, ...filter.binds]
       );
       return next;
     },
     // biome-ignore lint/suspicious/useAwait: sync sqlite driver; async satisfies the shared ConnectorAttentionStore contract.
-    async upsertAttention({
+    async upsertAttention(scope: PersonScope, {
       record,
       connectorId,
       connectorInstanceId,
       onlyIfLifecycleIn,
     }: UpsertInput): Promise<AttentionRecord> {
+      requirePersonScope(scope);
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("upsertAttention: connectorId is required");
       }
       const instance = nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(id);
       const args = encodeUpsertArgs(record, id, instance);
+      // Person filter: INSERT uses "? NOT IN (...)" where ? is the connector_instance_id being inserted.
+      // DO UPDATE WHERE uses the standard column-name form.
+      const insertFilter = sqlitePersonConnectionFilter(scope, "?");
+      const updateFilter = sqlitePersonConnectionFilter(scope);
       // Compare-and-set on the stored lifecycle, evaluated by the database as
       // part of the same statement that writes. A guard in the caller cannot do
       // this: between its read and its write, an owner request can land, and the
       // write would then overwrite a decision the caller never saw.
-      const guard = onlyIfLifecycleIn?.length
-        ? ` WHERE connector_attention_records.lifecycle IN (${onlyIfLifecycleIn.map(() => "?").join(", ")})`
+      const lifecycleGuardClause = onlyIfLifecycleIn?.length
+        ? ` AND connector_attention_records.lifecycle IN (${onlyIfLifecycleIn.map(() => "?").join(", ")})`
         : "";
-      const guardParams = onlyIfLifecycleIn?.length ? [...onlyIfLifecycleIn] : [];
+      const guard = ` WHERE ${updateFilter.sql}${lifecycleGuardClause}`;
+      const guardParams = [...updateFilter.binds, ...(onlyIfLifecycleIn?.length ? [...onlyIfLifecycleIn] : [])];
       // REVIEWED-DYNAMIC: connector_attention_records is owned by this store
       // and is not represented in the static query registry yet.
       execDynamicSqlAcknowledged(
         `INSERT INTO connector_attention_records(
            attention_id, dedupe_key, connector_id, connector_instance_id, connection_id,
            run_id, reason_code, lifecycle, sensitivity, expires_at, record_json, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+           WHERE ${insertFilter.sql}
          ON CONFLICT(attention_id) DO UPDATE SET
            dedupe_key = excluded.dedupe_key,
            connector_id = excluded.connector_id,
@@ -703,16 +741,18 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
           args.recordJson,
           args.createdAt,
           args.updatedAt,
+          args.connectorInstanceId,
+          ...insertFilter.binds,
           ...guardParams,
         ]
       );
       // A refused write leaves the stored row untouched; return what is actually
       // stored so a caller cannot mistake its own candidate for the outcome.
-      if (guard) {
+      if (onlyIfLifecycleIn?.length) {
         const stored = [
           ...iterateDynamicSqlAcknowledged<AttentionLifecycleRow>(
-            "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? LIMIT 1",
-            [args.attentionId]
+            `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = ? AND ${updateFilter.sql} LIMIT 1`,
+            [args.attentionId, ...updateFilter.binds]
           ),
         ][0];
         return stored ? (rowToRecord(stored) as AttentionRecord) : record;
@@ -724,10 +764,11 @@ export function createSqliteConnectorAttentionStore(): ConnectorAttentionStore {
 
 export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore {
   return {
-    async cancelOpenAttentionForTerminalRuns({
+    async cancelOpenAttentionForTerminalRuns(scope: SystemScope, {
       now,
       limit,
     }: ReconcileTerminalRunsInput = {}): Promise<AttentionRecord[]> {
+      requireSystemScope(scope);
       const updatedAt = nonEmptyString(now) || nowIso();
       const bounded = clampLimit(limit ?? TERMINAL_RUN_ATTENTION_RECONCILE_LIMIT);
       const result = await postgresQuery(
@@ -761,7 +802,8 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       return cancelled;
     },
 
-    async expireAllDueAttention({ now, limit }: ExpireAllDueInput = {}): Promise<AttentionRecord[]> {
+    async expireAllDueAttention(scope: SystemScope, { now, limit }: ExpireAllDueInput = {}): Promise<AttentionRecord[]> {
+      requireSystemScope(scope);
       const updatedAt = nonEmptyString(now) || nowIso();
       const bounded = clampLimit(limit ?? EXPIRE_DUE_LIMIT);
       const result = await postgresQuery(
@@ -792,12 +834,17 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       return expired;
     },
 
-    async expireDueAttentionForConnection({
+    async expireDueAttentionForConnection(scope: PersonScope, {
       connectorId,
       connectorInstanceId,
       now,
       limit,
     }: ExpireDueInput = {}): Promise<AttentionRecord[]> {
+      requirePersonScope(scope);
+      // SELECT: $1=connectorId $2=instance $3=lifecycles $4=updatedAt $5=personId $6=bounded
+      const selectFilter = postgresPersonConnectionFilter(scope, 5);
+      // UPDATE: $1=lifecycle $2=updatedAt $3=record_json $4=attention_id $5=personId
+      const updateFilter = postgresPersonConnectionFilter(scope, 5);
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("expireDueAttentionForConnection: connectorId is required");
@@ -813,9 +860,10 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
             AND lifecycle = ANY($3::text[])
             AND expires_at IS NOT NULL
             AND expires_at <= $4
+            AND ${selectFilter.sql}
           ORDER BY updated_at DESC
-          LIMIT $5`,
-        [id, instance, OPEN_LIFECYCLES, updatedAt, bounded]
+          LIMIT $6`,
+        [id, instance, OPEN_LIFECYCLES, updatedAt, selectFilter.param, bounded]
       );
       const expired: AttentionRecord[] = [];
       for (const row of result.rows as AttentionExpireRow[]) {
@@ -827,32 +875,40 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
         await postgresQuery(
           `UPDATE connector_attention_records
               SET lifecycle = $1, updated_at = $2, record_json = $3::jsonb
-            WHERE attention_id = $4`,
-          ["expired", updatedAt, JSON.stringify(next), row.attention_id]
+            WHERE attention_id = $4
+              AND ${updateFilter.sql}`,
+          ["expired", updatedAt, JSON.stringify(next), row.attention_id, updateFilter.param]
         );
         expired.push(next);
       }
       return expired;
     },
 
-    async getAttentionById(attentionId: string): Promise<AttentionRecord | null> {
+    async getAttentionById(scope: PersonScope, attentionId: string): Promise<AttentionRecord | null> {
+      requirePersonScope(scope);
+      // $1=attentionId $2=personId
+      const filter = postgresPersonConnectionFilter(scope, 2);
       const id = nonEmptyString(attentionId);
       if (!id) {
         throw new Error("getAttentionById: attentionId is required");
       }
       // Deliberately unfiltered by lifecycle; see the SQLite twin's comment.
       const lookup = await postgresQuery(
-        "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1",
-        [id]
+        `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1 AND ${filter.sql}`,
+        [id, filter.param]
       );
       const row = lookup.rows[0] as AttentionLifecycleRow | undefined;
       return row ? (rowToRecord(row) as AttentionRecord) : null;
     },
 
     async listOpenAttentionByConnectorInstanceIds(
+      scope: PersonScope,
       connectorInstanceIds,
       { limit, now }: { limit?: number | null; now?: string | null } = {}
     ): Promise<Map<string, AttentionRecord[]>> {
+      requirePersonScope(scope);
+      // $1=ids $2=lifecycles $3=readAt $4=personId $5=bounded
+      const filter = postgresPersonConnectionFilter(scope, 4);
       const ids = exactConnectorInstanceIds(connectorInstanceIds);
       if (!ids.length) {
         return new Map();
@@ -867,8 +923,9 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
            WHERE connector_instance_id = ANY($1::text[])
              AND lifecycle = ANY($2::text[])
              AND (expires_at IS NULL OR expires_at > $3)
-         ) SELECT connector_instance_id, attention_id, record_json FROM ranked WHERE row_number <= $4 ORDER BY connector_instance_id, row_number`,
-        [ids, OPEN_LIFECYCLES, readAt, bounded]
+             AND ${filter.sql}
+         ) SELECT connector_instance_id, attention_id, record_json FROM ranked WHERE row_number <= $5 ORDER BY connector_instance_id, row_number`,
+        [ids, OPEN_LIFECYCLES, readAt, filter.param, bounded]
       );
       const result = new Map<string, AttentionRecord[]>();
       for (const row of query.rows) {
@@ -883,11 +940,14 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       return result;
     },
 
-    async listOpenAttentionForConnection({
+    async listOpenAttentionForConnection(scope: PersonScope, {
       connectorId,
       connectorInstanceId,
       limit,
     }: ListInput = {}): Promise<(AttentionRecord | null)[]> {
+      requirePersonScope(scope);
+      // $1=connectorId $2=instance $3=lifecycles $4=readAt $5=personId $6=bounded
+      const filter = postgresPersonConnectionFilter(scope, 5);
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("listOpenAttentionForConnection: connectorId is required");
@@ -901,28 +961,34 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
             AND connector_instance_id = $2
             AND lifecycle = ANY($3::text[])
             AND (expires_at IS NULL OR expires_at > $4)
+            AND ${filter.sql}
           ORDER BY updated_at DESC
-          LIMIT $5`,
-        [id, instance, OPEN_LIFECYCLES, nowIso(), bounded]
+          LIMIT $6`,
+        [id, instance, OPEN_LIFECYCLES, nowIso(), filter.param, bounded]
       );
       return (result.rows as AttentionListRow[]).map(rowToRecord);
     },
 
-    async recordNotificationOutcomeById({
+    async recordNotificationOutcomeById(scope: PersonScope, {
       attentionId,
       outcome,
       reason,
       now,
       onlyIfUnresolvedAndUnrecorded,
     }: NotificationOutcomeInput): Promise<AttentionRecord | null> {
+      requirePersonScope(scope);
+      // $1=attentionId $2=personId
+      const readFilter = postgresPersonConnectionFilter(scope, 2);
+      // UPDATE: $1=record_json $2=attentionId $3=personId
+      const writeFilter = postgresPersonConnectionFilter(scope, 3);
       const id = nonEmptyString(attentionId);
       if (!id) {
         throw new Error("recordNotificationOutcomeById: attentionId is required");
       }
       const updatedAt = nonEmptyString(now) || nowIso();
       const lookup = await postgresQuery(
-        "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1",
-        [id]
+        `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1 AND ${readFilter.sql}`,
+        [id, readFilter.param]
       );
       const row = lookup.rows[0] as AttentionLifecycleRow | undefined;
       if (!row) {
@@ -937,14 +1003,15 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
           ? `UPDATE connector_attention_records SET record_json = $1::jsonb
               WHERE attention_id = $2
                 AND lifecycle = 'open'
-                AND record_json ->> 'notification_updated_at' IS NULL`
-          : "UPDATE connector_attention_records SET record_json = $1::jsonb WHERE attention_id = $2",
-        [JSON.stringify(next), id]
+                AND record_json ->> 'notification_updated_at' IS NULL
+                AND ${writeFilter.sql}`
+          : `UPDATE connector_attention_records SET record_json = $1::jsonb WHERE attention_id = $2 AND ${writeFilter.sql}`,
+        [JSON.stringify(next), id, writeFilter.param]
       );
       if (guarded && changed.rowCount !== 1) {
         const stored = await postgresQuery(
-          "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1",
-          [id]
+          `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1 AND ${readFilter.sql}`,
+          [id, readFilter.param]
         );
         const storedRow = stored.rows[0] as AttentionLifecycleRow | undefined;
         return storedRow ? (rowToRecord(storedRow) as AttentionRecord) : null;
@@ -952,7 +1019,12 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       return next;
     },
 
-    async transitionAttention({ attentionId, to, now }: TransitionInput): Promise<AttentionRecord | null> {
+    async transitionAttention(scope: PersonScope, { attentionId, to, now }: TransitionInput): Promise<AttentionRecord | null> {
+      requirePersonScope(scope);
+      // SELECT: $1=attentionId $2=personId
+      const readFilter = postgresPersonConnectionFilter(scope, 2);
+      // UPDATE: $1=lifecycle $2=updatedAt $3=record_json $4=attentionId $5=personId
+      const writeFilter = postgresPersonConnectionFilter(scope, 5);
       const id = nonEmptyString(attentionId);
       if (!id) {
         throw new Error("transitionAttention: attentionId is required");
@@ -962,8 +1034,8 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       }
       const updatedAt = nonEmptyString(now) || nowIso();
       const lookup = await postgresQuery(
-        "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1",
-        [id]
+        `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1 AND ${readFilter.sql}`,
+        [id, readFilter.param]
       );
       const row = lookup.rows[0] as AttentionLifecycleRow | undefined;
       if (!row) {
@@ -973,36 +1045,41 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
       await postgresQuery(
         `UPDATE connector_attention_records
             SET lifecycle = $1, updated_at = $2, record_json = $3::jsonb
-          WHERE attention_id = $4`,
-        [to, updatedAt, JSON.stringify(next), id]
+          WHERE attention_id = $4
+            AND ${writeFilter.sql}`,
+        [to, updatedAt, JSON.stringify(next), id, writeFilter.param]
       );
       return next;
     },
-    async upsertAttention({
+    async upsertAttention(scope: PersonScope, {
       record,
       connectorId,
       connectorInstanceId,
       onlyIfLifecycleIn,
     }: UpsertInput): Promise<AttentionRecord> {
+      requirePersonScope(scope);
       const id = nonEmptyString(connectorId);
       if (!id) {
         throw new Error("upsertAttention: connectorId is required");
       }
       const instance = nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(id);
       const args = encodeUpsertArgs(record, id, instance);
-      // See the SQLite twin: the guard belongs in the writing statement, because
-      // a caller-side check and the write are two statements with a gap.
-      const guard = onlyIfLifecycleIn?.length
-        ? ` WHERE connector_attention_records.lifecycle IN (${onlyIfLifecycleIn
-            .map((_unused, index) => `$${14 + index}`)
-            .join(", ")})`
+      // See the SQLite twin: the guard belongs in the writing statement.
+      // $4 is connector_instance_id; $14 is personId for INSERT SELECT WHERE;
+      // $15 is personId for DO UPDATE WHERE; lifecycle guard starts at $16.
+      const insertFilter = postgresPersonConnectionFilter(scope, 14);
+      const updateFilter = postgresPersonConnectionFilter(scope, 15);
+      const lifecycleGuardClause = onlyIfLifecycleIn?.length
+        ? ` AND connector_attention_records.lifecycle IN (${onlyIfLifecycleIn.map((_unused, i) => `$${16 + i}`).join(", ")})`
         : "";
+      const guard = ` WHERE ${updateFilter.sql}${lifecycleGuardClause}`;
       const guardParams = onlyIfLifecycleIn?.length ? [...onlyIfLifecycleIn] : [];
       await postgresQuery(
         `INSERT INTO connector_attention_records(
            attention_id, dedupe_key, connector_id, connector_instance_id, connection_id,
            run_id, reason_code, lifecycle, sensitivity, expires_at, record_json, created_at, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13)
+         ) SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13
+           WHERE $4 NOT IN (SELECT other_people.connector_instance_id FROM connector_instances AS other_people WHERE other_people.owner_subject_id <> $14)
          ON CONFLICT (attention_id) DO UPDATE SET
            dedupe_key = EXCLUDED.dedupe_key,
            connector_id = EXCLUDED.connector_id,
@@ -1029,13 +1106,16 @@ export function createPostgresConnectorAttentionStore(): ConnectorAttentionStore
           args.recordJson,
           args.createdAt,
           args.updatedAt,
+          insertFilter.param,
+          updateFilter.param,
           ...guardParams,
         ]
       );
-      if (guard) {
+      if (onlyIfLifecycleIn?.length) {
+        const readBackFilter = postgresPersonConnectionFilter(scope, 2);
         const stored = await postgresQuery(
-          "SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1",
-          [args.attentionId]
+          `SELECT record_json, lifecycle FROM connector_attention_records WHERE attention_id = $1 AND ${readBackFilter.sql}`,
+          [args.attentionId, readBackFilter.param]
         );
         const storedRow = stored.rows[0] as AttentionLifecycleRow | undefined;
         return storedRow ? (rowToRecord(storedRow) as AttentionRecord) : record;
