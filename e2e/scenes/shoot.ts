@@ -178,6 +178,47 @@ async function waitForSceneText(page: Page, expected: string) {
  * inside its main area, so a tall page needs the viewport grown by the inner scroller's
  * hidden height; the viewport is put back after.
  */
+/**
+ * What a scene world hands a person that works like a key: an invitation's token (in a link, after `token=`)
+ * and a recovery code (five groups of four). The worlds are made up, but a picture or a file that carries one
+ * teaches readers to share such keys, so every artifact shows a mask of the same shape instead.
+ */
+const INVITE_TOKEN = /(token(?:=|%3D))[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/gi
+const RECOVERY_CODE = /(?<![A-Za-z0-9])[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){4}(?![A-Za-z0-9])/g
+const MASKED_TOKEN = "•".repeat(43)
+const MASKED_CODE = "••••-••••-••••-••••-••••"
+
+export function maskCapabilities(text: string): string {
+  return text.replace(INVITE_TOKEN, (_, key: string) => `${key}${MASKED_TOKEN}`).replace(RECOVERY_CODE, MASKED_CODE)
+}
+
+/** Mask the same keys in the page itself (text, form values, attributes), so the picture and every reading of it carry the mask. */
+export async function maskCapabilitiesInPage(page: Page): Promise<void> {
+  await page.evaluate(
+    ([token, code, maskedToken, maskedCode]) => {
+      const tokenPattern = new RegExp(token, "gi")
+      const codePattern = new RegExp(code, "g")
+      const mask = (value: string) => value.replace(tokenPattern, (_, key: string) => `${key}${maskedToken}`).replace(codePattern, maskedCode)
+      const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const masked = mask(node.nodeValue ?? "")
+        if (masked !== node.nodeValue) node.nodeValue = masked
+      }
+      for (const element of document.querySelectorAll("*")) {
+        for (const attribute of [...element.attributes]) {
+          const masked = mask(attribute.value)
+          if (masked !== attribute.value) element.setAttribute(attribute.name, masked)
+        }
+        if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+          const masked = mask(element.value)
+          if (masked !== element.value) element.value = masked
+        }
+      }
+    },
+    [INVITE_TOKEN.source, RECOVERY_CODE.source, MASKED_TOKEN, MASKED_CODE] as const
+  ).catch(() => null)
+}
+
 export async function captureShots(
   page: Page,
   viewport: { width: number; height: number },
@@ -185,6 +226,7 @@ export async function captureShots(
 ): Promise<{ fold: number; pageHeight: number; fullPicture: boolean }> {
   // A heading drawn before its bold font arrived is a different picture of the same page: wait for the fonts.
   await page.evaluate("document.fonts.ready.then(() => true)").catch(() => null)
+  await maskCapabilitiesInPage(page)
   await page.screenshot({ fullPage: false, path: files.first })
   const hidden = await page.evaluate(() => {
     let extra = Math.max(0, document.documentElement.scrollHeight - innerHeight)
@@ -202,6 +244,7 @@ export async function captureShots(
   }
   await page.setViewportSize({ height: viewport.height + grown, width: viewport.width })
   await delay(200)
+  await maskCapabilitiesInPage(page)
   await page.screenshot({ fullPage: true, path: files.full })
   await page.setViewportSize(viewport)
   return { fold: viewport.height, fullPicture: true, pageHeight: viewport.height + grown }
@@ -249,7 +292,10 @@ async function checksOf(page: Page, phone: boolean): Promise<PageFacts> {
 
 /** Technical pages are the designated place for raw answers and their disclosures. */
 export function ownerChecks(facts: PageFacts, text: string, path: string): Finding[] {
-  const findings = [...facts.findings, ...textChecks(text)]
+  // An invitation is opened before the person has an account here: by the design lead's ruling its product
+  // mark is not a link to Home.
+  const invitation = (path.split(/[?#]/)[0] ?? path) === "/invite"
+  const findings = [...facts.findings, ...textChecks(text)].filter(item => !(invitation && item.rule === "logo-link"))
   if (facts.technical) return findings.filter(item => item.rule !== "fold-outside-technical" && item.rule !== "raw-code")
   const technicalRoute = /\/technical(\/|$)/.test(path.split("?")[0] ?? path)
   return technicalRoute ? findings.filter(item => item.rule !== "fold-outside-technical") : findings
@@ -258,7 +304,8 @@ export function ownerChecks(facts: PageFacts, text: string, path: string): Findi
 /** The whole page as `see` reads it, written beside the picture, and the state's two hashes. */
 async function describeState(page: Page, viewport: { width: number; height: number }, seeFile: string, pictureFile: string, baseUrl: string): Promise<{ hash: { text: string; picture: string } }> {
   await page.evaluate(NAME_SHIM)
-  const whole = formatSee(await seeWhole(page, viewport), baseUrl)
+  await maskCapabilitiesInPage(page)
+  const whole = maskCapabilities(formatSee(await seeWhole(page, viewport), baseUrl))
   await writeFile(seeFile, whole)
   // The picture's signature tolerates rendering noise; compare two with `pictureDistance` (judge/changed.ts).
   const picture = await pictureSignature(pictureFile).catch(() => "")
@@ -430,7 +477,9 @@ async function capture(
         const delayedRead = scenePage.delayRead ? new RegExp(scenePage.delayRead) : undefined
         const unavailableRead = scenePage.unavailableRead ? new RegExp(scenePage.unavailableRead) : undefined
         if (asProxy) asProxy.failRead = initialReadFault
-        const pageName = scenePage.name ?? (path.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
+        // What artifacts say about the address: never an invitation's token (maskCapabilities).
+        const shownPath = maskCapabilities(path)
+        const pageName = scenePage.name ?? (shownPath.split("#")[0]!.split("/").filter(Boolean).slice(0, 2).join("-").replace(/[^\w-]/g, "") || "home")
         const prolongedLoading = scenePage.captureFault === "loading-after-eight-seconds"
         const serverUnavailable = scenePage.captureFault === "server-unavailable"
         const backendProxies = stack.proxies.slice(0, 2)
@@ -457,7 +506,7 @@ async function capture(
             const code = await capturePageFailure(candidate, isLoading)
             if (!code || (code === "error_page" && (scenePage.captureFault === "error" || serverUnavailable))) return false
             const label = code === "error_page" ? "Application error page" : "Only loading placeholders"
-            const message = `${label} on ${path} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
+            const message = `${label} on ${shownPath} (${sizeName}, ${theme}${isLoading ? ", loading shot" : ""})`
             failures.push({
               code,
               hint: `Open it: npm --prefix e2e run scenes -- serve ${scene.id}`,
@@ -474,7 +523,7 @@ async function capture(
               homeSummary = observed.observations
               options.log(`${scene.id} ${pageName} ${sizeName}/${theme} readyBeforeResponse=${homeSummary.readyBeforeResponse} summaryStatus=${homeSummary.responseStatus}`)
             } catch (error) {
-              failures.push({ code: "expectation", hint: "Check the held Home summary and owner rows", message: `${path} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
+              failures.push({ code: "expectation", hint: "Check the held Home summary and owner rows", message: `${shownPath} (${sizeName}, ${theme}): ${String(error)}`, scene: scene.id })
               await page.close().catch(() => null)
               continue
             }
@@ -581,14 +630,16 @@ async function capture(
               })
             }
           }
+          await maskCapabilitiesInPage(page)
           const facts = await checksOf(page, sizeName === "phone")
           const shots = await captureShots(page, viewport, { first: join(shotsDir, `${base}.png`), full: join(shotsDir, `${base}--full.png`) })
           if (loading) for (const proxy of backendProxies) {
             proxy.delayMs = 0
             proxy.delayRead = undefined
           }
-          const text = await page.innerText("body").catch(() => "")
-          const aria = await page.locator("body").ariaSnapshot().catch(() => "")
+          await maskCapabilitiesInPage(page)
+          const text = maskCapabilities(await page.innerText("body").catch(() => ""))
+          const aria = maskCapabilities(await page.locator("body").ariaSnapshot().catch(() => ""))
           await writeFile(join(shotsDir, `${base}.txt`), text)
           await writeFile(join(shotsDir, `${base}.aria.yml`), aria)
           // A prolonged-loading fault explicitly expects loading text and has no settled shot.
@@ -627,7 +678,7 @@ async function capture(
             title: scene.title,
             ...(scene.notReached ? { notReached: scene.notReached } : {}),
             ...(viewer === undefined ? {} : { viewer: viewer || "signed out" }),
-            url: path,
+            url: shownPath,
           }
           if (loading && !prolongedLoading) (record as ShotRecord & { outline?: PageFacts }).outline = facts
           records.push(record)
@@ -662,11 +713,13 @@ async function capture(
                   continue
                 }
                 const childBase = `${base}--open-${String(k + 1).padStart(2, "0")}`
+                await maskCapabilitiesInPage(child)
                 const childFacts = await child.evaluate(pageChecks, sizeName === "phone")
                 const childShots = await captureShots(child, viewport, { first: join(shotsDir, `${childBase}.png`), full: join(shotsDir, `${childBase}--full.png`) })
-                const childText = await child.innerText("body").catch(() => "")
+                await maskCapabilitiesInPage(child)
+                const childText = maskCapabilities(await child.innerText("body").catch(() => ""))
                 await writeFile(join(shotsDir, `${childBase}.txt`), childText)
-                await writeFile(join(shotsDir, `${childBase}.aria.yml`), await child.locator("body").ariaSnapshot().catch(() => ""))
+                await writeFile(join(shotsDir, `${childBase}.aria.yml`), maskCapabilities(await child.locator("body").ariaSnapshot().catch(() => "")))
                 const childChecks = ownerChecks(childFacts, childText, path)
                 const childUnexpected = unexpectedConsoleErrors(childErrors, scenePage.expectedConsole, childText)
                 if (childUnexpected.length) childChecks.push({ bar: "C3", box: [0, 0, 0, 0], detail: childUnexpected.slice(0, 3).join(" | "), rule: "console-error", selector: "page", severity: "medium" })
@@ -692,7 +745,7 @@ async function capture(
                 opened.push(candidate.name)
                 } catch (error) {
                   stale++
-                  options.log(`${scene.id} ${path}: opening "${candidate.name}" failed: ${(error as Error).message.split("\n")[0]}`)
+                  options.log(`${scene.id} ${shownPath}: opening "${candidate.name}" failed: ${(error as Error).message.split("\n")[0]}`)
                 }
                 await child.close().catch(() => null)
               }
@@ -700,7 +753,7 @@ async function capture(
             }
           } catch (error) {
             // The page went away while it was read (it navigated by itself): its shot stands, its extras do not.
-            options.log(`${scene.id} ${path}: reading the whole page failed: ${(error as Error).message.split("\n")[0]}`)
+            options.log(`${scene.id} ${shownPath}: reading the whole page failed: ${(error as Error).message.split("\n")[0]}`)
           }
           await page.close()
         }
@@ -742,7 +795,9 @@ export async function shoot(options: ShootOptions): Promise<{ records: ShotRecor
   }
 }
 
-async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]; failures: SceneFailure[]; manifest: string }> {
+async function shootInto(shootOptions: ShootOptions): Promise<{ records: ShotRecord[]; failures: SceneFailure[]; manifest: string }> {
+  // A log line can quote an address or a server's answer: it carries masks, never keys.
+  const options: ShootOptions = { ...shootOptions, log: line => shootOptions.log(maskCapabilities(line)) }
   const shotsDir = join(options.out, "shots")
   await mkdir(shotsDir, { recursive: true })
   const browser = await chromium.launch({ executablePath: options.chromium })
@@ -838,8 +893,11 @@ async function shootInto(options: ShootOptions): Promise<{ records: ShotRecord[]
   await browser.close()
   const order = new Map(options.scenes.map((scene, index) => [scene.id, index]))
   records.sort((a, b) => (order.get(a.scene) ?? 0) - (order.get(b.scene) ?? 0) || a.picture.localeCompare(b.picture))
+  // Messages and console lines can quote an address; the manifest carries masks, never keys.
+  for (const failure of failures) failure.message = maskCapabilities(failure.message)
+  for (const record of records) record.consoleErrors = record.consoleErrors.map(maskCapabilities)
   const manifest = join(options.out, "manifest.json")
-  await writeFile(manifest, `${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`)
+  await writeFile(manifest, maskCapabilities(`${JSON.stringify({ codeRev: options.codeRev, failures, generatedAt: new Date().toISOString(), shots: records }, null, 2)}\n`))
   const journeys: Record<string, { scene: string; step: number | null; shots: string[] }[]> = {}
   for (const scene of options.scenes) {
     const key = scene.journey ?? scene.id

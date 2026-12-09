@@ -435,6 +435,8 @@ export function pageChecks(input: boolean | { phone: boolean; inspectControlBord
     // Exempt: the account menu (the person's name, opening to Sign out). It is the menu itself, not content folded away.
     if (details.matches("[data-account-menu]")) continue
     if (details.closest(".rr-g-page__foot") || /^technical details/i.test(summary)) continue
+    // The account menu (the signed-in person's name, opening onto Sign out) is a fold by the design lead's ruling.
+    if (details.querySelector('form[action="/owner/logout"]')) continue
     add("fold-outside-technical", "medium", "G4", details, `a fold outside "Technical details": "${summary.slice(0, 60)}"`)
   }
 
