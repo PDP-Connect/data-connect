@@ -24,6 +24,7 @@
 // error. connector-instance-write-coordinator.ts is never imported or
 // touched.
 
+import { systemScope } from "../server/person-scope.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -224,7 +225,7 @@ test("runtime-level: a systemic failure (run_terminal) fails the run terminally 
   // runtime's own run.started write below is `ON CONFLICT DO NOTHING` —
   // harmless against an existing row — so the run's status stays cancelled
   // straight through the runtime's first ingest attempt.
-  writeSqliteRunHistoryForSpineEvent({
+  writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), {
     actorType: "runtime",
     connectorId,
     connectorInstanceId,
@@ -234,7 +235,7 @@ test("runtime-level: a systemic failure (run_terminal) fails the run terminally 
     runId,
     status: "started",
   });
-  writeSqliteRunHistoryForSpineEvent({
+  writeSqliteRunHistoryForSpineEvent(systemScope("test run-history write"), {
     actorType: "runtime",
     connectorId,
     connectorInstanceId,
