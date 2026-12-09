@@ -13,10 +13,12 @@ import { cleanExpiredManualUploadStaging, cleanRetryableManualImportSets } from 
 import { createPostgresConnectorInstanceStore, createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { createPostgresManualUploadArtifactStore, createSqliteManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
 import { getManualImportSetForRun, manualImportSetDirectory } from "../server/stores/manual-import-set-store.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { seedCollision, type Query } from "./helpers/rename-collision-fixtures.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+
+const OWNER_LOCAL = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const purge = {
   deleteRecordRejectionsPostgres: async () => 0,
@@ -235,7 +237,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       const artifactId = "mua_open";
       const directory = join(base, "_staging", "upload-fixture", artifactId);
       const stagingPath = join(directory, "export.csv");
-      await artifacts.insert({
+      await artifacts.insert(OWNER_LOCAL, {
         artifactId, connectorId: "upload-fixture", fileName: "export.csv",
         ownerSubjectId: "owner_local", stagingPath, status: "uploaded",
       });

@@ -18,6 +18,9 @@
 
 import { initPostgresStorage } from "../server/postgres-storage.ts";
 import { createPostgresManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
+import { systemScope } from "../server/person-scope.ts";
+
+const SYSTEM_TEST = systemScope("test sweep");
 
 async function main(): Promise<void> {
   const [databaseUrl, artifactId, currentEpoch, nowIso] = process.argv.slice(2);
@@ -28,7 +31,7 @@ async function main(): Promise<void> {
   }
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   const store = createPostgresManualUploadArtifactStore();
-  const claimed = await store.claimForSweep(artifactId, currentEpoch, nowIso);
+  const claimed = await store.claimForSweep(SYSTEM_TEST, artifactId, currentEpoch, nowIso);
   process.stdout.write(`${JSON.stringify({ claimed })}\n`);
 }
 

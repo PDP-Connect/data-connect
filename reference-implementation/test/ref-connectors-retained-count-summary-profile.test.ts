@@ -76,6 +76,7 @@ import {
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "retained-count-summary-profile test cursor key";
 
@@ -259,7 +260,7 @@ async function seedAcquisitionBatch(options: {
   status?: string;
 }): Promise<void> {
   await Promise.resolve(
-    getBatchStore().insertOwnerArtifactBatch({
+    getBatchStore().insertOwnerArtifactBatch(personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session"), {
       artifactSha256: `sha_${options.connectorInstanceId}_${options.uploadedFileName}`,
       connectorId: options.connectorId,
       connectorInstanceId: options.connectorInstanceId,

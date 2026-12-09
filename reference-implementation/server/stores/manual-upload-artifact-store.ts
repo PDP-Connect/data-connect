@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../../lib/db.ts";
+import {
+  type PersonScope,
+  requirePersonScope,
+  requireSystemScope,
+  type SystemScope,
+} from "../person-scope.ts";
 import { postgresQuery } from "../postgres-storage.ts";
 
 const DEFAULT_LIST_LIMIT = 20;
 const VALID_STATUSES = new Set(["uploaded", "validating", "staged", "duplicate", "failed"]);
 const REQUIRED_INSERT_FIELDS = [
   ["artifactId", "artifactId is required."],
-  ["ownerSubjectId", "ownerSubjectId is required."],
   ["connectorId", "connectorId is required."],
   ["fileName", "fileName is required."],
   ["stagingPath", "stagingPath is required."],
@@ -68,7 +73,8 @@ export interface ManualUploadArtifactInsert {
   finalPath?: string | null;
   now?: string;
   ownerEpoch?: string | null;
-  ownerSubjectId: string;
+  /** Optional echo of the scope's person; a different person is refused. The scope is the owner. */
+  ownerSubjectId?: string;
   stagingPath: string;
   status?: string;
   updatedAt?: string;
@@ -135,27 +141,46 @@ const STAGING_EXPIRED_ERROR = JSON.stringify({
 });
 
 export interface SqliteManualUploadArtifactStore {
-  claimExpiredStaging: (artifactId: string, cutoff: string, now: string) => boolean;
-  claimStagedForSet: (artifactId: string, ownerEpoch: string | null) => boolean;
-  deleteInFlight: (artifactId: string) => void;
-  claimForSweep: (artifactId: string, currentEpoch: string | null, nowIso: string) => boolean;
-  get: (artifactId: string) => ManualUploadArtifact | null;
-  insert: (record: ManualUploadArtifactInsert) => ManualUploadArtifact | null;
-  listByConnection: (connectorInstanceId: string, opts?: ListOptions) => (ManualUploadArtifact | null)[];
-  listInFlightNotOwnedByEpoch: (currentEpoch: string | null) => ManualUploadArtifact[];
-  update: (artifactId: string, patch: ManualUploadArtifactPatch) => ManualUploadArtifact | null;
+  claimExpiredStaging: (system: SystemScope, artifactId: string, cutoff: string, now: string) => boolean;
+  claimStagedForSet: (scope: PersonScope, artifactId: string, ownerEpoch: string | null) => boolean;
+  deleteInFlight: (scope: PersonScope, artifactId: string) => void;
+  claimForSweep: (system: SystemScope, artifactId: string, currentEpoch: string | null, nowIso: string) => boolean;
+  get: (scope: PersonScope, artifactId: string) => ManualUploadArtifact | null;
+  getForSweep: (system: SystemScope, artifactId: string) => ManualUploadArtifact | null;
+  insert: (scope: PersonScope, record: ManualUploadArtifactInsert) => ManualUploadArtifact | null;
+  listByConnection: (
+    scope: PersonScope,
+    connectorInstanceId: string,
+    opts?: ListOptions
+  ) => (ManualUploadArtifact | null)[];
+  listInFlightNotOwnedByEpoch: (system: SystemScope, currentEpoch: string | null) => ManualUploadArtifact[];
+  update: (scope: PersonScope, artifactId: string, patch: ManualUploadArtifactPatch) => ManualUploadArtifact | null;
 }
 
 export interface PostgresManualUploadArtifactStore {
-  claimExpiredStaging: (artifactId: string, cutoff: string, now: string) => Promise<boolean>;
-  claimStagedForSet: (artifactId: string, ownerEpoch: string | null) => Promise<boolean>;
-  deleteInFlight: (artifactId: string) => Promise<void>;
-  claimForSweep: (artifactId: string, currentEpoch: string | null, nowIso: string) => Promise<boolean>;
-  get: (artifactId: string) => Promise<ManualUploadArtifact | null>;
-  insert: (record: ManualUploadArtifactInsert) => Promise<ManualUploadArtifact | null>;
-  listByConnection: (connectorInstanceId: string, opts?: ListOptions) => Promise<(ManualUploadArtifact | null)[]>;
-  listInFlightNotOwnedByEpoch: (currentEpoch: string | null) => Promise<ManualUploadArtifact[]>;
-  update: (artifactId: string, patch: ManualUploadArtifactPatch) => Promise<ManualUploadArtifact | null>;
+  claimExpiredStaging: (system: SystemScope, artifactId: string, cutoff: string, now: string) => Promise<boolean>;
+  claimStagedForSet: (scope: PersonScope, artifactId: string, ownerEpoch: string | null) => Promise<boolean>;
+  deleteInFlight: (scope: PersonScope, artifactId: string) => Promise<void>;
+  claimForSweep: (
+    system: SystemScope,
+    artifactId: string,
+    currentEpoch: string | null,
+    nowIso: string
+  ) => Promise<boolean>;
+  get: (scope: PersonScope, artifactId: string) => Promise<ManualUploadArtifact | null>;
+  getForSweep: (system: SystemScope, artifactId: string) => Promise<ManualUploadArtifact | null>;
+  insert: (scope: PersonScope, record: ManualUploadArtifactInsert) => Promise<ManualUploadArtifact | null>;
+  listByConnection: (
+    scope: PersonScope,
+    connectorInstanceId: string,
+    opts?: ListOptions
+  ) => Promise<(ManualUploadArtifact | null)[]>;
+  listInFlightNotOwnedByEpoch: (system: SystemScope, currentEpoch: string | null) => Promise<ManualUploadArtifact[]>;
+  update: (
+    scope: PersonScope,
+    artifactId: string,
+    patch: ManualUploadArtifactPatch
+  ) => Promise<ManualUploadArtifact | null>;
 }
 
 function parseJson(value: unknown, fallback: unknown): unknown {
@@ -219,7 +244,11 @@ function sqliteList(sql: string, params: readonly (string | number | null)[] = [
   return [...iterateDynamicSqlAcknowledged<ManualUploadArtifactRow>(sql, params)];
 }
 
-function normalizeInsert(record: ManualUploadArtifactInsert): NormalizedInsert {
+function normalizeInsert(scope: PersonScope, record: ManualUploadArtifactInsert): NormalizedInsert {
+  const { personId } = requirePersonScope(scope);
+  if (record.ownerSubjectId !== undefined && record.ownerSubjectId !== personId) {
+    throw new Error("ownerSubjectId does not match the person scope.");
+  }
   for (const [fieldName, message] of REQUIRED_INSERT_FIELDS) {
     if (!record[fieldName]) {
       throw new Error(message);
@@ -251,7 +280,7 @@ function normalizeInsert(record: ManualUploadArtifactInsert): NormalizedInsert {
     fileSizeBytes: normalizedRecord.fileSizeBytes,
     finalPath: normalizedRecord.finalPath,
     ownerEpoch: normalizedRecord.ownerEpoch,
-    ownerSubjectId: normalizedRecord.ownerSubjectId,
+    ownerSubjectId: personId,
     stagingPath: normalizedRecord.stagingPath,
     status: normalizedRecord.status,
     updatedAt: normalizedRecord.updatedAt,
@@ -314,7 +343,8 @@ function postgresNotOwnedByEpoch(
 
 export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtifactStore {
   return {
-    claimExpiredStaging(artifactId: string, cutoff: string, now: string): boolean {
+    claimExpiredStaging(system: SystemScope, artifactId: string, cutoff: string, now: string): boolean {
+      requireSystemScope(system);
       // REVIEWED-DYNAMIC: Expiry and publication compete for the same staged row.
       return (
         execDynamicSqlAcknowledged(
@@ -324,23 +354,26 @@ export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtif
         ).changes > 0
       );
     },
-    deleteInFlight(artifactId: string): void {
+    deleteInFlight(scope: PersonScope, artifactId: string): void {
+      const { personId } = requirePersonScope(scope);
       // REVIEWED-DYNAMIC: Drop an unpublished request's temporary claim after discarding its bytes.
       execDynamicSqlAcknowledged(
-        "DELETE FROM manual_upload_artifacts WHERE artifact_id = ? AND status IN ('uploaded', 'validating')",
-        [artifactId]
+        "DELETE FROM manual_upload_artifacts WHERE artifact_id = ? AND owner_subject_id = ? AND status IN ('uploaded', 'validating')",
+        [artifactId, personId]
       );
     },
-    claimStagedForSet(artifactId: string, ownerEpoch: string | null): boolean {
+    claimStagedForSet(scope: PersonScope, artifactId: string, ownerEpoch: string | null): boolean {
+      const { personId } = requirePersonScope(scope);
       // REVIEWED-DYNAMIC: this compare-and-set protects the bytes backing a staged file.
       return (
         execDynamicSqlAcknowledged(
-          "UPDATE manual_upload_artifacts SET status = 'validating', owner_epoch = ? WHERE artifact_id = ? AND status = 'staged' AND final_path IS NULL",
-          [ownerEpoch, artifactId]
+          "UPDATE manual_upload_artifacts SET status = 'validating', owner_epoch = ? WHERE artifact_id = ? AND owner_subject_id = ? AND status = 'staged' AND final_path IS NULL",
+          [ownerEpoch, artifactId, personId]
         ).changes > 0
       );
     },
-    claimForSweep(artifactId: string, currentEpoch: string | null, nowIso: string): boolean {
+    claimForSweep(system: SystemScope, artifactId: string, currentEpoch: string | null, nowIso: string): boolean {
+      requireSystemScope(system);
       const guard = sqliteNotOwnedByEpoch(currentEpoch);
       const result = execDynamicSqlAcknowledged(
         `UPDATE manual_upload_artifacts
@@ -354,11 +387,21 @@ export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtif
       );
       return result.changes > 0;
     },
-    get(artifactId: string): ManualUploadArtifact | null {
+    get(scope: PersonScope, artifactId: string): ManualUploadArtifact | null {
+      const { personId } = requirePersonScope(scope);
+      return mapRow(
+        sqliteGetOne("SELECT * FROM manual_upload_artifacts WHERE artifact_id = ? AND owner_subject_id = ? LIMIT 1", [
+          artifactId,
+          personId,
+        ])
+      );
+    },
+    getForSweep(system: SystemScope, artifactId: string): ManualUploadArtifact | null {
+      requireSystemScope(system);
       return mapRow(sqliteGetOne("SELECT * FROM manual_upload_artifacts WHERE artifact_id = ? LIMIT 1", [artifactId]));
     },
-    insert(record: ManualUploadArtifactInsert): ManualUploadArtifact | null {
-      const row = normalizeInsert(record);
+    insert(scope: PersonScope, record: ManualUploadArtifactInsert): ManualUploadArtifact | null {
+      const row = normalizeInsert(scope, record);
       execDynamicSqlAcknowledged(
         `INSERT INTO manual_upload_artifacts(
            artifact_id, owner_subject_id, connector_id, connector_instance_id,
@@ -372,7 +415,8 @@ export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtif
            file_size_bytes = excluded.file_size_bytes,
            artifact_sha256 = excluded.artifact_sha256,
            updated_at = excluded.updated_at,
-           owner_epoch = excluded.owner_epoch`,
+           owner_epoch = excluded.owner_epoch
+         WHERE manual_upload_artifacts.owner_subject_id = excluded.owner_subject_id`,
         [
           row.artifactId,
           row.ownerSubjectId,
@@ -392,25 +436,29 @@ export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtif
           row.ownerEpoch,
         ]
       );
-      return this.get(row.artifactId);
+      return this.get(scope, row.artifactId);
     },
 
     listByConnection(
+      scope: PersonScope,
       connectorInstanceId: string,
       { limit = DEFAULT_LIST_LIMIT }: ListOptions = {}
     ): (ManualUploadArtifact | null)[] {
+      const { personId } = requirePersonScope(scope);
       const rows = sqliteList(
         `SELECT *
            FROM manual_upload_artifacts
           WHERE connector_instance_id = ?
+            AND owner_subject_id = ?
           ORDER BY created_at DESC, artifact_id DESC
           LIMIT ?`,
-        [connectorInstanceId, limit]
+        [connectorInstanceId, personId, limit]
       );
       return rows.map(mapRow);
     },
 
-    listInFlightNotOwnedByEpoch(currentEpoch: string | null): ManualUploadArtifact[] {
+    listInFlightNotOwnedByEpoch(system: SystemScope, currentEpoch: string | null): ManualUploadArtifact[] {
+      requireSystemScope(system);
       const guard = sqliteNotOwnedByEpoch(currentEpoch);
       const rows = sqliteList(
         `SELECT *
@@ -423,7 +471,8 @@ export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtif
       return rows.map(mapRow).filter((row): row is ManualUploadArtifact => row !== null);
     },
 
-    update(artifactId: string, patch: ManualUploadArtifactPatch): ManualUploadArtifact | null {
+    update(scope: PersonScope, artifactId: string, patch: ManualUploadArtifactPatch): ManualUploadArtifact | null {
+      const { personId } = requirePersonScope(scope);
       const next = normalizePatch(patch);
       execDynamicSqlAcknowledged(
         `UPDATE manual_upload_artifacts
@@ -436,7 +485,8 @@ export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtif
                 validation_json = CASE WHEN ? THEN ? ELSE validation_json END,
                 error_json = CASE WHEN ? THEN ? ELSE error_json END,
                 updated_at = ?
-          WHERE artifact_id = ?`,
+          WHERE artifact_id = ?
+            AND owner_subject_id = ?`,
         [
           next.status,
           next.connectorInstanceId,
@@ -450,16 +500,18 @@ export function createSqliteManualUploadArtifactStore(): SqliteManualUploadArtif
           next.errorJson ?? null,
           next.updatedAt,
           artifactId,
+          personId,
         ]
       );
-      return this.get(artifactId);
+      return this.get(scope, artifactId);
     },
   };
 }
 
 export function createPostgresManualUploadArtifactStore(): PostgresManualUploadArtifactStore {
   return {
-    async claimExpiredStaging(artifactId: string, cutoff: string, now: string): Promise<boolean> {
+    async claimExpiredStaging(system: SystemScope, artifactId: string, cutoff: string, now: string): Promise<boolean> {
+      requireSystemScope(system);
       const result = await postgresQuery(
         `UPDATE manual_upload_artifacts SET status = 'failed', updated_at = $1, error_json = $2::jsonb
           WHERE artifact_id = $3 AND status = 'staged' AND final_path IS NULL AND updated_at <= $4`,
@@ -467,20 +519,28 @@ export function createPostgresManualUploadArtifactStore(): PostgresManualUploadA
       );
       return (result.rowCount ?? 0) > 0;
     },
-    async deleteInFlight(artifactId: string): Promise<void> {
+    async deleteInFlight(scope: PersonScope, artifactId: string): Promise<void> {
+      const { personId } = requirePersonScope(scope);
       await postgresQuery(
-        "DELETE FROM manual_upload_artifacts WHERE artifact_id = $1 AND status IN ('uploaded', 'validating')",
-        [artifactId]
+        "DELETE FROM manual_upload_artifacts WHERE artifact_id = $1 AND owner_subject_id = $2 AND status IN ('uploaded', 'validating')",
+        [artifactId, personId]
       );
     },
-    async claimStagedForSet(artifactId: string, ownerEpoch: string | null): Promise<boolean> {
+    async claimStagedForSet(scope: PersonScope, artifactId: string, ownerEpoch: string | null): Promise<boolean> {
+      const { personId } = requirePersonScope(scope);
       const result = await postgresQuery(
-        "UPDATE manual_upload_artifacts SET status = 'validating', owner_epoch = $1 WHERE artifact_id = $2 AND status = 'staged' AND final_path IS NULL",
-        [ownerEpoch, artifactId]
+        "UPDATE manual_upload_artifacts SET status = 'validating', owner_epoch = $1 WHERE artifact_id = $2 AND owner_subject_id = $3 AND status = 'staged' AND final_path IS NULL",
+        [ownerEpoch, artifactId, personId]
       );
       return (result.rowCount ?? 0) > 0;
     },
-    async claimForSweep(artifactId: string, currentEpoch: string | null, nowIso: string): Promise<boolean> {
+    async claimForSweep(
+      system: SystemScope,
+      artifactId: string,
+      currentEpoch: string | null,
+      nowIso: string
+    ): Promise<boolean> {
+      requireSystemScope(system);
       const placeholders = IN_FLIGHT_STATUSES.map((_, i) => `$${i + 4}`).join(", ");
       const guard = postgresNotOwnedByEpoch(currentEpoch, `$${IN_FLIGHT_STATUSES.length + 4}`);
       const result = await postgresQuery(
@@ -495,15 +555,24 @@ export function createPostgresManualUploadArtifactStore(): PostgresManualUploadA
       );
       return (result.rowCount ?? 0) > 0;
     },
-    async get(artifactId: string): Promise<ManualUploadArtifact | null> {
+    async get(scope: PersonScope, artifactId: string): Promise<ManualUploadArtifact | null> {
+      const { personId } = requirePersonScope(scope);
+      const result = await postgresQuery<ManualUploadArtifactRow>(
+        "SELECT * FROM manual_upload_artifacts WHERE artifact_id = $1 AND owner_subject_id = $2 LIMIT 1",
+        [artifactId, personId]
+      );
+      return mapRow(result.rows[0]);
+    },
+    async getForSweep(system: SystemScope, artifactId: string): Promise<ManualUploadArtifact | null> {
+      requireSystemScope(system);
       const result = await postgresQuery<ManualUploadArtifactRow>(
         "SELECT * FROM manual_upload_artifacts WHERE artifact_id = $1 LIMIT 1",
         [artifactId]
       );
       return mapRow(result.rows[0]);
     },
-    async insert(record: ManualUploadArtifactInsert): Promise<ManualUploadArtifact | null> {
-      const row = normalizeInsert(record);
+    async insert(scope: PersonScope, record: ManualUploadArtifactInsert): Promise<ManualUploadArtifact | null> {
+      const row = normalizeInsert(scope, record);
       await postgresQuery(
         `INSERT INTO manual_upload_artifacts(
            artifact_id, owner_subject_id, connector_id, connector_instance_id,
@@ -517,7 +586,8 @@ export function createPostgresManualUploadArtifactStore(): PostgresManualUploadA
            file_size_bytes = EXCLUDED.file_size_bytes,
            artifact_sha256 = EXCLUDED.artifact_sha256,
            updated_at = EXCLUDED.updated_at,
-           owner_epoch = EXCLUDED.owner_epoch`,
+           owner_epoch = EXCLUDED.owner_epoch
+         WHERE manual_upload_artifacts.owner_subject_id = EXCLUDED.owner_subject_id`,
         [
           row.artifactId,
           row.ownerSubjectId,
@@ -537,25 +607,29 @@ export function createPostgresManualUploadArtifactStore(): PostgresManualUploadA
           row.ownerEpoch,
         ]
       );
-      return await this.get(row.artifactId);
+      return await this.get(scope, row.artifactId);
     },
 
     async listByConnection(
+      scope: PersonScope,
       connectorInstanceId: string,
       { limit = DEFAULT_LIST_LIMIT }: ListOptions = {}
     ): Promise<(ManualUploadArtifact | null)[]> {
+      const { personId } = requirePersonScope(scope);
       const result = await postgresQuery<ManualUploadArtifactRow>(
         `SELECT *
            FROM manual_upload_artifacts
           WHERE connector_instance_id = $1
+            AND owner_subject_id = $2
           ORDER BY created_at DESC, artifact_id DESC
-          LIMIT $2`,
-        [connectorInstanceId, limit]
+          LIMIT $3`,
+        [connectorInstanceId, personId, limit]
       );
       return result.rows.map(mapRow);
     },
 
-    async listInFlightNotOwnedByEpoch(currentEpoch: string | null): Promise<ManualUploadArtifact[]> {
+    async listInFlightNotOwnedByEpoch(system: SystemScope, currentEpoch: string | null): Promise<ManualUploadArtifact[]> {
+      requireSystemScope(system);
       const placeholders = IN_FLIGHT_STATUSES.map((_, i) => `$${i + 1}`).join(", ");
       const guard = postgresNotOwnedByEpoch(currentEpoch, `$${IN_FLIGHT_STATUSES.length + 1}`);
       const result = await postgresQuery<ManualUploadArtifactRow>(
@@ -569,7 +643,12 @@ export function createPostgresManualUploadArtifactStore(): PostgresManualUploadA
       return result.rows.map(mapRow).filter((row): row is ManualUploadArtifact => row !== null);
     },
 
-    async update(artifactId: string, patch: ManualUploadArtifactPatch): Promise<ManualUploadArtifact | null> {
+    async update(
+      scope: PersonScope,
+      artifactId: string,
+      patch: ManualUploadArtifactPatch
+    ): Promise<ManualUploadArtifact | null> {
+      const { personId } = requirePersonScope(scope);
       const next = normalizePatch(patch);
       await postgresQuery(
         `UPDATE manual_upload_artifacts
@@ -582,7 +661,8 @@ export function createPostgresManualUploadArtifactStore(): PostgresManualUploadA
                 validation_json = CASE WHEN $7 THEN $8::jsonb ELSE validation_json END,
                 error_json = CASE WHEN $9 THEN $10::jsonb ELSE error_json END,
                 updated_at = $11
-          WHERE artifact_id = $12`,
+          WHERE artifact_id = $12
+            AND owner_subject_id = $13`,
         [
           next.status,
           next.connectorInstanceId,
@@ -596,9 +676,10 @@ export function createPostgresManualUploadArtifactStore(): PostgresManualUploadA
           next.errorJson ?? null,
           next.updatedAt,
           artifactId,
+          personId,
         ]
       );
-      return await this.get(artifactId);
+      return await this.get(scope, artifactId);
     },
   };
 }

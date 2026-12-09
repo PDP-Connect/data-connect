@@ -24,7 +24,9 @@ import {
 } from "../server/routes/ref-manual-upload-draft-connection.ts";
 import { createSqliteManualUploadArtifactStore } from "../server/stores/manual-upload-artifact-store.ts";
 import { MANUAL_IMPORT_SET_TTL_MS } from "../server/stores/manual-import-set-store.ts";
-import { systemScope } from "../server/person-scope.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
+
+const OWNER_LOCAL = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const OWNER_PASSWORD = "manual-upload-owner-password";
 const OWNER_SUBJECT_ID = "owner_local";
@@ -1403,15 +1405,15 @@ test("abandoned and rejected sets release their uploaded bytes", async () => {
     await cleanExpiredManualUploadStaging(systemScope("test"), root, store);
     assert.ok(existsSync(bytes(abandoned)), "a recent deferred receipt holds older staged bytes");
 
-    assert.ok(store.claimStagedForSet(inUse, "live-finalizer"));
+    assert.ok(store.claimStagedForSet(OWNER_LOCAL, inUse, "live-finalizer"));
     const held = await fsPromises.open(join(bytes(inUse), "Records.json"), "r");
     try {
       await cleanExpiredManualUploadStaging(systemScope("test"), root, store, Date.now() + MANUAL_IMPORT_SET_TTL_MS + 1000);
       assert.equal(existsSync(bytes(abandoned)), false);
-      assert.equal(store.get(abandoned)?.status, "failed");
-      assert.equal(store.claimStagedForSet(abandoned, "late-finalizer"), false);
+      assert.equal(store.get(OWNER_LOCAL, abandoned)?.status, "failed");
+      assert.equal(store.claimStagedForSet(OWNER_LOCAL, abandoned, "late-finalizer"), false);
       assert.equal(readFileSync(join(bytes(inUse), "Records.json"), "utf8"), VALID_TIMELINE_BODY);
-      assert.equal(store.get(inUse)?.status, "validating");
+      assert.equal(store.get(OWNER_LOCAL, inUse)?.status, "validating");
     } finally {
       await held.close();
     }
