@@ -818,9 +818,9 @@ cmd_run_inner() {
       *) die "unknown internal run option: $1" ;;
     esac
   done
-  # The four-outcome assessment covers the whole suite; a one-case run has none.
+  # The assessment and its evidence pack (public/ views, private/ exchanges) cover the whole suite; a one-case run has none.
   if [ "$one_case" = 0 ]; then
-    assessment_options=(--assessment-json "$out/assessment.json" --assessment-markdown "$out/assessment.md")
+    assessment_options=(--assessment-json "$out/assessment.json" --assessment-markdown "$out/assessment.md" --evidence-pack "$out/evidence")
   fi
   OUT_DIR="$out"
   mkdir -p "$STATE_ROOT"

@@ -21,7 +21,7 @@ conformance/run.sh --out /absolute/path/to/empty/out --check   # also compares w
 The command fetches the suite at `PDPP_SUITE_COMMIT` and Data Connect at `DATA_CONNECT_COMMIT` (both in
 `suite.env`), installs and builds that Data Connect commit once, boots it on loopback ports inside the suite's
 `test-sandbox` with no network, seeds it over HTTP, runs every case for the authorization-server and
-resource-server roles, and stops it. Fetching and installing are the only steps that need a network. Exit codes:
+resource-server roles, and stops it. Fetching and installing are the only steps that need a network. Besides the reports it writes `evidence/` (the suite's evidence pack: `public/` holds the report views a team may publish, with the worklist first; `private/` holds the request and answer behind each failure). `WORKLIST.md` here is the reading of that run: what to fix, by owner. Set `DC_TRACE=1` to see each refused arrangement step and its body on stderr. Exit codes:
 0 complete pass, 1 a failure, 2 incomplete evidence, 3 a `--check` difference, 64 usage, 70 setup.
 
 Run this directory's own tests, or typecheck it, against the same suite:

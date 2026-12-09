@@ -48,6 +48,17 @@ import { dataConnectIntrospection } from "./data-connect-introspection.ts";
 import type { AliasRelay } from "./data-connect-relay.ts";
 import { startAliasRelay } from "./data-connect-relay.ts";
 
+/** DC_TRACE=1: show the product's refusal of an arrangement step on stderr, to tell it from an adapter fault. */
+function traced(member: string, call: () => Promise<Response>): () => Promise<Response> {
+  return async () => {
+    const response = await call();
+    if (!response.ok && response.status !== 302) {
+      process.stderr.write(`  ${member} -> ${response.status} ${(await response.clone().text()).slice(0, 400)}\n`);
+    }
+    return response;
+  };
+}
+
 export interface DataConnectFamilyConfig {
   readonly asUrl: string;
   readonly dcrInitialAccessToken: string;
@@ -354,7 +365,7 @@ export class DataConnectFamilies {
 
   /** A product call the suite judges: any answer outside 2xx, or no answer, reaches the suite unchanged. */
   private step(member: string, call: () => Promise<Response>): Promise<Response> {
-    return adapterStep(member, call);
+    return adapterStep(member, process.env.DC_TRACE ? traced(member, call) : call);
   }
 
   /** A 2xx answer that lacks what the next step needs. It reaches the suite as the answer it was. */
@@ -847,9 +858,15 @@ export class DataConnectFamilies {
     if (choice?.expiresAt !== undefined) {
       throw stop.control("owner-review.set-expiry", "An owner review control that sets the grant expiry.");
     }
-    const opened = await adapterStep("tokens.authorize", () => this.send(authorizationUrl, { redirect: "manual" }), {
-      accept: (status) => status === 302,
-    });
+    const opened = await adapterStep(
+      "tokens.authorize",
+      process.env.DC_TRACE
+        ? traced("tokens.authorize", () => this.send(authorizationUrl, { redirect: "manual" }))
+        : () => this.send(authorizationUrl, { redirect: "manual" }),
+      {
+        accept: (status) => status === 302,
+      }
+    );
     const location = opened.headers.get("location");
     const requestUri = location && new URL(location, this.config.asUrl).searchParams.get("request_uri");
     if (!requestUri) {
