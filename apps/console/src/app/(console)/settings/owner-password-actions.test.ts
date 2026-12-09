@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock, test } from "node:test"
 
-import { DESKTOP_PASSWORD_CHANGE_FAILED, PASSWORD_WINDOW_FAILED } from "./password-window-words.ts"
+import { DESKTOP_PASSWORD_CHANGE_FAILED, OS_REAUTH_FAILED, PASSWORD_WINDOW_FAILED } from "./password-window-words.ts"
 
 type OwnerPasswordActions = typeof import("./owner-password-actions.ts")
 type FirstPasswordActions = typeof import("./owner-password-first-setup-actions.ts")
@@ -18,6 +18,8 @@ const PROOF = "desktop-window-proof-0928"
 let cookieValue: string | null = null
 // An error the next request writer throws; null lets the real writer run.
 let writerFailure: Error | null = null
+// The error text the desktop writes into its answer to an OS re-auth request; null writes none.
+let reauthError: string | null = null
 // How the desktop answers an OS re-auth request.
 let reauthStatus = "skipped_linux_polkit_unverified"
 
@@ -79,6 +81,7 @@ function loadActions() {
           requestId: number
         ) => ({
           completedRequestId: requestId,
+          ...(reauthError === null ? {} : { error: reauthError }),
           grantId: "grant-0928",
           requestId,
           status: reauthStatus,
@@ -239,3 +242,22 @@ for (const [label, run, words] of [
     }
   })
 }
+
+test("an error the desktop reports from the OS prompt shows words, and the text goes to the log", async () => {
+  const { owner } = await loadActions()
+  const logged = mock.method(console, "error", (() => {}) as (...args: unknown[]) => void)
+  reauthError = "OS re-auth failed: Os { code: 13, kind: PermissionDenied, message: \"/home/someone/.pdpp\" }"
+  try {
+    const { files, result } = await onDesktop(
+      { cookie: PROOF, platform: "darwin", proof: PROOF },
+      () => owner.requestDesktopOwnerPasswordChangeAction()
+    )
+    assert.deepEqual(result, { message: OS_REAUTH_FAILED, ok: false })
+    assert.equal(logged.mock.callCount(), 1)
+    assert.ok(logged.mock.calls[0]?.arguments.includes(reauthError))
+    assert.ok(!files.some(name => name.startsWith("owner-password-window-request-")), `${files}`)
+  } finally {
+    reauthError = null
+    logged.mock.restore()
+  }
+})

@@ -15,7 +15,7 @@ import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
-import { DESKTOP_PASSWORD_CHANGE_FAILED } from "./password-window-words.ts"
+import { DESKTOP_PASSWORD_CHANGE_FAILED, OS_REAUTH_FAILED } from "./password-window-words.ts"
 
 export interface ChangeOwnerPasswordResult {
   ok: boolean
@@ -73,7 +73,11 @@ async function requireOwnerOsReauthGrant(): Promise<OwnerOsReauthResult> {
   while (Date.now() < deadline) {
     const state = await readOwnerOsReauthRequest(dataDir(), requestId)
     if (state.completedRequestId === requestId) {
-      if (state.error) return { ok: false, message: state.error }
+      if (state.error) {
+        // The desktop writes its own error text here (an operating-system error), so the page gets words and the log gets the text.
+        console.error("[owner-password] The desktop could not confirm your identity", state.error)
+        return { ok: false, message: OS_REAUTH_FAILED }
+      }
       const reauthSucceeded =
         process.platform === "linux"
           ? ownerOsReauthAllowsChange(state, requestId)
