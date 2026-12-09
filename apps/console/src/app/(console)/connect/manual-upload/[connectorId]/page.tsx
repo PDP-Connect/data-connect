@@ -84,7 +84,7 @@ export default async function ManualUploadConnectPage({
           />
         }
         instructions={instructions}
-        service={{ accounts: context.accounts, connectorKey: setup.connector_id, icon: context.icon, name, serviceName, tier: context.tier }}
+        service={{ accounts: context.accounts, connectorKey: setup.connector_id, definition: context.definition, icon: context.icon, name, serviceName, tier: context.tier }}
         title={targetConnectionId ? `Import another ${name} file` : undefined}
       />
     </RecordroomShellWithPalette>

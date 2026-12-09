@@ -29,7 +29,7 @@ export const desktopWalkScenes = [
     id: "desktop-collector-local-only",
     title: "Add a data source: the command can only work on this computer",
     steps: [],
-    pages: [{ actions: addCollector, also: [programCopy.remoteRequired], expect: programCopy.localSetup, path: collectorPage }],
+    pages: [{ actions: addCollector, changesWorld: true, also: [programCopy.remoteRequired], expect: programCopy.localSetup, path: collectorPage }],
   }),
   defineScene({
     id: "desktop-collector-before-sync",

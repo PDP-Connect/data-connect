@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -49,6 +49,27 @@ impl ReachabilityFields {
             bind_host: LOOPBACK_BIND_HOST.to_string(),
             ..Self::default()
         }
+    }
+
+    /// The fields as the reference server's environment. The server reads a set but empty
+    /// `PDPP_TRUSTED_PROXIES` as "trust no proxy, not even the bundled console"
+    /// (`reference-implementation/README.md`). It then never sees the address a request
+    /// reached the console through, so discovery through a route the server holds itself names
+    /// this computer. With no configured origin the server is not hosted, and that address
+    /// only says which held route, or this computer, a request came through. So the empty value
+    /// is left out there, and a loopback server keeps its default: it trusts the bundled
+    /// console's forwarded host and protocol, and nothing else. A configured origin keeps the
+    /// explicit empty list.
+    pub(crate) fn reference_server_environment(&self) -> BTreeMap<OsString, OsString> {
+        let mut environment = self.environment();
+        let no_origin = self
+            .reference_origin
+            .as_deref()
+            .is_none_or(|origin| origin.trim().is_empty());
+        if no_origin && self.trusted_proxies.trim().is_empty() {
+            environment.remove(OsStr::new("PDPP_TRUSTED_PROXIES"));
+        }
+        environment
     }
 
     pub(crate) fn environment(&self) -> BTreeMap<OsString, OsString> {
@@ -1406,6 +1427,39 @@ mod tests {
             .expect("started");
         provider.stop().expect("stopped");
         assert_eq!(provider.state, ProviderState::Stopped);
+    }
+
+    /// The reference server's own desktop tests start it with the environment pinned in this
+    /// file (`reference-implementation/test/desktop-mcp-resource.test.ts`), so the two cannot
+    /// drift apart without one suite failing.
+    #[test]
+    fn reference_server_environment_with_remote_access_off_is_the_one_its_tests_use() {
+        let pinned: BTreeMap<String, String> = serde_json::from_str(include_str!(
+            "../../reference-implementation/test/fixtures/desktop-reachability-env.json"
+        ))
+        .expect("the pinned environment is a flat JSON object of strings");
+        let environment: BTreeMap<String, String> = ReachabilityFields::loopback()
+            .reference_server_environment()
+            .into_iter()
+            .map(|(name, value)| {
+                (
+                    name.into_string().expect("UTF-8 name"),
+                    value.into_string().expect("UTF-8 value"),
+                )
+            })
+            .collect();
+        assert_eq!(environment, pinned);
+    }
+
+    #[test]
+    fn a_configured_origin_keeps_the_explicit_empty_proxy_list() {
+        let fields = ReachabilityFields {
+            reference_origin: Some("https://vault.example.com".to_string()),
+            trusted_hosts: "vault.example.com".to_string(),
+            trusted_proxies: String::new(),
+            bind_host: LOOPBACK_BIND_HOST.to_string(),
+        };
+        assert_eq!(fields.reference_server_environment(), fields.environment());
     }
 
     #[test]

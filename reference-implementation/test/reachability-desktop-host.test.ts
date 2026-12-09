@@ -81,7 +81,8 @@ test("desktop host accepts the owned console port only with the current parent l
   assert.deepEqual(host.service.capabilities()["installer.execute"], { known: true, value: false });
   assert.deepEqual(host.service.capabilities()["secrets.backend"], { known: true, value: true });
   assert.deepEqual(host.service.capabilities()["host.platform"], { known: true, value: process.platform });
-  assert.deepEqual(host.usage("session"), { kind: "session", lifetimeMs: 3_600_000 });
+  // The relay library's documented maximum, 2147483647 ms (about 24.8 days): no longer a one-hour end.
+  assert.deepEqual(host.usage("session"), { kind: "session", lifetimeMs: 2_147_483_647 });
   assert.deepEqual(host.usage("attached"), { kind: "attached" });
   assert.throws(() => host.usage("durable"), { code: "host_runtime_unavailable" });
   // Exercise the real startup path with no injected reachability service.
