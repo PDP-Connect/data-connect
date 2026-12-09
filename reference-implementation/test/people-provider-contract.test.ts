@@ -2206,7 +2206,7 @@ peopleTest("a-replacement-is-not-written-when-the-proof-runs-out-while-the-write
 	// The server's clock alone is moved, and only while the write reads the password it replaces: no sign-in traffic.
 	mock.timers.enable({ apis: ["Date"], now: Date.now() });
 	try {
-		const fence = providerPasswordFence({ ...proof, deadline: Date.now() + 60_000 });
+		const fence = providerPasswordFence(person, { ...proof, deadline: Date.now() + 60_000 });
 		const lateRead = {
 			...fence,
 			async check(tx: Parameters<typeof fence.check>[0]) {
@@ -2228,7 +2228,7 @@ peopleTest("a-replacement-is-not-written-when-the-proof-runs-out-while-the-write
 	assert.equal(await sessionIsLive(maya), true, "nobody was signed out");
 	assert.equal(await ownerTokenRevoked("token_maya_late"), false, "no token ended");
 	// Inside the proof, the same write goes through.
-	assert.equal(await replace(providerPasswordFence({ ...proof, deadline: Date.now() + 60_000 })), true);
+	assert.equal(await replace(providerPasswordFence(person, { ...proof, deadline: Date.now() + 60_000 })), true);
 	assert.notEqual(await readPersonVerifierRevision(person.subjectId), revision);
 })));
 
