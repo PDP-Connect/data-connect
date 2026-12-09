@@ -213,8 +213,12 @@ function visibleOutsideDetails(dom: JSDOM): string {
 
 test("an archived entry's page names it, says where it came from, and offers no sync, schedule, new account or app", async () => {
   const dom = await renderDemo("archive-leftover");
-  const heading = dom.window.document.querySelector("header.rr-g-page__head h1")?.textContent ?? "";
+  const header = dom.window.document.querySelector("header.rr-g-page__head");
+  const heading = header?.querySelector("h1")?.textContent ?? "";
   assert.ok(heading.length > 0 && !heading.includes("cin_"), `the heading is a name, never an id: ${heading}`);
+  // The heading is the service; the account it had is the line under it, as on any source page.
+  assert.equal(heading, "Northwind");
+  assert.ok([...(header?.querySelectorAll("p") ?? [])].some((line) => line.textContent === "scene-account"), "the account is the line under the heading");
   const text = visibleOutsideDetails(dom);
   assert.match(text, /Saved from a data source that was removed\./);
   // No "Connect an app": the approval chooser does not offer an archived entry, so the page never offers what the server refuses.
