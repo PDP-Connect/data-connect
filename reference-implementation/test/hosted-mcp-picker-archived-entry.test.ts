@@ -222,7 +222,7 @@ onBothStores("a submitted choice of another person's or a non-archived paused da
   }
 });
 
-onBothStores("after recovery, two archived entries of one service that read alike are not offered; one that differs is", async (postgresUrl) => {
+onBothStores("after recovery, archived entries of one service that both choosers show alike are not offered, even when their held kinds differ", async (postgresUrl) => {
   const server = await startOpenTestServer(postgresUrl);
   const asUrl = `http://localhost:${server.asPort}`;
   const rsUrl = `http://localhost:${server.rsPort}`;
@@ -250,7 +250,8 @@ onBothStores("after recovery, two archived entries of one service that read alik
       await ingest(rsUrl, ownerToken, connectorId, id, { mark: `${ARCHIVED.mark}${id}`, secret: `${ARCHIVED.secret}${id}` });
     }
     await ingest(rsUrl, ownerToken, connectorId, liveId, LIVE);
-    // The third also kept a second kind of record, so the chooser reads it differently.
+    // The third also kept a second kind of record. The hosted page shows that count; the Console does not, so it does
+    // not tell the entries apart.
     const track = await fetchJson(
       `${rsUrl}/v1/ingest/saved_tracks?connector_id=${encodeURIComponent(connectorId)}&connector_instance_id=${different}`,
       {
@@ -273,8 +274,7 @@ onBothStores("after recovery, two archived entries of one service that read alik
     const rows = (await fetchPickerConsentModelFor({ asUrl, clientId: client.client_id })).sources.filter((row) => row.connectorId === connectorId);
     const offered = rows.map((row) => String(row.connectionId));
     assert.ok(offered.includes(liveId), "the live data source is still offered");
-    assert.deepEqual(offered.filter((id) => twins.includes(id)), [], `neither look-alike archived entry is offered (rows: ${JSON.stringify(rows)})`);
-    assert.ok(offered.includes(different), "an archived entry that reads differently is offered");
+    assert.deepEqual(offered.filter((id) => [...twins, different].includes(id)), [], `no look-alike archived entry is offered (rows: ${JSON.stringify(rows)})`);
   } finally {
     await stop(server, postgresUrl);
   }

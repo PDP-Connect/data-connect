@@ -523,6 +523,7 @@ function SourceRow({
               type="checkbox"
             />
             <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
+            {!grouped && source.archived && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
             <span className={styles.sourceCount}>{formatCount(selected.length, language)} of {formatCount(total, language)} kinds{limited ? " · some limited" : ""}</span>
           </label>
         </span>

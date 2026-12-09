@@ -202,6 +202,8 @@ export class ActiveBindingLookupError extends Error {
 // Picker row shape.
 
 export interface HostedMcpPickerRow {
+  /** An archived entry: records saved from a data source that was removed. Both choosers show its sentence. */
+  archived?: true;
   connectionId: string | null;
   connectionName: string | null;
   connectorId: string;
@@ -948,6 +950,7 @@ export async function buildHostedMcpConsentChallengeModel(
     afterGrant: buildHostedMcpHeldDataDisclosure(clientName),
     reviewDigest: computeHostedMcpPickerSnapshotDigest(rows, clientDisplay),
     sources: rows.map((row) => ({
+      ...(row.archived ? { archived: true } : {}),
       // `meta` is the count of streams that currently have records, not an
       // account label. The console already shows the grantable stream count
       // separately, so using it as a fallback would display two conflicting
@@ -1096,6 +1099,7 @@ async function buildConnectorPickerRows(
         return null;
       }
       const row: HostedMcpPickerRow = {
+        ...(isArchived ? { archived: true as const } : {}),
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
@@ -1116,15 +1120,24 @@ async function buildConnectorPickerRows(
     })
   );
   const offeredRows = rows.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-  // An archived entry that reads exactly like another one (same service, same sentence, same holdings) is not
-  // offered: the person could give an app the wrong one of their own removed data sources. It stays off until the
-  // chooser shows a fact that tells such entries apart. No account name, date or number is made up to do it.
-  const looks = ({ row }: (typeof offeredRows)[number]) => JSON.stringify([row.connectorTypeLabel, row.connectionName, row.meta]);
+  // An archived entry that reads exactly like another one is not offered: the person could give an app the wrong
+  // one of their own removed data sources. It stays off until both choosers show a fact that tells such entries
+  // apart. No account name, date or number is made up to do it.
+  const looks = ({ row }: (typeof offeredRows)[number]) => JSON.stringify(archivedRowFacts(row));
   const archivedLooks = new Map<string, number>();
   for (const entry of offeredRows) {
     if (entry.isArchived) archivedLooks.set(looks(entry), (archivedLooks.get(looks(entry)) ?? 0) + 1);
   }
   return offeredRows.filter((entry) => !(entry.isArchived && (archivedLooks.get(looks(entry)) ?? 0) > 1)).map(({ row }) => row);
+}
+
+/**
+ * What both choosers (the hosted page and the Console) show of an archived row, and so all a person can tell two
+ * apart by. The hosted page also shows how many kinds a row holds; the Console does not, so it is not one of these.
+ * A fact joins this list only when both choosers render it.
+ */
+function archivedRowFacts(row: HostedMcpPickerRow): readonly string[] {
+  return [row.connectorTypeLabel, row.connectionName ?? ""];
 }
 
 function ownerFacingConnectorKey(connectorId: string, caps: ConsentPickerCapabilities): string {
