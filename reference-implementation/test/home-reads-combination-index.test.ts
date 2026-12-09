@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 /**
  * The Home reads (the app list's last reads and the grants' reading rows, and the apps' access counts) have two
@@ -148,7 +149,7 @@ const byJson = (rows: unknown[]) => rows.map((row) => JSON.stringify(row)).sort(
 /** Both read results in a shape that does not depend on the order the database returned rows in. */
 async function readBothWays(subject: string, input: AppHistoryInput) {
   const { log, params, query } = statements();
-  const reading = await readAppReadingProjection(subject, input, "postgres", query);
+  const reading = await readAppReadingProjection(personScopeFromCheckedSubject(subject, "owner_session"), input, "postgres", query);
   return {
     params,
     apps: byJson(reading.apps.map((app) => ({ ...app, sources: byJson(app.sources) }))),
@@ -196,8 +197,8 @@ if (configuredPostgresTestUrl) {
           );
           before.set(name, read);
         }
-        const accessBefore = await postgresListAppAccess("owner", NOW);
-        const otherAccessBefore = await postgresListAppAccess("other", NOW);
+        const accessBefore = await postgresListAppAccess(personScopeFromCheckedSubject("owner", "owner_session"), NOW);
+        const otherAccessBefore = await postgresListAppAccess(personScopeFromCheckedSubject("other", "owner_session"), NOW);
         const ownerApps = await postgresQuery<{ n: number }>(
           `SELECT count(*)::int AS n FROM spine_events WHERE event_type = 'disclosure.served' AND subject_id = 'owner'
              AND client_id IN ('${CONSOLE_OWNER_CLIENT_ID}', '${LEGACY_POLYFILL_OWNER_CLIENT_ID}')`
@@ -248,7 +249,7 @@ if (configuredPostgresTestUrl) {
           }
         }
         const { log, query } = statements();
-        const accessAfter = await postgresListAppAccess("owner", NOW, query as typeof postgresQuery);
+        const accessAfter = await postgresListAppAccess(personScopeFromCheckedSubject("owner", "owner_session"), NOW, query as typeof postgresQuery);
         assert.ok(
           log.some((sql) => sql.includes("COALESCE(SUM(p.reads), 0)")),
           "the access counts read the small indexes"
@@ -266,7 +267,7 @@ if (configuredPostgresTestUrl) {
             Number(row.reads_last_7_days),
           ]);
         const since = new Date(Date.parse(NOW) - 7 * 86_400_000).toISOString();
-        const reading = await readAppReadingProjection("owner", ALL_TIME, "postgres");
+        const reading = await readAppReadingProjection(personScopeFromCheckedSubject("owner", "owner_session"), ALL_TIME, "postgres");
         const oldRows = (await postgresQuery<AppAccessEventRow>(APP_ACCESS_EVENTS_SQL, ["owner", since, NOW])).rows;
         const newRows = (await postgresQuery<AppAccessEventRow>(APP_ACCESS_RECENT_EVENTS_SQL, ["owner", since, NOW]))
           .rows;
@@ -288,7 +289,7 @@ if (configuredPostgresTestUrl) {
           "the same (grant, connection) rows with the same revocations and 7-day counts"
         );
         assert.deepEqual(
-          await postgresListAppAccess("other", NOW),
+          await postgresListAppAccess(personScopeFromCheckedSubject("other", "owner_session"), NOW),
           otherAccessBefore,
           "same app access for another person"
         );
@@ -340,8 +341,8 @@ if (configuredPostgresTestUrl) {
           { apps: withIndex.apps, grants: withIndex.grants }
         );
         assert.deepEqual(
-          await postgresListAppAccess("owner", NOW),
-          await postgresListAppAccess("owner", NOW, postgresQuery)
+          await postgresListAppAccess(personScopeFromCheckedSubject("owner", "owner_session"), NOW),
+          await postgresListAppAccess(personScopeFromCheckedSubject("owner", "owner_session"), NOW, postgresQuery)
         );
 
         // A missing index of the three that the access counts need sends only the access read back to its older statement.
@@ -351,7 +352,7 @@ if (configuredPostgresTestUrl) {
         await postgresQuery(`DROP INDEX ${REVOKED_GRANT_INDEX_NAME}`);
         forgetPostgresReadIndexValidity();
         const { log, query } = statements();
-        await postgresListAppAccess("owner", NOW, query as typeof postgresQuery);
+        await postgresListAppAccess(personScopeFromCheckedSubject("owner", "owner_session"), NOW, query as typeof postgresQuery);
         assert.ok(
           log.some((sql) => sql.includes("COUNT(*) FILTER")),
           "without the revocation index the access counts use the older statement"
@@ -483,7 +484,7 @@ if (configuredPostgresTestUrl) {
             "the read used the older statements: the definitions are not known"
           );
           assert.equal(probeStarted, true, "the read started the probe in the background");
-          const access = await postgresListAppAccess("owner", NOW);
+          const access = await postgresListAppAccess(personScopeFromCheckedSubject("owner", "owner_session"), NOW);
           assert.ok(access.length > 0, "the access read also returned");
 
           // Once the probe finishes, the next read uses the index. The answer cache is not cleared while waiting, so an

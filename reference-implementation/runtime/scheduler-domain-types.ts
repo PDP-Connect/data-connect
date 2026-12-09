@@ -16,6 +16,7 @@
  * back from the retry classifier; the prior type-graph edge to that spoke is gone.
  */
 
+import type { PersonScope } from "../server/person-scope.ts";
 import type { SchedulerStore } from "../server/stores/scheduler-store.ts";
 import type { DispatchTicket } from "./scheduler/admission.ts";
 import type { ConnectorEnvironmentBinding } from "./connector-child-environment.ts";
@@ -127,9 +128,12 @@ export interface ConnectorSchedule {
   readonly intervalMs: number;
   readonly manifest: SchedulerManifest;
   readonly maxRetries?: number;
-  /** Owner admitted with this exact connection at scheduler refresh. */
-  readonly ownerSubjectId: string;
   readonly ownerToken: string;
+  /**
+   * The owner of this exact connection, read with it at scheduler refresh. A
+   * scheduled run acts as this person: every store call of the run uses it.
+   */
+  readonly scope: PersonScope;
 }
 
 export interface SchedulerReadinessResult {
@@ -426,7 +430,7 @@ export interface SchedulerLaunchAdmission {
 }
 
 export type AdmitSchedulerLaunch = (
-  schedule: Pick<ConnectorSchedule, "connectorId" | "connectorInstanceId" | "connectorPath" | "manifest">
+  schedule: Pick<ConnectorSchedule, "connectorId" | "connectorInstanceId" | "connectorPath" | "manifest" | "scope">
 ) => Promise<SchedulerLaunchAdmission>;
 
 export type RunManagedConnectorViaController = (
@@ -442,7 +446,6 @@ export type RunManagedConnectorViaController = (
      * treated as no-start outcomes.
      */
     onStarted?: () => void;
-    ownerSubjectId: string;
     ownerToken: string;
     priorityClass: "background";
     recoveryOnly?: boolean;
@@ -452,6 +455,8 @@ export type RunManagedConnectorViaController = (
      * unless the schedule still has it. Absent for a scheduler with no schedule table.
      */
     scheduleGeneration?: string;
+    /** The owner of the connection (`ConnectorSchedule.scope`), passed to `controller.runNow`. */
+    scope: PersonScope;
     triggerKind: "scheduled";
     runId?: string;
     traceContext?: unknown;
@@ -600,8 +605,8 @@ export interface SchedulerOptions {
     SchedulerStore,
     | "appendRunHistory"
     | "deleteActiveRun"
-    | "listLastRunTimes"
-    | "listRunHistory"
+    | "listAllLastRunTimes"
+    | "listAllRunHistory"
     | "hasLegacySchedulerEventMarker"
     | "upsertActiveRun"
     | "upsertLastRunTime"

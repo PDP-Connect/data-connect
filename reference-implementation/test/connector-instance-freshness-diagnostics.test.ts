@@ -8,7 +8,10 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 function withTempDb(fn: () => Promise<void>): () => Promise<void> {
   return async () => {
@@ -27,8 +30,8 @@ test(
   "scheduler freshness gates are isolated by connector instance",
   withTempDb(async () => {
     const store = createSqliteSchedulerStore();
-    store.upsertLastRunTime("cin_gmail_work", 1_776_000_001_000, "2026-05-01T00:00:01.000Z", "gmail");
-    store.upsertLastRunTime("cin_gmail_personal", 1_776_000_002_000, "2026-05-01T00:00:02.000Z", "gmail");
+    store.upsertLastRunTime(OWNER_SCOPE, "cin_gmail_work", 1_776_000_001_000, "2026-05-01T00:00:01.000Z", "gmail");
+    store.upsertLastRunTime(OWNER_SCOPE, "cin_gmail_personal", 1_776_000_002_000, "2026-05-01T00:00:02.000Z", "gmail");
 
     const rows = await store.listLastRunTimes();
     assert.deepEqual(
@@ -45,7 +48,7 @@ test(
   "scheduler diagnostic recovery state is isolated by connector instance",
   withTempDb(async () => {
     const store = createSqliteSchedulerStore();
-    await store.appendRunHistory({
+    await store.appendRunHistory(OWNER_SCOPE, {
       attempt: 1,
       checkpointSummary: null,
       completedAt: "2026-05-01T00:00:02.000Z",
@@ -63,7 +66,7 @@ test(
       terminalReason: "connector_exit_without_done",
       traceId: "trace_work",
     });
-    await store.appendRunHistory({
+    await store.appendRunHistory(OWNER_SCOPE, {
       attempt: 1,
       checkpointSummary: null,
       completedAt: "2026-05-01T00:00:04.000Z",

@@ -6,6 +6,9 @@ import test from "node:test";
 
 import { createDispatchGovernor, type DispatchGovernorRuntimeState } from "../runtime/scheduler/dispatch-governor.ts";
 import type { SourcePressureCooldownDecision } from "../runtime/scheduler-source-pressure-cooldown.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const REGEXP_1 = /source_pressure_cooldown_applied/;
 
@@ -40,7 +43,7 @@ function schedule(overrides = {}) {
     intervalMs: 60_000,
     manifest: {},
     maxRetries: 0,
-    ownerSubjectId: "owner_local",
+    scope: OWNER_SCOPE,
     ownerToken: "owner-token",
     ...overrides,
   };

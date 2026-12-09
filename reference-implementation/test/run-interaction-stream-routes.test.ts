@@ -39,6 +39,7 @@ import {
   startServer as startServerUntyped,
 } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   createSqliteConnectorInstanceStore,
   makeDefaultAccountConnectorInstanceId,
@@ -164,6 +165,7 @@ const isManagedNekoSurfaceApproved = isManagedNekoSurfaceApprovedUntyped as unkn
 const createNekoCompanion = createNekoCompanionUntyped as unknown as (opts: NekoCompanionOptions) => NekoCompanion;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_session");
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
 
 test("viewport wire normalizes before validating so fractional dimensions never become zero downstream", () => {
@@ -1058,7 +1060,7 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
         })
       );
       const cancellations = await Promise.all(
-        Array.from(runIds, (runId) => server.controller.cancelRun(runId, OWNER_AUTH_DEFAULT_SUBJECT_ID))
+        Array.from(runIds, (runId) => server.controller.cancelRun(runId, personScopeFromCheckedSubject(OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_session")))
       );
       const drain = await server.controller.drainActiveRuns(5000);
       assert.equal(
@@ -1803,6 +1805,7 @@ test("managed lifecycle reaches interaction attach after readiness and a manual 
         manifest: spotifyManifest,
         ownerToken: "owner-token",
         runId: "run_readiness_manual_attach",
+        scope: OWNER_SCOPE,
       });
       assert.equal(started.status, "started");
       const pending = await waitForPendingInteraction(asUrl, started.run_id);
@@ -4253,12 +4256,14 @@ test("two stream sessions in one cookie jar retain session-scoped controller aut
           manifest: spotifyManifest,
           ownerToken: "owner-token",
           runId: "run_stream_cookie_a",
+          scope: OWNER_SCOPE,
         }),
         server.controller.runNow(connectorId, {
           connectorInstanceId: "stream_cookie_session_b",
           manifest: spotifyManifest,
           ownerToken: "owner-token",
           runId: "run_stream_cookie_b",
+          scope: OWNER_SCOPE,
         }),
       ]);
       const [pendingA, pendingB] = await Promise.all([

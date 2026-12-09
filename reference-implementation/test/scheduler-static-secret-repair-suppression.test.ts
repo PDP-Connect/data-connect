@@ -9,6 +9,9 @@ import test from "node:test";
 
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-repair", "owner_session");
 
 const BACKGROUND_SAFE_MANIFEST = {
   capabilities: {
@@ -87,8 +90,8 @@ test("scheduled static-secret credential rejection suppresses repeated automatic
         intervalMs: 25,
         manifest: BACKGROUND_SAFE_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-repair",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     isNeedsHuman: (_connectorId, instanceId) => needsHuman.has(instanceId),

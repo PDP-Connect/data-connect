@@ -21,6 +21,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   type ConfigProvenance,
@@ -29,6 +30,7 @@ import {
 } from "../server/stores/connector-instance-config-store.ts";
 
 const NOW = "2026-08-22T13:41:00.000Z";
+const ownerScope = personScopeFromCheckedSubject("owner-1", "owner_session");
 const LATER = "2026-08-22T14:00:00.000Z";
 
 function seedConnectorInstance(connectorInstanceId: string, connectorId = "slack") {
@@ -87,7 +89,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const revision = await store.propose({
+    const revision = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C01", "C02"] },
@@ -113,7 +115,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const revision = await store.propose({
+    const revision = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C01"] },
@@ -132,7 +134,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const revision = await store.propose({
+    const revision = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C01"], SKIP_FILES: true },
@@ -150,7 +152,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: AGENT_239_IDS },
@@ -184,7 +186,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: AGENT_239_IDS },
@@ -202,8 +204,7 @@ test(
     });
     assert.equal(await store.getActiveRevision("cin_slack_1"), null);
 
-    const confirmed = await store.confirm({
-      authenticatedOwnerSubjectId: "owner-1",
+    const confirmed = await store.confirm(ownerScope, {
       confirmedAt: LATER,
       connectorInstanceId: "cin_slack_1",
       revision: proposed.revision,
@@ -225,7 +226,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const revision = await store.propose({
+    const revision = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { SKIP_FILES: true },
@@ -250,7 +251,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C01"] },
@@ -260,12 +261,12 @@ test(
 
     await assert.rejects(
       () =>
-        store.confirm({
+        store.confirm(undefined as unknown as Parameters<typeof store.confirm>[0], {
           confirmedAt: LATER,
           confirmedBy: "owner",
           connectorInstanceId: "cin_slack_1",
           revision: proposed.revision,
-        } as unknown as Parameters<typeof store.confirm>[0]),
+        } as unknown as Parameters<typeof store.confirm>[1]),
       /authenticated owner subject/i
     );
   })
@@ -276,7 +277,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C01"] },
@@ -286,8 +287,7 @@ test(
 
     await assert.rejects(
       () =>
-        store.confirm({
-          authenticatedOwnerSubjectId: "owner-2",
+        store.confirm(personScopeFromCheckedSubject("owner-2", "owner_session"), {
           confirmedAt: LATER,
           connectorInstanceId: "cin_slack_1",
           revision: proposed.revision,
@@ -303,7 +303,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C01"] },
@@ -328,7 +328,7 @@ test(
 
     await assert.rejects(
       () =>
-        store.propose({
+        store.propose(ownerScope, {
           baseEpoch: 1,
           baseRevision: 0,
           config: { CHANNEL_ALLOWLIST: ["C01"] },
@@ -340,7 +340,7 @@ test(
 
     await assert.rejects(
       () =>
-        store.propose({
+        store.propose(ownerScope, {
           baseEpoch: 1,
           baseRevision: 0,
           config: { CHANNEL_ALLOWLIST: ["C01"] },
@@ -396,7 +396,7 @@ test(
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
 
-    const inherited = await store.propose({
+    const inherited = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { MEMBER_ONLY: true },
@@ -416,14 +416,13 @@ test(
     assert.equal(inherited.status, "proposed", "a collection default must not activate without owner confirmation");
     assert.equal(await store.getActiveRevision("cin_slack_1"), null);
 
-    const activatedDefault = await store.confirm({
-      authenticatedOwnerSubjectId: "owner-1",
+    const activatedDefault = await store.confirm(ownerScope, {
       confirmedAt: LATER,
       connectorInstanceId: "cin_slack_1",
       revision: inherited.revision,
     });
 
-    const explicit = await store.propose({
+    const explicit = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: activatedDefault.revision,
       config: { MEMBER_ONLY: false },
@@ -443,8 +442,7 @@ test(
     assert.equal(explicit.origin, "owner");
     assert.deepEqual(explicit.config, { MEMBER_ONLY: false });
 
-    const activatedExplicit = await store.confirm({
-      authenticatedOwnerSubjectId: "owner-1",
+    const activatedExplicit = await store.confirm(ownerScope, {
       confirmedAt: LATER,
       connectorInstanceId: "cin_slack_1",
       revision: explicit.revision,
@@ -460,7 +458,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    await store.propose({
+    await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { SKIP_FILES: true },
@@ -471,7 +469,7 @@ test(
     // Both writers believe revision 0 (no config yet) is current.
     await assert.rejects(
       () =>
-        store.propose({
+        store.propose(ownerScope, {
           baseEpoch: 1,
           baseRevision: 0,
           config: { SKIP_FILES: false },
@@ -495,14 +493,14 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const first = await store.propose({
+    const first = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { SKIP_FILES: true },
       connectorInstanceId: "cin_slack_1",
       provenance: withCallerOptionKindClaim({ ...OWNER_PROVENANCE }, "transport"),
     });
-    await store.propose({
+    await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: first.revision,
       config: { SKIP_FILES: false },
@@ -510,7 +508,7 @@ test(
       provenance: withCallerOptionKindClaim({ ...OWNER_PROVENANCE, setAt: LATER }, "transport"),
     });
 
-    const revisions = await store.listRevisions("cin_slack_1");
+    const revisions = await store.listRevisions(ownerScope, "cin_slack_1");
     assert.deepEqual(
       revisions.map((r) => r.revision),
       [2, 1]
@@ -529,7 +527,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    await store.propose({
+    await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C01"] },
@@ -541,7 +539,7 @@ test(
 
     const pointer = await store.getCurrentPointer("cin_slack_1");
     assert.equal(pointer, null);
-    const revisions = await store.listRevisions("cin_slack_1");
+    const revisions = await store.listRevisions(ownerScope, "cin_slack_1");
     assert.deepEqual(revisions, []);
   })
 );
@@ -558,7 +556,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: AGENT_239_IDS },
@@ -575,8 +573,7 @@ test(
       ),
     });
 
-    const rejected = await store.reject({
-      authenticatedOwnerSubjectId: "owner-1",
+    const rejected = await store.reject(ownerScope, {
       connectorInstanceId: "cin_slack_1",
       rejectedAt: LATER,
       revision: proposed.revision,
@@ -596,7 +593,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: AGENT_239_IDS },
@@ -606,8 +603,7 @@ test(
         "collection_scope"
       ),
     });
-    await store.reject({
-      authenticatedOwnerSubjectId: "owner-1",
+    await store.reject(ownerScope, {
       connectorInstanceId: "cin_slack_1",
       rejectedAt: LATER,
       revision: proposed.revision,
@@ -629,7 +625,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: AGENT_239_IDS },
@@ -639,8 +635,7 @@ test(
         "collection_scope"
       ),
     });
-    await store.reject({
-      authenticatedOwnerSubjectId: "owner-1",
+    await store.reject(ownerScope, {
       connectorInstanceId: "cin_slack_1",
       rejectedAt: LATER,
       revision: proposed.revision,
@@ -650,8 +645,7 @@ test(
     // and the owner's decision would not hold.
     await assert.rejects(
       () =>
-        store.confirm({
-          authenticatedOwnerSubjectId: "owner-1",
+        store.confirm(ownerScope, {
           confirmedAt: "2026-08-22T15:00:00.000Z",
           connectorInstanceId: "cin_slack_1",
           revision: proposed.revision,
@@ -666,7 +660,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: AGENT_239_IDS },
@@ -680,8 +674,7 @@ test(
     // Refusal is an owner decision, so it needs the same authority as
     // acceptance — an agent must not be able to reject on his behalf either.
     await assert.rejects(() =>
-      store.reject({
-        authenticatedOwnerSubjectId: "someone-else",
+      store.reject(personScopeFromCheckedSubject("someone-else", "owner_session"), {
         connectorInstanceId: "cin_slack_1",
         rejectedAt: LATER,
         revision: proposed.revision,
@@ -695,7 +688,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: AGENT_239_IDS },
@@ -705,8 +698,7 @@ test(
         "collection_scope"
       ),
     });
-    await store.reject({
-      authenticatedOwnerSubjectId: "owner-1",
+    await store.reject(ownerScope, {
       connectorInstanceId: "cin_slack_1",
       rejectedAt: LATER,
       revision: proposed.revision,
@@ -717,8 +709,7 @@ test(
     // reject test only exercises confirm's copy of it.
     await assert.rejects(
       () =>
-        store.reject({
-          authenticatedOwnerSubjectId: "owner-1",
+        store.reject(ownerScope, {
           connectorInstanceId: "cin_slack_1",
           rejectedAt: "2026-08-22T15:00:00.000Z",
           revision: proposed.revision,

@@ -87,6 +87,7 @@ import {
 } from "../../operations/rs-records-ingest/index.ts";
 import { canonicalConnectorKey } from "../connector-key.ts";
 import { HOSTED_INGEST_MAX_LINE_BYTES } from "../hosted-ingest-limits.ts";
+import { type PersonScope, personScopeFromOwnerToken } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -158,6 +159,7 @@ function ownerStateDraftAdmission(
 // in bounds. See add-static-secret-owner-session-connect-path design Decision 5.
 async function maybeActivateDraftAfterIngest(
   ctx: MountRsMutationContext,
+  scope: PersonScope,
   storageNamespace: ConnectorNamespaceLike | null,
   recordsAccepted: number
 ): Promise<void> {
@@ -167,7 +169,7 @@ async function maybeActivateDraftAfterIngest(
   const resolvedStatus = storageNamespace?.status;
   const resolvedInstanceId = storageNamespace?.connectorInstanceId;
   if (resolvedStatus === "draft" && typeof resolvedInstanceId === "string") {
-    await ctx.activateDraftConnection(resolvedInstanceId);
+    await ctx.activateDraftConnection(resolvedInstanceId, scope);
     // The connection just flipped draft -> active — the owner-facing
     // dashboard/Sources/Syncs summary feed must reflect this immediately
     // (setup_in_progress -> a real health resolver), not up to
@@ -372,7 +374,7 @@ export interface MountRsMutationContext {
   // successful ingest. Optional — hosts that do not support drafts omit it; the
   // ingest path then never activates. No-op when the row is not a draft. See
   // add-static-secret-owner-session-connect-path design Decision 5.
-  readonly activateDraftConnection?: (connectorInstanceId: string) => Promise<unknown> | unknown;
+  readonly activateDraftConnection?: (connectorInstanceId: string, scope: PersonScope) => Promise<unknown> | unknown;
   // Instrumentation context builders (closures in index.js)
   readonly buildMutationContext: (
     req: RouteRequest,
@@ -1346,7 +1348,12 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
         }
         throw opErr;
       }
-      await maybeActivateDraftAfterIngest(ctx, storageNamespace, output.envelope.records_accepted);
+      await maybeActivateDraftAfterIngest(
+        ctx,
+        personScopeFromOwnerToken(req),
+        storageNamespace,
+        output.envelope.records_accepted
+      );
       await maybeMarkAcquisitionBatchCommitted(
         ctx,
         storageNamespace,

@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { requirePersonScope, type PersonScope } from "../server/person-scope.ts";
 import { INTERNAL_OWNER_CLIENT_IDS } from "../server/reference-local-defaults.ts";
 import { CLIENT_DOMAIN_VERIFICATIONS_SQL, hasDomainControlEvidence, jsonObject, returnHostFrom, type AppAccess } from "./app-access.ts";
 import { isPostgresReadIndexValid, postgresQueryWithoutJit, SERVED_COMBINATION_INDEX_NAME, SERVED_COMBINATION_KEY_COLUMNS } from "../server/postgres-storage.ts";
@@ -49,7 +50,7 @@ function notInternalOwnerClient(column: string, from?: number): string {
   const binds = INTERNAL_OWNER_CLIENT_IDS.map((_, index) => (from === undefined ? "?" : `$${from + index}`));
   return `${column} NOT IN (${binds.join(", ")})`;
 }
-export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, subjectId: string) {
+function appHistorySql(scope: PersonScope, input: AppHistoryInput, backend: HistoryBackend) {
   const [first, end] = historyBounds(input);
   const client = "coalesce(e.client_id, g.client_id)";
   const source = `coalesce(e.connector_instance_id, ${field("requested_connection_id", backend)}, e.source_id)`;
@@ -59,7 +60,7 @@ export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, s
   const reason = backend === "postgres" ? "e.data_json->'error'->>'code'" : "json_extract(e.data_json, '$.error.code')";
   const records = appReadCountSql(backend);
   // The person's own reads (the console, and the owner key) are not an app's: Activity never lists them.
-  const values: unknown[] = [first, end, subjectId, subjectId, ...INTERNAL_OWNER_CLIENT_IDS];
+  const values: unknown[] = [first, end, scope.personId, scope.personId, ...INTERNAL_OWNER_CLIENT_IDS];
   let where = `e.occurred_at >= ? AND e.occurred_at < ? AND
     (e.subject_id = ? OR g.subject_id = ?) AND ${client} IS NOT NULL AND ${notInternalOwnerClient(client)}`;
   if (input.client_ids?.length) {
@@ -69,9 +70,10 @@ export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, s
   const from = "FROM spine_events e LEFT JOIN grants g ON g.grant_id=e.grant_id";
   return { client, source, sourceKind, connection, shape, reason, records, values, where, from };
 }
-export async function readAppHistory(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<AppHistory> {
+export async function readAppHistory(scope: PersonScope, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<AppHistory> {
+  requirePersonScope(scope);
   const cursor = input.cursor ? decodeHistoryPageCursor(input.cursor, /^\S+$/) : null;
-  const { client, source, sourceKind, connection, shape, reason, records, values, where, from } = appHistorySql(input, backend, subjectId);
+  const { client, source, sourceKind, connection, shape, reason, records, values, where, from } = appHistorySql(scope, input, backend);
   if (input.day) {
     if (!input.client_ids?.length) throw new HistoryInputError("A single day requires an app");
     const discoveryOnly = `${shape} IN (${DISCOVERY_SHAPES.map(value=>`'${value}'`).join(",")})`;
@@ -124,7 +126,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
       values, backend, query);
     const dates = [...new Set(occupied.map(row=>row.day))].sort().reverse();
     const selected = dates.filter(value=>!input.before || value<input.before).slice(0,input.days);
-    const bounds = appHistorySql({ ...input, first:selected.at(-1) ?? input.last, last:selected[0] ?? input.last }, backend, subjectId);
+    const bounds = appHistorySql(scope, { ...input, first:selected.at(-1) ?? input.last, last:selected[0] ?? input.last }, backend);
     page = { dates, selected, ids:[...new Set(occupied.map(row=>row.client_id))],
       where: `${bounds.where} AND e.event_type IN (${historyTypes})${selected.length ? "" : " AND 1=0"}`, values:bounds.values };
   }
@@ -175,7 +177,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
   const ids = page?.ids ?? [...new Set([...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id)))];
   const metadata = ids.length ? await historyRows<{client_id: string; metadata_json: unknown}>(`SELECT client_id, metadata_json FROM oauth_clients WHERE client_id IN (${ids.map(()=>"?").join(",")})`,ids,backend,query) : [];
   // The same evidence Apps uses: a trust signal the server stored on one of this person's grants for the client.
-  const signals = ids.length ? await historyRows<{client_id: string; trust_signal_json: unknown}>(`SELECT client_id, trust_signal_json FROM grants WHERE subject_id = ? AND trust_signal_json IS NOT NULL AND client_id IN (${ids.map(()=>"?").join(",")})`,[subjectId,...ids],backend,query) : [];
+  const signals = ids.length ? await historyRows<{client_id: string; trust_signal_json: unknown}>(`SELECT client_id, trust_signal_json FROM grants WHERE subject_id = ? AND trust_signal_json IS NOT NULL AND client_id IN (${ids.map(()=>"?").join(",")})`,[scope.personId,...ids],backend,query) : [];
   const recorded = new Set((await historyRows<{client_id: string}>(CLIENT_DOMAIN_VERIFICATIONS_SQL,[],backend,query)).map(row=>row.client_id));
   const identities: AppAccess[] = ids.map(id => {
     const data = jsonObject(metadata.find(row=>row.client_id===id)?.metadata_json);
@@ -211,23 +213,23 @@ type ReadingRow = {client_id:string|null;source_id:string|null;source_kind:strin
  * The rows are filtered to the person exactly as before (`subject_id`, or a grant that belongs to them); the walk
  * itself reads other people's combinations only as index keys, and nothing leaves it unfiltered.
  */
-function combinationReadingSql(input: AppHistoryInput, subjectId: string): { sql: string; params: unknown[] } {
+function combinationReadingSql(scope: PersonScope, input: AppHistoryInput): { sql: string; params: unknown[] } {
   const [first, end] = historyBounds(input);
-  const params: unknown[] = [subjectId, first, end, ...INTERNAL_OWNER_CLIENT_IDS];
+  const params: unknown[] = [scope.personId, first, end, ...INTERNAL_OWNER_CLIENT_IDS];
   const keyOf = (alias: string) => SERVED_COMBINATION_KEY_COLUMNS.map(column => column.replace(/\b(grant_id|client_id|connector_instance_id|source_id|source_kind|subject_id|data_json)\b/g, `${alias}.$1`));
   const tuple = (alias: string) => keyOf(alias).join(", ");
   const columns = SERVED_COMBINATION_KEY_COLUMNS.map((_, index) => `k${index + 1}`);
   // A key column holds `v` + the value, or `n` for NULL, so an empty string stays a value (as it was when grouped by the column itself).
   const val = (index: number) => `CASE WHEN left(c.k${index}, 1) = 'v' THEN substr(c.k${index}, 2) END`;
   const sameKey = keyOf("e").map((expression, index) => `${expression} = c.${columns[index]}`).join(" AND ");
-  let scope = `client_id IS NOT NULL AND ${notInternalOwnerClient("client_id", 4)} AND shape NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
+  let eligible = `client_id IS NOT NULL AND ${notInternalOwnerClient("client_id", 4)} AND shape NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
   if (input.client_ids?.length) {
     params.push(input.client_ids);
-    scope += ` AND client_id = ANY($${params.length}::text[])`;
+    eligible += ` AND client_id = ANY($${params.length}::text[])`;
   }
   if (input.connection_id) {
     params.push(input.connection_id);
-    scope += ` AND (source_id = $${params.length} OR connection_id = $${params.length})`;
+    eligible += ` AND (source_id = $${params.length} OR connection_id = $${params.length})`;
   }
   // `newest` is each combination's first index entry, which is its newest event (the key ends in `occurred_at DESC`).
   // When that lies inside the bounds it is the answer and needs no second probe; otherwise the probe finds the newest
@@ -242,7 +244,7 @@ function combinationReadingSql(input: AppHistoryInput, subjectId: string): { sql
       ORDER BY ${tuple("e")}, e.occurred_at DESC LIMIT 1) n
   )
   SELECT client_id, source_id, source_kind, connection_id, grant_id, event_connection, grant_subject,
-    MAX(CASE WHEN ${scope} THEN at END) AS last_at, MAX(at) AS grant_at
+    MAX(CASE WHEN ${eligible} THEN at END) AS last_at, MAX(at) AS grant_at
   FROM (
     SELECT coalesce(${val(2)}, g.client_id) AS client_id,
       coalesce(${val(3)}, ${val(7)}, ${val(4)}) AS source_id,
@@ -259,7 +261,8 @@ function combinationReadingSql(input: AppHistoryInput, subjectId: string): { sql
 }
 
 /** Latest disclosed read per app, with source timestamps for the Apps page. */
-export async function readAppReadingProjection(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<{apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]}> {
+export async function readAppReadingProjection(scope: PersonScope, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<{apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]}> {
+  requirePersonScope(scope);
   // Both statements below group every served event ever written. On a large history the planner puts their cost above
   // `jit_above_cost`, so each run first compiled its plan (a few hundred ms) to save nothing: they read an index and
   // aggregate, which compilation does not speed up. A caller-supplied `query` is left as it is.
@@ -268,10 +271,10 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
   // that follows the number of combinations. Until then (a first start after an upgrade builds it in the background)
   // the two statements below run as they always did.
   if (backend === "postgres" && heavy && (await isPostgresReadIndexValid(SERVED_COMBINATION_INDEX_NAME))) {
-    const { sql, params } = combinationReadingSql(input, subjectId);
-    return projectReading((await heavy(sql, params)).rows as ReadingRow[], subjectId, true);
+    const { sql, params } = combinationReadingSql(scope, input);
+    return projectReading(scope, (await heavy(sql, params)).rows as ReadingRow[], true);
   }
-  const {client,source,sourceKind,connection,shape,values,where,from} = appHistorySql(input,backend,subjectId);
+  const {client,source,sourceKind,connection,shape,values,where,from} = appHistorySql(scope,input,backend);
   const eligible = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value=>`'${value}'`).join(",")})`;
   // The direct-client branch can seek the partial (client_id, occurred_at)
   // index. Older events without client attribution fall back through grants.
@@ -285,7 +288,7 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
     AND e.client_id=c.client_id AND e.client_id IS NOT NULL ORDER BY e.occurred_at DESC LIMIT 1) AS direct_at,
     fallback.last_at AS fallback_at FROM clients c LEFT JOIN fallback ON fallback.client_id=c.client_id
     WHERE ${notInternalOwnerClient("c.client_id")}`,
-    [subjectId,...values,...values,...INTERNAL_OWNER_CLIENT_IDS],backend,heavy);
+    [scope.personId,...values,...values,...INTERNAL_OWNER_CLIENT_IDS],backend,heavy);
   const [first,end] = historyBounds(input);
   let appScope = `${client} IS NOT NULL AND ${notInternalOwnerClient(client)}`;
   const sourceValues: unknown[] = [...INTERNAL_OWNER_CLIENT_IDS];
@@ -296,12 +299,12 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
     MAX(CASE WHEN ${eligible} AND ${appScope} THEN e.occurred_at END) AS last_at, MAX(e.occurred_at) AS grant_at ${from}
     WHERE e.occurred_at>=? AND e.occurred_at<? AND (e.subject_id=? OR g.subject_id=?) AND e.event_type='disclosure.served' AND ${clientPredicate}
     GROUP BY ${client}, ${source}, ${sourceKind}, ${connection}, e.grant_id, e.connector_instance_id, g.subject_id`;
-  const sourceParams=[...sourceValues,first,end,subjectId,subjectId];
+  const sourceParams=[...sourceValues,first,end,scope.personId,scope.personId];
   const rows = await historyRows<ReadingRow>(
     backend === "sqlite" ? `${sourceSql("e.client_id IS NOT NULL")} UNION ALL ${sourceSql("e.client_id IS NULL AND e.grant_id IS NOT NULL")}` : sourceSql("1=1"),
     backend === "sqlite" ? [...sourceParams,...sourceParams] : sourceParams,backend,heavy);
   const apps = new Map(latest.map(row=>({client_id:row.client_id,last_at:[row.direct_at,row.fallback_at].filter((at): at is string=>Boolean(at)).sort().at(-1) ?? null,sources:[]} as AppLastRead)).filter(row=>row.last_at).map(row=>[row.client_id,row]));
-  return projectReading(rows, subjectId, false, apps);
+  return projectReading(scope, rows, false, apps);
 }
 
 /**
@@ -309,7 +312,7 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
  * `deriveApps`: the app list comes from the same rows (an app's last read is its newest row's `last_at`), because the
  * combination-index statement returns no separate list; apps then come out in client id order.
  */
-function projectReading(rows: ReadingRow[], subjectId: string, deriveApps: boolean, given?: Map<string,AppLastRead>): {apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]} {
+function projectReading(scope: PersonScope, rows: ReadingRow[], deriveApps: boolean, given?: Map<string,AppLastRead>): {apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]} {
   const apps = given ?? new Map<string,AppLastRead>();
   if (deriveApps) {
     for (const row of rows) {
@@ -322,7 +325,7 @@ function projectReading(rows: ReadingRow[], subjectId: string, deriveApps: boole
   }
   const grants = new Map<string,{grant_id:string;connector_instance_id:string|null;last_read_at:string}>();
   for (const row of rows) {
-    if (row.grant_id && row.grant_subject === subjectId) {
+    if (row.grant_id && row.grant_subject === scope.personId) {
       const key=JSON.stringify([row.grant_id,row.event_connection]);
       const existing=grants.get(key);
       if (!existing || row.grant_at > existing.last_read_at) grants.set(key,{grant_id:row.grant_id,connector_instance_id:row.event_connection,last_read_at:row.grant_at});
@@ -339,8 +342,8 @@ function projectReading(rows: ReadingRow[], subjectId: string, deriveApps: boole
   return {apps:list,grants:[...grants.values()]};
 }
 
-export async function readAppLastReads(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<AppLastRead[]> {
-  return (await readAppReadingProjection(subjectId,input,backend,query)).apps;
+export async function readAppLastReads(scope: PersonScope, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<AppLastRead[]> {
+  return (await readAppReadingProjection(scope,input,backend,query)).apps;
 }
 
 export const READ_RECORD_SAMPLE_LIMIT = 12;
@@ -369,16 +372,17 @@ function storedRecordSample(value: unknown): ReadRecordReference[] {
 
 /** Read proof stays in the same owner partition as Activity. */
 export async function readRecentAppRecords(
-  subjectId: string,
-  scope: AppReadScope,
+  scope: PersonScope,
+  filter: AppReadScope,
   backend = historyBackend()
 ): Promise<RecentAppRecords> {
-  const ids = scope.grant_ids ?? scope.client_ids;
+  requirePersonScope(scope);
+  const ids = filter.grant_ids ?? filter.client_ids;
   if (!ids.length || ids.length > 100) {
     throw new HistoryInputError("A grant or app is required");
   }
   const client = "coalesce(e.client_id, g.client_id)";
-  const column = scope.grant_ids ? "e.grant_id" : client;
+  const column = filter.grant_ids ? "e.grant_id" : client;
   const shape = field("query_shape", backend);
   const rows = await historyRows<{ data_json: unknown; connection_id: string | null }>(
     `SELECT e.data_json, e.connector_instance_id AS connection_id
@@ -389,7 +393,7 @@ export async function readRecentAppRecords(
         AND ${shape} IN ('search', 'search_semantic', 'search_hybrid', 'record_list', 'record_detail')
         AND ${appReadCountSql(backend)} > 0
       ORDER BY e.occurred_at DESC, e.event_seq DESC LIMIT ?`,
-    [subjectId, ...INTERNAL_OWNER_CLIENT_IDS, ...ids, READ_RECORD_SAMPLE_LIMIT],
+    [scope.personId, ...INTERNAL_OWNER_CLIENT_IDS, ...ids, READ_RECORD_SAMPLE_LIMIT],
     backend
   );
   const [first] = rows;
@@ -414,7 +418,7 @@ export async function readRecentAppRecords(
   const sources = sourceIds.length ? await historyRows<{ connector_instance_id: string; display_name: string }>(
     `SELECT connector_instance_id, display_name FROM connector_instances
       WHERE owner_subject_id = ? AND connector_instance_id IN (${sourceIds.map(() => "?").join(",")})`,
-    [subjectId, ...sourceIds], backend
+    [scope.personId, ...sourceIds], backend
   ) : [];
   const names = new Map(sources.map(source => [source.connector_instance_id, source.display_name]));
   const owned = (record: ReadRecordReference) => names.has(record.connection_id);

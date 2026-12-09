@@ -11,6 +11,7 @@ import { CONNECTION_CONDITION_REASONS } from "../runtime/connection-health.ts";
 import { reconcileConnectorSummaryEvidence } from "../server/connector-summary-evidence-engine.ts";
 import { rebuildConnectorSummaryEvidence } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import {
   type CollectionReportEntry,
   type ConnectorRunSummary,
@@ -26,10 +27,10 @@ import { createSqliteConnectorInstanceCredentialStore } from "../server/stores/c
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { CREDENTIAL_ENCRYPTION_KEY_ENV } from "../server/stores/credential-encryption.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
-import { personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 const defaultOwnerScope = personScopeFromCheckedSubject("owner_local", "owner_session");
 const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/connection-first-records";
 const STATIC_SECRET_CONNECTOR_ID = "https://test.pdpp.dev/connectors/connection-first-static-secret";
 const WORK_INSTANCE_ID = "cin_test_connection_first_work";
@@ -320,7 +321,7 @@ async function seedSchedulerRunHistory({
 }: SeedSchedulerRunHistoryOptions): Promise<void> {
   const store = createSqliteSchedulerStore();
   await Promise.resolve(
-    store.appendRunHistory({
+    store.appendRunHistory(OWNER_SCOPE, {
       attempt: 1,
       checkpointSummary: { streams: 1 },
       completedAt,
@@ -340,7 +341,7 @@ async function seedSchedulerRunHistory({
     })
   );
   await Promise.resolve(
-    store.upsertLastRunTime(connectorInstanceId, Date.parse(completedAt), completedAt, CONNECTOR_ID)
+    store.upsertLastRunTime(OWNER_SCOPE, connectorInstanceId, Date.parse(completedAt), completedAt, CONNECTOR_ID)
   );
 }
 
@@ -1877,7 +1878,7 @@ async function appendSessionRequiredRun({
 }): Promise<void> {
   const scheduler = createSqliteSchedulerStore();
   await Promise.resolve(
-    scheduler.appendRunHistory({
+    scheduler.appendRunHistory(OWNER_SCOPE, {
       attempt: 1,
       checkpointSummary: null,
       completedAt: NOW,
@@ -1897,7 +1898,7 @@ async function appendSessionRequiredRun({
     })
   );
   await Promise.resolve(
-    scheduler.upsertLastRunTime(connectorInstanceId, Date.parse(NOW), NOW, CHATGPT_SHAPED_CONNECTOR_ID)
+    scheduler.upsertLastRunTime(OWNER_SCOPE, connectorInstanceId, Date.parse(NOW), NOW, CHATGPT_SHAPED_CONNECTOR_ID)
   );
 }
 
@@ -1928,7 +1929,7 @@ test(
 
       const scheduler = createSqliteSchedulerStore();
       await Promise.resolve(
-        scheduler.appendRunHistory({
+        scheduler.appendRunHistory(OWNER_SCOPE, {
           attempt: 1,
           checkpointSummary: null,
           completedAt: NOW,
@@ -1948,7 +1949,13 @@ test(
         })
       );
       await Promise.resolve(
-        scheduler.upsertLastRunTime(CHATGPT_SHAPED_INSTANCE_ID, Date.parse(NOW), NOW, CHATGPT_SHAPED_CONNECTOR_ID)
+        scheduler.upsertLastRunTime(
+          OWNER_SCOPE,
+          CHATGPT_SHAPED_INSTANCE_ID,
+          Date.parse(NOW),
+          NOW,
+          CHATGPT_SHAPED_CONNECTOR_ID
+        )
       );
 
       // No browser-surface rows are seeded: the live idle runtime shape has no
@@ -2041,7 +2048,7 @@ test(
     });
     const scheduler = createSqliteSchedulerStore();
     await Promise.resolve(
-      scheduler.appendRunHistory({
+      scheduler.appendRunHistory(OWNER_SCOPE, {
         attempt: 1,
         checkpointSummary: null,
         completedAt: NOW,
@@ -2071,7 +2078,13 @@ test(
       })
     );
     await Promise.resolve(
-      scheduler.upsertLastRunTime(CHATGPT_SHAPED_INSTANCE_ID, Date.parse(NOW), NOW, CHATGPT_SHAPED_CONNECTOR_ID)
+      scheduler.upsertLastRunTime(
+        OWNER_SCOPE,
+        CHATGPT_SHAPED_INSTANCE_ID,
+        Date.parse(NOW),
+        NOW,
+        CHATGPT_SHAPED_CONNECTOR_ID
+      )
     );
 
     const scoped = await getConnectorSummaryForRoute(CHATGPT_SHAPED_INSTANCE_ID);
@@ -2293,13 +2306,23 @@ test(
         interval_seconds: 7200,
       },
     ];
-    const directCalls = { getSchedule: 0 };
+    const byConnection = (connectorInstanceIds: readonly string[]) =>
+      new Map(
+        schedules
+          .filter((schedule) => connectorInstanceIds.includes(schedule.connector_instance_id))
+          .map((schedule) => [schedule.connector_instance_id, schedule])
+      );
+    const directCalls = { getScheduleForConnection: 0, listSchedulesForConnections: 0 };
+    // The page's batch read fails, so each connection reads its own schedule.
     const directController = {
-      getSchedule(_connectorId: string, options?: { connectorInstanceId?: string }) {
-        directCalls.getSchedule += 1;
-        return Promise.resolve(
-          schedules.find((schedule) => schedule.connector_instance_id === options?.connectorInstanceId) ?? null
-        );
+      getScheduleForConnection(connectorId: string, connectorInstanceId: string) {
+        directCalls.getScheduleForConnection += 1;
+        assert.equal(connectorId, CONNECTOR_ID);
+        return Promise.resolve(byConnection([connectorInstanceId]).get(connectorInstanceId) ?? null);
+      },
+      listSchedulesForConnections() {
+        directCalls.listSchedulesForConnections += 1;
+        return Promise.reject(new Error("the batch read is unavailable"));
       },
     };
 
@@ -2307,23 +2330,17 @@ test(
     Date.prototype.toISOString = () => NOW;
     try {
       const before = await listConnectorSummaries(directController, { scope: defaultOwnerScope });
-      assert.equal(directCalls.getSchedule, 2, "before: one direct schedule read per connection");
+      assert.deepEqual(
+        directCalls,
+        { getScheduleForConnection: 2, listSchedulesForConnections: 1 },
+        "before: the failed batch, then one direct schedule read per connection"
+      );
 
-      const batchedCalls = { getSchedule: 0, listSchedulesForConnections: 0 };
+      const batchedCalls = { listSchedulesForConnections: 0 };
       const batchedController = {
-        getSchedule() {
-          batchedCalls.getSchedule += 1;
-          return Promise.reject(new Error("the batched list projection must not call getSchedule"));
-        },
         listSchedulesForConnections(connectorInstanceIds: readonly string[]) {
           batchedCalls.listSchedulesForConnections += 1;
-          const result = new Map<string, (typeof schedules)[number]>();
-          for (const schedule of schedules) {
-            if (connectorInstanceIds.includes(schedule.connector_instance_id)) {
-              result.set(schedule.connector_instance_id, schedule);
-            }
-          }
-          return Promise.resolve(result);
+          return Promise.resolve(byConnection(connectorInstanceIds));
         },
       };
 
@@ -2332,7 +2349,7 @@ test(
       assert.deepEqual(after, before, "the batched schedule snapshot preserves every summary byte-for-byte");
       assert.deepEqual(
         batchedCalls,
-        { getSchedule: 0, listSchedulesForConnections: 1 },
+        { listSchedulesForConnections: 1 },
         "after: one existing list read replays schedule evidence for both connections (2 -> 1)"
       );
     } finally {

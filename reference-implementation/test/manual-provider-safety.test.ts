@@ -27,12 +27,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { type Controller, createController, type RunNowOptions } from "../runtime/controller.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type {
   ScheduleRecord,
   SchedulerLastRunTimeRecord,
   SchedulerRunHistoryRecord,
   SchedulerStore,
 } from "../server/stores/scheduler-store.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 interface PendingDetailGapRow {
   readonly attempt_count?: number | null;
@@ -141,9 +144,16 @@ function fakeSchedulerStore({
     getLatestRunHistoryForConnection: () => null,
     getSchedule: () => schedule as ScheduleRecord | null,
     listActiveRuns: () => [],
+    listAllActiveRuns: () => [],
+    listAllLastRunTimes: () => lastRunTimes,
+    listAllRunHistory: () => runHistory,
+    listAllSchedules: () => [],
     listLastRunTimes: () => lastRunTimes,
     listRunHistory: () => runHistory,
     listSchedules: () => [],
+    releaseActiveRunClaim: () => {
+      /* intentionally empty */
+    },
     setScheduleEnabled: () => {
       /* intentionally empty */
     },
@@ -204,7 +214,7 @@ function runFixture(
 ) {
   // These DB-free fixtures already know the test run's owner. Production calls
   // without a subject still enforce the controller's multi-person guard.
-  return controller.runNow(TEST_CONNECTOR_ID, { ...options, manifest: buildManifest(), ownerSubjectId: "owner_local" });
+  return controller.runNow(TEST_CONNECTOR_ID, { ...options, manifest: buildManifest(), scope: OWNER_SCOPE });
 }
 
 // ─── Strategy A: pre-gate tests (no DB) ──────────────────────────────────────

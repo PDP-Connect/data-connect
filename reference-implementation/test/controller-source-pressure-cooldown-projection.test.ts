@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type {
   ActiveRunRecord,
   ScheduleRecord,
@@ -22,6 +23,8 @@ import type {
   SchedulerStore,
 } from "../server/stores/scheduler-store.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/cooldown-projection-test";
 const INSTANCE_ID = "cin_cooldown_projection";
@@ -42,13 +45,13 @@ interface DetailGapReadStoreFixture {
 function createSchedulerStore(): SchedulerStore {
   const schedules = new Map<string, ScheduleRecord>();
   const activeRuns = new Map<string, ActiveRunRecord>();
-  const history: Parameters<SchedulerStore["appendRunHistory"]>[0][] = [];
+  const history: Parameters<SchedulerStore["appendRunHistory"]>[1][] = [];
   const lastRunTimes = new Map<string, SchedulerLastRunTimeRecord>();
   return {
-    appendRunHistory: (record) => {
+    appendRunHistory: (_scope, record) => {
       history.push(record);
     },
-    createSchedule: (record) => {
+    createSchedule: (_scope, record) => {
       const key = record.connector_instance_id ?? record.connector_id;
       schedules.set(key, {
         connector_id: record.connector_id,
@@ -61,38 +64,47 @@ function createSchedulerStore(): SchedulerStore {
         updated_at: record.updated_at,
       });
     },
-    deleteActiveRun: (connectorInstanceId, runId) => {
+    deleteActiveRun: (_scope, connectorInstanceId, runId) => {
       if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
         activeRuns.delete(connectorInstanceId);
       }
     },
-    deleteSchedule: (connectorInstanceId) => {
+    deleteSchedule: (_scope, connectorInstanceId) => {
       schedules.delete(connectorInstanceId);
     },
-    getActiveRun: (connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
-    getSchedule: (connectorInstanceId) => schedules.get(connectorInstanceId) ?? null,
+    getSchedule: (_scope, connectorInstanceId) => schedules.get(connectorInstanceId) ?? null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [...lastRunTimes.values()],
+    listAllRunHistory: () => history,
+    listAllSchedules: () => [],
     listLastRunTimes: () => [...lastRunTimes.values()],
     listRunHistory: () => history,
     listSchedules: () => [...schedules.values()],
-    setScheduleEnabled: (connectorInstanceId, enabled, updatedAt) => {
+    releaseActiveRunClaim: (_system, connectorInstanceId, runId) => {
+      if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
+        activeRuns.delete(connectorInstanceId);
+      }
+    },
+    setScheduleEnabled: (_scope, connectorInstanceId, enabled, updatedAt) => {
       const existing = schedules.get(connectorInstanceId);
       if (existing) {
         schedules.set(connectorInstanceId, { ...existing, enabled, updated_at: updatedAt });
       }
     },
-    updateSchedule: (connectorInstanceId, patch) => {
+    updateSchedule: (_scope, connectorInstanceId, patch) => {
       const existing = schedules.get(connectorInstanceId);
       if (existing) {
         schedules.set(connectorInstanceId, { ...existing, ...patch });
       }
     },
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       activeRuns.set(record.connector_instance_id ?? record.connector_id, record);
       return true;
     },
-    upsertLastRunTime: (connectorInstanceId, lastRunTimeMs, updatedAt, connectorId = connectorInstanceId) => {
+    upsertLastRunTime: (_scope, connectorInstanceId, lastRunTimeMs, updatedAt, connectorId = connectorInstanceId) => {
       lastRunTimes.set(connectorInstanceId, {
         connector_id: connectorId,
         connector_instance_id: connectorInstanceId,
@@ -146,16 +158,27 @@ async function buildScheduledController(
     schedulerStore,
   });
 
-  await controller.upsertSchedule(CONNECTOR_ID, { interval_seconds: 3600 }, { connectorInstanceId: INSTANCE_ID });
+  await controller.upsertSchedule(
+    OWNER_SCOPE,
+    CONNECTOR_ID,
+    { interval_seconds: 3600 },
+    { connectorInstanceId: INSTANCE_ID }
+  );
   // Seed a recent last-run anchor so the projection computes a real next-run /
   // cooldown rather than bailing on a never-run connection.
-  schedulerStore.upsertLastRunTime(INSTANCE_ID, Date.now() - lastRunOffsetMs, new Date().toISOString(), CONNECTOR_ID);
+  schedulerStore.upsertLastRunTime(
+    OWNER_SCOPE,
+    INSTANCE_ID,
+    Date.now() - lastRunOffsetMs,
+    new Date().toISOString(),
+    CONNECTOR_ID
+  );
   return controller;
 }
 
 test("a connection with pending upstream_pressure gaps projects cooling_off with a deferred next_run_at", async (t) => {
   const controller = await buildScheduledController(t, { gaps: [pressureGapRow({ attempt_count: 2 })] });
-  const schedule = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  const schedule = await controller.getSchedule(OWNER_SCOPE, CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
 
   assert.ok(schedule, "schedule should project");
   const backoff = schedule.scheduler_backoff;
@@ -174,7 +197,7 @@ test("a connection with pending upstream_pressure gaps projects cooling_off with
 
 test("no pending pressure gaps -> no cooling_off (the connection is not throttled)", async (t) => {
   const controller = await buildScheduledController(t, { gaps: [] });
-  const schedule = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  const schedule = await controller.getSchedule(OWNER_SCOPE, CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
 
   assert.ok(schedule);
   const backoff = schedule.scheduler_backoff;
@@ -189,7 +212,7 @@ test("pending pressure gaps after elapsed cooldown project as eligible, not cool
     gaps: [pressureGapRow({ attempt_count: 1 })],
     lastRunOffsetMs: 3 * 60 * 60 * 1000,
   });
-  const schedule = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  const schedule = await controller.getSchedule(OWNER_SCOPE, CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
 
   assert.ok(schedule);
   const backoff = schedule.scheduler_backoff;
@@ -203,7 +226,7 @@ test("non-pressure detail gaps do not project cooling_off", async (t) => {
   const controller = await buildScheduledController(t, {
     gaps: [pressureGapRow({ reason: "retry_exhausted" }), pressureGapRow({ reason: "temporary_unavailable" })],
   });
-  const schedule = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  const schedule = await controller.getSchedule(OWNER_SCOPE, CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
 
   assert.ok(schedule);
   const backoff = schedule.scheduler_backoff;
@@ -218,10 +241,10 @@ test("non-pressure detail gaps do not project cooling_off", async (t) => {
 
 test("cooldown next_run_at grows with pressure persistence", async (t) => {
   const lowController = await buildScheduledController(t, { gaps: [pressureGapRow({ attempt_count: 0 })] });
-  const low = await lowController.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  const low = await lowController.getSchedule(OWNER_SCOPE, CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
 
   const highController = await buildScheduledController(t, { gaps: [pressureGapRow({ attempt_count: 3 })] });
-  const high = await highController.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  const high = await highController.getSchedule(OWNER_SCOPE, CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
 
   assert.ok(low?.scheduler_backoff?.next_run_at);
   assert.ok(high?.scheduler_backoff?.next_run_at);
@@ -249,8 +272,8 @@ test("a DISABLED schedule with pending pressure gaps projects no cooling_off (no
   // Same pressure picture as the cooling_off test above, but the operator has
   // paused the schedule. A disabled row never auto-dispatches, so promising a
   // deferred "next attempt" would be a lie.
-  await controller.setScheduleEnabled(CONNECTOR_ID, false, { connectorInstanceId: INSTANCE_ID });
-  const schedule = await controller.getSchedule(CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
+  await controller.setScheduleEnabled(OWNER_SCOPE, CONNECTOR_ID, false, { connectorInstanceId: INSTANCE_ID });
+  const schedule = await controller.getSchedule(OWNER_SCOPE, CONNECTOR_ID, { connectorInstanceId: INSTANCE_ID });
 
   assert.ok(schedule, "schedule should still project while paused");
   assert.equal(schedule.enabled, false);
@@ -325,6 +348,7 @@ test("a manual / background-unsafe connector cannot enable an automatic schedule
   await assert.rejects(
     () =>
       controller.upsertSchedule(
+        OWNER_SCOPE,
         manifest.connector_id,
         { enabled: true, interval_seconds: 3600 },
         { connectorInstanceId: "cin_manual_catchup" }
@@ -336,7 +360,7 @@ test("a manual / background-unsafe connector cannot enable an automatic schedule
 
   // And the row must not have been created: no schedule means no cooling-off
   // projection can ever be built for it.
-  const schedule = await controller.getSchedule(manifest.connector_id, {
+  const schedule = await controller.getSchedule(OWNER_SCOPE, manifest.connector_id, {
     connectorInstanceId: "cin_manual_catchup",
   });
   assert.equal(schedule ?? null, null, "a rejected automatic schedule must not be persisted");

@@ -20,6 +20,7 @@ import type { RequiredAction, StreamRollup } from "../runtime/rendered-verdict.t
 import { synthesizeRenderedVerdict } from "../runtime/rendered-verdict.ts";
 import { evaluateSatisfactionContract, satisfiedOwnerActions } from "../runtime/satisfaction-watcher.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createRunManagedConnectorViaController } from "../server/scheduler-manager-factory.ts";
 import type { ActiveRunRecord, ScheduleRecord, SchedulerStore } from "../server/stores/scheduler-store.ts";
 
@@ -27,6 +28,9 @@ const CONNECTOR_ID = "self-heal-test";
 const INSTANCE_ID = "cin_self_heal";
 const OWNER_A = "owner_self_heal_a";
 const OWNER_B = "owner_self_heal_b";
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
+const OWNER_A_SCOPE = personScopeFromCheckedSubject(OWNER_A, "owner_session");
+const OWNER_B_SCOPE = personScopeFromCheckedSubject(OWNER_B, "owner_session");
 const MANIFEST = {
   connector_id: CONNECTOR_ID,
   connector_key: "self-heal-test",
@@ -170,7 +174,7 @@ function createSchedulerStore(): SchedulerStore {
   const schedules = new Map<string, ScheduleRecord>();
   return {
     appendRunHistory: () => undefined,
-    createSchedule: (record) => {
+    createSchedule: (_scope, record) => {
       const key = record.connector_instance_id ?? record.connector_id;
       schedules.set(key, {
         connector_id: record.connector_id,
@@ -183,34 +187,43 @@ function createSchedulerStore(): SchedulerStore {
         updated_at: record.updated_at,
       });
     },
-    deleteActiveRun: (connectorInstanceId, runId) => {
+    deleteActiveRun: (_scope, connectorInstanceId, runId) => {
       if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
         activeRuns.delete(connectorInstanceId);
       }
     },
-    deleteSchedule: (connectorInstanceId) => {
+    deleteSchedule: (_scope, connectorInstanceId) => {
       schedules.delete(connectorInstanceId);
     },
-    getActiveRun: (connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
-    getSchedule: (connectorInstanceId) => schedules.get(connectorInstanceId) ?? null,
+    getSchedule: (_scope, connectorInstanceId) => schedules.get(connectorInstanceId) ?? null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [],
+    listAllRunHistory: () => [],
+    listAllSchedules: () => [],
     listLastRunTimes: () => [],
     listRunHistory: () => [],
     listSchedules: () => [...schedules.values()],
-    setScheduleEnabled: (connectorInstanceId, enabled, updatedAt) => {
+    releaseActiveRunClaim: (_system, connectorInstanceId, runId) => {
+      if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
+        activeRuns.delete(connectorInstanceId);
+      }
+    },
+    setScheduleEnabled: (_scope, connectorInstanceId, enabled, updatedAt) => {
       const existing = schedules.get(connectorInstanceId);
       if (existing) {
         schedules.set(connectorInstanceId, { ...existing, enabled, updated_at: updatedAt });
       }
     },
-    updateSchedule: (connectorInstanceId, patch) => {
+    updateSchedule: (_scope, connectorInstanceId, patch) => {
       const existing = schedules.get(connectorInstanceId);
       if (existing) {
         schedules.set(connectorInstanceId, { ...existing, ...patch });
       }
     },
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       activeRuns.set(record.connector_instance_id ?? record.connector_id, record);
       return true;
     },
@@ -384,10 +397,10 @@ test("satisfying a reauth action auto-resumes on the existing connection and can
     connectorInstanceId: INSTANCE_ID,
     evidence: { credential: { present: true, rejected: false, status: "active" } },
     manifest: MANIFEST,
-    ownerSubjectId: "owner_local",
     ownerToken: "owner-token",
     requiredActions: before.required_actions,
     runId: "run_self_heal_reauth",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(resumed.status, "started");
@@ -447,10 +460,10 @@ test("credential auto-resume uses the repair owner's connection, credential, tok
       connectorInstanceId: "cin_self_heal_owner_b",
       evidence: { credential: { present: true, rejected: false, status: "active" } },
       manifest: { ...MANIFEST, streams: [{ name: "items" }] },
-      ownerSubjectId: OWNER_B,
       ownerToken: `token-${OWNER_B}`,
       requiredActions: [action()],
       runId: "run_self_heal_owner_b",
+      scope: OWNER_B_SCOPE,
     });
 
     assert.equal(resumed.status, "started");
@@ -529,16 +542,16 @@ test("managed controller recovery preserves two per-run owners across a stale cl
 
     const runA = await managedRunner(CONNECTOR_ID, {
       connectorInstanceId: "cin_managed_owner_a",
-      ownerSubjectId: OWNER_A,
       ownerToken: `token-${OWNER_A}`,
       priorityClass: "background",
+      scope: OWNER_A_SCOPE,
       triggerKind: "scheduled",
     });
     const runB = await managedRunner(CONNECTOR_ID, {
       connectorInstanceId: "cin_managed_owner_b",
-      ownerSubjectId: OWNER_B,
       ownerToken: `token-${OWNER_B}`,
       priorityClass: "background",
+      scope: OWNER_B_SCOPE,
       triggerKind: "scheduled",
     });
 
@@ -600,10 +613,10 @@ test("an identical re-failure re-presents the same action and does not paint gre
     connectorInstanceId: INSTANCE_ID,
     evidence: { detailGapBacklog: detailGapBacklog({ pending: 0 }) },
     manifest: MANIFEST,
-    ownerSubjectId: "owner_local",
     ownerToken: "owner-token",
     requiredActions: [retry],
     runId: "run_self_heal_refailure",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(resumed.status, "started");

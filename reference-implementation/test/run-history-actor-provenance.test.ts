@@ -30,6 +30,7 @@ import test from "node:test";
 import { emitSpineEvent } from "../lib/spine.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import {
   bootstrapPostgresSchema,
   closePostgresStorage,
@@ -55,6 +56,7 @@ type Backend = "postgres" | "sqlite";
 const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
 const BACKENDS: readonly Backend[] = ["sqlite", "postgres"];
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "provenance_connector";
 const INSTANCE_A = "cin_provenance_a";
 const INSTANCE_B = "cin_provenance_b";
@@ -407,19 +409,19 @@ backendTest("scheduler append: the scheduler's own run_history write records run
     status: "skipped",
   });
   // A skipped run has no spine events: the append is its only writer.
-  await store.appendRunHistory(record("run-skipped"));
+  await store.appendRunHistory(OWNER_SCOPE, record("run-skipped"));
   assert.equal(await actorTypeOf(backend, "run-skipped", INSTANCE_A), "runtime");
 
   // A row the spine writer already finalized keeps the actor it recorded.
   await emitSpineEvent(startedEvent("run-device-then-append", INSTANCE_A));
   await emitSpineEvent(terminalEvent("run-device-then-append", INSTANCE_A, "local_device"));
-  await store.appendRunHistory(record("run-device-then-append"));
+  await store.appendRunHistory(OWNER_SCOPE, record("run-device-then-append"));
   assert.equal(await actorTypeOf(backend, "run-device-then-append", INSTANCE_A), "local_device");
 
   // A still-running row, which has no provenance yet, takes runtime when the scheduler settles it.
   await emitSpineEvent(startedEvent("run-running-then-append", INSTANCE_A));
   assert.equal(await actorTypeOf(backend, "run-running-then-append", INSTANCE_A), null);
-  await store.appendRunHistory(record("run-running-then-append"));
+  await store.appendRunHistory(OWNER_SCOPE, record("run-running-then-append"));
   assert.equal(await actorTypeOf(backend, "run-running-then-append", INSTANCE_A), "runtime");
 });
 

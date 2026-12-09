@@ -14,8 +14,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Controller } from "../runtime/controller.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const PROBE_PATH = join(__dirname, "..", "scripts", "scheduler-doctor.ts");
 
 interface ClosableServer {
@@ -482,7 +484,7 @@ test("scheduler-doctor reads a real /_ref/schedules from a live reference server
       method: "POST",
     });
     assert.equal(registerResp.status, 201);
-    await server.controller.upsertSchedule(spotifyManifest.connector_id, {
+    await server.controller.upsertSchedule(OWNER_SCOPE, spotifyManifest.connector_id, {
       enabled: true,
       interval_seconds: 3600,
       jitter_seconds: 0,
@@ -545,7 +547,7 @@ test("controller.listSchedules projects persisted history when no active run is 
       method: "POST",
     });
     assert.equal(registerResp.status, 201);
-    await server.controller.upsertSchedule(spotifyManifest.connector_id, {
+    await server.controller.upsertSchedule(OWNER_SCOPE, spotifyManifest.connector_id, {
       enabled: true,
       interval_seconds: 3600,
       jitter_seconds: 0,
@@ -562,7 +564,7 @@ test("controller.listSchedules projects persisted history when no active run is 
     const olderFailedStartedAt = new Date(Date.now() - 240_000).toISOString();
     const olderFailedCompletedAt = new Date(Date.now() - 180_000).toISOString();
     await Promise.resolve(
-      store.appendRunHistory({
+      store.appendRunHistory(OWNER_SCOPE, {
         attempt: 1,
         checkpointSummary: null,
         completedAt: olderFailedCompletedAt,
@@ -582,7 +584,7 @@ test("controller.listSchedules projects persisted history when no active run is 
       })
     );
     await Promise.resolve(
-      store.appendRunHistory({
+      store.appendRunHistory(OWNER_SCOPE, {
         attempt: 1,
         checkpointSummary: null,
         completedAt,
@@ -602,10 +604,10 @@ test("controller.listSchedules projects persisted history when no active run is 
       })
     );
     await Promise.resolve(
-      store.upsertLastRunTime(canonicalSpotifyId, Date.parse(completedAt), new Date().toISOString())
+      store.upsertLastRunTime(OWNER_SCOPE, canonicalSpotifyId, Date.parse(completedAt), new Date().toISOString())
     );
 
-    const schedules = await server.controller.listSchedules();
+    const schedules = await server.controller.listSchedules(OWNER_SCOPE);
     assert.equal(schedules.length, 1);
     // biome-ignore lint/style/useDestructuring: the property access names the fixture value at its point of use.
     const spotify = schedules[0];
@@ -619,7 +621,7 @@ test("controller.listSchedules projects persisted history when no active run is 
     assert.equal(spotify.next_due_at, new Date(Date.parse(completedAt) + 3_600_000).toISOString());
 
     // `getSchedule` (single-row read) must surface the same projection.
-    const single = await server.controller.getSchedule(canonicalSpotifyId);
+    const single = await server.controller.getSchedule(OWNER_SCOPE, canonicalSpotifyId);
     assert.ok(single, "single-row getSchedule succeeds");
     assert.equal(single.last_started_at, startedAt);
     assert.equal(single.last_finished_at, completedAt);
@@ -711,7 +713,7 @@ test("controller.listSchedules suppresses stale error code and next_due_at when 
     const store = getDefaultSchedulerStore();
     const now = new Date().toISOString();
     await Promise.resolve(
-      store.createSchedule({
+      store.createSchedule(OWNER_SCOPE, {
         connector_id: canonicalGatedId,
         created_at: now,
         enabled: true,
@@ -730,7 +732,7 @@ test("controller.listSchedules suppresses stale error code and next_due_at when 
     const olderFailedCompletedAt = new Date(Date.now() - 540_000).toISOString();
     const skipCompletedAt = new Date(Date.now() - 60_000).toISOString();
     await Promise.resolve(
-      store.appendRunHistory({
+      store.appendRunHistory(OWNER_SCOPE, {
         attempt: 12,
         checkpointSummary: null,
         completedAt: olderFailedCompletedAt,
@@ -750,7 +752,7 @@ test("controller.listSchedules suppresses stale error code and next_due_at when 
       })
     );
     await Promise.resolve(
-      store.appendRunHistory({
+      store.appendRunHistory(OWNER_SCOPE, {
         attempt: 0,
         checkpointSummary: null,
         completedAt: skipCompletedAt,
@@ -771,10 +773,10 @@ test("controller.listSchedules suppresses stale error code and next_due_at when 
       })
     );
     await Promise.resolve(
-      store.upsertLastRunTime(canonicalGatedId, Date.parse(skipCompletedAt), new Date().toISOString())
+      store.upsertLastRunTime(OWNER_SCOPE, canonicalGatedId, Date.parse(skipCompletedAt), new Date().toISOString())
     );
 
-    const schedules = await server.controller.listSchedules();
+    const schedules = await server.controller.listSchedules(OWNER_SCOPE);
     assert.equal(schedules.length, 1, "gated connector schedule row is listed");
     // biome-ignore lint/style/useDestructuring: the property access names the fixture value at its point of use.
     const gated = schedules[0];
@@ -803,7 +805,7 @@ test("controller.listSchedules suppresses stale error code and next_due_at when 
     assert.equal(gated.last_successful_at, null);
 
     // Single-row read must agree.
-    const single = await server.controller.getSchedule(canonicalGatedId);
+    const single = await server.controller.getSchedule(OWNER_SCOPE, canonicalGatedId);
     assert.ok(single);
     assert.equal(single.last_error_code, null);
     assert.equal(single.next_due_at, null);
@@ -870,7 +872,7 @@ test("controller.listSchedules projects last failure code from history when no a
       method: "POST",
     });
     assert.equal(registerResp.status, 201);
-    await server.controller.upsertSchedule(spotifyManifest.connector_id, {
+    await server.controller.upsertSchedule(OWNER_SCOPE, spotifyManifest.connector_id, {
       enabled: true,
       interval_seconds: 3600,
       jitter_seconds: 0,
@@ -885,7 +887,7 @@ test("controller.listSchedules projects last failure code from history when no a
       const olderCompletedAt = new Date(Date.now() - (360_000 - i * 120_000)).toISOString();
       // biome-ignore lint/performance/noAwaitInLoops: ordered setup is intentionally sequential because each iteration advances shared test state.
       await Promise.resolve(
-        store.appendRunHistory({
+        store.appendRunHistory(OWNER_SCOPE, {
           attempt: i + 1,
           checkpointSummary: null,
           completedAt: olderCompletedAt,
@@ -906,7 +908,7 @@ test("controller.listSchedules projects last failure code from history when no a
       );
     }
     await Promise.resolve(
-      store.appendRunHistory({
+      store.appendRunHistory(OWNER_SCOPE, {
         attempt: 3,
         checkpointSummary: null,
         completedAt,
@@ -926,10 +928,10 @@ test("controller.listSchedules projects last failure code from history when no a
       })
     );
     await Promise.resolve(
-      store.upsertLastRunTime(canonicalSpotifyId, Date.parse(completedAt), new Date().toISOString())
+      store.upsertLastRunTime(OWNER_SCOPE, canonicalSpotifyId, Date.parse(completedAt), new Date().toISOString())
     );
 
-    const schedules = await server.controller.listSchedules();
+    const schedules = await server.controller.listSchedules(OWNER_SCOPE);
     // biome-ignore lint/style/useDestructuring: the property access names the fixture value at its point of use.
     const spotify = schedules[0];
     assert.ok(spotify, "a ScheduleApi row was returned");
@@ -987,7 +989,7 @@ test("controller.listSchedules does not expose raw scheduler error messages as e
       method: "POST",
     });
     assert.equal(registerResp.status, 201);
-    await server.controller.upsertSchedule(spotifyManifest.connector_id, {
+    await server.controller.upsertSchedule(OWNER_SCOPE, spotifyManifest.connector_id, {
       enabled: true,
       interval_seconds: 3600,
       jitter_seconds: 0,
@@ -995,7 +997,7 @@ test("controller.listSchedules does not expose raw scheduler error messages as e
 
     const completedAt = new Date(Date.now() - 60_000).toISOString();
     await Promise.resolve(
-      getDefaultSchedulerStore().appendRunHistory({
+      getDefaultSchedulerStore().appendRunHistory(OWNER_SCOPE, {
         attempt: 1,
         checkpointSummary: null,
         completedAt,
@@ -1017,13 +1019,14 @@ test("controller.listSchedules does not expose raw scheduler error messages as e
     );
     await Promise.resolve(
       getDefaultSchedulerStore().upsertLastRunTime(
+        OWNER_SCOPE,
         canonicalSpotifyId,
         Date.parse(completedAt),
         new Date().toISOString()
       )
     );
 
-    const schedules = await server.controller.listSchedules();
+    const schedules = await server.controller.listSchedules(OWNER_SCOPE);
     const [redactedSchedule] = schedules;
     assert.ok(redactedSchedule, "a ScheduleApi row was returned");
     assert.equal(redactedSchedule.last_error_code, "scheduler_error");

@@ -18,6 +18,10 @@ import test from "node:test";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { ConnectorSchedule, RunRecord, TerminalReason } from "../runtime/scheduler-domain-types.ts";
 import { shouldRetryRunFailure } from "../runtime/scheduler-retry-classifier.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner", "owner_session");
+const O_SCOPE = personScopeFromCheckedSubject("o", "owner_session");
 
 const GRANT_REASONS = ["grant_consumed", "grant_expired", "grant_invalid", "grant_revoked"] as const;
 
@@ -34,8 +38,8 @@ test("the scheduler's types no longer admit grant reasons or a per-schedule gran
     grantAccessMode: "single_use",
     intervalMs: 1,
     manifest: {},
-    ownerSubjectId: "o",
     ownerToken: "t",
+    scope: O_SCOPE,
   };
   assert.equal(schedule.connectorId, "c");
 });
@@ -78,8 +82,8 @@ test("a run that ends with a grant-like reason is recorded as a plain failure, n
           intervalMs: 25,
           manifest: { capabilities: { refresh_policy: { background_safe: true } }, streams: [{ name: "items" }] },
           maxRetries: 0,
-          ownerSubjectId: "owner",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),
@@ -124,8 +128,8 @@ test("the managed route does not retry a grant-like reason with no status, even 
           intervalMs: 60_000,
           manifest: { capabilities: { refresh_policy: { background_safe: true } }, streams: [{ name: "items" }] },
           maxRetries: 2,
-          ownerSubjectId: "owner",
           ownerToken: "owner-token",
+          scope: OWNER_SCOPE,
         },
       ],
       onInteraction: async () => ({ accepted: true, status: "cancelled" }),

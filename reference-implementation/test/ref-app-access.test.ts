@@ -13,7 +13,6 @@ function mount(apps: AppAccess[] = []) {
   const errors: { status: number; code: string }[] = [];
   const ctx: AppAccessRouteContext = {
     requireOwnerSession: gate,
-    ownerSubjectId: () => "owner",
     ownerScope: () => scopeFor("owner"),
     list: async () => apps,
     listRegisteredConnectorManifests: async () => ({ data: [] }),

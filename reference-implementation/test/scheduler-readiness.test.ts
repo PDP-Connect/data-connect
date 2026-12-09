@@ -8,8 +8,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { defaultReadinessChecker } from "../runtime/scheduler-readiness.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-readiness", "owner_session");
 
 interface ExternalTool {
   readonly detect?: { readonly args?: readonly string[]; readonly executable?: string; readonly exit_code?: number };
@@ -28,8 +30,8 @@ function scheduleWithTool(tool: ExternalTool): ConnectorSchedule {
         external_tools: [tool],
       },
     },
-    ownerSubjectId: "owner-readiness",
     ownerToken: "owner-token-readiness-test",
+    scope: OWNER_SCOPE,
   };
 }
 

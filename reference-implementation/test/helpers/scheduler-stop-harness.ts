@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 
 import type { RunRecord } from "../../runtime/scheduler-domain-types.ts";
+import { personScopeFromCheckedSubject } from "../../server/person-scope.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
 import { createScheduler } from "./bundled-launch-admission.ts";
 
@@ -27,6 +28,7 @@ export const HANG_GUARD = { timeout: HANG_GUARD_MS };
 export const CONNECTOR_ID = "chatgpt";
 export const INSTANCE_ID = "cin_chatgpt_stop_epoch";
 export const OWNER = "owner-stop-epoch";
+export const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER, "owner_session");
 
 export const BACKGROUND_SAFE_MANIFEST = {
   capabilities: {
@@ -108,7 +110,7 @@ export function buildStore(getRow?: () => ScheduleRow, overrides: StoreOverrides
           },
         }
       : {}),
-    listLastRunTimes: () => [
+    listAllLastRunTimes: () => [
       {
         connector_id: CONNECTOR_ID,
         connector_instance_id: INSTANCE_ID,
@@ -116,7 +118,7 @@ export function buildStore(getRow?: () => ScheduleRow, overrides: StoreOverrides
         updated_at: new Date(anchor).toISOString(),
       },
     ],
-    listRunHistory: overrides.listRunHistory ?? (() => []),
+    listAllRunHistory: overrides.listRunHistory ?? (() => []),
     upsertActiveRun: overrides.upsertActiveRun ?? (() => true),
     upsertLastRunTime: overrides.upsertLastRunTime ?? (() => undefined),
   };
@@ -173,8 +175,8 @@ export function buildConnectorSchedule(connectorPath: string, overrides: Partial
     intervalMs: 60_000,
     manifest: BACKGROUND_SAFE_MANIFEST,
     maxRetries: 2,
-    ownerSubjectId: OWNER,
     ownerToken: "owner-token",
+    scope: OWNER_SCOPE,
     ...overrides,
   };
 }

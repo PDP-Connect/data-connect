@@ -7,6 +7,10 @@ SELECT connector_instance_id, revision, config_json, config_contract_id, config_
        option_kind, origin, is_explicit, status, collection_boundary_fingerprint,
        source_of_change, set_by, set_at, confirmed_by, confirmed_at
 FROM connector_instance_config_revisions
-WHERE connector_instance_id = ?
+WHERE connector_instance_id = ? AND EXISTS (
+  SELECT 1 FROM connector_instances AS connection
+  WHERE connection.connector_instance_id = connector_instance_config_revisions.connector_instance_id
+    AND connection.owner_subject_id = ?
+)
 ORDER BY revision DESC
 LIMIT ?;

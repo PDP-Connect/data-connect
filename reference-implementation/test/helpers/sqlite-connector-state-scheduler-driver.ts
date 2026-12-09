@@ -30,6 +30,7 @@ import { clearCurrentBootEpoch } from "../../lib/spine.ts";
 import { createController } from "../../runtime/controller.ts";
 import { registerConnector } from "../../server/auth.ts";
 import { closeDb, initDb } from "../../server/db.ts";
+import { personScopeFromCheckedSubject } from "../../server/person-scope.ts";
 import { getSyncState, putSyncState } from "../../server/records.ts";
 import {
   announceHarnessRunStarted,
@@ -141,6 +142,9 @@ function activeRunRowToSummary(row: ActiveDbRow | null): ActiveDbRow | null {
   };
 }
 
+// The controller's default owner, who owns every schedule this driver makes.
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
+
 export function createSqliteConnectorStateSchedulerDriver() {
   // Each scenario gets a fresh driver instance, but the harness calls
   // `setup()` on it before any work, so we can keep state in the closure.
@@ -158,7 +162,7 @@ export function createSqliteConnectorStateSchedulerDriver() {
       if (!scheduler) {
         throw new Error("sqlite scheduler driver has not been set up");
       }
-      return scheduler.deleteSchedule(connectorId);
+      return scheduler.deleteSchedule(OWNER_SCOPE, connectorId);
     },
 
     // biome-ignore lint/suspicious/useAwait: async test doubles retain the Promise-returning dependency contract and its microtask timing.
@@ -181,7 +185,7 @@ export function createSqliteConnectorStateSchedulerDriver() {
     },
 
     async getSchedule(connectorId: string) {
-      const api = await controller?.getSchedule(connectorId);
+      const api = await controller?.getSchedule(OWNER_SCOPE, connectorId);
       if (!api) {
         return null;
       }
@@ -233,7 +237,7 @@ export function createSqliteConnectorStateSchedulerDriver() {
       if (!scheduler) {
         throw new Error("sqlite scheduler driver has not been set up");
       }
-      const apis = await scheduler.listSchedules();
+      const apis = await scheduler.listSchedules(OWNER_SCOPE);
       return apis.map((api: (typeof apis)[number]) => ({
         connector_id: api.connector_id,
         connector_instance_id: api.connector_instance_id,
@@ -252,7 +256,7 @@ export function createSqliteConnectorStateSchedulerDriver() {
     },
 
     async setScheduleEnabled(connectorId: string, enabled: boolean) {
-      const api = await controller?.setScheduleEnabled(connectorId, enabled);
+      const api = await controller?.setScheduleEnabled(OWNER_SCOPE, connectorId, enabled);
       if (!api) {
         throw new Error(`Schedule not found for connector: ${connectorId}`);
       }
@@ -328,7 +332,7 @@ export function createSqliteConnectorStateSchedulerDriver() {
       if (!scheduler) {
         throw new Error("sqlite scheduler driver has not been set up");
       }
-      const result = await scheduler.upsertSchedule(connectorId, patch);
+      const result = await scheduler.upsertSchedule(OWNER_SCOPE, connectorId, patch);
       const api = result.schedule;
       return {
         connector_id: api.connector_id,

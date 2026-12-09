@@ -21,7 +21,7 @@
 //
 // The cooldown is a *cross-run* governor: it defers the next automatic
 // dispatch relative to the connection's last-run anchor. We inject a minimal
-// `schedulerStore` whose `listLastRunTimes()` seeds a recent anchor so the
+// `schedulerStore` whose `listAllLastRunTimes()` seeds a recent anchor so the
 // cooldown evaluates on the first tick without needing a live RS/db spawn. A
 // not-background-safe manifest means any *eligible* tick emits a deterministic
 // automation_policy_blocked skip instead of spawning, so eligibility vs.
@@ -36,6 +36,9 @@ import test from "node:test";
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import type { PendingPressureGap } from "../runtime/scheduler-source-pressure-cooldown.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-pressure", "owner_session");
 
 const REGEXP_1 = /pending source-pressure gap/;
 const REGEXP_2 = /source_pressure_cooldown_applied/;
@@ -92,14 +95,14 @@ function anchorStore(anchors: { connectorId: string; lastRunTimeMs: number }[]) 
       /* intentionally empty */
     },
     deleteActiveRun: () => unimplemented("deleteActiveRun"),
-    listLastRunTimes: () =>
+    listAllLastRunTimes: () =>
       anchors.map(({ connectorId, lastRunTimeMs }) => ({
         connector_id: connectorId,
         connector_instance_id: connectorId,
         last_run_time_ms: lastRunTimeMs,
         updated_at: new Date(lastRunTimeMs).toISOString(),
       })),
-    listRunHistory: () => [],
+    listAllRunHistory: () => [],
     upsertActiveRun: () => unimplemented("upsertActiveRun"),
     upsertLastRunTime: () => {
       /* intentionally empty */
@@ -171,8 +174,8 @@ test("a connection with pending upstream_pressure gaps cools off — one skip pe
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-pressure",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: () => [pressureGap({ attemptCount: 6 })],
@@ -221,8 +224,8 @@ test("pending pressure gaps do not defer once the computed nextRunAt has arrived
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-pressure",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: () => [
@@ -265,8 +268,8 @@ test("scheduler skip history does not slide source-pressure cooldown forward", a
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-pressure",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: () => [
@@ -309,8 +312,8 @@ test("the cooling-off audit line re-arms when the pressure picture changes", asy
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-pressure",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: () => gaps,
@@ -355,8 +358,8 @@ test("a future nextAttemptAfter floor is enforced, not only displayed", async ()
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-pressure",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: () => [pressureGap({ attemptCount: 0, nextAttemptAfter: futureFloor })],
@@ -402,8 +405,8 @@ test("a recovered run clears the cooldown — the connection becomes eligible ag
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-pressure",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: () => gaps,
@@ -456,8 +459,8 @@ test("source-pressure cooldown does not bleed across connections", async () => {
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-pressure",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
       {
         connectorId: "peer-connector",
@@ -466,8 +469,8 @@ test("source-pressure cooldown does not bleed across connections", async () => {
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-pressure",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: (connectorId) =>
@@ -523,8 +526,8 @@ test("source-pressure probe failure must not silently suppress runs (fail-open)"
         intervalMs: 50,
         manifest: POLICY_BLOCKED_MANIFEST,
         maxRetries: 0,
-        ownerSubjectId: "owner-pressure",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     getSourcePressureGaps: () => {

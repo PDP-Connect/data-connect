@@ -29,6 +29,7 @@ import { randomUUID } from "node:crypto";
 import {
   allowUnboundedReadAcknowledged,
   exec,
+  execDynamicSqlAcknowledged,
   getMany,
   getOne,
   iterateDynamicSqlAcknowledged,
@@ -42,6 +43,14 @@ import {
   withConnectorLifecycleLockSync,
 } from "../connector-lifecycle-lock.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../owner-auth.ts";
+import {
+  type PersonScope,
+  postgresPersonConnectionFilter,
+  requirePersonScope,
+  requireSystemScope,
+  type SystemScope,
+  sqlitePersonConnectionFilter,
+} from "../person-scope.ts";
 import {
   getStorageBackendKind,
   isPostgresStorageBackend,
@@ -229,30 +238,48 @@ export interface ScheduledFailureStreak {
   readonly latestRunId: string | null;
 }
 
+/** A schedule as an install-wide sweep reads it: with the owner its connection's row names, if it has one. */
+export interface ScheduleOwnerRecord extends ScheduleRecord {
+  /** `connector_instances.owner_subject_id`; `null` when the schedule's connection has no row there. */
+  readonly connection_owner: string | null;
+}
+
+/**
+ * Person entries take the `PersonScope` of the person whose connection it is
+ * and touch only rows the person may see (`sqlitePersonConnectionFilter`).
+ * Install-wide entries take a `SystemScope` and are named for the sweep that
+ * calls them.
+ */
 export interface SchedulerStore {
   // Scheduler run history + interval gate timestamps.
-  appendRunHistory: (record: SchedulerRunHistoryRecord) => Promise<void> | void;
+  appendRunHistory: (scope: PersonScope, record: SchedulerRunHistoryRecord) => Promise<void> | void;
 
   // Schedule registry — semantic lifecycle verbs.
-  createSchedule: (record: ScheduleCreate) => Promise<void> | void;
+  createSchedule: (scope: PersonScope, record: ScheduleCreate) => Promise<void> | void;
 
   // Active-run registry — semantic lifecycle verbs.
   /**
    * Atomically creates the durable source-event receipt and its active-run
    * admission. A replay returns the original receipt; a different identity
-   * under the same source/event key is a conflict.
+   * under the same source/event key is a conflict. The receipt's owner must be
+   * the scope's person.
    */
   admitSourceWebhookRun?: (
+    scope: PersonScope,
     input: SourceWebhookRunAdmissionInput
   ) => Promise<SourceWebhookRunAdmission> | SourceWebhookRunAdmission;
-  deleteActiveRun: (connectorInstanceId: string, runId: string) => Promise<void> | void;
-  deleteSchedule: (connectorInstanceId: string) => Promise<void> | void;
-  getActiveRun: (connectorInstanceId: string) => Promise<ActiveRunRecord | null> | ActiveRunRecord | null;
+  deleteActiveRun: (scope: PersonScope, connectorInstanceId: string, runId: string) => Promise<void> | void;
+  deleteSchedule: (scope: PersonScope, connectorInstanceId: string) => Promise<void> | void;
+  getActiveRun: (
+    scope: PersonScope,
+    connectorInstanceId: string
+  ) => Promise<ActiveRunRecord | null> | ActiveRunRecord | null;
   getSourceWebhookRunReceipt?: (
     sourceId: string,
     eventId: string
   ) => Promise<SourceWebhookRunReceipt | null> | SourceWebhookRunReceipt | null;
   getLatestRunHistoryForConnection: (
+    scope: PersonScope,
     connectorInstanceId: string,
     status?: string | null
   ) => Promise<SchedulerRunHistoryRecord | null> | SchedulerRunHistoryRecord | null;
@@ -289,11 +316,16 @@ export interface SchedulerStore {
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
   /** Exact product run-history lookup fenced by the addressed connection. */
   getProductRunHistoryForConnectionRunId?: (
+    scope: PersonScope,
     connectorInstanceId: string,
     runId: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
-  getSchedule: (connectorInstanceId: string) => Promise<ScheduleRecord | null> | ScheduleRecord | null;
+  getSchedule: (
+    scope: PersonScope,
+    connectorInstanceId: string
+  ) => Promise<ScheduleRecord | null> | ScheduleRecord | null;
   hasLegacySchedulerEventMarker?: (
+    scope: PersonScope,
     connectorId: string,
     connectorInstanceId: string,
     prefix: string,
@@ -301,11 +333,25 @@ export interface SchedulerStore {
     sinceCompletedAt: string | null
   ) => Promise<boolean> | boolean;
   listActiveRuns: () => Promise<readonly ActiveRunRecord[]> | readonly ActiveRunRecord[];
+  /** Every active-run claim on the install, for the sweeps at boot and for expired setup shells. */
+  listAllActiveRuns: (system: SystemScope) => Promise<readonly ActiveRunRecord[]> | readonly ActiveRunRecord[];
+  /**
+   * Releases one active-run claim found by an install-wide sweep (the boot
+   * release of claims a previous process left). The row holds no data of a
+   * person; it only says a run is in flight.
+   */
+  releaseActiveRunClaim: (system: SystemScope, connectorInstanceId: string, runId: string) => Promise<void> | void;
   listLastRunTimes: () => Promise<readonly SchedulerLastRunTimeRecord[]> | readonly SchedulerLastRunTimeRecord[];
+  /** Every connection's last scheduled run time, for the scheduler's start. */
+  listAllLastRunTimes: (
+    system: SystemScope
+  ) => Promise<readonly SchedulerLastRunTimeRecord[]> | readonly SchedulerLastRunTimeRecord[];
   listLastRunTimesByConnectionIds?: (
+    scope: PersonScope,
     connectorInstanceIds: readonly string[]
   ) => Promise<readonly SchedulerLastRunTimeRecord[]> | readonly SchedulerLastRunTimeRecord[];
   listLatestRunHistoryByConnectionIds?: (
+    scope: PersonScope,
     connectorInstanceIds: readonly string[],
     status?: string | null
   ) => Promise<readonly SchedulerRunHistoryRecord[]> | readonly SchedulerRunHistoryRecord[];
@@ -336,20 +382,40 @@ export interface SchedulerStore {
   listRunHistory: (
     limit: number
   ) => Promise<readonly SchedulerRunHistoryRecord[]> | readonly SchedulerRunHistoryRecord[];
-  listSchedules: () => Promise<readonly ScheduleRecord[]> | readonly ScheduleRecord[];
+  /** The newest scheduled run history across the install, for the scheduler's start. */
+  listAllRunHistory: (
+    system: SystemScope,
+    limit: number
+  ) => Promise<readonly SchedulerRunHistoryRecord[]> | readonly SchedulerRunHistoryRecord[];
+  /** The schedules of the connections the person may see. */
+  listSchedules: (scope: PersonScope) => Promise<readonly ScheduleRecord[]> | readonly ScheduleRecord[];
+  /** Every schedule on the install with its connection's owner, for the scheduler and the boot sweeps. */
+  listAllSchedules: (system: SystemScope) => Promise<readonly ScheduleOwnerRecord[]> | readonly ScheduleOwnerRecord[];
   listSchedulesByConnectionIds?: (
     connectorInstanceIds: readonly string[]
   ) => Promise<readonly ScheduleRecord[]> | readonly ScheduleRecord[];
-  /** Gives each listed schedule a fresh generation, invalidating the automatic runs admitted under the old one. */
-  bumpScheduleGenerations?: (connectorInstanceIds: readonly string[]) => Promise<void> | void;
+  /** Gives each listed schedule of the person a fresh generation, invalidating the automatic runs admitted under the old one. */
+  bumpScheduleGenerations?: (scope: PersonScope, connectorInstanceIds: readonly string[]) => Promise<void> | void;
+  /**
+   * The same change made by install-wide work: at boot, and when a change that
+   * failed is retried. It only replaces a random token, so it reads and changes
+   * no person's data.
+   */
+  renewScheduleGenerations?: (system: SystemScope, connectorInstanceIds: readonly string[]) => Promise<void> | void;
   /** Retries every generation change that failed to reach the database; throws while one still fails. */
-  reconcileScheduleInvalidations?: () => Promise<void> | void;
-  setScheduleEnabled: (connectorInstanceId: string, enabled: boolean, updatedAt: string) => Promise<void> | void;
-  updateSchedule: (connectorInstanceId: string, patch: ScheduleUpdate) => Promise<void> | void;
-  upsertActiveRun: (record: ActiveRunRecord) => Promise<boolean> | boolean;
+  reconcileScheduleInvalidations?: (system: SystemScope) => Promise<void> | void;
+  setScheduleEnabled: (
+    scope: PersonScope,
+    connectorInstanceId: string,
+    enabled: boolean,
+    updatedAt: string
+  ) => Promise<void> | void;
+  updateSchedule: (scope: PersonScope, connectorInstanceId: string, patch: ScheduleUpdate) => Promise<void> | void;
+  upsertActiveRun: (scope: PersonScope, record: ActiveRunRecord) => Promise<boolean> | boolean;
   /** Clear one connection's owner cursor and claim its run in one transaction. */
-  resetStateAndUpsertActiveRun?: (record: ActiveRunRecord) => Promise<boolean> | boolean;
+  resetStateAndUpsertActiveRun?: (scope: PersonScope, record: ActiveRunRecord) => Promise<boolean> | boolean;
   upsertLastRunTime: (
+    scope: PersonScope,
     connectorInstanceId: string,
     lastRunTimeMs: number,
     updatedAt: string,
@@ -475,6 +541,35 @@ interface SchedulerRunHistoryRow extends Record<string, unknown> {
   readonly status: "cancelled" | "failed" | "running" | "skipped" | "succeeded";
   readonly terminal_reason: string | null;
   readonly trace_id: string | null;
+}
+
+/**
+ * The cursor delete a reset runs before it claims the run: the person's own
+ * connection only, and never the owner-declared collection boundary. A test
+ * runs it alone, because inside the reset a refused claim rolls it back and
+ * would hide a missing owner filter.
+ */
+export function sqliteResetCursorsStatement(
+  scope: PersonScope,
+  connectorInstanceId: string
+): { readonly binds: readonly string[]; readonly sql: string } {
+  const person = sqlitePersonConnectionFilter(scope);
+  return {
+    binds: [connectorInstanceId, ...person.binds],
+    sql: `DELETE FROM connector_state WHERE connector_instance_id = ? AND stream <> '$collection_scope' AND ${person.sql}`,
+  };
+}
+
+/** The PostgreSQL form of `sqliteResetCursorsStatement`. */
+export function postgresResetCursorsStatement(
+  scope: PersonScope,
+  connectorInstanceId: string
+): { readonly params: readonly string[]; readonly sql: string } {
+  const person = postgresPersonConnectionFilter(scope, 2);
+  return {
+    params: [connectorInstanceId, person.param],
+    sql: `DELETE FROM connector_state WHERE connector_instance_id = $1 AND stream <> '$collection_scope' AND ${person.sql}`,
+  };
 }
 
 /**
@@ -653,6 +748,24 @@ function activeRunInsertParameters(record: ActiveRunRecord): (string | number)[]
   ];
 }
 
+/** A person entry's write that the person filter refused: the connection is another person's. */
+function refusedConnection(connectorInstanceId: string): Error {
+  return new Error(`SchedulerStore: connection ${connectorInstanceId} belongs to another person`);
+}
+
+/** A source event admits a run for the person who owns the source, and for no one else. */
+function requireSourceEventOwner(scope: PersonScope, input: SourceWebhookRunAdmissionInput): void {
+  if (requirePersonScope(scope).personId !== input.source_event.owner_subject_id) {
+    throw new TypeError("a source event's run is admitted only for the source's owner");
+  }
+}
+
+function rowToScheduleOwnerRecord(
+  row: ScheduleSqliteRow & { readonly connection_owner: string | null }
+): ScheduleOwnerRecord {
+  return { ...rowToScheduleRecord(row), connection_owner: row.connection_owner ?? null };
+}
+
 // Legacy scheduler markers were backfilled through the same default-account
 // migration as the other scheduler rows. The marker probe must therefore use
 // the representable default instance identity, not a nullable instance column.
@@ -692,61 +805,138 @@ function hasLegacyMarkerPayload(
   return false;
 }
 
+/**
+ * Claims one connection's run for the person: inserts the active-run row only
+ * when the connection is not another person's, and never replaces a live row
+ * (fail closed: the incumbent claim is kept).
+ */
+function sqliteActiveRunClaim(scope: PersonScope, record: ActiveRunRecord): { sql: string; binds: (string | number)[] } {
+  const person = sqlitePersonConnectionFilter(scope, "?");
+  return {
+    binds: [...activeRunInsertParameters(record), record.connector_instance_id ?? record.connector_id, ...person.binds],
+    sql: `INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation)
+          SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${person.sql}
+          ON CONFLICT(connector_instance_id) DO NOTHING`,
+  };
+}
+
+/** A legacy active-run row may name its connection only by `connector_id`; the filter reads the id the row is keyed by. */
+const ACTIVE_RUN_CONNECTION = "COALESCE(connector_instance_id, connector_id)";
+
 export function createSqliteSchedulerStore(): SchedulerStore {
   const invalidations = createPendingInvalidations();
-  function bumpGenerations(connectorInstanceIds: readonly string[]): void {
+  /** Writes one fresh generation to each listed schedule; `extraBinds` follow the id. Returns the ids the write changed. */
+  function writeGenerations(connectorInstanceIds: readonly string[], sql: string, extraBinds: readonly string[]): string[] {
     const generation = randomUUID();
+    const changed: string[] = [];
     try {
       for (const connectorInstanceId of connectorInstanceIds) {
-        exec(referenceQueries.controllerBumpScheduleGeneration, [generation, connectorInstanceId]);
+        // REVIEWED-DYNAMIC: fixed text from this module; every value is bound.
+        if (execDynamicSqlAcknowledged(sql, [generation, connectorInstanceId, ...extraBinds]).changes > 0) {
+          changed.push(connectorInstanceId);
+        }
       }
     } catch (err) {
       invalidations.failed(connectorInstanceIds);
       throw err;
     }
+    return changed;
+  }
+  function renewGenerations(system: SystemScope, connectorInstanceIds: readonly string[]): void {
+    requireSystemScope(system);
+    writeGenerations(connectorInstanceIds, "UPDATE connector_schedules SET generation = ? WHERE connector_instance_id = ?", []);
     invalidations.landed(connectorInstanceIds);
   }
   // biome-ignore assist/source/useSortedKeys: Store verbs follow the lifecycle order documented by SchedulerStore.
   return {
-    appendRunHistory(record) {
+    appendRunHistory(scope, record) {
       const connectorInstanceId = requireRunHistoryConnectorInstanceId(record);
       rejectEmptyRunHistoryRunId(record);
-      exec(referenceQueries.controllerInsertRunHistory, [
-        connectorInstanceId,
-        record.connectorId,
-        JSON.stringify(record.source),
-        record.status,
-        record.recordsEmitted,
-        record.reportedRecordsEmitted ?? null,
-        serializeJson(record.checkpointSummary ?? null),
-        JSON.stringify(record.knownGaps),
-        serializeJson(record.connectorError ?? null),
-        record.runId ?? null,
-        record.traceId ?? null,
-        record.failureReason ?? null,
-        record.terminalReason ?? null,
-        record.startedAt,
-        record.completedAt,
-        record.error ?? null,
-        record.attempt,
-      ]);
+      const person = sqlitePersonConnectionFilter(scope, "?");
+      // REVIEWED-DYNAMIC: the former insert-run-history.sql with the person filter; every value is bound.
+      // A row written here is a server run by construction (`actor_type` 'runtime'); on conflict the row's
+      // existing actor, the spine terminal event's, is kept and only a NULL is filled.
+      const result = execDynamicSqlAcknowledged(
+        `INSERT INTO run_history(
+           connector_instance_id, connector_id, source_json, status, records_emitted, reported_records_emitted,
+           checkpoint_summary_json, known_gaps_json, connector_error_json, run_id, trace_id, failure_reason,
+           terminal_reason, started_at, completed_at, error, attempt, scheduler_managed, actor_type
+         )
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'runtime'
+         WHERE ${person.sql}
+         ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO UPDATE SET
+           source_json = excluded.source_json,
+           status = excluded.status,
+           records_emitted = excluded.records_emitted,
+           reported_records_emitted = excluded.reported_records_emitted,
+           checkpoint_summary_json = excluded.checkpoint_summary_json,
+           known_gaps_json = excluded.known_gaps_json,
+           connector_error_json = excluded.connector_error_json,
+           trace_id = excluded.trace_id,
+           failure_reason = excluded.failure_reason,
+           terminal_reason = excluded.terminal_reason,
+           completed_at = excluded.completed_at,
+           error = excluded.error,
+           attempt = excluded.attempt,
+           scheduler_managed = 1,
+           actor_type = COALESCE(run_history.actor_type, 'runtime')`,
+        [
+          connectorInstanceId,
+          record.connectorId,
+          JSON.stringify(record.source),
+          record.status,
+          record.recordsEmitted,
+          record.reportedRecordsEmitted ?? null,
+          serializeJson(record.checkpointSummary ?? null),
+          JSON.stringify(record.knownGaps),
+          serializeJson(record.connectorError ?? null),
+          record.runId ?? null,
+          record.traceId ?? null,
+          record.failureReason ?? null,
+          record.terminalReason ?? null,
+          record.startedAt,
+          record.completedAt,
+          record.error ?? null,
+          record.attempt,
+          connectorInstanceId,
+          ...person.binds,
+        ]
+      );
+      if (result.changes === 0) {
+        throw refusedConnection(connectorInstanceId);
+      }
     },
 
-    createSchedule(record) {
+    createSchedule(scope, record) {
       const connectorInstanceId = record.connector_instance_id ?? record.connector_id;
-      exec(referenceQueries.controllerInsertSchedule, [
-        connectorInstanceId,
-        record.connector_id,
-        record.interval_seconds,
-        record.jitter_seconds,
-        record.enabled ? 1 : 0,
-        record.created_at,
-        record.updated_at,
-        randomUUID(),
-      ]);
+      const person = sqlitePersonConnectionFilter(scope, "?");
+      // REVIEWED-DYNAMIC: the former insert-schedule.sql with the person filter; every value is bound.
+      const result = execDynamicSqlAcknowledged(
+        `INSERT INTO connector_schedules(
+           connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, created_at, updated_at, generation
+         )
+         SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${person.sql}`,
+        [
+          connectorInstanceId,
+          record.connector_id,
+          record.interval_seconds,
+          record.jitter_seconds,
+          record.enabled ? 1 : 0,
+          record.created_at,
+          record.updated_at,
+          randomUUID(),
+          connectorInstanceId,
+          ...person.binds,
+        ]
+      );
+      if (result.changes === 0) {
+        throw refusedConnection(connectorInstanceId);
+      }
     },
 
-    admitSourceWebhookRun(input) {
+    admitSourceWebhookRun(scope, input) {
+      requireSourceEventOwner(scope, input);
+      const claim = sqliteActiveRunClaim(scope, input.active_run);
       try {
         return writeTransaction(() => {
           const existing = getOne<SourceWebhookRunReceipt>(referenceQueries.sourceWebhookRunsGetReceipt, [
@@ -768,10 +958,8 @@ export function createSqliteSchedulerStore(): SchedulerStore {
           }
 
           exec(referenceQueries.sourceWebhookRunsInsertReceipt, sourceWebhookReceiptInsertParameters(input));
-          const activeRun = exec(
-            referenceQueries.controllerUpsertActiveRun,
-            activeRunInsertParameters(input.active_run)
-          );
+          // REVIEWED-DYNAMIC: built by sqliteActiveRunClaim; every value is bound.
+          const activeRun = execDynamicSqlAcknowledged(claim.sql, claim.binds);
           if (activeRun.changes === 0) {
             // Throwing rolls back the receipt too. A bare receipt without its
             // corresponding durable admission would make a retry lie.
@@ -787,30 +975,73 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       }
     },
 
-    deleteActiveRun(connectorInstanceId, runId) {
+    deleteActiveRun(scope, connectorInstanceId, runId) {
+      const person = sqlitePersonConnectionFilter(scope, ACTIVE_RUN_CONNECTION);
+      // REVIEWED-DYNAMIC: the former delete-active-run.sql with the person filter; every value is bound.
+      execDynamicSqlAcknowledged(
+        `DELETE FROM controller_active_runs
+         WHERE run_id = ?
+           AND (connector_instance_id = ? OR (connector_instance_id IS NULL AND connector_id = ?))
+           AND ${person.sql}`,
+        [runId, connectorInstanceId, connectorInstanceId, ...person.binds]
+      );
+    },
+
+    releaseActiveRunClaim(system: SystemScope, connectorInstanceId, runId) {
+      requireSystemScope(system);
       exec(referenceQueries.controllerDeleteActiveRun, [runId, connectorInstanceId, connectorInstanceId]);
     },
 
-    deleteSchedule(connectorInstanceId) {
-      exec(referenceQueries.controllerDeleteSchedule, [connectorInstanceId]);
+    deleteSchedule(scope, connectorInstanceId) {
+      const person = sqlitePersonConnectionFilter(scope);
+      // REVIEWED-DYNAMIC: fixed text; every value is bound.
+      execDynamicSqlAcknowledged(`DELETE FROM connector_schedules WHERE connector_instance_id = ? AND ${person.sql}`, [
+        connectorInstanceId,
+        ...person.binds,
+      ]);
     },
 
-    getActiveRun(connectorInstanceId) {
-      const rows = allowUnboundedReadAcknowledged<ActiveRunRecord>(referenceQueries.controllerListActiveRuns);
-      const found = rows.find((row) => (row.connector_instance_id ?? row.connector_id) === connectorInstanceId);
-      return found ?? null;
+    getActiveRun(scope, connectorInstanceId) {
+      const person = sqlitePersonConnectionFilter(scope, ACTIVE_RUN_CONNECTION);
+      // REVIEWED-DYNAMIC: the first claim in list-active-runs.sql order whose connection is this one.
+      const row = [
+        ...iterateDynamicSqlAcknowledged<ActiveRunRecord>(
+          `SELECT connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation
+           FROM controller_active_runs
+           WHERE ${ACTIVE_RUN_CONNECTION} = ? AND ${person.sql}
+           ORDER BY started_at ASC, connector_id ASC, connector_instance_id ASC
+           LIMIT 1`,
+          [connectorInstanceId, ...person.binds]
+        ),
+      ].at(0);
+      return row ?? null;
     },
 
     getSourceWebhookRunReceipt(sourceId, eventId) {
       return getOne<SourceWebhookRunReceipt>(referenceQueries.sourceWebhookRunsGetReceipt, [sourceId, eventId]) ?? null;
     },
 
-    getLatestRunHistoryForConnection(connectorInstanceId, status = null) {
-      const row = getOne<SchedulerRunHistoryRow>(referenceQueries.controllerGetLatestRunHistoryForConnection, [
-        connectorInstanceId,
-        status,
-        status,
-      ]);
+    getLatestRunHistoryForConnection(scope, connectorInstanceId, status = null) {
+      const person = sqlitePersonConnectionFilter(scope);
+      // REVIEWED-DYNAMIC: the former get-latest-run-history-for-connection.sql with the person filter.
+      // Scoped to `scheduler_managed` rows so a manual or browser run's row does not surface here;
+      // `status <> 'running'` excludes rows the run-history writer has started but not finished.
+      const row = [
+        ...iterateDynamicSqlAcknowledged<SchedulerRunHistoryRow>(
+          `SELECT id, connector_instance_id, connector_id, source_json, status, records_emitted,
+                  reported_records_emitted, checkpoint_summary_json, known_gaps_json, connector_error_json,
+                  run_id, trace_id, failure_reason, terminal_reason, started_at, completed_at, error, attempt
+           FROM run_history
+           WHERE connector_instance_id = ?
+             AND status <> 'running'
+             AND scheduler_managed
+             AND (? IS NULL OR status = ?)
+             AND ${person.sql}
+           ORDER BY completed_at DESC, id DESC
+           LIMIT 1`,
+          [connectorInstanceId, status, status, ...person.binds]
+        ),
+      ].at(0);
       return row ? rowToRunHistoryRecord(row) : null;
     },
 
@@ -850,7 +1081,8 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       return row ? rowToProductRunHistoryRecord(row) : null;
     },
 
-    getProductRunHistoryForConnectionRunId(connectorInstanceId, runId) {
+    getProductRunHistoryForConnectionRunId(scope, connectorInstanceId, runId) {
+      const person = sqlitePersonConnectionFilter(scope);
       // REVIEWED-DYNAMIC: both values are bound; the fixed projection is the
       // existing product run-history reader. The composite predicate is the
       // identity fence because run_id is not globally unique.
@@ -860,23 +1092,34 @@ export function createSqliteSchedulerStore(): SchedulerStore {
            FROM run_history
            WHERE connector_instance_id = ?
              AND run_id = ?
+             AND ${person.sql}
            ORDER BY id DESC
            LIMIT 1`,
-          [connectorInstanceId, runId]
+          [connectorInstanceId, runId, ...person.binds]
         ),
       ].at(0);
       return row ? rowToProductRunHistoryRecord(row) : null;
     },
 
-    getSchedule(connectorInstanceId) {
-      const row = getOne<ScheduleSqliteRow>(referenceQueries.controllerGetScheduleByConnector, [connectorInstanceId]);
+    getSchedule(scope, connectorInstanceId) {
+      const person = sqlitePersonConnectionFilter(scope);
+      // REVIEWED-DYNAMIC: the former get-schedule-by-connector.sql with the person filter.
+      const row = [
+        ...iterateDynamicSqlAcknowledged<ScheduleSqliteRow>(
+          `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
+           FROM connector_schedules
+           WHERE connector_instance_id = ? AND ${person.sql}`,
+          [connectorInstanceId, ...person.binds]
+        ),
+      ].at(0);
       return row ? invalidations.annotate(rowToScheduleRecord(row)) : null;
     },
 
-    hasLegacySchedulerEventMarker(connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
+    hasLegacySchedulerEventMarker(scope, connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
       if (connectorInstanceId !== legacySchedulerDefaultInstanceId(connectorId)) {
         return false;
       }
+      const person = sqlitePersonConnectionFilter(scope);
       return hasLegacyMarkerPayload(
         iterateDynamicSqlAcknowledged<{ error: string | null }>(
           // REVIEWED-DYNAMIC: legacy marker evidence is intentionally
@@ -885,8 +1128,9 @@ export function createSqliteSchedulerStore(): SchedulerStore {
           `SELECT error FROM run_history
            WHERE connector_id = ? AND connector_instance_id = ? AND run_id IS NULL
              AND scheduler_managed AND substr(error, 1, length(?)) = ?
-             AND (? IS NULL OR completed_at > ?)`,
-          [connectorId, connectorInstanceId, prefix, prefix, sinceCompletedAt, sinceCompletedAt]
+             AND (? IS NULL OR completed_at > ?)
+             AND ${person.sql}`,
+          [connectorId, connectorInstanceId, prefix, prefix, sinceCompletedAt, sinceCompletedAt, ...person.binds]
         ),
         prefix,
         reasonClass
@@ -898,17 +1142,31 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       return allowUnboundedReadAcknowledged<ActiveRunRecord>(referenceQueries.controllerListActiveRuns);
     },
 
+    listAllActiveRuns(system: SystemScope) {
+      requireSystemScope(system);
+      // REVIEWED-BOUNDED: at most one row per configured connector instance.
+      return allowUnboundedReadAcknowledged<ActiveRunRecord>(referenceQueries.controllerListActiveRuns);
+    },
+
     listLastRunTimes() {
       return allowUnboundedReadAcknowledged<SchedulerLastRunTimeRecord>(
         referenceQueries.controllerListSchedulerLastRunTimes
       );
     },
 
-    listLastRunTimesByConnectionIds(connectorInstanceIds) {
+    listAllLastRunTimes(system: SystemScope) {
+      requireSystemScope(system);
+      return allowUnboundedReadAcknowledged<SchedulerLastRunTimeRecord>(
+        referenceQueries.controllerListSchedulerLastRunTimes
+      );
+    },
+
+    listLastRunTimesByConnectionIds(scope, connectorInstanceIds) {
       const chunks = connectionIdChunks(connectorInstanceIds);
       if (chunks.length === 0) {
         return [];
       }
+      const person = sqlitePersonConnectionFilter(scope);
       const rows: SchedulerLastRunTimeRecord[] = [];
       for (const ids of chunks) {
         // REVIEWED-DYNAMIC: SQLite has no bound array type; membership is a
@@ -918,8 +1176,9 @@ export function createSqliteSchedulerStore(): SchedulerStore {
             `SELECT connector_instance_id, connector_id, last_run_time_ms, updated_at
              FROM scheduler_last_run_times
              WHERE connector_instance_id IN (${sqliteMembershipPlaceholders(ids)})
+               AND ${person.sql}
              ORDER BY connector_id ASC, connector_instance_id ASC`,
-            ids
+            [...ids, ...person.binds]
           )
         );
       }
@@ -930,11 +1189,12 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
-    listLatestRunHistoryByConnectionIds(connectorInstanceIds, status = null) {
+    listLatestRunHistoryByConnectionIds(scope, connectorInstanceIds, status = null) {
       const chunks = connectionIdChunks(connectorInstanceIds);
       if (chunks.length === 0) {
         return [];
       }
+      const person = sqlitePersonConnectionFilter(scope);
       const rows: SchedulerRunHistoryRecord[] = [];
       for (const ids of chunks) {
         // REVIEWED-DYNAMIC: SQLite has no bound array type; this ranks one
@@ -962,10 +1222,11 @@ export function createSqliteSchedulerStore(): SchedulerStore {
                  AND status <> 'running'
                  AND scheduler_managed
                  AND (? IS NULL OR status = ?)
+                 AND ${person.sql}
             ) ranked
              WHERE row_rank = 1
              ORDER BY connector_id ASC, connector_instance_id ASC`,
-              [...ids, status, status]
+              [...ids, status, status, ...person.binds]
             ),
           ].map(rowToRunHistoryRecord)
         );
@@ -1097,11 +1358,43 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       }).rows.map(rowToRunHistoryRecord);
     },
 
-    listSchedules() {
+    listAllRunHistory(system: SystemScope, limit) {
+      requireSystemScope(system);
+      return getMany<SchedulerRunHistoryRow>(referenceQueries.controllerListRunHistory, [], {
+        limit,
+      }).rows.map(rowToRunHistoryRecord);
+    },
+
+    listSchedules(scope) {
+      const person = sqlitePersonConnectionFilter(scope);
       // REVIEWED-BOUNDED: connector_schedules holds at most one row per
       // configured connector instance; scan is bounded by instance count.
-      const rows = allowUnboundedReadAcknowledged<ScheduleSqliteRow>(referenceQueries.controllerListSchedules);
-      return rows.map(rowToScheduleRecord);
+      return [
+        ...iterateDynamicSqlAcknowledged<ScheduleSqliteRow>(
+          `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
+           FROM connector_schedules
+           WHERE ${person.sql}
+           ORDER BY connector_id ASC, connector_instance_id ASC`,
+          person.binds
+        ),
+      ].map(rowToScheduleRecord);
+    },
+
+    listAllSchedules(system: SystemScope) {
+      requireSystemScope(system);
+      // REVIEWED-BOUNDED: connector_schedules holds at most one row per
+      // configured connector instance; scan is bounded by instance count.
+      return [
+        ...iterateDynamicSqlAcknowledged<ScheduleSqliteRow & { readonly connection_owner: string | null }>(
+          `SELECT schedules.connector_instance_id, schedules.connector_id, schedules.interval_seconds,
+                  schedules.jitter_seconds, schedules.enabled, schedules.generation, schedules.created_at,
+                  schedules.updated_at, connections.owner_subject_id AS connection_owner
+           FROM connector_schedules AS schedules
+           LEFT JOIN connector_instances AS connections
+             ON connections.connector_instance_id = schedules.connector_instance_id
+           ORDER BY schedules.connector_id ASC, schedules.connector_instance_id ASC`
+        ),
+      ].map(rowToScheduleOwnerRecord);
     },
 
     listSchedulesByConnectionIds(connectorInstanceIds) {
@@ -1132,50 +1425,84 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       );
     },
 
-    bumpScheduleGenerations: bumpGenerations,
+    bumpScheduleGenerations(scope, connectorInstanceIds) {
+      const person = sqlitePersonConnectionFilter(scope);
+      // The person's schedules only. A schedule this skips is not the person's,
+      // so a change still pending for it stays pending.
+      invalidations.landed(
+        writeGenerations(
+          connectorInstanceIds,
+          `UPDATE connector_schedules SET generation = ? WHERE connector_instance_id = ? AND ${person.sql}`,
+          person.binds
+        )
+      );
+    },
 
-    reconcileScheduleInvalidations() {
+    renewScheduleGenerations: renewGenerations,
+
+    reconcileScheduleInvalidations(system: SystemScope) {
+      requireSystemScope(system);
       const ids = invalidations.ids();
       if (ids.length > 0) {
-        bumpGenerations(ids);
+        renewGenerations(system, ids);
       }
     },
 
-    setScheduleEnabled(connectorInstanceId, enabled, updatedAt) {
+    setScheduleEnabled(scope, connectorInstanceId, enabled, updatedAt) {
       const flag = enabled ? 1 : 0;
-      exec(referenceQueries.controllerUpdateScheduleEnabled, [flag, randomUUID(), flag, updatedAt, connectorInstanceId]);
+      const person = sqlitePersonConnectionFilter(scope);
+      // REVIEWED-DYNAMIC: the former update-schedule-enabled.sql with the person filter. The
+      // generation changes only when `enabled` flips.
+      execDynamicSqlAcknowledged(
+        `UPDATE connector_schedules
+         SET generation = CASE WHEN enabled <> ? THEN ? ELSE generation END,
+             enabled = ?,
+             updated_at = ?
+         WHERE connector_instance_id = ? AND ${person.sql}`,
+        [flag, randomUUID(), flag, updatedAt, connectorInstanceId, ...person.binds]
+      );
     },
 
-    updateSchedule(connectorInstanceId, patch) {
+    updateSchedule(scope, connectorInstanceId, patch) {
       const flag = patch.enabled ? 1 : 0;
-      exec(referenceQueries.controllerUpdateSchedule, [
-        patch.interval_seconds,
-        patch.jitter_seconds,
-        randomUUID(),
-        flag,
-        patch.updated_at,
-        connectorInstanceId,
-      ]);
+      const person = sqlitePersonConnectionFilter(scope);
+      // REVIEWED-DYNAMIC: the former update-schedule.sql with the person filter.
+      execDynamicSqlAcknowledged(
+        `UPDATE connector_schedules
+         SET interval_seconds = ?, jitter_seconds = ?, generation = ?, enabled = ?, updated_at = ?
+         WHERE connector_instance_id = ? AND ${person.sql}`,
+        [
+          patch.interval_seconds,
+          patch.jitter_seconds,
+          randomUUID(),
+          flag,
+          patch.updated_at,
+          connectorInstanceId,
+          ...person.binds,
+        ]
+      );
     },
 
-    upsertActiveRun(record) {
+    upsertActiveRun(scope, record) {
+      const claim = sqliteActiveRunClaim(scope, record);
       return withConnectorLifecycleLockSync(connectorLifecycleDataDir(), record.connector_id, () => {
         assertConnectorLifecycleAvailable(connectorLifecycleDataDir(), record.connector_id);
-        // Fail closed: a live row already present for the connector instance
-        // must preserve the incumbent row rather than replacing it.
-        const result = exec(referenceQueries.controllerUpsertActiveRun, activeRunInsertParameters(record));
-        return result.changes > 0;
+        // REVIEWED-DYNAMIC: built by sqliteActiveRunClaim; every value is bound.
+        return execDynamicSqlAcknowledged(claim.sql, claim.binds).changes > 0;
       });
     },
 
-    resetStateAndUpsertActiveRun(record) {
-      const connectorInstanceId = record.connector_instance_id ?? record.connector_id;
+    resetStateAndUpsertActiveRun(scope, record) {
+      const reset = sqliteResetCursorsStatement(scope, record.connector_instance_id ?? record.connector_id);
+      const claim = sqliteActiveRunClaim(scope, record);
       return withConnectorLifecycleLockSync(connectorLifecycleDataDir(), record.connector_id, () => {
         assertConnectorLifecycleAvailable(connectorLifecycleDataDir(), record.connector_id);
         try {
           return writeTransaction(() => {
-            exec(referenceQueries.controllerResetConnectorStateByInstance, [connectorInstanceId]);
-            const result = exec(referenceQueries.controllerUpsertActiveRun, activeRunInsertParameters(record));
+            // REVIEWED-DYNAMIC: the former reset-connector-state-by-instance.sql with the person filter.
+            execDynamicSqlAcknowledged(reset.sql, reset.binds);
+            // REVIEWED-DYNAMIC: built by sqliteActiveRunClaim; every value is bound.
+            const result = execDynamicSqlAcknowledged(claim.sql, claim.binds);
             if (result.changes === 0) throw new ActiveRunConflictRollback();
             return true;
           });
@@ -1186,20 +1513,40 @@ export function createSqliteSchedulerStore(): SchedulerStore {
       });
     },
 
-    upsertLastRunTime(connectorInstanceId, lastRunTimeMs, updatedAt, connectorId = connectorInstanceId) {
-      exec(referenceQueries.controllerUpsertSchedulerLastRunTime, [
-        connectorInstanceId,
-        connectorId,
-        lastRunTimeMs,
-        updatedAt,
-      ]);
+    upsertLastRunTime(scope, connectorInstanceId, lastRunTimeMs, updatedAt, connectorId = connectorInstanceId) {
+      const person = sqlitePersonConnectionFilter(scope, "?");
+      // REVIEWED-DYNAMIC: the former upsert-scheduler-last-run-time.sql with the person filter.
+      const result = execDynamicSqlAcknowledged(
+        `INSERT INTO scheduler_last_run_times(connector_instance_id, connector_id, last_run_time_ms, updated_at)
+         SELECT ?, ?, ?, ? WHERE ${person.sql}
+         ON CONFLICT(connector_instance_id) DO UPDATE SET
+           connector_id = excluded.connector_id,
+           last_run_time_ms = excluded.last_run_time_ms,
+           updated_at = excluded.updated_at`,
+        [connectorInstanceId, connectorId, lastRunTimeMs, updatedAt, connectorInstanceId, ...person.binds]
+      );
+      if (result.changes === 0) {
+        throw refusedConnection(connectorInstanceId);
+      }
     },
+  };
+}
+
+/** The PostgreSQL form of `sqliteActiveRunClaim`, for `client.query` or `postgresQuery`. */
+function postgresActiveRunClaim(scope: PersonScope, record: ActiveRunRecord): { sql: string; params: (string | number)[] } {
+  const person = postgresPersonConnectionFilter(scope, 8, "$1::text");
+  return {
+    params: [...activeRunInsertParameters(record), person.param],
+    sql: `INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation)
+          SELECT $1::text, $2::text, $3::text, $4::text, $5::text, $6::text, $7::integer WHERE ${person.sql}
+          ON CONFLICT (connector_instance_id) DO NOTHING`,
   };
 }
 
 export function createPostgresSchedulerStore(): SchedulerStore {
   const invalidations = createPendingInvalidations();
-  async function bumpGenerations(connectorInstanceIds: readonly string[]): Promise<void> {
+  async function renewGenerations(system: SystemScope, connectorInstanceIds: readonly string[]): Promise<void> {
+    requireSystemScope(system);
     try {
       await postgresQuery("UPDATE connector_schedules SET generation = $1 WHERE connector_instance_id = ANY($2::text[])", [
         randomUUID(),
@@ -1214,12 +1561,13 @@ export function createPostgresSchedulerStore(): SchedulerStore {
   // biome-ignore assist/source/useSortedKeys: Store verbs follow the lifecycle order documented by SchedulerStore.
   return {
     // `actor_type = 'runtime'`: the scheduler's own append is a server run by
-    // construction (see insert-run-history.sql, the SQLite twin). An existing
-    // value, the spine terminal event's actor, is kept; only a NULL is filled.
-    async appendRunHistory(record) {
+    // construction (see the SQLite twin). An existing value, the spine
+    // terminal event's actor, is kept; only a NULL is filled.
+    async appendRunHistory(scope, record) {
       const connectorInstanceId = requireRunHistoryConnectorInstanceId(record);
       rejectEmptyRunHistoryRunId(record);
-      await postgresQuery(
+      const person = postgresPersonConnectionFilter(scope, 18, "$1::text");
+      const result = await postgresQuery(
         `INSERT INTO run_history(
            connector_instance_id,
            connector_id,
@@ -1240,7 +1588,10 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            attempt,
            scheduler_managed,
            actor_type
-         ) VALUES($1, $2, $3::jsonb, $4, $5, $6, $7::jsonb, $8::jsonb, $9::jsonb, $10, $11, $12, $13, $14, $15, $16, $17, true, 'runtime')
+         )
+         SELECT $1::text, $2::text, $3::jsonb, $4::text, $5::integer, $6::integer, $7::jsonb, $8::jsonb, $9::jsonb,
+                $10::text, $11::text, $12::text, $13::text, $14::text, $15::text, $16::text, $17::integer, true, 'runtime'
+         WHERE ${person.sql}
          ON CONFLICT(run_id, connector_instance_id) WHERE run_id IS NOT NULL DO UPDATE SET
            source_json = excluded.source_json,
            status = excluded.status,
@@ -1275,16 +1626,23 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           record.completedAt,
           record.error ?? null,
           record.attempt,
+          person.param,
         ]
       );
+      if ((result.rowCount ?? 0) === 0) {
+        throw refusedConnection(connectorInstanceId);
+      }
     },
 
-    async createSchedule(record) {
+    async createSchedule(scope, record) {
       const connectorInstanceId = record.connector_instance_id ?? record.connector_id;
-      await postgresQuery(
+      const person = postgresPersonConnectionFilter(scope, 9, "$1::text");
+      const result = await postgresQuery(
         `INSERT INTO connector_schedules(
            connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, created_at, updated_at, generation
-         ) VALUES($1, $2, $3, $4, $5, $6, $7, $8)`,
+         )
+         SELECT $1::text, $2::text, $3::integer, $4::integer, $5::boolean, $6::text, $7::text, $8::text
+         WHERE ${person.sql}`,
         [
           connectorInstanceId,
           record.connector_id,
@@ -1294,13 +1652,20 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           record.created_at,
           record.updated_at,
           randomUUID(),
+          person.param,
         ]
       );
+      if ((result.rowCount ?? 0) === 0) {
+        throw refusedConnection(connectorInstanceId);
+      }
     },
 
-    async admitSourceWebhookRun(input) {
+    async admitSourceWebhookRun(scope, input) {
+      requireSourceEventOwner(scope, input);
+      const claim = postgresActiveRunClaim(scope, input.active_run);
       try {
         return await withPostgresTransaction(async (client) => {
+
           const genericClaim = await client.query(
             `INSERT INTO source_webhook_events(source_id, event_id, body_hash, received_at)
              VALUES($1, $2, $3, $4)
@@ -1361,13 +1726,7 @@ export function createPostgresSchedulerStore(): SchedulerStore {
             return sourceWebhookReplayOutcome(receipt, input);
           }
 
-          const activeRun = await client.query(
-            `INSERT INTO controller_active_runs(
-               connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation
-             ) VALUES($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (connector_instance_id) DO NOTHING`,
-            activeRunInsertParameters(input.active_run)
-          );
+          const activeRun = await client.query(claim.sql, claim.params);
           if ((activeRun.rowCount ?? 0) === 0) {
             // The transaction rolls back the fresh receipt, preserving the
             // invariant that every receipt names a real durable admission.
@@ -1383,7 +1742,22 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       }
     },
 
-    async deleteActiveRun(connectorInstanceId, runId) {
+    async deleteActiveRun(scope, connectorInstanceId, runId) {
+      const person = postgresPersonConnectionFilter(scope, 3, ACTIVE_RUN_CONNECTION);
+      await postgresQuery(
+        `DELETE FROM controller_active_runs
+         WHERE run_id = $1
+           AND (
+             connector_instance_id = $2
+             OR (connector_instance_id IS NULL AND connector_id = $2)
+           )
+           AND ${person.sql}`,
+        [runId, connectorInstanceId, person.param]
+      );
+    },
+
+    async releaseActiveRunClaim(system: SystemScope, connectorInstanceId, runId) {
+      requireSystemScope(system);
       await postgresQuery(
         `DELETE FROM controller_active_runs
          WHERE run_id = $1
@@ -1395,16 +1769,21 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
-    async deleteSchedule(connectorInstanceId) {
-      await postgresQuery("DELETE FROM connector_schedules WHERE connector_instance_id = $1", [connectorInstanceId]);
+    async deleteSchedule(scope, connectorInstanceId) {
+      const person = postgresPersonConnectionFilter(scope, 2);
+      await postgresQuery(`DELETE FROM connector_schedules WHERE connector_instance_id = $1 AND ${person.sql}`, [
+        connectorInstanceId,
+        person.param,
+      ]);
     },
 
-    async getActiveRun(connectorInstanceId) {
+    async getActiveRun(scope, connectorInstanceId) {
+      const person = postgresPersonConnectionFilter(scope, 2);
       const result = await postgresQuery(
         `SELECT connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation
          FROM controller_active_runs
-         WHERE connector_instance_id = $1`,
-        [connectorInstanceId]
+         WHERE connector_instance_id = $1 AND ${person.sql}`,
+        [connectorInstanceId, person.param]
       );
       return result.rows[0] ? (result.rows[0] as ActiveRunRecord) : null;
     },
@@ -1421,7 +1800,8 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return result.rows[0] ? (result.rows[0] as SourceWebhookRunReceipt) : null;
     },
 
-    async getLatestRunHistoryForConnection(connectorInstanceId, status = null) {
+    async getLatestRunHistoryForConnection(scope, connectorInstanceId, status = null) {
+      const person = postgresPersonConnectionFilter(scope, 3);
       const result = await postgresQuery(
         `SELECT
            id,
@@ -1448,9 +1828,10 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            AND status <> 'running'
            AND scheduler_managed
            AND ($2::text IS NULL OR status = $2)
+           AND ${person.sql}
          ORDER BY completed_at DESC, id DESC
          LIMIT 1`,
-        [connectorInstanceId, status]
+        [connectorInstanceId, status, person.param]
       );
       return result.rows[0] ? rowToRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
@@ -1481,46 +1862,61 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
 
-    async getProductRunHistoryForConnectionRunId(connectorInstanceId, runId) {
+    async getProductRunHistoryForConnectionRunId(scope, connectorInstanceId, runId) {
+      const person = postgresPersonConnectionFilter(scope, 3);
       const result = await postgresQuery(
         `SELECT ${PRODUCT_RUN_HISTORY_COLUMNS}
          FROM run_history
          WHERE connector_instance_id = $1
            AND run_id = $2
+           AND ${person.sql}
          ORDER BY id DESC
          LIMIT 1`,
-        [connectorInstanceId, runId]
+        [connectorInstanceId, runId, person.param]
       );
       return result.rows[0] ? rowToProductRunHistoryRecord(result.rows[0] as SchedulerRunHistoryRow) : null;
     },
 
-    async getSchedule(connectorInstanceId) {
+    async getSchedule(scope, connectorInstanceId) {
+      const person = postgresPersonConnectionFilter(scope, 2);
       const result = await postgresQuery(
         `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
          FROM connector_schedules
-         WHERE connector_instance_id = $1`,
-        [connectorInstanceId]
+         WHERE connector_instance_id = $1 AND ${person.sql}`,
+        [connectorInstanceId, person.param]
       );
       return result.rows[0]
         ? invalidations.annotate(rowToScheduleRecord(result.rows[0] as ScheduleSqliteRow))
         : null;
     },
 
-    async hasLegacySchedulerEventMarker(connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
+    async hasLegacySchedulerEventMarker(scope, connectorId, connectorInstanceId, prefix, reasonClass, sinceCompletedAt) {
       if (connectorInstanceId !== legacySchedulerDefaultInstanceId(connectorId)) {
         return false;
       }
+      const person = postgresPersonConnectionFilter(scope, 5);
       const result = await postgresQuery(
         `SELECT error FROM run_history
          WHERE connector_id = $1 AND connector_instance_id = $2 AND run_id IS NULL
            AND scheduler_managed AND LEFT(error, LENGTH($3)) = $3
-           AND ($4::text IS NULL OR completed_at > $4::text)`,
-        [connectorId, connectorInstanceId, prefix, sinceCompletedAt]
+           AND ($4::text IS NULL OR completed_at > $4::text)
+           AND ${person.sql}`,
+        [connectorId, connectorInstanceId, prefix, sinceCompletedAt, person.param]
       );
       return hasLegacyMarkerPayload(result.rows as Array<{ error: string | null }>, prefix, reasonClass);
     },
 
     async listActiveRuns() {
+      const result = await postgresQuery(
+        `SELECT connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation
+         FROM controller_active_runs
+         ORDER BY connector_id, connector_instance_id`
+      );
+      return result.rows as ActiveRunRecord[];
+    },
+
+    async listAllActiveRuns(system: SystemScope) {
+      requireSystemScope(system);
       const result = await postgresQuery(
         `SELECT connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation
          FROM controller_active_runs
@@ -1538,11 +1934,22 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return result.rows as SchedulerLastRunTimeRecord[];
     },
 
-    async listLastRunTimesByConnectionIds(connectorInstanceIds) {
+    async listAllLastRunTimes(system: SystemScope) {
+      requireSystemScope(system);
+      const result = await postgresQuery(
+        `SELECT connector_instance_id, connector_id, last_run_time_ms, updated_at
+         FROM scheduler_last_run_times
+         ORDER BY connector_id, connector_instance_id`
+      );
+      return result.rows as SchedulerLastRunTimeRecord[];
+    },
+
+    async listLastRunTimesByConnectionIds(scope, connectorInstanceIds) {
       const chunks = connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE);
       if (chunks.length === 0) {
         return [];
       }
+      const person = postgresPersonConnectionFilter(scope, 2, "times.connector_instance_id");
       const rows: SchedulerLastRunTimeRecord[] = [];
       for (const ids of chunks) {
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
@@ -1550,8 +1957,9 @@ export function createPostgresSchedulerStore(): SchedulerStore {
           `SELECT times.connector_instance_id, times.connector_id, times.last_run_time_ms, times.updated_at
          FROM unnest($1::text[]) AS input(connector_instance_id)
          JOIN scheduler_last_run_times AS times USING (connector_instance_id)
+         WHERE ${person.sql}
          ORDER BY times.connector_id ASC, times.connector_instance_id ASC`,
-          [ids]
+          [ids, person.param]
         );
         rows.push(
           ...(result.rows as SchedulerLastRunTimeRecord[]).map((row) => ({
@@ -1567,11 +1975,12 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
-    async listLatestRunHistoryByConnectionIds(connectorInstanceIds, status = null) {
+    async listLatestRunHistoryByConnectionIds(scope, connectorInstanceIds, status = null) {
       const chunks = connectionIdChunksOfSize(connectorInstanceIds, POSTGRES_CONNECTION_ID_BATCH_SIZE);
       if (chunks.length === 0) {
         return [];
       }
+      const person = postgresPersonConnectionFilter(scope, 3, "history.connector_instance_id");
       const rows: SchedulerRunHistoryRecord[] = [];
       for (const ids of chunks) {
         // biome-ignore lint/performance/noAwaitInLoops: bounded chunks preserve deterministic result order.
@@ -1605,12 +2014,13 @@ export function createPostgresSchedulerStore(): SchedulerStore {
            WHERE history.status <> 'running'
              AND history.scheduler_managed
              AND ($2::text IS NULL OR history.status = $2)
+             AND ${person.sql}
          )
          SELECT ${SCHEDULER_RUN_HISTORY_COLUMNS}
          FROM scoped_history
          WHERE row_rank = 1
          ORDER BY connector_id ASC, connector_instance_id ASC`,
-          [ids, status]
+          [ids, status, person.param]
         );
         rows.push(...(result.rows as SchedulerRunHistoryRow[]).map(rowToRunHistoryRecord));
       }
@@ -1743,13 +2153,70 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       return (result.rows as SchedulerRunHistoryRow[]).map(rowToRunHistoryRecord);
     },
 
-    async listSchedules() {
+    async listAllRunHistory(system: SystemScope, limit) {
+      requireSystemScope(system);
+      const boundedLimit = Math.max(1, Math.min(5000, Math.trunc(limit)));
+      const result = await postgresQuery(
+        `SELECT
+           id,
+           connector_instance_id,
+           connector_id,
+           source_json,
+           status,
+           records_emitted,
+           reported_records_emitted,
+           checkpoint_summary_json,
+           known_gaps_json,
+           connector_error_json,
+           run_id,
+           trace_id,
+           failure_reason,
+           terminal_reason,
+           started_at,
+           completed_at,
+           error,
+           attempt,
+           scheduler_managed
+         FROM (
+           SELECT *
+           FROM run_history
+           WHERE status <> 'running'
+             AND scheduler_managed
+           ORDER BY completed_at DESC, id DESC
+           LIMIT $1
+         ) rows
+         ORDER BY completed_at ASC, id ASC`,
+        [boundedLimit]
+      );
+      return (result.rows as SchedulerRunHistoryRow[]).map(rowToRunHistoryRecord);
+    },
+
+    async listSchedules(scope) {
+      const person = postgresPersonConnectionFilter(scope, 1);
       const result = await postgresQuery(
         `SELECT connector_instance_id, connector_id, interval_seconds, jitter_seconds, enabled, generation, created_at, updated_at
          FROM connector_schedules
-         ORDER BY connector_id, connector_instance_id`
+         WHERE ${person.sql}
+         ORDER BY connector_id, connector_instance_id`,
+        [person.param]
       );
       return (result.rows as ScheduleSqliteRow[]).map(rowToScheduleRecord);
+    },
+
+    async listAllSchedules(system: SystemScope) {
+      requireSystemScope(system);
+      const result = await postgresQuery(
+        `SELECT schedules.connector_instance_id, schedules.connector_id, schedules.interval_seconds,
+                schedules.jitter_seconds, schedules.enabled, schedules.generation, schedules.created_at,
+                schedules.updated_at, connections.owner_subject_id AS connection_owner
+         FROM connector_schedules AS schedules
+         LEFT JOIN connector_instances AS connections
+           ON connections.connector_instance_id = schedules.connector_instance_id
+         ORDER BY schedules.connector_id, schedules.connector_instance_id`
+      );
+      return (result.rows as (ScheduleSqliteRow & { readonly connection_owner: string | null })[]).map(
+        rowToScheduleOwnerRecord
+      );
     },
 
     async listSchedulesByConnectionIds(connectorInstanceIds) {
@@ -1778,27 +2245,50 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       );
     },
 
-    bumpScheduleGenerations: bumpGenerations,
+    async bumpScheduleGenerations(scope, connectorInstanceIds) {
+      const person = postgresPersonConnectionFilter(scope, 3);
+      let changed: string[];
+      try {
+        const result = await postgresQuery(
+          `UPDATE connector_schedules SET generation = $1
+           WHERE connector_instance_id = ANY($2::text[]) AND ${person.sql}
+           RETURNING connector_instance_id`,
+          [randomUUID(), [...connectorInstanceIds], person.param]
+        );
+        changed = (result.rows as { connector_instance_id: string }[]).map((row) => row.connector_instance_id);
+      } catch (err) {
+        invalidations.failed(connectorInstanceIds);
+        throw err;
+      }
+      // The person's schedules only. A schedule this skips is not the person's,
+      // so a change still pending for it stays pending.
+      invalidations.landed(changed);
+    },
 
-    async reconcileScheduleInvalidations() {
+    renewScheduleGenerations: renewGenerations,
+
+    async reconcileScheduleInvalidations(system: SystemScope) {
+      requireSystemScope(system);
       const ids = invalidations.ids();
       if (ids.length > 0) {
-        await bumpGenerations(ids);
+        await renewGenerations(system, ids);
       }
     },
 
-    async setScheduleEnabled(connectorInstanceId, enabled, updatedAt) {
+    async setScheduleEnabled(scope, connectorInstanceId, enabled, updatedAt) {
+      const person = postgresPersonConnectionFilter(scope, 5);
       await postgresQuery(
         `UPDATE connector_schedules
          SET generation = CASE WHEN enabled IS DISTINCT FROM $1::boolean THEN $2 ELSE generation END,
              enabled = $1::boolean,
              updated_at = $3
-         WHERE connector_instance_id = $4`,
-        [enabled, randomUUID(), updatedAt, connectorInstanceId]
+         WHERE connector_instance_id = $4 AND ${person.sql}`,
+        [enabled, randomUUID(), updatedAt, connectorInstanceId, person.param]
       );
     },
 
-    async updateSchedule(connectorInstanceId, patch) {
+    async updateSchedule(scope, connectorInstanceId, patch) {
+      const person = postgresPersonConnectionFilter(scope, 7);
       await postgresQuery(
         `UPDATE connector_schedules
          SET interval_seconds = $1,
@@ -1806,48 +2296,37 @@ export function createPostgresSchedulerStore(): SchedulerStore {
              generation = $3,
              enabled = $4::boolean,
              updated_at = $5
-         WHERE connector_instance_id = $6`,
-        [patch.interval_seconds, patch.jitter_seconds, randomUUID(), patch.enabled, patch.updated_at, connectorInstanceId]
+         WHERE connector_instance_id = $6 AND ${person.sql}`,
+        [
+          patch.interval_seconds,
+          patch.jitter_seconds,
+          randomUUID(),
+          patch.enabled,
+          patch.updated_at,
+          connectorInstanceId,
+          person.param,
+        ]
       );
     },
 
-    async upsertActiveRun(record) {
+    async upsertActiveRun(scope, record) {
+      const claim = postgresActiveRunClaim(scope, record);
       return await withConnectorLifecycleLock(connectorLifecycleDataDir(), record.connector_id, async () => {
         assertConnectorLifecycleAvailable(connectorLifecycleDataDir(), record.connector_id);
-        const result = await postgresQuery(
-          `INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation)
-         VALUES($1, $2, $3, $4, $5, $6, $7)
-      ON CONFLICT (connector_instance_id) DO NOTHING`,
-          [
-            record.connector_instance_id ?? record.connector_id,
-            record.connector_id,
-            record.run_id,
-            record.trace_id,
-            record.scenario_id,
-            record.started_at,
-            record.run_generation,
-          ]
-        );
+        const result = await postgresQuery(claim.sql, claim.params);
         return (result.rowCount ?? 0) > 0;
       });
     },
 
-    async resetStateAndUpsertActiveRun(record) {
-      const connectorInstanceId = record.connector_instance_id ?? record.connector_id;
+    async resetStateAndUpsertActiveRun(scope, record) {
+      const reset = postgresResetCursorsStatement(scope, record.connector_instance_id ?? record.connector_id);
+      const claim = postgresActiveRunClaim(scope, record);
       return await withConnectorLifecycleLock(connectorLifecycleDataDir(), record.connector_id, async () => {
         assertConnectorLifecycleAvailable(connectorLifecycleDataDir(), record.connector_id);
         try {
           await withPostgresTransaction(async (client) => {
-            await client.query(
-              "DELETE FROM connector_state WHERE connector_instance_id = $1 AND stream <> '$collection_scope'",
-              [connectorInstanceId]
-            );
-            const result = await client.query(
-              `INSERT INTO controller_active_runs(connector_instance_id, connector_id, run_id, trace_id, scenario_id, started_at, run_generation)
-               VALUES($1, $2, $3, $4, $5, $6, $7)
-               ON CONFLICT (connector_instance_id) DO NOTHING`,
-              activeRunInsertParameters(record)
-            );
+            await client.query(reset.sql, [...reset.params]);
+            const result = await client.query(claim.sql, claim.params);
             if ((result.rowCount ?? 0) === 0) throw new ActiveRunConflictRollback();
           });
           return true;
@@ -1858,16 +2337,20 @@ export function createPostgresSchedulerStore(): SchedulerStore {
       });
     },
 
-    async upsertLastRunTime(connectorInstanceId, lastRunTimeMs, updatedAt, connectorId = connectorInstanceId) {
-      await postgresQuery(
+    async upsertLastRunTime(scope, connectorInstanceId, lastRunTimeMs, updatedAt, connectorId = connectorInstanceId) {
+      const person = postgresPersonConnectionFilter(scope, 5, "$1::text");
+      const result = await postgresQuery(
         `INSERT INTO scheduler_last_run_times(connector_instance_id, connector_id, last_run_time_ms, updated_at)
-         VALUES($1, $2, $3, $4)
+         SELECT $1::text, $2::text, $3::bigint, $4::text WHERE ${person.sql}
          ON CONFLICT(connector_instance_id) DO UPDATE SET
            connector_id = EXCLUDED.connector_id,
            last_run_time_ms = EXCLUDED.last_run_time_ms,
            updated_at = EXCLUDED.updated_at`,
-        [connectorInstanceId, connectorId, lastRunTimeMs, updatedAt]
+        [connectorInstanceId, connectorId, lastRunTimeMs, updatedAt, person.param]
       );
+      if ((result.rowCount ?? 0) === 0) {
+        throw refusedConnection(connectorInstanceId);
+      }
     },
   };
 }
@@ -1892,10 +2375,10 @@ export function createSchedulerStore(): SchedulerStore {
  * Throws when the write fails: the process must not start dispatching over
  * generations that dead work could still match.
  */
-export async function invalidateAdmittedWorkAtBoot(store: SchedulerStore): Promise<void> {
-  const ids = (await store.listSchedules()).map((schedule) => schedule.connector_instance_id);
+export async function invalidateAdmittedWorkAtBoot(store: SchedulerStore, system: SystemScope): Promise<void> {
+  const ids = (await store.listAllSchedules(system)).map((schedule) => schedule.connector_instance_id);
   if (ids.length > 0) {
-    await store.bumpScheduleGenerations?.(ids);
+    await store.renewScheduleGenerations?.(system, ids);
   }
 }
 

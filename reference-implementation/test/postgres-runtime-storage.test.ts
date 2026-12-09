@@ -1414,7 +1414,7 @@ if (POSTGRES_URL) {
 
       const schedulerStore = createSchedulerStore();
       const scheduleCreatedAt = new Date().toISOString();
-      await schedulerStore.createSchedule({
+      await schedulerStore.createSchedule(scopeFor(ownerSubjectId), {
         connector_id: connectorId,
         created_at: scheduleCreatedAt,
         enabled: true,
@@ -1422,12 +1422,12 @@ if (POSTGRES_URL) {
         jitter_seconds: 5,
         updated_at: scheduleCreatedAt,
       });
-      const schedule = await schedulerStore.getSchedule(connectorId);
+      const schedule = await schedulerStore.getSchedule(scopeFor(ownerSubjectId), connectorId);
       assert.ok(schedule, "schedule must exist after creation");
       assert.equal(schedule.interval_seconds, 60);
-      await schedulerStore.setScheduleEnabled(connectorId, false, new Date().toISOString());
-      assert.equal((await schedulerStore.getSchedule(connectorId))?.enabled, false);
-      await schedulerStore.upsertActiveRun({
+      await schedulerStore.setScheduleEnabled(scopeFor(ownerSubjectId), connectorId, false, new Date().toISOString());
+      assert.equal((await schedulerStore.getSchedule(scopeFor(ownerSubjectId), connectorId))?.enabled, false);
+      await schedulerStore.upsertActiveRun(scopeFor(ownerSubjectId), {
         connector_id: connectorId,
         run_generation: 1,
         run_id: `run_${suffix}`,

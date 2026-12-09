@@ -20,6 +20,7 @@ import test from "node:test";
 import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
   createPostgresConnectorInstanceCredentialStore,
@@ -53,6 +54,7 @@ const WRONG_CREDENTIAL_KEY = "scheduler-owner-isolation-wrong-key";
 const BLANK_OWNER_FAILURE_RE = /ownerSubjectId is required and must be nonblank/u;
 const OWNER_MISMATCH_FAILURE_RE = /does not belong to owner/u;
 const DECRYPT_FAILURE_RE = /credential_decrypt_failed/u;
+const MARKER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const MARKER_DEFAULT_INSTANCE = makeDefaultAccountConnectorInstanceId("owner_local", CONNECTOR_ID);
 const MARKER_PREFIX = "schedule.back_off.started:";
 const MARKER_REASON = "terminal:authentication_error";
@@ -185,8 +187,8 @@ function makeSchedule(
     connectorPath,
     intervalMs: 60_000,
     manifest: BACKGROUND_SAFE_MANIFEST,
-    ownerSubjectId,
     ownerToken,
+    scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_session"),
   };
 }
 
@@ -407,7 +409,7 @@ function legacyMarkerRecord({
   completedAt: string;
   error: string;
   runId?: string | null;
-}): Parameters<SchedulerStore["appendRunHistory"]>[0] {
+}): Parameters<SchedulerStore["appendRunHistory"]>[1] {
   return {
     attempt: 0,
     checkpointSummary: null,
@@ -437,6 +439,7 @@ async function assertLegacyMarkerProbe(store: SchedulerStore): Promise<void> {
   for (let index = 0; index < 501; index += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: the ordered 501-row prefix proves the uncapped durable scan.
     await store.appendRunHistory(
+      MARKER_SCOPE,
       legacyMarkerRecord({
         completedAt: "2026-08-11T12:00:00.000Z",
         error: `${MARKER_PREFIX} malformed-${index}`,
@@ -444,15 +447,18 @@ async function assertLegacyMarkerProbe(store: SchedulerStore): Promise<void> {
     );
   }
   await store.appendRunHistory(
+    MARKER_SCOPE,
     legacyMarkerRecord({ completedAt: MARKER_COMPLETED_AT, error: `${MARKER_PREFIX} ${validPayload}` })
   );
   await store.appendRunHistory(
+    MARKER_SCOPE,
     legacyMarkerRecord({
       completedAt: "2026-08-11T12:00:11.000Z",
       error: `${MARKER_PREFIX} not-json "reason_class":"payload-only"`,
     })
   );
   await store.appendRunHistory(
+    MARKER_SCOPE,
     legacyMarkerRecord({
       completedAt: "2026-08-11T12:00:12.000Z",
       error: `${MARKER_PREFIX} ${JSON.stringify({ reason_class: "run-id-filter" })}`,
@@ -461,27 +467,27 @@ async function assertLegacyMarkerProbe(store: SchedulerStore): Promise<void> {
   );
 
   assert.equal(
-    await probe(CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, MARKER_REASON, null),
+    await probe(MARKER_SCOPE, CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, MARKER_REASON, null),
     true,
     "an uncapped marker scan must find a valid payload after 501 matching malformed rows"
   );
   assert.equal(
-    await probe(CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, "payload-only", null),
+    await probe(MARKER_SCOPE, CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, "payload-only", null),
     false,
     "prefix text containing reason_class is not a JSON marker payload"
   );
   assert.equal(
-    await probe(CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, "run-id-filter", null),
+    await probe(MARKER_SCOPE, CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, "run-id-filter", null),
     false,
     "a marker with a non-null run id is not legacy evidence"
   );
   assert.equal(
-    await probe(CONNECTOR_ID, `${MARKER_DEFAULT_INSTANCE}-other`, MARKER_PREFIX, MARKER_REASON, null),
+    await probe(MARKER_SCOPE, CONNECTOR_ID, `${MARKER_DEFAULT_INSTANCE}-other`, MARKER_PREFIX, MARKER_REASON, null),
     false,
     "non-default instance requests must not read the default marker"
   );
   assert.equal(
-    await probe(CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, MARKER_REASON, MARKER_COMPLETED_AT),
+    await probe(MARKER_SCOPE, CONNECTOR_ID, MARKER_DEFAULT_INSTANCE, MARKER_PREFIX, MARKER_REASON, MARKER_COMPLETED_AT),
     false,
     "completed_at comparison is strict committed-text ordering"
   );

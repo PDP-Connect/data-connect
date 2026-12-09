@@ -22,8 +22,10 @@ import { projectRunAutomationPolicy } from "../runtime/run-automation-policy.ts"
 import { createRunExecutor, type RunExecutorRuntimeState } from "../runtime/scheduler/run-executor.ts";
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/persists-only-committed-state";
 const CONNECTOR_INSTANCE_ID = "cin_persists_only_committed_state";
 
@@ -122,8 +124,8 @@ test("a succeeded scheduled run does not persist a cursor the runtime withheld",
       intervalMs: 60_000,
       manifest: MANIFEST,
       maxRetries: 0,
-      ownerSubjectId: "owner_local",
       ownerToken: "owner-token",
+      scope: OWNER_SCOPE,
     };
     await launchRun(schedule, false, projectRunAutomationPolicy({ refreshPolicy: null, triggerKind: "scheduled" }));
 

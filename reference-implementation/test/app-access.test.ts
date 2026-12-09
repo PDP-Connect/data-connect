@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -67,8 +68,8 @@ test("Apps and Activity agree on who is verified, from stored evidence only", as
         VALUES (?,?, 'disclosure.served','2026-11-24T10:00:00.000Z','2026-11-24T10:00:00.000Z','test',?,'client','c',?,'query','q','succeeded',?,'{}','1')`)
         .run(`parity_event_${index}`, 9000 + index, `parity_trace_${index}`, owner, entry.id);
     }
-    const apps = await spine.listAppAccessSqlite(owner, NOW);
-    const history = await readAppHistory(owner, { first: "2026-11-24", last: "2026-11-25", offset: 0 }, "sqlite");
+    const apps = await spine.listAppAccessSqlite(personScopeFromCheckedSubject(owner, "owner_session"), NOW);
+    const history = await readAppHistory(personScopeFromCheckedSubject(owner, "owner_session"), { first: "2026-11-24", last: "2026-11-25", offset: 0 }, "sqlite");
     assert.equal(history.mode, "days");
     if (history.mode !== "days") return;
     for (const entry of cases) {
@@ -224,7 +225,7 @@ test("SQLite resolves newest stored names, package names, and safe address fallb
             .prepare(sql)
             .run(...values)
         ),
-      () => spine.listAppAccessSqlite("identity_owner", NOW)
+      () => spine.listAppAccessSqlite(personScopeFromCheckedSubject("identity_owner", "owner_session"), NOW)
     );
   } finally {
     closeDb();
@@ -255,7 +256,7 @@ test("Postgres resolves newest stored names, package names, and safe address fal
             values
           );
         },
-        () => postgresListAppAccess("identity_owner", NOW)
+        () => postgresListAppAccess(personScopeFromCheckedSubject("identity_owner", "owner_session"), NOW)
       );
     }
   );
@@ -337,7 +338,7 @@ async function sqliteFixture() {
       .prepare(sql)
       .run(...values),
   );
-  return spine.listAppAccessSqlite("owner_apps", NOW);
+  return spine.listAppAccessSqlite(personScopeFromCheckedSubject("owner_apps", "owner_session"), NOW);
 }
 
 test("app access reads permission state, not the successful read outcome", async () => {
@@ -400,7 +401,7 @@ test("Postgres app access equals SQLite for the same persisted fixtures", {
           values,
         );
       });
-      assert.deepEqual(await postgresListAppAccess("owner_apps", NOW), expected);
+      assert.deepEqual(await postgresListAppAccess(personScopeFromCheckedSubject("owner_apps", "owner_session"), NOW), expected);
       await postgresQuery(`INSERT INTO grants(grant_id, subject_id, client_id, grant_json, access_mode, issued_at)
         VALUES ('empty_access', 'owner_apps', 'app', '{}', 'continuous', $1)`, [ISSUED]);
       for (const [eventType, at] of [
@@ -420,7 +421,7 @@ test("Postgres app access equals SQLite for the same persisted fixtures", {
             AND e.event_type IN ('disclosure.served', 'grant.revoked') GROUP BY e.connector_instance_id
         ) reads WHERE g.subject_id = $1`, values);
       const current = await postgresQuery<AppAccessEventRow>(APP_ACCESS_EVENTS_SQL, values);
-      const reading = await readAppReadingProjection("owner_apps",{first:"0001-01-01",last:"9999-12-30",offset:0},"postgres");
+      const reading = await readAppReadingProjection(personScopeFromCheckedSubject("owner_apps", "owner_session"),{first:"0001-01-01",last:"9999-12-30",offset:0},"postgres");
       assert.ok(current.rows.length > 0);
       const sorted = (rows: unknown[]) => rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
       assert.deepEqual(sorted(attachGrantLastReads(current.rows,reading.grants)), sorted(old.rows));
@@ -473,7 +474,7 @@ async function checkRemoval(
   }
   const deps = {
     authorizePackage: async () => undefined,
-    list: async () => spine.listAppAccess("owner_apps", NOW),
+    list: async () => spine.listAppAccess(personScopeFromCheckedSubject("owner_apps", "owner_session"), NOW),
     endAccess: (ids: { grantIds: string[]; packageIds: string[] }) => endAppAccess(scopeFor("owner_apps"), ids, { request_id: "remove-request" }),
   };
   await assert.rejects(removeAppAccess({ client_ids: ["app", "foreign_app"] }, deps), { status: 403 });
@@ -589,7 +590,7 @@ async function checkRemoval(
       [`many_grant_${index}`, `many_app_${index}`, ISSUED],
     );
   }
-  const complete = await spine.listAppAccess("owner_many_apps", NOW);
+  const complete = await spine.listAppAccess(personScopeFromCheckedSubject("owner_many_apps", "owner_session"), NOW);
   assert.equal(complete.length, 55, "the list includes registrations beyond the former 50-grant page");
   assert.equal(
     complete.every((app) => app.sources[0]?.in_force),
@@ -715,7 +716,7 @@ test("a multi-connection permission attributes reads to the right connection and
       occurred_at: "2026-11-24T01:00:00.000Z",
       data: { connector_instance_id: "cin_mail" },
     });
-    const apps = await spine.listAppAccess("owner_apps", NOW);
+    const apps = await spine.listAppAccess(personScopeFromCheckedSubject("owner_apps", "owner_session"), NOW);
     const app = apps.find((entry) => entry.client_id === "app");
     assert.ok(app);
     const mail = app.sources.find((source) => source.source.connection_id === "cin_mail");
@@ -804,12 +805,12 @@ async function checkMergedSources(write: Write, list: () => Promise<AppAccess[]>
   assert.deepEqual(revoked,['multi_service']);
 }
 test('SQLite merges service-only access using the owner connection inventory and removes exactly its permissions',async()=>{
-  initDb();try{await checkMergedSources(async(sql,values)=>getDb().prepare(sql).run(...values),()=>spine.listAppAccessSqlite('merge_owner',NOW));}finally{closeDb();}
+  initDb();try{await checkMergedSources(async(sql,values)=>getDb().prepare(sql).run(...values),()=>spine.listAppAccessSqlite(personScopeFromCheckedSubject('merge_owner', "owner_session"),NOW));}finally{closeDb();}
 });
 test('Postgres merges service-only access using the owner connection inventory and removes exactly its permissions',{skip:configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset"},async()=>{
   await withTemporaryPostgresDatabase({connectionString:configuredPostgresTestUrl!,databaseName:`dc_merge_${randomUUID().replaceAll('-','')}`,closeConnections:closePostgresStorage},async databaseUrl=>{
     await initPostgresStorage({backend:'postgres',databaseUrl});
-    await checkMergedSources(async(sql,values)=>{let i=0;return postgresQuery(sql.replaceAll('?',()=>`$${++i}`),values);},()=>postgresListAppAccess('merge_owner',NOW));
+    await checkMergedSources(async(sql,values)=>{let i=0;return postgresQuery(sql.replaceAll('?',()=>`$${++i}`),values);},()=>postgresListAppAccess(personScopeFromCheckedSubject('merge_owner', "owner_session"),NOW));
   });
 });
 

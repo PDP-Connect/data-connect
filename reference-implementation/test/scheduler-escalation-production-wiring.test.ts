@@ -28,9 +28,10 @@ import test from "node:test";
 
 import { closeDb, initDb } from "../server/db.ts";
 import { createReferenceSchedulerManager } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
 import { getDefaultSchedulerStore } from "../server/stores/scheduler-store.ts";
-import { CONNECTOR_ID, deferred, drain, HANG_GUARD, INSTANCE_ID, OWNER } from "./helpers/scheduler-stop-harness.ts";
+import { CONNECTOR_ID, deferred, drain, HANG_GUARD, INSTANCE_ID, OWNER, OWNER_SCOPE } from "./helpers/scheduler-stop-harness.ts";
 import { seedBackgroundSafeConnection, seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 
 const CASES = [
@@ -44,7 +45,7 @@ for (const { name, pushes, variant } of CASES) {
     initDb(":memory:");
     seedBackgroundSafeConnection(CONNECTOR_ID, INSTANCE_ID, OWNER);
     const store = getDefaultSchedulerStore();
-    await seedEnabledSchedule(store, CONNECTOR_ID, INSTANCE_ID);
+    await seedEnabledSchedule(OWNER_SCOPE, store, CONNECTOR_ID, INSTANCE_ID);
 
     const skipRecorded = deferred<void>();
     let manager!: ReturnType<typeof createReferenceSchedulerManager>;
@@ -59,7 +60,7 @@ for (const { name, pushes, variant } of CASES) {
           if (variant === "stop") {
             manager.stop();
           } else if (variant === "disable") {
-            store.setScheduleEnabled(INSTANCE_ID, false, new Date().toISOString());
+            store.setScheduleEnabled(OWNER_SCOPE, INSTANCE_ID, false, new Date().toISOString());
           }
           skipRecorded.resolve();
         }
@@ -128,7 +129,7 @@ for (const who of ["A", "B"] as const) {
     seedBackgroundSafeConnection(CONNECTOR_ID, CONNECTION.A, PERSON.A);
     seedBackgroundSafeConnection(CONNECTOR_ID, CONNECTION.B, PERSON.B);
     const store = getDefaultSchedulerStore();
-    await seedEnabledSchedule(store, CONNECTOR_ID, CONNECTION[who]);
+    await seedEnabledSchedule(personScopeFromCheckedSubject(PERSON[who], "owner_session"), store, CONNECTOR_ID, CONNECTION[who]);
 
     const skipRecorded = deferred<void>();
     const tokensFor: string[] = [];

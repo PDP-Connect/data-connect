@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 // Oracle for the connector runtime's retry against a NETWORK-LEVEL fetch
 // failure — distinct from `runtime-ingest-retryable-503.test.ts`, which covers
@@ -291,7 +292,7 @@ test("a retried ingest POST records one batch event and counts its rejections on
   const started = getDb()
     .prepare("SELECT connector_instance_id FROM spine_events WHERE run_id = ? AND event_type = 'run.started'")
     .get(runId) as { connector_instance_id: string };
-  const totals = await getRunRecordOutcomes({ connectionId: started.connector_instance_id, runId }, "owner_local");
+  const totals = await getRunRecordOutcomes({ connectionId: started.connector_instance_id, runId }, personScopeFromCheckedSubject("owner_local", "owner_session"));
   assert.equal(totals.rejected_in_batches, 1, "the one rejected record is counted once");
 });
 

@@ -9,7 +9,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { type PersonScope, postgresPersonConnectionFilter, systemScope } from "../server/person-scope.ts";
+import { type PersonScope, requirePersonScope, postgresPersonConnectionFilter, systemScope } from "../server/person-scope.ts";
 import {
   isPostgresReadIndexValid,
   postgresQuery,
@@ -80,10 +80,11 @@ export function mergeServedPairs(events: AppAccessEventRow[], reads: { grant_id:
 }
 
 export async function postgresListAppAccess(
-  subjectId: string,
+  scope: PersonScope,
   now = new Date().toISOString(),
   suppliedQuery?: typeof postgresQuery
 ): Promise<AppAccess[]> {
+  requirePersonScope(scope);
   const since = new Date(Date.parse(now) - 7 * 86_400_000).toISOString();
   // The event counts and the reading projection aggregate every served event; JIT only adds compile time to them
   // (see readAppReadingProjection). A caller-supplied `query` is used as given, even when it is `postgresQuery`
@@ -97,28 +98,28 @@ export async function postgresListAppAccess(
       `SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
       g.grant_json, g.storage_binding_json, g.trust_signal_json, c.metadata_json
       FROM grants g LEFT JOIN oauth_clients c ON c.client_id = g.client_id WHERE g.subject_id = $1`,
-      [subjectId]
+      [scope.personId]
     ),
-    queryEvents(recentOnly ? APP_ACCESS_RECENT_EVENTS_SQL : APP_ACCESS_EVENTS_SQL, [subjectId, since, now]),
+    queryEvents(recentOnly ? APP_ACCESS_RECENT_EVENTS_SQL : APP_ACCESS_EVENTS_SQL, [scope.personId, since, now]),
     query<AppAccessMemberRow>(
       `SELECT m.grant_id, m.package_id, p.package_json, p.created_at FROM grant_package_members m
       JOIN grants g ON g.grant_id = m.grant_id
       JOIN grant_packages p ON p.package_id = m.package_id AND p.subject_id = g.subject_id AND p.client_id = g.client_id
       WHERE g.subject_id = $1`,
-      [subjectId]
+      [scope.personId]
     ),
     query<AppAccessInstanceRow>(
       `SELECT client_id, handle, internal_id FROM pairwise_identity_handles
       WHERE subject_id = $1 AND kind = 'instance'`,
-      [subjectId]
+      [scope.personId]
     ),
     query<{ connector_id: string; connector_instance_id: string }>(
       "SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = $1",
-      [subjectId]
+      [scope.personId]
     ),
     query<{ client_id: string }>(CLIENT_DOMAIN_VERIFICATIONS_SQL),
     readAppReadingProjection(
-      subjectId,
+      scope,
       { first: "0001-01-01", last: "9999-12-30", offset: 0 },
       "postgres",
       suppliedQuery ? async (sql, values) => suppliedQuery(sql, values) : undefined
@@ -810,10 +811,10 @@ export async function postgresGetLatestRunEvent(
 
 export function postgresGetRunTerminalEvent(
   runId: string | null,
-  subjectId: string,
+  scope: PersonScope,
   connectionId: string | null = null
 ): Promise<LifecycleEventRow | null> {
-  return readRunTerminalEvent(runId, subjectId, connectionId);
+  return readRunTerminalEvent(runId, requirePersonScope(scope).personId, connectionId);
 }
 
 /** Instance-wide lifecycle lookup for background controller work. */
@@ -827,9 +828,10 @@ export function postgresGetInstanceRunTerminalEventForMaintenance(runId: string)
 // before spawn). Bounded by `LIMIT 1` like the terminal lookup above.
 export async function postgresGetRunStartedEvent(
   runId: string | null,
-  subjectId: string,
+  scope: PersonScope,
   connectionId: string | null = null
 ): Promise<LifecycleEventRow | null> {
+  requirePersonScope(scope);
   if (!runId) {
     return null;
   }
@@ -840,7 +842,7 @@ export async function postgresGetRunStartedEvent(
        AND ($2::text IS NULL OR ${runEventOwnerSql()} = $2)
      ORDER BY event_seq ASC
      LIMIT 1`,
-    [runId, connectionId, subjectId]
+    [runId, connectionId, scope.personId]
   );
   return result.rows[0] ?? null;
 }
@@ -877,9 +879,10 @@ export interface RunRecordOutcomesRow {
 
 export async function postgresGetRunRecordOutcomes(
   runId: string,
-  subjectId: string,
+  scope: PersonScope,
   connectionId: string
 ): Promise<RunRecordOutcomesRow | null> {
+  requirePersonScope(scope);
   // The run is the pair ($1 run id, $2 connection id), read for one person ($3); see the SQLite
   // mirror for how an event's connection is read and what an unattributed event does.
   const result = await postgresQuery<RunRecordOutcomesRow>(
@@ -917,7 +920,7 @@ export async function postgresGetRunRecordOutcomes(
             (SELECT COALESCE(jsonb_object_agg(stream_id, unaccounted), '{}'::jsonb)::text FROM evidence)
               AS unaccounted_json
      FROM batches`,
-    [runId, connectionId, subjectId]
+    [runId, connectionId, scope.personId]
   );
   return result.rows[0] ?? null;
 }

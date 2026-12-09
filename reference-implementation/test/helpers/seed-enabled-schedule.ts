@@ -2,19 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { getDb } from "../../server/db.ts";
+import type { PersonScope } from "../../server/person-scope.ts";
 import type { SchedulerStore } from "../../server/stores/scheduler-store.ts";
 
 // A scheduled launch re-reads the schedule's current `enabled` flag from the
 // durable store at final admission, so a test that drives `createScheduler`
 // against a real store must hold the enabled schedule it built the scheduler
-// from, as production does.
+// from, as production does. `scope` is the person who owns the connection.
 export async function seedEnabledSchedule(
+  scope: PersonScope,
   store: Pick<SchedulerStore, "createSchedule">,
   connectorId: string,
   connectorInstanceId: string,
 ): Promise<void> {
   const now = new Date().toISOString();
-  await store.createSchedule({
+  await store.createSchedule(scope, {
     connector_id: connectorId,
     connector_instance_id: connectorInstanceId,
     created_at: now,

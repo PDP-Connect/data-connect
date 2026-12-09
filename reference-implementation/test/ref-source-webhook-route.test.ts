@@ -13,13 +13,16 @@ import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
-import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import {
   createPostgresConnectorInstanceStore,
   createSqliteConnectorInstanceStore,
 } from "../server/stores/connector-instance-store.ts";
+import { createSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { resolveCredentialFreeFixtureRunEnv } from "./helpers/credential-free-run-fixture.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { eachBackend } from "./helpers/people/both-backends.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -912,4 +915,134 @@ test("source webhook route rejects bad structured target before claim or mutatio
       assert.equal(objectField(accepted.body, "ingest").records_accepted, 1);
     }
   );
+});
+
+test("a source webhook configured for person A cannot start a run of person B's connection", async () => {
+  const personA = "person_a_source_webhook";
+  const personB = "person_b_source_webhook";
+  const secret = "cross_person_source_secret";
+  const ownSourceId = "spotify-person-a";
+  const crossSourceId = "spotify-person-a-to-b";
+  const connectionA = "cin_spotify_person_a";
+  const connectionB = "cin_spotify_person_b";
+
+  await withRegisteredServer(
+    {
+      ownerSubjectId: personA,
+      secrets: JSON.stringify([
+        {
+          connector_id: "https://registry.pdpp.dev/connectors/spotify",
+          connector_instance_id: connectionA,
+          owner_subject_id: personA,
+          secret,
+          source_id: ownSourceId,
+        },
+        {
+          connector_id: "https://registry.pdpp.dev/connectors/spotify",
+          connector_instance_id: connectionB,
+          owner_subject_id: personA,
+          secret,
+          source_id: crossSourceId,
+        },
+      ]),
+    },
+    async ({ rsUrl, spotifyConnectorId }) => {
+      await seedConnectorInstance({
+        connectorId: spotifyConnectorId,
+        connectorInstanceId: connectionA,
+        displayName: "Person A",
+        ownerSubjectId: personA,
+        sourceBindingKey: "person-a@example.com",
+      });
+      await seedConnectorInstance({
+        connectorId: spotifyConnectorId,
+        connectorInstanceId: connectionB,
+        displayName: "Person B",
+        ownerSubjectId: personB,
+        sourceBindingKey: "person-b@example.com",
+      });
+
+      // Control: the same configured owner reaches its own connection.
+      const ownBody = JSON.stringify({
+        action: "ingest_records",
+        records: [{ data: { id: "artist_person_a" }, emitted_at: new Date().toISOString(), key: "artist_person_a" }],
+        stream: "top_artists",
+      });
+      const own = await postWebhook(rsUrl, ownSourceId, secret, "evt_person_a_own", ownBody);
+      assert.equal(own.status, 200);
+
+      const refused = await postWebhook(rsUrl, crossSourceId, secret, "evt_person_a_to_b", '{"action":"schedule_run"}');
+      assert.equal(refused.status, 404);
+      const db = getDb();
+      const count = (sql: string, value: string) => db.prepare(sql).get<{ n: number }>(value)?.n;
+      assert.equal(count("SELECT COUNT(*) AS n FROM source_webhook_events WHERE source_id = ?", crossSourceId), 0);
+      assert.equal(count("SELECT COUNT(*) AS n FROM source_webhook_run_receipts WHERE source_id = ?", crossSourceId), 0);
+      assert.equal(count("SELECT COUNT(*) AS n FROM controller_active_runs WHERE connector_instance_id = ?", connectionB), 0);
+      assert.equal(count("SELECT COUNT(*) AS n FROM run_history WHERE connector_instance_id = ?", connectionB), 0);
+    }
+  );
+});
+
+eachBackend("webhook admission refuses another person's connection and leaves the event available", async () => {
+  const owner = personScopeFromCheckedSubject("person_a_webhook_admission", "source_webhook");
+  const other = personScopeFromCheckedSubject("person_b_webhook_admission", "source_webhook");
+  const connectorId = "spotify";
+  const connectorInstanceId = "cin_person_a_webhook_admission";
+  const receivedAt = new Date().toISOString();
+  const postgres = isPostgresStorageBackend();
+  const manifest = JSON.stringify({ connector_id: connectorId, name: "Spotify", streams: [], version: "1.0.0" });
+  if (postgres) {
+    await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES($1, $2)", [connectorId, manifest]);
+  } else {
+    getDb().prepare("INSERT INTO connectors(connector_id, manifest) VALUES(?, ?)").run(connectorId, manifest);
+  }
+  await seedConnectorInstance({
+    connectorId,
+    connectorInstanceId,
+    displayName: "Person A",
+    ownerSubjectId: owner.personId,
+    sourceBindingKey: connectorInstanceId,
+    storage: postgres ? "postgres" : "sqlite",
+  });
+
+  const scheduler = createSchedulerStore();
+  const { admitSourceWebhookRun, getSourceWebhookRunReceipt } = scheduler;
+  assert.ok(admitSourceWebhookRun);
+  assert.ok(getSourceWebhookRunReceipt);
+  const sourceEvent = {
+    action: "schedule_run" as const,
+    automation_mode: null,
+    automation_summary: null,
+    body_hash: "body-hash",
+    event_id: "evt_admission_owner",
+    owner_subject_id: other.personId,
+    received_at: receivedAt,
+    source_id: "spotify-admission",
+  };
+  const activeRun = {
+    connector_id: connectorId,
+    connector_instance_id: connectorInstanceId,
+    run_generation: 1,
+    run_id: "run-webhook-admission",
+    scenario_id: "scenario-webhook-admission",
+    started_at: receivedAt,
+    trace_id: "trace-webhook-admission",
+  };
+
+  assert.deepEqual(
+    await admitSourceWebhookRun(other, { active_run: activeRun, source_event: sourceEvent }),
+    { kind: "active_run_exists" }
+  );
+  assert.equal(await scheduler.getActiveRun(owner, connectorInstanceId), null);
+  assert.equal(await getSourceWebhookRunReceipt(sourceEvent.source_id, sourceEvent.event_id), null);
+
+  // A can still claim this event. A refused dispatch must leave no deduplication row.
+  assert.deepEqual(
+    await admitSourceWebhookRun(owner, {
+      active_run: activeRun,
+      source_event: { ...sourceEvent, owner_subject_id: owner.personId },
+    }),
+    { kind: "admitted" }
+  );
+  assert.equal((await scheduler.getActiveRun(owner, connectorInstanceId))?.run_id, activeRun.run_id);
 });

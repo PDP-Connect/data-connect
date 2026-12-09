@@ -17,6 +17,7 @@
 // biome-ignore lint/correctness/noUnresolvedImports: remote-surface 1.5.1 exports ./leases; Biome 2.5.5 fails to resolve this package export.
 import type { BrowserSurfaceProjection } from "@opendatalabs/remote-surface/leases";
 import type { SpineTraceContext } from "../lib/spine.ts";
+import type { PersonScope } from "../server/person-scope.ts";
 import type { RunAutomationMode, RunTriggerKind } from "./run-automation-policy.ts";
 
 export type ConnectorManifest = Record<string, unknown>;
@@ -47,7 +48,6 @@ export interface RunNowOptions {
    */
   fullRefresh?: boolean;
   manifest?: ConnectorManifest;
-  ownerSubjectId?: string;
   ownerToken?: string;
   priorityClass?: "interactive" | "background";
   resources?: Readonly<Record<string, readonly string[]>>;
@@ -56,6 +56,8 @@ export interface RunNowOptions {
   /** The schedule generation an automatic run was admitted under; see the controller's `RunNowOptions`. */
   scheduleGeneration?: string;
   scenarioId?: string;
+  /** Whose run it is; see the controller's `RunNowOptions`. */
+  scope: PersonScope;
   traceContext?: SpineTraceContext;
   triggerKind?: Extract<RunTriggerKind, "manual" | "webhook" | "scheduled">;
 }

@@ -39,6 +39,7 @@ import { createPeopleStore } from "../server/stores/people-store.ts";
 import test from "node:test";
 import * as realSpine from "../lib/spine.ts";
 import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: node:test's MockTracker.module is only present with --experimental-test-module-mocks; the base @types/node signature doesn't expose it unconditionally.
@@ -46,6 +47,7 @@ const MODULE_MOCKS_AVAILABLE = typeof (test.mock as any).module === "function";
 const SKIP_REASON =
   "requires --experimental-test-module-mocks (npm run test:run-generation-fencing-terminal-write-failure)";
 
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 const CONNECTOR_ID = "https://registry.pdpp.dev/connectors/generation-fence-emit-failure-test";
 const MANIFEST = {
   connector_id: CONNECTOR_ID,
@@ -141,6 +143,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
       manifest: MANIFEST,
       ownerToken: "owner-token",
       runId: "run_zombie_emit_fail_1",
+      scope: OWNER_SCOPE,
     });
 
     // Let the watchdog fire and its (forced-failing) terminal emit attempt run.
@@ -150,7 +153,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
     // runAlreadyTerminal(run_zombie_emit_fail_1) is false. If this ever
     // becomes true, the test below stops discriminating anything — fail
     // loudly rather than silently passing for the wrong reason.
-    const staleTerminalBeforeReclaim = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", "owner_local");
+    const staleTerminalBeforeReclaim = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", personScopeFromCheckedSubject("owner_local", "owner_session"));
     assert.equal(
       staleTerminalBeforeReclaim,
       null,
@@ -165,6 +168,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
       manifest: MANIFEST,
       ownerToken: "owner-token",
       runId: "run_zombie_emit_fail_2",
+      scope: OWNER_SCOPE,
     });
     assert.equal(handle2.status, "started", "run 2 must be admitted after the reclaim (generation bumps to 2)");
 
@@ -176,7 +180,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
     rejectFns[0]?.(new Error("zombie subprocess late rejection"));
     await new Promise((res) => setTimeout(res, 100).unref());
 
-    const staleTerminalAfterZombieCatch = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", "owner_local");
+    const staleTerminalAfterZombieCatch = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_1", personScopeFromCheckedSubject("owner_local", "owner_session"));
     assert.equal(
       staleTerminalAfterZombieCatch,
       null,
@@ -184,7 +188,7 @@ test("zombie run is refused when its OWN watchdog terminal write failed (runAlre
         "runAlreadyTerminal was false, so only the generation-mismatch check can be responsible for this"
     );
 
-    const replacementTerminal = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_2", "owner_local");
+    const replacementTerminal = await realSpine.getRunTerminalEvent("run_zombie_emit_fail_2", personScopeFromCheckedSubject("owner_local", "owner_session"));
     assert.equal(
       replacementTerminal,
       null,

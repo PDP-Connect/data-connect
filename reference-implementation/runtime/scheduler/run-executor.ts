@@ -31,6 +31,7 @@ import {
 import { createTraceContext, emitSpineEvent, type SpineTraceContext } from "../../lib/spine.ts";
 import { isSignInPageUnexpected, SIGN_IN_PAGE_UNEXPECTED } from "../../lib/sync-cause.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../../server/connector-run-config.ts";
+import type { PersonScope } from "../../server/person-scope.ts";
 import type { SchedulerRunHistoryRecord } from "../../server/stores/scheduler-store.ts";
 import type { ConnectorEnvironmentBinding } from "../connector-child-environment.ts";
 import { type LaunchAuthority, runConnector } from "../index.ts";
@@ -890,13 +891,13 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     watchdogTimers,
   } = deps;
 
-  async function appendRunHistoryBestEffort(record: RunRecord, connectorId: string): Promise<void> {
+  async function appendRunHistoryBestEffort(scope: PersonScope, record: RunRecord, connectorId: string): Promise<void> {
     if (!schedulerStore) {
       return;
     }
     // A synchronous store (SQLite) throws instead of rejecting; both are best-effort.
     try {
-      await schedulerStore.appendRunHistory(toStoredRunRecord(record));
+      await schedulerStore.appendRunHistory(scope, toStoredRunRecord(record));
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
       console.error(`[scheduler] failed to persist run history for ${connectorId}: ${message}`);
@@ -911,13 +912,18 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   // Appends `record` to in-memory + durable history and stamps the
   // connector's last-run time. The store append is best-effort, but its
   // settlement is awaited so a later transition cannot overtake this row.
-  async function persistRunHistory(record: RunRecord, connectorId: string, connectorInstanceId: string): Promise<void> {
+  async function persistRunHistory(
+    scope: PersonScope,
+    record: RunRecord,
+    connectorId: string,
+    connectorInstanceId: string
+  ): Promise<void> {
     runtime.history.push(record);
-    await appendRunHistoryBestEffort(record, connectorId);
+    await appendRunHistoryBestEffort(scope, record, connectorId);
     persistLastRunTime(connectorId, connectorInstanceId, Date.now());
   }
 
-  async function recordAndNotifyDurably(record: RunRecord): Promise<RunRecord> {
+  async function recordAndNotifyDurably(scope: PersonScope, record: RunRecord): Promise<RunRecord> {
     if (recordAndNotifyAwaited) {
       return recordAndNotifyAwaited(record);
     }
@@ -925,7 +931,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       return recordAndNotify(record);
     }
     runtime.history.push(record);
-    await appendRunHistoryBestEffort(record, record.connectorId);
+    await appendRunHistoryBestEffort(scope, record, record.connectorId);
     onRunComplete(record);
     return record;
   }
@@ -940,6 +946,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   // must be captured BEFORE this call by the caller, since a success is
   // about to be recorded and this checks the PRE-success streak state.
   async function emitBackoffClearedIfStreakEnded(
+    scope: PersonScope,
     record: RunRecord,
     connectorId: string,
     connectorInstanceId: string,
@@ -954,7 +961,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     }
     runtime.announcedBackoffClass.delete(connectorInstanceId);
     runtime.announcedBlockedClass.delete(connectorInstanceId);
-    await recordAndNotifyDurably(buildBackoffClearedEvent(connectorId, record.completedAt, connectorInstanceId));
+    await recordAndNotifyDurably(scope, buildBackoffClearedEvent(connectorId, record.completedAt, connectorInstanceId));
   }
 
   async function finalizeSuccessOrFailure(
@@ -977,7 +984,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     const wasAnnouncedBackoff = runtime.announcedBackoffClass.has(connectorInstanceId);
     const wasAnnouncedBlocked = runtime.announcedBlockedClass.has(connectorInstanceId);
 
-    await persistRunHistory(record, connectorId, connectorInstanceId);
+    await persistRunHistory(schedule.scope, record, connectorId, connectorInstanceId);
 
     if (result.status === "succeeded" && result.state !== undefined) {
       await setState(connectorId, result.state, connectorInstanceId);
@@ -985,6 +992,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
 
     onRunComplete(record);
     await emitBackoffClearedIfStreakEnded(
+      schedule.scope,
       record,
       connectorId,
       connectorInstanceId,
@@ -1021,6 +1029,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
   // the reservation store. Neither permits an untracked connector to start.
   async function reserveActiveRunRow(
     activeRunStore: RunExecutorDeps["schedulerStore"] | null,
+    scope: PersonScope,
     connectorId: string,
     connectorInstanceId: string,
     attempt: number,
@@ -1032,7 +1041,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       return "admitted";
     }
     try {
-      const upserted = await activeRunStore.upsertActiveRun({
+      const upserted = await activeRunStore.upsertActiveRun(scope, {
         connector_id: connectorId,
         connector_instance_id: connectorInstanceId,
         run_generation: attempt,
@@ -1206,6 +1215,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     const traceContext = call.traceContext ?? createTraceContext();
     const reservation = await reserveActiveRunRow(
       activeRunStore,
+      schedule.scope,
       connectorId,
       connectorInstanceId,
       attempt,
@@ -1255,7 +1265,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         watchdog,
         connectorId,
         connectorInstanceId,
-        schedule.ownerSubjectId,
+        schedule.scope.personId,
         unregisterCancellationBox
       ),
       runId,
@@ -1274,7 +1284,8 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         revokeAttemptBlobUploadToken(runId);
       }
       if (admitted && activeRunStore) {
-        await Promise.resolve(activeRunStore.deleteActiveRun(connectorInstanceId, runId)).catch((err: unknown) => {
+        const { scope } = schedule;
+        await Promise.resolve(activeRunStore.deleteActiveRun(scope, connectorInstanceId, runId)).catch((err: unknown) => {
           const message = err instanceof Error ? err.message : String(err);
           console.error(`[scheduler] failed to clear active run ${runId} for ${connectorId}: ${message}`);
           createRunLogger(baseLogger, { connectorId, connectorInstanceId, runId }).error(
@@ -1440,7 +1451,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       lastError,
     });
     // persistRunHistory stamps the last-run time, so a store_unreadable give-up is not retried at once.
-    await persistRunHistory(failRecord, connectorId, connectorInstanceId);
+    await persistRunHistory(schedule.scope, failRecord, connectorId, connectorInstanceId);
     onRunComplete(failRecord);
     return failRecord;
   }
@@ -1488,7 +1499,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       }
       if (isRunTokenRefused(lastError)) {
         // biome-ignore lint/performance/noAwaitInLoops: The new token must be in hand before the next attempt starts.
-        const nextOwnerToken = await ownerTokenForRetry(schedule.ownerSubjectId, attemptCall.ownerToken);
+        const nextOwnerToken = await ownerTokenForRetry(schedule.scope.personId, attemptCall.ownerToken);
         if (nextOwnerToken === null) {
           break;
         }
@@ -1577,7 +1588,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     connectorId: string,
     connectorInstanceId: string,
     ownerToken: string,
-    ownerSubjectId: string,
+    scope: PersonScope,
     options: {
       maxRetries?: number;
       recoveryOnly?: boolean;
@@ -1605,13 +1616,13 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
           onStarted: () => {
             runStarted = true;
           },
-          ownerSubjectId,
           ownerToken: attemptOwnerToken,
           priorityClass: "background",
           recoveryOnly: options.recoveryOnly === true,
           referenceBaseUrl,
           rsUrl,
           ...(options.ticket ? { scheduleGeneration: options.ticket.generation } : {}),
+          scope,
           triggerKind: "scheduled",
         });
       } catch (err) {
@@ -1654,7 +1665,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       if (surfaceFailed) {
         const failure = runNowResult.browser_surface_failure;
         persistLastRunTime(connectorId, connectorInstanceId, Date.now());
-        return recordAndNotifyDurably({
+        return recordAndNotifyDurably(scope, {
           ...buildManagedRunTerminalRecord(connectorId, connectorInstanceId, startedAt, runNowResult, attempt),
           error: failure
             ? `browser_surface_failed: ${failure.code}: ${failure.message}`
@@ -1683,7 +1694,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         // A refused token is replaced before the retry; with none to be had the
         // attempt is recorded as it ended.
         const nextOwnerToken = isRunTokenRefused(runNowResult)
-          ? await ownerTokenForRetry(ownerSubjectId, attemptOwnerToken)
+          ? await ownerTokenForRetry(scope.personId, attemptOwnerToken)
           : attemptOwnerToken;
         // A stopped scheduler, or a schedule disabled or stopped meanwhile, must
         // not start another run: record the attempt that already ran instead of
@@ -1704,9 +1715,11 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       const wasAnnouncedBackoff = runtime.announcedBackoffClass.has(connectorInstanceId);
       const wasAnnouncedBlocked = runtime.announcedBlockedClass.has(connectorInstanceId);
       const record = await recordAndNotifyDurably(
+        scope,
         buildManagedRunTerminalRecord(connectorId, connectorInstanceId, startedAt, runNowResult, attempt)
       );
       await emitBackoffClearedIfStreakEnded(
+        scope,
         record,
         connectorId,
         connectorInstanceId,
@@ -1835,8 +1848,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
     automationPolicy: ReturnType<typeof projectRunAutomationPolicy>,
     options: { recoveryOnly?: boolean; ticket?: DispatchTicket } = {}
   ): Promise<RunRecord | null> {
-    const { connectorId, connectorInstanceId = connectorId, ownerSubjectId } = schedule;
-    if (typeof ownerSubjectId !== "string" || ownerSubjectId.trim().length === 0) {
+    const { connectorId, connectorInstanceId = connectorId } = schedule;
+    const ownerSubjectId = schedule.scope.personId;
+    if (ownerSubjectId.trim().length === 0) {
       const failure = buildCredentialResolutionFailure(
         connectorId,
         "scheduler ownerSubjectId is required and must be nonblank",
@@ -1880,8 +1894,9 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
       connectorInstanceId = connectorId,
       connectorPath,
       manifest,
-      ownerSubjectId,
+      scope,
     } = schedule;
+    const ownerSubjectId = scope.personId;
 
     try {
       await admitScheduledRunConnection(connectorId, connectorInstanceId, ownerSubjectId);
@@ -1986,7 +2001,7 @@ export function createRunExecutor(deps: RunExecutorDeps): RunExecutor {
         connectorId,
         connectorInstanceId,
         ownerToken,
-        ownerSubjectId,
+        scope,
         managedRunOptions
       );
       if (managed === MANAGED_DISPATCH_DROPPED) {

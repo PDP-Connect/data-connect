@@ -21,6 +21,7 @@ import {
 } from "../server/connector-instance-write-coordinator.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer as startServerBase } from "../server/index.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { __setPostgresRecordSortBackfillPhaseHookForTest } from "../server/postgres-records.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import {
@@ -56,6 +57,7 @@ const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUr
 const RUN_CHECKPOINT_RESTORE_DRILL = process.env.PDPP_RUN_CHECKPOINT_RESTORE_DRILL === "1";
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const execFileAsync = promisify(execFile);
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 let unique = 0;
 
 function startServer(
@@ -588,7 +590,7 @@ test(
         assert.equal(lostReceiptRows.rowCount, 0, "restore to S removes the later accepted receipt");
 
         const resetStore = createPostgresSchedulerStore();
-        const resetRun = (runId: string) => resetStore.resetStateAndUpsertActiveRun?.({
+        const resetRun = (runId: string) => resetStore.resetStateAndUpsertActiveRun?.(OWNER_SCOPE, {
           connector_id: device.connector_id,
           connector_instance_id: device.connector_instance_id,
           run_generation: unique++,

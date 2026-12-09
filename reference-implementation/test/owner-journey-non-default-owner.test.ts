@@ -38,6 +38,7 @@ import { fileURLToPath } from "node:url";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
+import { personScopeFromCheckedSubject, type PersonScope } from "../server/person-scope.ts";
 import {
   createMemoryWebPushSubscriptionStore,
   fanoutPendingInteractionWebPush as fanoutPendingInteractionWebPushUntyped,
@@ -49,6 +50,7 @@ const REFERENCE_IMPL_DIR = join(__dirname, "..");
 
 const OWNER_PASSWORD = "owner-journey-alice-password";
 const OWNER_SUBJECT_ID = "owner_alice";
+const OWNER_SCOPE = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 const FOREIGN_SUBJECT_ID = "owner_mallory";
 const VAPID_PUBLIC = "BAabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd";
 const VAPID_PRIVATE = "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz";
@@ -69,7 +71,7 @@ interface ClosableServer {
   asServer: CloseableHandle;
   controller: {
     awaitRun: (runId: string) => Promise<string>;
-    cancelRun: (runId: string, ownerSubjectId: string) => Promise<{ run_id: string; status: string }>;
+    cancelRun: (runId: string, scope: PersonScope) => Promise<{ run_id: string; status: string }>;
     getActiveRun: (
       connectorId: string,
       options?: { connectorInstanceId?: string }
@@ -399,10 +401,10 @@ test("non-default owner completes a full journey (token/runtime/interaction/push
     const activeRun = server.controller.getActiveRun(connectorKey, {});
     assert.equal(activeRun, null, "the interactive run above already completed and drained");
     const recoveryRun = await server.controller.runNow(connectorKey, {
-      ownerSubjectId: OWNER_SUBJECT_ID,
       ownerToken: "owner-token",
       recoveryOnly: true,
       runId: "run_alice_recovery",
+      scope: OWNER_SCOPE,
     });
     assert.equal(recoveryRun.status, "started");
     await server.controller.awaitRun("run_alice_recovery");
@@ -417,14 +419,14 @@ test("non-default owner completes a full journey (token/runtime/interaction/push
     const secondRun = (await secondRunResp.json()) as { run_id: string };
 
     await assert.rejects(
-      () => server.controller.cancelRun(secondRun.run_id, FOREIGN_SUBJECT_ID),
+      () => server.controller.cancelRun(secondRun.run_id, personScopeFromCheckedSubject(FOREIGN_SUBJECT_ID, "owner_session")),
       REGEXP_OWNER_MISMATCH,
       "a foreign owner must never be able to cancel another owner's run"
     );
     const secondPending = await waitForPendingInteraction(asUrl, secondRun.run_id, aliceCookie);
     // The run must still be live and answerable by its real owner after the
     // foreign cancel attempt was refused.
-    const cancelResult = await server.controller.cancelRun(secondRun.run_id, OWNER_SUBJECT_ID);
+    const cancelResult = await server.controller.cancelRun(secondRun.run_id, OWNER_SCOPE);
     assert.equal(cancelResult.status, "cancel_requested", "the true owner's cancel request must succeed");
     // Answer the still-pending interaction with a cancelled response so the
     // connector child unblocks and exits on its own — deterministic and fast,

@@ -21,6 +21,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { type RunConfigDecision, resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
@@ -30,6 +31,7 @@ import {
 
 const NOW = "2026-08-23T10:00:00.000Z";
 const OWNER_SUBJECT_ID = "owner-1";
+const ownerScope = personScopeFromCheckedSubject(OWNER_SUBJECT_ID, "owner_session");
 
 function seedConnectorInstance(connectorInstanceId: string, connectorId = "slack") {
   const db = getDb();
@@ -73,7 +75,7 @@ test(
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
 
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C_SECRET_1", "C_SECRET_2"] },
@@ -104,7 +106,7 @@ test(
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
 
-    const proposed = await store.propose({
+    const proposed = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C_SECRET_1", "C_SECRET_2"] },
@@ -116,8 +118,7 @@ test(
     // Exact same revision, exact same config -- the ONLY thing that changed is
     // authenticated owner confirmation. If the previous assertion passed for
     // any reason other than status, this one would fail.
-    await store.confirm({
-      authenticatedOwnerSubjectId: OWNER_SUBJECT_ID,
+    await store.confirm(ownerScope, {
       confirmedAt: NOW,
       connectorInstanceId: "cin_slack_1",
       revision: proposed.revision,
@@ -147,22 +148,21 @@ test(
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
 
-    const first = await store.propose({
+    const first = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { CHANNEL_ALLOWLIST: ["C_OWNER_CHOSE"] },
       connectorInstanceId: "cin_slack_1",
       provenance: AGENT_PROVENANCE,
     });
-    await store.confirm({
-      authenticatedOwnerSubjectId: OWNER_SUBJECT_ID,
+    await store.confirm(ownerScope, {
       confirmedAt: NOW,
       connectorInstanceId: "cin_slack_1",
       revision: first.revision,
     });
 
     // An agent now proposes a WIDER allowlist against the current base.
-    const widened = await store.propose({
+    const widened = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: first.revision,
       config: { CHANNEL_ALLOWLIST: ["C_OWNER_CHOSE", "C_AGENT_ADDED", "C_AGENT_ADDED_2"] },
@@ -185,7 +185,7 @@ test(
   withDb(async () => {
     seedConnectorInstance("cin_slack_1");
     const store = createSqliteConnectorInstanceConfigStore();
-    const revision = await store.propose({
+    const revision = await store.propose(ownerScope, {
       baseEpoch: 1,
       baseRevision: 0,
       config: { RECLAIM_UPLOADS: true, SKIP_FILES: false },
@@ -265,7 +265,7 @@ test("malformed JSON in an active SQLite revision reports the revision that need
   const connectorInstanceId = "cin_slack_1";
   seedConnectorInstance(connectorInstanceId);
   const store = createSqliteConnectorInstanceConfigStore();
-  const active = await store.propose({
+  const active = await store.propose(ownerScope, {
     baseEpoch: 1,
     baseRevision: 0,
     config: { RECLAIM_UPLOADS: true },

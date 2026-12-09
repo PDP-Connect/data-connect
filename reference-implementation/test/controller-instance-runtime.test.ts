@@ -9,6 +9,7 @@ import test from "node:test";
 import { __resetControllerInteractionStateForTests, createController } from "../runtime/controller.ts";
 import type { RuntimeRunConnectorOptions, RuntimeRunConnectorResult } from "../runtime/index.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type {
   ActiveRunRecord,
   ScheduleRecord,
@@ -16,6 +17,8 @@ import type {
   SchedulerRunHistoryRecord,
   SchedulerStore,
 } from "../server/stores/scheduler-store.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner_local", "owner_session");
 
 const CONNECTOR_ID = "instance-runtime-test";
 const MANIFEST = {
@@ -31,10 +34,10 @@ function createSchedulerStore(): SchedulerStore {
   const history: SchedulerRunHistoryRecord[] = [];
   const lastRunTimes = new Map<string, SchedulerLastRunTimeRecord>();
   return {
-    appendRunHistory: (record) => {
+    appendRunHistory: (_scope, record) => {
       history.push(record);
     },
-    createSchedule: (record) => {
+    createSchedule: (_scope, record) => {
       schedules.set(record.connector_instance_id ?? record.connector_id, {
         connector_id: record.connector_id,
         connector_instance_id: record.connector_instance_id ?? record.connector_id,
@@ -46,38 +49,47 @@ function createSchedulerStore(): SchedulerStore {
         updated_at: record.updated_at,
       });
     },
-    deleteActiveRun: (connectorInstanceId, runId) => {
+    deleteActiveRun: (_scope, connectorInstanceId, runId) => {
       if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
         activeRuns.delete(connectorInstanceId);
       }
     },
-    deleteSchedule: (connectorInstanceId) => {
+    deleteSchedule: (_scope, connectorInstanceId) => {
       schedules.delete(connectorInstanceId);
     },
-    getActiveRun: (connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
+    getActiveRun: (_scope, connectorInstanceId) => activeRuns.get(connectorInstanceId) ?? null,
     getLatestRunHistoryForConnection: () => null,
-    getSchedule: (connectorInstanceId) => schedules.get(connectorInstanceId) ?? null,
+    getSchedule: (_scope, connectorInstanceId) => schedules.get(connectorInstanceId) ?? null,
     listActiveRuns: () => [...activeRuns.values()],
+    listAllActiveRuns: () => [...activeRuns.values()],
+    listAllLastRunTimes: () => [...lastRunTimes.values()],
+    listAllRunHistory: () => history,
+    listAllSchedules: () => [],
     listLastRunTimes: () => [...lastRunTimes.values()],
     listRunHistory: () => history,
     listSchedules: () => [...schedules.values()],
-    setScheduleEnabled: (connectorInstanceId, enabled, updatedAt) => {
+    releaseActiveRunClaim: (_system, connectorInstanceId, runId) => {
+      if (activeRuns.get(connectorInstanceId)?.run_id === runId) {
+        activeRuns.delete(connectorInstanceId);
+      }
+    },
+    setScheduleEnabled: (_scope, connectorInstanceId, enabled, updatedAt) => {
       const existing = schedules.get(connectorInstanceId);
       if (existing) {
         schedules.set(connectorInstanceId, { ...existing, enabled, updated_at: updatedAt });
       }
     },
-    updateSchedule: (connectorInstanceId, patch) => {
+    updateSchedule: (_scope, connectorInstanceId, patch) => {
       const existing = schedules.get(connectorInstanceId);
       if (existing) {
         schedules.set(connectorInstanceId, { ...existing, ...patch });
       }
     },
-    upsertActiveRun: (record) => {
+    upsertActiveRun: (_scope, record) => {
       activeRuns.set(record.connector_instance_id ?? record.connector_id, record);
       return true;
     },
-    upsertLastRunTime: (connectorInstanceId, lastRunTimeMs, updatedAt, connectorId = connectorInstanceId) => {
+    upsertLastRunTime: (_scope, connectorInstanceId, lastRunTimeMs, updatedAt, connectorId = connectorInstanceId) => {
       lastRunTimes.set(connectorInstanceId, {
         connector_id: connectorId,
         connector_instance_id: connectorInstanceId,
@@ -136,11 +148,13 @@ test("controller scopes schedules and active runs by connector instance", async 
   });
 
   const firstSchedule = await controller.upsertSchedule(
+    OWNER_SCOPE,
     CONNECTOR_ID,
     { interval_seconds: 60 },
     { connectorInstanceId: "cin_one" }
   );
   const secondSchedule = await controller.upsertSchedule(
+    OWNER_SCOPE,
     CONNECTOR_ID,
     { interval_seconds: 120 },
     { connectorInstanceId: "cin_two" }
@@ -156,12 +170,14 @@ test("controller scopes schedules and active runs by connector instance", async 
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_one",
+    scope: OWNER_SCOPE,
   });
   await controller.runNow(CONNECTOR_ID, {
     connectorInstanceId: "cin_two",
     manifest: MANIFEST,
     ownerToken: "owner-token",
     runId: "run_two",
+    scope: OWNER_SCOPE,
   });
 
   assert.equal(controller.getActiveRun(CONNECTOR_ID, { connectorInstanceId: "cin_one" })?.run_id, "run_one");

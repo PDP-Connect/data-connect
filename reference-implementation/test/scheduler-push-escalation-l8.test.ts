@@ -27,7 +27,10 @@ import test from "node:test";
 
 import { createScheduler } from "../runtime/scheduler.ts";
 import type { ConnectorSchedule } from "../runtime/scheduler-domain-types.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import type { SchedulerLastRunTimeRecord, SchedulerRunHistoryRecord } from "../server/stores/scheduler-store.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-test", "owner_session");
 
 // ─── Minimal schedule fixture ─────────────────────────────────────────────────
 
@@ -38,8 +41,8 @@ function makeSchedule(overrides: Partial<ConnectorSchedule> = {}): ConnectorSche
     connectorPath: "/nonexistent/connector",
     intervalMs: 1000,
     manifest: { automation: { enabled: true }, display_name: "Test Connector" },
-    ownerSubjectId: "owner-test",
     ownerToken: "owner-test-token",
+    scope: OWNER_SCOPE,
     ...overrides,
   };
 }
@@ -102,11 +105,11 @@ function fakeStore(history: SchedulerRunHistoryRecord[], lastRunTimes: Scheduler
     async appendRunHistory() {},
     deleteActiveRun: () => unimplemented("deleteActiveRun"),
     // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
-    async listLastRunTimes() {
+    async listAllLastRunTimes() {
       return lastRunTimes;
     },
     // biome-ignore lint/suspicious/useAwait: localized test assertion preserves its explicit contract.
-    async listRunHistory() {
+    async listAllRunHistory() {
       return history;
     },
     upsertActiveRun: () => unimplemented("upsertActiveRun"),

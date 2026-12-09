@@ -9,7 +9,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createScheduler } from "./helpers/bundled-launch-admission.ts";
+
+const OWNER_SCOPE = personScopeFromCheckedSubject("owner-fault-log", "owner_session");
 
 interface Logged {
   fields: Record<string, unknown>;
@@ -46,8 +49,8 @@ test("a wedged dispatch is logged with its code, connector, instance and message
         intervalMs: 25,
         manifest: { capabilities: { refresh_policy: { background_safe: true } } },
         maxRetries: 0,
-        ownerSubjectId: "owner-fault-log",
         ownerToken: "owner-token",
+        scope: OWNER_SCOPE,
       },
     ],
     dispatchLivenessCeilingMs: 50,

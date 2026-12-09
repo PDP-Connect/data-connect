@@ -32,6 +32,7 @@
 // credentials (see spec requirement: "No live provider credentials").
 
 import { buildConnectionSetupPlan, type ProofProvenance } from "../connection-setup-plan.ts";
+import { type PersonScope, personScopeFromCheckedSubject } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // ---------------------------------------------------------------------------
@@ -131,7 +132,12 @@ export interface PendingAuthEntry {
   readonly connectorId: string;
   readonly createdAt: string;
   readonly expiresAt: string;
-  readonly ownerSubjectId: string;
+  /**
+   * The person whose owner session started the sign-in. The store is held in
+   * this process only, so it keeps the initiating request's scope itself; the
+   * callback, which carries no session, acts as that person.
+   */
+  readonly scope: PersonScope;
   /**
    * The exact `redirect_uri` sent to the provider's authorization endpoint
    * in `initiateAuthorization`. The callback recomputes a redirect_uri from
@@ -245,6 +251,8 @@ interface ConnectorManifestLike {
 // ---------------------------------------------------------------------------
 
 export interface MountRefProviderAuthContext {
+  /** Attaches the automatic schedule to a connection the callback activated. */
+  attachActivationSchedule?: (scope: PersonScope, instance: ConnectorInstance) => Promise<unknown>;
   canonicalConnectorKey: (value: string | null | undefined) => string | null;
   configuredProviderAuthConnectorKeys?: readonly string[];
   createRequestConnectorInstanceStore: () => ConnectorInstanceStore;
@@ -560,8 +568,8 @@ export function mountRefProviderAuthInitiate(app: AppLike, ctx: MountRefProvider
           connectorId,
           createdAt: now,
           expiresAt,
-          ownerSubjectId,
           redirectUri,
+          scope: personScopeFromCheckedSubject(ownerSubjectId, "owner_session"),
         });
 
         const initResult = await ctx.exchanger.initiateAuthorization({
@@ -639,7 +647,7 @@ async function rejectWithProviderError(
     failureReason: "provider_error",
     outcome: "failed",
     // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-    ownerSubjectId: pending?.ownerSubjectId ?? null,
+    ownerSubjectId: pending?.scope.personId ?? null,
   });
   ctx.pdppError(res, 400, "provider_auth_denied", `Provider returned an error: ${params.providerError}.`);
   return "rejected";
@@ -759,7 +767,7 @@ function validateCallbackStateAndCode(
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
   const connectorId = pending.connectorId;
   // biome-ignore lint/style/useDestructuring: Explicit property or positional access documents this compatibility boundary.
-  const ownerSubjectId = pending.ownerSubjectId;
+  const ownerSubjectId = pending.scope.personId;
   const now = ctx.now ? ctx.now() : new Date().toISOString();
 
   if (now > pending.expiresAt) {
@@ -877,6 +885,8 @@ async function activateAllAccounts(
       ownerSubjectId: validated.ownerSubjectId,
       tokens,
     });
+    // biome-ignore lint/performance/noAwaitInLoops: Work is intentionally sequential to preserve ordering and state transitions.
+    await ctx.attachActivationSchedule?.(validated.pending.scope, instance);
     activated.push(instance);
   }
   return activated;
@@ -957,7 +967,7 @@ export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProvider
         ownerSubjectId:
           resolvedOwnerSubjectId ||
           // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-          (params.stateToken ? (ctx.pendingAuthStore.get(params.stateToken)?.ownerSubjectId ?? null) : null),
+          (params.stateToken ? (ctx.pendingAuthStore.get(params.stateToken)?.scope.personId ?? null) : null),
       });
       ctx.handleError(res, err);
     }

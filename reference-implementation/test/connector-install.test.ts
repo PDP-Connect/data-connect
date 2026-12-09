@@ -46,6 +46,7 @@ import {
   inspectActiveLocalConnectorSource,
 } from "../server/connector-install/local-source.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import {
@@ -54,6 +55,7 @@ import {
 } from "../server/connector-uninstall-journal.ts";
 import { mountOwnerConnectorInstall } from "../server/routes/owner-connector-install.ts";
 
+const OWNER_1_SCOPE = personScopeFromCheckedSubject("owner-1", "owner_session");
 const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const configDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const RE_INTERRUPTED = /interrupted/;
@@ -602,7 +604,7 @@ test("a second store handle cannot create a source while uninstall owns the data
     for (const trigger of ["scheduled", "recovery"] as const) {
       assert.throws(
         () =>
-          schedulerStore.upsertActiveRun({
+          schedulerStore.upsertActiveRun(OWNER_1_SCOPE, {
             connector_id: "github",
             connector_instance_id: `source-${trigger}`,
             run_generation: 1,
