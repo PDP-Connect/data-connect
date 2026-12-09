@@ -15,6 +15,7 @@ import {
   sourceAccountLabels,
   sourceConnectionDisplayName,
   formatConnectionDisplayName,
+  NO_NAME_FALLBACK,
   humanizeFieldLabel,
   humanRecordTitle,
   parseFieldRole,
@@ -254,7 +255,9 @@ export function exploreSourceLines(
   }
   return new Map(
     summaries.map((summary) => {
-      const known = inventoryComplete || (perService.get(summary.connector_id) ?? 0) > 1;
+      // A service with no name of its own has nothing to build "Service - Account" from: it keeps the shared "this data source".
+      const named = formatConnectionDisplayName(null, summary.connector_display_name, summary.connector_id) !== NO_NAME_FALLBACK;
+      const known = named && (inventoryComplete || (perService.get(summary.connector_id) ?? 0) > 1);
       return [summary.connection_id, (known ? names.get(summary.connection_id)?.line : undefined) ?? connectorSummaryDisplayName(summary)] as const;
     })
   );

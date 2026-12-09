@@ -155,8 +155,8 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
 }
 
 /**
- * The name a row, a run of rows or a heading gives its source: the one the server worked out for the connection, which is
- * the name its source page shows ("Steam" when connected once, "Steam - Game room" when connected more than once). Only a
+ * The name Explore gives a connection on a heading, a run of rows or a row's second line: the one the Explore data builder
+ * worked out for the connection, which is the name its source page shows ("Steam" when connected once, "Steam - Game room" when connected more than once). Only a
  * row with no such name falls back to the service's own name.
  */
 export function exploreSourceName(entry: Partial<Pick<ExplorerFeedEntry, "connectionDisplayName" | "sourceName">>, fallback = "Data source"): string {
@@ -176,7 +176,7 @@ export function exploreRowAccount(entry: Partial<Pick<ExplorerFeedEntry, "connec
 export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt">, now: number, zone: ViewerTimeZone, language: string) {
   return {
     kind: exploreKindLabel(entry.stream),
-    source: exploreSourceName(entry),
+    source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
     time: exploreRecordTime(entry.displayAt, now, zone, language),
     title: exploreRecordTitle({ ...entry, language, now, zone }),
   };
@@ -272,13 +272,18 @@ export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: stri
  * A single one stays as it is, and so does every record that has a name. A run never crosses
  * `bucket` (the local day, for a list that sorts by day), so each day keeps its own.
  */
-export function groupDateFallbackRuns<T extends FallbackSource>(entries: readonly T[], bucket: (entry: T) => string = () => ""): FeedRowItem<T>[] {
+export function groupDateFallbackRuns<T extends FallbackSource>(
+  entries: readonly T[],
+  bucket: (entry: T) => string = () => "",
+  /** How a run names its source. Explore passes the connection's full name; other lists name the service. */
+  sourceOf: (entry: T) => string = (entry) => entry.sourceName ?? entry.connectionDisplayName ?? "this data source",
+): FeedRowItem<T>[] {
   const items: FeedRowItem<T>[] = [];
   let open: T[] = [];
   const flush = () => {
     const first = open[0];
     if (first && open.length > 1) {
-      const source = exploreSourceName(first, "this data source");
+      const source = sourceOf(first);
       items.push({
         label: `${open.length.toLocaleString()} ${exploreKindLabel(first.stream).toLowerCase()} from ${source}`,
         run: open,

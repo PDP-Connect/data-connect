@@ -1858,7 +1858,7 @@ function BurstRow({
   const [rep] = burst.entries;
   const entryCount = burst.entries.length;
   const kindLabel = rep?.stream ? humanizeFieldLabel(rep.stream) : "Records";
-  const sourceName = rep ? exploreSourceName(rep) : "Data source";
+  const sourceName = rep?.connectionDisplayName ?? "Data source";
   // Keep each record directly reachable while limiting the initial page to its
   // preview rows. The toggle has no count because the server does not return a
   // complete day total for this group.
@@ -1888,7 +1888,7 @@ function BurstRow({
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
       <div className="rr-x-burst__rows">
-        {groupDateFallbackRuns(visibleEntries).map((item) => {
+        {groupDateFallbackRuns(visibleEntries, undefined, (entry) => exploreSourceName(entry, "this data source")).map((item) => {
           if ("run" in item) {
             return (
               <FeedRunRow key={`run:${item.run.map(explorerPeekParam).join("|")}`} label={item.label} run={item.run} selectedPeekParam={selectedPeekParam}>

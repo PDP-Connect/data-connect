@@ -184,7 +184,7 @@ test("exploreResultsLine never invents a total", () => {
   assert.equal(exploreResultsLine({ kind: "keyword_pageable", has_more: true } as never, 20), "20 or more results");
 });
 
-test("a row, a run of rows and a heading name their source as its source page does: the service when connected once, 'Service - Account' when connected more than once", () => {
+test("Explore names a connection as its source page does: the service when connected once, 'Service - Account' when connected more than once", () => {
   const now = Date.UTC(2026, 10, 25, 18);
   const row = (connectionDisplayName: string, connectionId: string) => ({
     ...entry(undefined),
@@ -194,11 +194,8 @@ test("a row, a run of rows and a heading name their source as its source page do
     displayAt: "2026-11-25T15:00:00.000Z",
     sourceName: "Steam",
   }) as ExplorerFeedEntry;
-  // One account: the name the server worked out is the service name.
-  assert.equal(exploreRecordRow(row("Steam", "cin_room"), now, 0, "en-US").source, "Steam");
-  // Two accounts: the full name, not the service name that would leave the two rows looking alike.
-  assert.equal(exploreRecordRow(row("Steam - Game room", "cin_room"), now, 0, "en-US").source, "Steam - Game room");
-  assert.equal(exploreRecordRow(row("Steam - Lounge", "cin_lounge"), now, 0, "en-US").source, "Steam - Lounge");
+  // The mark's name is the service on every list, so the shared row text does not change with the account.
+  assert.equal(exploreRecordRow(row("Steam - Game room", "cin_room"), now, 0, "en-US").source, "Steam");
   assert.equal(exploreSourceName({ connectionDisplayName: "Steam - Game room", sourceName: "Steam" }), "Steam - Game room");
   // No name worked out for the connection: the service's own name still reads, never an identifier.
   assert.equal(exploreSourceName({ connectionDisplayName: null, sourceName: "Steam" }), "Steam");
@@ -207,6 +204,8 @@ test("a row, a run of rows and a heading name their source as its source page do
   assert.equal(exploreRowAccount({ connectionDisplayName: "Steam", sourceName: "Steam" }), null);
   assert.equal(exploreRowAccount({ connectionDisplayName: "Steam - Game room", sourceName: "Steam" }), "Steam - Game room");
   assert.equal(exploreRowAccount({ connectionDisplayName: "Steam", sourceName: undefined }), null, "a record with no known connection shows no account");
-  const run = groupDateFallbackRuns([row("Steam - Game room", "cin_room"), row("Steam - Game room", "cin_room")].map((item) => ({ ...item, displayAt: undefined })));
-  assert.deepEqual(run.map((item) => ("label" in item ? item.label : "")), ["2 top artists from Steam - Game room"]);
+  const pair = [row("Steam - Game room", "cin_room"), row("Steam - Game room", "cin_room")].map((item) => ({ ...item, displayAt: undefined }));
+  // Other lists name the service; Explore names the connection.
+  assert.deepEqual(groupDateFallbackRuns(pair).map((item) => ("label" in item ? item.label : "")), ["2 top artists from Steam"]);
+  assert.deepEqual(groupDateFallbackRuns(pair, undefined, (item) => exploreSourceName(item)).map((item) => ("label" in item ? item.label : "")), ["2 top artists from Steam - Game room"]);
 });
