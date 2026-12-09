@@ -18,6 +18,9 @@ export async function loadServerAddress(): Promise<ServerAddress> {
   // Not the deployment report: that is an admin's page, and a member must not be told to check an address.
   const answer = await getServerAddress().catch(unread);
   const address = classifyServerAddress(answer);
-  if (typeof answer?.you_run_this_server !== "boolean") return { ...address, unread: true };
+  if (typeof answer?.you_run_this_server !== "boolean") {
+    if (address.kind === "unknown" && address.sameWifiPaused !== undefined) return { kind: "unknown", unread: true };
+    return { ...address, unread: true };
+  }
   return answer.you_run_this_server ? address : { ...address, member: true };
 }

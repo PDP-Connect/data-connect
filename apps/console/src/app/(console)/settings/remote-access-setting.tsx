@@ -79,6 +79,8 @@ import { technicalCapabilityLabel, technicalPasswordState } from "./technical/te
 import { enumLabel } from "../lib/enum-labels.ts";
 import { OperationCodes, RouteAddressDetails } from "./route-details.tsx";
 import { ValueReading } from "./value-reading.tsx";
+import { SameWifiPausedNotice } from "../components/same-wifi-paused.tsx";
+import { readSameWifiPauseReason } from "../lib/same-wifi-paused.ts";
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -290,6 +292,7 @@ export function RemoteAccessSetting({
   // when preparation starts for one. After that a catalog poll changes only
   // which way carries the Recommended badge, never the way being prepared.
   const [pinned, setPinned] = useState<string | null>(null);
+  const [chooseWayManually, setChooseWayManually] = useState(false);
   // Ways whose own setup ended blocked on an administrator step.
   const [blocks, setBlocks] = useState<Blocks>({});
   // Why the console moved off a way the owner was on.
@@ -617,7 +620,7 @@ export function RemoteAccessSetting({
   const pinnedWay = inventory && pinned ? inventory.providers.find((item) => item.providerId === pinned) : undefined;
   // Once a way is selected it stays selected: if the computer can no longer run it, the page shows it blocked
   // with the reason. Moving to another way is the person's choice, never the page's.
-  const way = pinnedWay ?? (pinned === null ? recommended : undefined);
+  const way = pinnedWay ?? (pinned === null && !chooseWayManually ? recommended : undefined);
   const wayBlocked = pinned !== null && (!way || wayUnusable(way, capabilities, blocks));
   const wayUsage = way && !wayBlocked ? pickUsage(way, capabilities) : null;
   const wayId = way?.providerId ?? pinned;
@@ -629,7 +632,8 @@ export function RemoteAccessSetting({
   const wayIdNow = useRef<string | null>(null);
   wayIdNow.current = wayId;
 
-  const lanPaused = host.known && host.value.lanPaused === true;
+  const lanPaused = host.known && Boolean(host.value.lanPaused);
+  const lanPauseReason = readSameWifiPauseReason(host.known ? host.value.lanPaused : undefined);
   const mutationBlocked = busy || stale || state.starting;
   // The password is the only gate on an address reachable from the internet,
   // so nothing can be turned on until the owner has chosen one.
@@ -1242,8 +1246,8 @@ export function RemoteAccessSetting({
       if (!result.ok) throw new ReachabilityFailure(publicError("owner_password_required", result.message, "change"));
     }, "change");
   }
-  async function turnOffPausedLan() {
-    if (!host.known || host.value.lanPaused !== true) return;
+  async function turnOffPausedLan(showWays: boolean) {
+    if (!host.known || !host.value.lanPaused) return;
     await turnOff(async () => {
       const updated = await send<HostSettings>("/host-settings", {
         expectedRevision: host.value.revision,
@@ -1251,6 +1255,17 @@ export function RemoteAccessSetting({
         port: null,
         acknowledgeDisconnect: true,
       });
+      if (showWays && updated.mode === "off") {
+        // Off confirms the old way stopped, not permission to prepare another way.
+        selection.current += 1;
+        turnOnAfterCheck.current = null;
+        shownReview.current = null;
+        setPinned(null);
+        setPrep({ status: "idle" });
+        setPrepError(null);
+        setChanged(null);
+        setChooseWayManually(true);
+      }
       setHost({ known: true, value: updated });
     });
   }
@@ -1350,7 +1365,7 @@ export function RemoteAccessSetting({
     (state.journalUnreadable ?? 0) > 0;
   const permissionsBlocked = (error ?? prepError)?.code === "unsafe_state_path";
   // Under the list when the list is on screen, so the selected way always has its block there; else where it always was.
-  const actionAreaShown = !lanPaused && idle && !passwordMissing && !(operation && outcome === "did-not-turn-on");
+  const actionAreaShown = !lanPaused && idle && (!passwordMissing || chooseWayManually) && !(operation && outcome === "did-not-turn-on");
   const recoveryBlock = recoveryPending || recoveryBlocked;
   const recoveryNotice = (
     <>
@@ -1496,20 +1511,18 @@ export function RemoteAccessSetting({
       {!(recoveryBlock && actionAreaShown) ? recoveryNotice : null}
       {lanPaused ? (
         <div className="grid gap-2 border-y border-border/70 py-3">
-          <p className="rr-g-text-body" role="status">
-            Same Wi-Fi only is paused because this computer has no private network address.
-          </p>
-          <p className="rr-g-text-body text-muted-foreground">
-            Turn it off to keep it from starting again when a private address is available.
-          </p>
-          <div>
-            <Button tone="outlined" disabled={mutationBlocked} onClick={() => void turnOffPausedLan()} type="button">
-              Turn off Same Wi-Fi only
+          <SameWifiPausedNotice reason={lanPauseReason} />
+          <div className="flex flex-wrap gap-3">
+            <Button tone="outlined" disabled={mutationBlocked} onClick={() => void turnOffPausedLan(false)} type="button">
+              Turn off
+            </Button>
+            <Button tone="outlined" disabled={mutationBlocked} onClick={() => void turnOffPausedLan(true)} type="button">
+              Choose another way
             </Button>
           </div>
         </div>
       ) : null}
-      {showOffStatus && !lanPaused && idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
+      {showOffStatus && !lanPaused && !chooseWayManually && idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
         <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} />
       ) : null}
       {actionAreaShown ? (

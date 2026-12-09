@@ -25,7 +25,16 @@ mock.module(new URL("./lib/data-source.ts", import.meta.url).href, { exports: { 
   listExploreTimeline: read("timeline", { data: [], has_more: false }),
   listConnectorSummaries: read("sources", { object: "list", data: [], has_more: false }),
 } } });
-mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: { listAppAccess: async () => list(), listAppLastReads: async () => [], listOwnerIssuedClients: async () => list() } });
+let serverAddressReads = 0;
+mock.module(new URL("./lib/ref-client.ts", import.meta.url).href, { exports: {
+  listAppAccess: async () => list(),
+  listAppLastReads: async () => [],
+  listOwnerIssuedClients: async () => list(),
+  getServerAddress: async () => {
+    serverAddressReads++;
+    return { mcp_resource: "http://127.0.0.1:18700/mcp", same_wifi_paused: "no_network", you_run_this_server: true };
+  },
+} });
 mock.module(new URL("./apps/load-apps.ts", import.meta.url).href, { exports: { loadApps: async () => ({ apps: [] }) } });
 mock.module(new URL("./sources/add/add-source-catalog-read.ts", import.meta.url).href, { exports: { readAddSourceCatalog: async () => ({ catalog: [], catalogTransientlyUnavailable: false, existingConnectionIds: {}, lifecycleFor: () => null }) } });
 mock.module(new URL("./history/day-cut-client.tsx", import.meta.url).href, { exports: { DayCut: () => null } });
@@ -49,6 +58,13 @@ async function homeData(failures: Record<string, "down" | "refused">) {
   const result: any = await Page({ searchParams: Promise.resolve({}) });
   return (await standing(result)).props.data;
 }
+
+test("Home does not read or project a Same Wi-Fi pause", async () => {
+  serverAddressReads = 0;
+  const data = await homeData({});
+  assert.equal(serverAddressReads, 0);
+  assert.doesNotMatch(JSON.stringify(data) ?? "", /same_wifi_paused|Same Wi-Fi only|not on a network right now/);
+});
 
 test("Home says it could not reach the server when its reads got no answer at all", async () => {
   const data = await homeData({ summary: "down", approvals: "down", sources: "down" });

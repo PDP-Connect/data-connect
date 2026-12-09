@@ -530,36 +530,60 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
   });
 });
 
-test("paused Same Wi-Fi only can be turned off without trying to start a route", async () => {
-  const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
-  let paused = true;
-  const fallback = readyWorld();
-  const handler: Handler = (url, body) => {
-    if (body) calls.push({ url, body });
-    if (url !== "/host-settings") return fallback(url, body);
-    if (body) {
-      paused = false;
-      return ok({ ...host.value, revision: "off-h2" });
-    }
-    return ok(paused ? { ...host, value: { ...host.value, mode: "lan", lanPaused: true } } : host);
-  };
-  await withScreen(handler, async ({ container, act, settle }) => {
-    await settle();
-    assert.match(visibleText(container), /Same Wi-Fi only is paused/);
-    assert.equal(container.querySelector('[aria-label="Turn on remote access"]'), null);
-    assert.deepEqual(calls, [], "the paused screen must not prepare or start another route");
-    const off = [...container.querySelectorAll<HTMLButtonElement>("button")]
-      .find((button) => button.textContent === "Turn off Same Wi-Fi only");
-    assert.ok(off);
-    await act(async () => off.click());
-    await settle();
-    assert.deepEqual(calls.find((call) => call.url === "/host-settings"), {
-      url: "/host-settings",
-      body: { expectedRevision: "h1", mode: "off", port: null, acknowledgeDisconnect: true },
+const pausedWords = [
+  ["no_network", "This computer is not on a network right now. “Same Wi-Fi only” turns back on by itself when it is."],
+  ["public_address", "This network gave this computer a public address, so “Same Wi-Fi only” stays off here. It turns back on by itself when this computer is on your own network again."],
+] as const;
+
+for (const [reason, sentence] of pausedWords) {
+  test(`Settings shows Paused and the exact Same Wi-Fi reason: ${reason}`, async () => {
+    const selected = { ...host, value: { ...host.value, mode: "lan", lanPaused: reason } };
+    await withScreen(readyWorld({ "/host-settings": ok(selected) }), async ({ container, settle }) => {
+      await settle();
+      const notice = [...container.querySelectorAll('[role="status"]')]
+        .find((part) => part.firstElementChild?.textContent === "Paused");
+      assert.ok(notice);
+      assert.equal(notice.lastElementChild?.textContent?.trim(), sentence);
+      const buttons = [...container.querySelectorAll("button")].map((button) => button.textContent);
+      assert.ok(buttons.includes("Turn off"));
+      assert.ok(buttons.includes("Choose another way"));
+      assert.equal(container.querySelector('[aria-label="Turn on remote access"]'), null);
     });
-    assert.doesNotMatch(visibleText(container), /Same Wi-Fi only is paused/);
   });
-});
+}
+
+for (const choice of ["Turn off", "Choose another way"]) {
+  test(`paused Same Wi-Fi only: ${choice} uses the revision-checked off mutation`, async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let paused = true;
+    const fallback = readyWorld();
+    const handler: Handler = (url, body) => {
+      if (body) calls.push({ url, body });
+      if (url !== "/host-settings") return fallback(url, body);
+      if (body) {
+        paused = false;
+        return ok({ ...host.value, revision: "off-h2" });
+      }
+      return ok(paused ? { ...host, value: { ...host.value, mode: "lan", lanPaused: "no_network" } } : host);
+    };
+    await withScreen(handler, async ({ container, act, settle }) => {
+      await settle();
+      assert.deepEqual(calls, [], "the paused screen must not prepare or start another route");
+      const button = [...container.querySelectorAll<HTMLButtonElement>("button")]
+        .find((item) => item.textContent === choice);
+      assert.ok(button);
+      await act(async () => button.click());
+      await settle();
+      const off = { url: "/host-settings", body: { expectedRevision: "h1", mode: "off", port: null, acknowledgeDisconnect: true } };
+      assert.deepEqual(calls.find((call) => call.url === "/host-settings"), off);
+      assert.doesNotMatch(visibleText(container), /This computer is not on a network right now/);
+      if (choice === "Choose another way") {
+        assert.ok(container.querySelector('[aria-label="Turn on remote access"] input[type="radio"]'));
+        assert.deepEqual(calls, [off], "choosing to see ways must not prepare or start any route");
+      }
+    });
+  });
+}
 
 test("clearing a port asks before it acknowledges that remote access may stop", async () => {
   const calls: Array<{ url: string; body?: Record<string, unknown> }> = [];

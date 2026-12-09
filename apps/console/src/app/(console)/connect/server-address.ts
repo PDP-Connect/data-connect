@@ -1,12 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import type { DeploymentDiagnostics } from "../lib/ref-client.ts";
+import type { ServerAddressResponse } from "../lib/ref-client.ts";
+import { readSameWifiPauseReason, type SameWifiPauseReason } from "../lib/same-wifi-paused.ts";
 import { addressReach } from "./remote-access.ts";
 
 export type ServerAddress = (
   | { kind: "public"; address: string; mcpUrl: string }
   | { kind: "this-computer"; address: string; mcpUrl: string }
-  | { kind: "unknown"; address?: never; mcpUrl?: never }
+  | { kind: "unknown"; address?: never; mcpUrl?: never; sameWifiPaused?: SameWifiPauseReason }
 ) & {
   /** Set when the person looking is a member of someone else's server, who cannot set its address up. */
   member?: true;
@@ -17,7 +18,7 @@ export type ServerAddress = (
   unread?: true;
 };
 
-type AddressDiagnostics = Pick<DeploymentDiagnostics, "mcp_resource">;
+type AddressDiagnostics = Pick<ServerAddressResponse, "mcp_resource" | "same_wifi_paused">;
 
 export function classifyServerAddress(diagnostics: AddressDiagnostics | null): ServerAddress {
   const resource = diagnostics?.mcp_resource;
@@ -33,6 +34,9 @@ export function classifyServerAddress(diagnostics: AddressDiagnostics | null): S
     return { kind: "public", address: url.origin, mcpUrl: resource };
   }
   if (reach === "this-computer") {
+    // The member-safe response binds its pause to this selected fallback; never infer it from a local address.
+    const sameWifiPaused = readSameWifiPauseReason(diagnostics?.same_wifi_paused);
+    if (sameWifiPaused !== undefined) return { kind: "unknown", sameWifiPaused };
     return { kind: "this-computer", address: url.origin, mcpUrl: resource };
   }
   return { kind: "unknown" };

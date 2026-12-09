@@ -8,7 +8,7 @@ import test, { mock } from "node:test";
  * the page read the address from the admin-only deployment report, which refuses a member. The address
  * now comes from the answer every signed-in person gets.
  */
-let answer: () => Promise<{ mcp_resource: string | null; you_run_this_server?: boolean }> = async () => ({ mcp_resource: null });
+let answer: () => Promise<{ mcp_resource: string | null; you_run_this_server?: boolean; same_wifi_paused?: "no_network" | "public_address" }> = async () => ({ mcp_resource: null });
 const asked: string[] = [];
 mock.module("server-only", { namedExports: {} });
 mock.module("../lib/control-flow.ts", { namedExports: { rethrowControlFlow: () => {} } });
@@ -39,6 +39,16 @@ test("an address that works only on this computer is said to be so", async () =>
   const { loadServerAddress } = await loader;
   answer = async () => ({ mcp_resource: "http://127.0.0.1:18700/mcp", you_run_this_server: true });
   assert.deepEqual(await loadServerAddress(), { kind: "this-computer", address: "http://127.0.0.1:18700", mcpUrl: "http://127.0.0.1:18700/mcp" });
+});
+
+test("the member-safe address read carries only the attributable Same Wi-Fi pause to Connect", async () => {
+  const { loadServerAddress } = await loader;
+  asked.length = 0;
+  answer = async () => ({ mcp_resource: "http://127.0.0.1:18700/mcp", same_wifi_paused: "public_address", you_run_this_server: false });
+  assert.deepEqual(await loadServerAddress(), { kind: "unknown", sameWifiPaused: "public_address", member: true });
+  assert.deepEqual(asked, ["server address"], "never read the admin-only report");
+  answer = async () => ({ mcp_resource: "http://127.0.0.1:18700/mcp", same_wifi_paused: "no_network" });
+  assert.deepEqual(await loadServerAddress(), { kind: "unknown", unread: true });
 });
 
 test("a server with no address is unknown, and its admin is confirmed", async () => {

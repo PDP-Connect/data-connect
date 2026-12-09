@@ -60,6 +60,31 @@ test("a published server can connect an internet assistant through a forwarded l
   assert.doesNotMatch(html, /Get an address|cannot reach|could not check how this server is reached/);
 });
 
+test("Connect shows the ruled pause for its Same Wi-Fi address, with no address or Copy", () => {
+  const address = "http://127.0.0.1:18700/mcp";
+  const cases = [
+    ["no_network", "This computer is not on a network right now. “Same Wi-Fi only” turns back on by itself when it is."],
+    ["public_address", "This network gave this computer a public address, so “Same Wi-Fi only” stays off here. It turns back on by itself when this computer is on your own network again."],
+  ] as const;
+  for (const [reason, text] of cases) {
+    const answer = { mcp_resource: address, same_wifi_paused: reason };
+    const serverAddress = classifyServerAddress(answer);
+    for (const appId of ["chatgpt", "claude-code"]) {
+      const html = render({ apps: [], appId, origin: address, serverAddress });
+      assert.match(html, />Paused</);
+      assert.ok(html.includes(text));
+      assert.doesNotMatch(html, /127\.0\.0\.1|>Copy<|aria-label="(?:Server address|Command)"/);
+    }
+  }
+  const other = { mcp_resource: "https://data.example/mcp", same_wifi_paused: "public_address" } as const;
+  const html = render({ apps: [], appId: "chatgpt", origin: other.mcp_resource, serverAddress: classifyServerAddress(other) });
+  assert.match(html, /https:\/\/data\.example\/mcp/);
+  assert.doesNotMatch(html, />Paused</);
+  const local = render({ apps: [], appId: "claude-code", origin: address, serverAddress: classifyServerAddress({ mcp_resource: address }) });
+  assert.match(local, /127\.0\.0\.1:18700/);
+  assert.doesNotMatch(local, />Paused</);
+});
+
 test("an unknown server address leaves setup help with no address or local availability claim", () => {
   for (const appId of [undefined, "chatgpt", "claude-code"]) {
     const html = render({

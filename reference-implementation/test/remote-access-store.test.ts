@@ -458,12 +458,12 @@ test("supervised paused LAN load retains the selection but clears stale publicat
     };
     const bytes = JSON.stringify(stale);
     await writeFile(path, bytes);
-    const store = createRemoteAccessConfigStore(dir, undefined, { lanPaused: true });
+    const store = createRemoteAccessConfigStore(dir, undefined, { lanPaused: "public_address" });
     assert.deepEqual(await store.load(), {
       ...offRemoteAccessConfig(),
       posture: "my_devices_only",
       console_port: 4321,
-      lan_paused: true,
+      lan_paused: "public_address",
     });
     assert.equal(await readFile(path, "utf8"), bytes, "a paused read must not rewrite the saved choice");
     await store.save(offRemoteAccessConfig());
@@ -475,9 +475,9 @@ test("supervised paused LAN load handles no stored address without accepting an 
   await withTempDir(async (dir) => {
     const path = join(dir, "remote-access.json");
     const selected = { ...offRemoteAccessConfig(), posture: "my_devices_only" };
-    const store = createRemoteAccessConfigStore(dir, undefined, { lanPaused: true });
+    const store = createRemoteAccessConfigStore(dir, undefined, { lanPaused: "no_network" });
     await writeFile(path, JSON.stringify(selected));
-    assert.equal((await store.load()).lan_paused, true);
+    assert.equal((await store.load()).lan_paused, "no_network");
     await assert.rejects(createRemoteAccessConfigStore(dir).load(), /requires a detected LAN address/);
     await writeFile(path, JSON.stringify({ ...selected, console_port: 0 }));
     await assert.rejects(store.load(), /Stored remote-access configuration is invalid/);

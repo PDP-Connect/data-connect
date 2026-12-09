@@ -10,6 +10,7 @@ import { ReachabilityError } from "./approvals.ts";
 import { startDesktopReachability, requireUsableSocketHome } from "./desktop-host.ts";
 import { createReachabilityService } from "./factory.ts";
 import { loadHostIdentity } from "./identity.ts";
+import type { DesktopLanPauseReason } from "./lan-pause.ts";
 import { createHostSecretBackend } from "./secret-backend.ts";
 import { createSealedFileSecretBackend } from "./sealed-file-secret-backend.ts";
 import type { RecoveryRetry } from "./service.ts";
@@ -18,6 +19,8 @@ import type { RecoveryRetry } from "./service.ts";
 export type StartedReachability = Pick<OwnerReachabilityContext, "passwordSet" | "service" | "statePaths" | "unavailable" | "usage"> & {
   /** Answers the service challenge on the resource-server listener. Absent where another process answers it. */
   serviceVerifier?: (req: unknown, res: unknown) => boolean;
+  /** Only the supervised desktop can report a paused, saved Same Wi-Fi choice. */
+  readPausedLanReason?: () => Promise<DesktopLanPauseReason | undefined>;
 };
 
 type Row = {

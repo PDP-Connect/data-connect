@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Observation } from "@tnunamak/gozar";
 import { ReachabilityError } from "./approvals.ts";
+import { type DesktopLanPauseReason, parseDesktopLanPauseReason } from "./lan-pause.ts";
 
 export type HostSettings = {
   revision: string;
   mode: "off" | "lan" | "route";
   /** Saved LAN preference, with the supervised desktop's actual LAN bind paused. */
-  lanPaused?: true;
+  lanPaused?: DesktopLanPauseReason;
   password: Observation<boolean>;
   port: Observation<number | null>;
   target: Observation<string>;
@@ -43,10 +44,11 @@ export function validateHostSettingsInput(input: {
 export function projectHostSettings(settings: HostSettings): HostSettings {
   const observation = <T>(input: Observation<T>): Observation<T> =>
     input.known ? { known: true, value: input.value } : { known: false, reason: input.reason };
+  const lanPaused = settings.mode === "lan" ? parseDesktopLanPauseReason(settings.lanPaused) : undefined;
   return {
     confinement: observation(settings.confinement),
     mode: settings.mode,
-    ...(settings.lanPaused === true ? { lanPaused: true as const } : {}),
+    ...(lanPaused ? { lanPaused } : {}),
     password: observation(settings.password),
     port: observation(settings.port),
     revision: settings.revision,

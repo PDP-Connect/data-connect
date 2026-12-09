@@ -20,6 +20,7 @@
 
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import type { DesktopLanPauseReason } from "./reachability/lan-pause.ts"
 import {
   offRemoteAccessConfig,
   parseOriginVerification,
@@ -29,7 +30,7 @@ import {
 
 const REMOTE_ACCESS_CONFIG_FILE = "remote-access.json"
 
-type LoadedRemoteAccessConfig = RemoteAccessConfig & { lan_paused?: true }
+type LoadedRemoteAccessConfig = RemoteAccessConfig & { lan_paused?: DesktopLanPauseReason }
 
 export interface RemoteAccessConfigStore {
   load: () => Promise<LoadedRemoteAccessConfig>
@@ -45,7 +46,7 @@ export function createRemoteAccessConfigStore(
   dataDir: string,
   onWrite: () => void = () => undefined,
   // The supervised process's own boot observation. Never take this from disk or a request.
-  observed: { lanPaused?: boolean } = {}
+  observed: { lanPaused?: DesktopLanPauseReason } = {}
 ): RemoteAccessConfigStore {
   const path = remoteAccessConfigPath(dataDir)
 
@@ -75,7 +76,7 @@ export function createRemoteAccessConfigStore(
         ...offRemoteAccessConfig(),
         posture: "my_devices_only",
         console_port: port,
-        lan_paused: true,
+        lan_paused: observed.lanPaused,
       }
     }
     const validated = validateRemoteAccessConfig(stored)
