@@ -44,6 +44,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import { useViewerTimeZone } from "./use-viewer-time-zone.ts";
 import type { ViewerTimeZone } from "./record-calendar-day.ts";
 import { Button } from "../components/button.tsx";
+import { SourceName } from "../../../components/source-name.tsx";
 import { ChosenFilter } from "../components/chosen-filter.tsx";
 import { FilterPill } from "../components/filter-pill.tsx";
 import { RecordRow, RecordRunRow } from "../components/record-row.tsx";
@@ -169,7 +170,8 @@ import {
 import { useOwnerPreferencesScope } from "../components/owner-account-context.ts";
 import { OverTimeChart } from "./over-time-chart.tsx";
 import {
-  exploreAccountLabel,
+  exploreRowAccount,
+  exploreSourceName,
   exploreCountLine,
   exploreDataSourceRows,
   EXPLORE_EMPTY_MESSAGE,
@@ -1163,7 +1165,7 @@ function ActiveFilterChips({ chips, onClearAll }: { chips: readonly FilterChip[]
             <span className={`rr-x-chip__op${c.negated ? "rr-x-chip__op--negated" : ""}`}>{c.operator}</span>
           )}
           {/* Value zone */}
-          <span className="rr-x-chip__value">{c.value}</span>
+          <span className="rr-x-chip__value"><SourceName value={c.value} /></span>
           {/* Remove × */}
           <button aria-label={`Remove filter: ${c.label}`} className="rr-x-chip__x" onClick={c.clear} type="button">
             ×
@@ -1641,7 +1643,7 @@ export function FacetRow({
           title={label}
         >
           {leading}
-          <span className="rr-x-facet__label">{label}</span>
+          <span className="rr-x-facet__label"><SourceName value={label} /></span>
         </span>
         {/* The selected row carries a check as well as a background, so a row
             reads plainly as an on/off toggle (explore brief decision 3). */}
@@ -1787,11 +1789,10 @@ function ConnectionFacets({
 
 // ─── Feed row ─────────────────────────────────────────────────────
 
-/** What every row's second line needs to know about the page: a kind is chosen; which sources have several accounts. */
-const ExploreRowContext = createContext<{ kindChosen: boolean; multiAccountConnectors: ReadonlySet<string>; singleSource: boolean; zone: ViewerTimeZone }>({
+/** What every row's second line needs to know about the page: a kind is chosen, and whether the list is one source's. */
+const ExploreRowContext = createContext<{ kindChosen: boolean; singleSource: boolean; zone: ViewerTimeZone }>({
   kindChosen: false,
   singleSource: false,
-  multiAccountConnectors: new Set(),
   zone: 0,
 });
 
@@ -1814,12 +1815,9 @@ function FeedRow({
   onClearSelection: () => void;
   onArrow: (direction: -1 | 1) => void;
 }) {
-  const { kindChosen, multiAccountConnectors, singleSource, zone } = useContext(ExploreRowContext);
+  const { kindChosen, singleSource, zone } = useContext(ExploreRowContext);
   const { language } = usePersonDate();
-  const account = multiAccountConnectors.has(entry.connectorId)
-    ? ([entry.sourceName, entry.accountLabel ?? exploreAccountLabel(entry.connectionDisplayName, entry.connectorId)].filter(Boolean).join(" · ") || null)
-    : null;
-  return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />;
+  return <RecordRow account={exploreRowAccount(entry)} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />;
 }
 
 /** A run of records that would all read the same date fallback, drawn as one row. */
@@ -1830,7 +1828,7 @@ function FeedRunRow({ run, label, selectedPeekParam, children }: { run: readonly
   const [first] = run;
   if (!first) return null;
   return (
-    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={first.sourceName ?? first.connectionDisplayName ?? "Data source"}>
+    <RecordRunRow at={recordTimeValue(first)} connectorId={first.connectorId} hideMark={singleSource} label={label} language={language} now={now} zone={zone} open={selectedPeekParam !== null && run.some((member) => explorerPeekParam(member) === selectedPeekParam) ? true : undefined} source={exploreSourceName(first)}>
       {children}
     </RecordRunRow>
   );
@@ -1889,12 +1887,12 @@ function BurstRow({
   };
   return (
     <div className="rr-x-burst">
-      <div className="rr-x-burst__head">{kindLabel} · {sourceName}</div>
+      <div className="rr-x-burst__head"><SourceName value={`${kindLabel} · ${sourceName}`} /></div>
       {/* Rows ALWAYS mount (preview or full) — the feed never shows zero content.
           The single reveal container (rr-x-burst__rows) plays the design-system
           reveal motion once on expand; preview rows render statically. */}
       <div className="rr-x-burst__rows">
-        {groupDateFallbackRuns(visibleEntries).map((item) => {
+        {groupDateFallbackRuns(visibleEntries, undefined, (entry) => exploreSourceName(entry, "this data source")).map((item) => {
           if ("run" in item) {
             return (
               <FeedRunRow key={`run:${item.run.map(explorerPeekParam).join("|")}`} label={item.label} run={item.run} selectedPeekParam={selectedPeekParam}>
@@ -2457,18 +2455,11 @@ function FeedBody({
     () => (kindChosen ? groupFeedDaysNoBursts([...visibleFeed], now, zone, language) : groupFeedWithBursts([...visibleFeed], now, zone, language)),
     [kindChosen, now, visibleFeed, zone, language]
   );
-  const rowContext = useMemo(() => {
-    const perConnector = new Map<string, number>();
-    for (const connection of data.connections) {
-      perConnector.set(connection.connectorId, (perConnector.get(connection.connectorId) ?? 0) + 1);
-    }
-    return {
-      kindChosen,
-      multiAccountConnectors: new Set([...perConnector].filter(([, count]) => count > 1).map(([connectorId]) => connectorId)),
-      singleSource: data.selectedConnectionIds.length === 1,
-      zone,
-    };
-  }, [data.connections, data.selectedConnectionIds, kindChosen, zone]);
+  const rowContext = useMemo(() => ({
+    kindChosen,
+    singleSource: data.selectedConnectionIds.length === 1,
+    zone,
+  }), [data.selectedConnectionIds, kindChosen, zone]);
   // Upcoming is ALREADY a collapsed disclosure — render its loaded records as a flat
   // day-bucketed list, NOT a second burst-collapse layer (the double-"expand" clunk).
   const upcoming = useMemo(() => groupFeedDaysNoBursts([...data.upcoming], now, zone, language), [data.upcoming, now, zone, language]);
@@ -3700,6 +3691,7 @@ export function ExploreCanvas({
         record={feedStateOnly ? null : data.peek}
         recordHref={!feedStateOnly && data.peek ? buildRecordDetailHref(recordsBasePath, data.peek) : null}
         relationships={peekRelationships}
+        source={!feedStateOnly && data.peek?.connectionSourceName && data.peek.connectionServiceName ? { line: data.peek.connectionSourceName, serviceName: data.peek.connectionServiceName } : null}
         streamRecordsHref={!feedStateOnly && data.peek ? buildStreamRecordsHref(recordsBasePath, data.peek) : null}
       />
     </div>

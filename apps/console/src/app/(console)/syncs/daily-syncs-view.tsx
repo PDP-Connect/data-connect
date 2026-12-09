@@ -83,7 +83,7 @@ export function SyncHistoryDays({rows,sources,offset,zone=offset,language,now=ne
       {collapsed ? <p className="rr-g-second">{fine.length.toLocaleString("en-US")} data source{fine.length===1?"":"s"} checked, no problems</p> : null}
       {shown.map(row=>{
         const source=sources.find(candidate=>candidate.id===row.connection_id);
-        const sentence=syncDaySentence(row,source?.serviceName ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger,row.last_outcome==="failed" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name(row),{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}).stop : undefined),source?.viewerIsRunOwner ?? false,source?.savingLimitMs ?? null);
+        const sentence=syncDaySentence(row,source?.name ?? name(row),row.missing?.map(item=>historyKindName(sources,row.connection_id,item.stream)),retryPendingForRun(source,row.last_run_id,row.last_trigger,row.last_outcome==="failed" ? resolveSyncCause(row.evidence ?? {error:row.cause},source?.serviceName ?? name(row),{viewerIsRunOwner:source?.viewerIsRunOwner ?? false}).stop : undefined),source?.viewerIsRunOwner ?? false,source?.savingLimitMs ?? null);
         const action=currentActionShown(row) && source?.currentAnswer?.action ? <Link className={buttonClass({ tone: "outlined" })} href={`/data-sources/${encodeURIComponent(row.connection_id)}`}>{historyActionLabel(source?.currentAnswer?.action?.label ?? "")}</Link> : null;
         return <Row
           href={historyHref("/sync-history/day",{}, {connection_id:row.connection_id,day,...(demo?{demo:"history-day",fixture:demo}:{})})}

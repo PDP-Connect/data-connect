@@ -447,6 +447,16 @@
   white-space: normal;
 }
 
+/* A chosen filter holding a name wraps inside the screen instead of being clipped by the chip. */
+.explore-page .rr-x-chip {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+.explore-page .rr-x-chip__value {
+  min-width: 0;
+}
+
 
 .explore-page .rr-x-chart__bar-fill {
   min-height: var(--scale-4);

@@ -135,13 +135,18 @@ test("practice has 110 dates, 59 reading apps and a real console sign-in that is
   assert.equal(raw.changes.length,shown.changes.length+1);
 });
 
-test("current owner steps and maintenance blocks take precedence over failed-sync evidence",()=>{
+test("current owner steps take precedence over failed-sync evidence; a maintainer block gives way to a failed-sync cause that is known", () => {
   const source=buildSourcesDemoSummaries("mixed")[0]!;
-  for(const resolver of ["needs_owner","setup_in_progress","owner_paused","blocked_maintainer"] as const){
-    const shared={...source,last_run:{...source.last_run!,status:"failed",failure_reason:"session_expired"},owner_state:{...source.owner_state!,resolver}};
-    assert.notEqual(sourceStatusWords(shared,{now:new Date()}).words,"Northwind asked for a new sign-in.");
-    assert.notEqual(sourceStateSentence(shared,{now:new Date(),name:"Northwind"}).text,"Northwind asked for a new sign-in.");
+  const options={now:new Date(),name:"Northwind"};
+  const signIn="Northwind asked for a new sign-in.";
+  const failedSignIn=(resolver:"needs_owner"|"setup_in_progress"|"owner_paused"|"blocked_maintainer")=>({...source,last_run:{...source.last_run!,status:"failed",failure_reason:"session_expired"},owner_state:{...source.owner_state!,resolver}});
+  for(const resolver of ["needs_owner","setup_in_progress","owner_paused"] as const){
+    assert.notEqual(sourceStatusWords(failedSignIn(resolver),options).words,signIn);
+    assert.notEqual(sourceStateSentence(failedSignIn(resolver),options).text,signIn);
   }
+  // The server blames the program for any failed run it cannot classify; a cause the run itself names is the answer instead.
+  assert.equal(sourceStatusWords(failedSignIn("blocked_maintainer"),options).words,signIn);
+  assert.equal(sourceStateSentence(failedSignIn("blocked_maintainer"),options).text,signIn);
 });
 
 test("large practice record totals and automatic triggers agree with the day",async()=>{

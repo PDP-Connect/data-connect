@@ -25,6 +25,8 @@ import { Button } from "../components/button.tsx";
 
 interface ScheduleRowProps {
   connectorIcon?: import("@pdpp/brand-react").ConnectorIconLike | null;
+  /** The one name this source is shown under (the shared presentation line). Left out: the name it was saved under. */
+  name?: string;
   runsHref: string;
   summary: RefConnectorSummary;
   deviceName?: string;
@@ -135,7 +137,7 @@ function ScheduleEditButton({
   );
 }
 
-export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, presentation = "technical", practice = false }: ScheduleRowProps) {
+export function ScheduleRow({ connectorIcon, name, summary, runsHref, deviceName, presentation = "technical", practice = false }: ScheduleRowProps) {
   const dates = usePersonDate();
   const router = useRouter();
   const [observedAt] = useState(() => Date.now());
@@ -231,7 +233,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   const schedule = remoteScheduleFor(summary);
   const showScheduleSetup = !localDevice && schedule === null;
   const policy = summary.refresh_policy;
-  const displayName = connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
+  const displayName = name ?? connectionDisplayName(summary.display_name, summary.connector_display_name, summary.connector_id);
   const connectorKey = formatConnectorKeyForDisplay(summary.connector_id);
   const recordsHref = recordsHrefForSummary(summary);
   const activeRunId = activeScheduleRunId(schedule);
@@ -250,7 +252,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   // ineligible, so the scheduler skips it. Surface the reason instead of
   // implying the row is running.
   const ineligibilityReason = schedule?.ineligibility_reason ?? null;
-  const sourceStatus = sourceStatusWords(summary, { ...dates, now: new Date() });
+  const sourceStatus = sourceStatusWords(summary, { ...dates, name: displayName, now: new Date() });
   const frequency = localDevice
     ? "On this device"
     : schedule

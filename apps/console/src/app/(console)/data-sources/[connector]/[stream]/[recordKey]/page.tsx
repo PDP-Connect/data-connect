@@ -3,6 +3,7 @@
 
 import { navTrail } from "../../../../components/navigation-trail.ts";
 import { optionalServerData } from "../../../../lib/server-read.ts";
+import { readOtherConnections } from "../../../../lib/other-connections.ts";
 import type { FeedStream } from "@pdpp/connector-protocol";
 import {
   buildRecordPreview,
@@ -56,7 +57,8 @@ import {
   connectorInstanceIdForConnection,
   resolveConnectionForRecordsRoute,
 } from "../../../../sources/connection-route.ts";
-import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
+import { connectionDisplayName, connectionPresentationName } from "../../../../lib/connection-display-name.ts";
+import { personDate } from "../../../../history/day-cut.ts";
 import {
   buildRelatedLinks,
   candidateParentStreamsForChild,
@@ -103,6 +105,7 @@ export default async function RecordDetailPage({
   let readInstanceId: string;
   let serviceName: string;
   let sourceLabel = routeId;
+  let sourcePresentation: { line: string; serviceName: string } | null;
   let recordMetadata: StreamMetadata | null = null;
   let summary: RecordSummary;
   let partMetadata: Record<string, StreamMetadata | null> = {};
@@ -134,14 +137,19 @@ export default async function RecordDetailPage({
     // Fetch the record, this stream's metadata (for parent → child relations),
     // and the connector manifest together. Its presentation roles can fill omitted
     // live roles; child → parent link semantics still come from live capabilities.
-    const [metadataResult, manifests] = await Promise.all([
+    const [metadataResult, manifests, otherConnections, clock] = await Promise.all([
       optionalServerData(getStreamMetadata(connection.connector_id, streamName, { connectionId, connectorInstanceId })),
       listConnectorManifests(),
+      // The person's other connections of this service decide the one name shown for this source.
+      readOtherConnections(connection, [connectionId, connectorInstanceId]),
+      readRecordPageClock(),
     ]);
     recordMetadata = metadataResult;
     expandCapabilities = Array.isArray(metadataResult?.expand_capabilities) ? metadataResult.expand_capabilities : [];
     const connectorManifest = findManifestForConnectorId(manifests, connection.connector_id);
     serviceName = connectorManifest?.display_name ?? connection.connector_display_name ?? sourceLabel;
+    sourceLabel = connectionPresentationName(connection, otherConnections, (at) => personDate(at, clock.zone, clock.language)).line;
+    sourcePresentation = { line: sourceLabel, serviceName };
     summary = (connectorManifest as {mobile?: {pageshim?: {summary?: RecordSummary}}} | undefined)?.mobile?.pageshim?.summary;
     connectorStreams = (connectorManifest?.streams ?? []) as ManifestStream[];
     childManifestStream = connectorStreams.find((s) => s.name === streamName);
@@ -440,6 +448,7 @@ export default async function RecordDetailPage({
       <RecordInspector
         fieldLabels={manifestFieldLabels(childManifestStream as Parameters<typeof manifestFieldLabels>[0])}
         streamLabel={sourceRecordLabel(streamName, connectorStreams as never)}
+        source={sourcePresentation}
         fieldSchemaTypes={deriveFieldSchemaTypes(recordMetadata)}
         hiddenBodyFields={semanticTs ? [semanticTs.field] : undefined}
         record={inspectorRecord}

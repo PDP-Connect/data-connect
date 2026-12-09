@@ -81,6 +81,8 @@ export interface SourceStateSentence {
 }
 
 export interface SourceStatusOptions {
+  /** The one name this source is shown under (the shared presentation line). Left out: its service's name. */
+  name?: string;
   /** Set from a separate schedule read when attempted. Otherwise use the schedule in the current summary. */
   scheduleConfirmed?: boolean;
   now: Date;
@@ -244,19 +246,19 @@ export function connectorReinstallWords(name: string, installedFilesInvalid = fa
 /** A running sync that met a busy save path waits and carries on by itself: it says so and offers nothing to press. */
 export const WAITING_FOR_SAVE = "Waiting for DataConnect to finish saving. This sync carries on by itself.";
 
-function syncingStatus(startedAt: string | null, now: Date, waitingForSave = false): MatchedStatus {
-  if (waitingForSave) {
-    return { row: 11, words: WAITING_FOR_SAVE, tone: "accent", action: null, sentence: { text: WAITING_FOR_SAVE, slot: null }, problem: false };
-  }
-  const started = startedAt ? formatWhen(startedAt, { now }) : null;
-  return {
-    row: 11,
-    words: "Syncing now",
-    tone: "accent",
-    action: null,
-    sentence: { text: `Syncing now.${started ? ` Started ${started}.` : ""}`, slot: null },
-    problem: false,
-  };
+/**
+ * The sentence for a running sync, on every page that shows it. The page hands in its own instant, language and zone,
+ * so the source page and the sync page write "Started 3 minutes ago" from the same inputs in the same words.
+ */
+export function syncingSentence(startedAt: string | null, options: Pick<SourceStatusOptions, "now" | "language" | "zone" | "offset">, waitingForSave = false): string {
+  if (waitingForSave) return WAITING_FOR_SAVE;
+  const started = startedAt ? formatWhen(startedAt, options) : null;
+  return `Syncing now.${started ? ` Started ${started}.` : ""}`;
+}
+
+function syncingStatus(startedAt: string | null, options: SourceStatusOptions, waitingForSave = false): MatchedStatus {
+  const text = syncingSentence(startedAt, options, waitingForSave);
+  return { row: 11, words: waitingForSave ? WAITING_FOR_SAVE : "Syncing now", tone: "accent", action: null, sentence: { text, slot: null }, problem: false };
 }
 
 function lifecycleRow(
@@ -265,7 +267,7 @@ function lifecycleRow(
   options: SourceStatusOptions
 ): MatchedStatus | null {
   const {signInRepairAvailable} = options;
-  const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+  const name = serviceNameOf(source, options);
   const when = formatWhen(lastSuccessfulSync(source), options);
   if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: "Archived. It no longer syncs. Your records are kept.", slot: null }, problem: false };
   if (projection.renderedStatus.kind === "setup_failed") {
@@ -301,7 +303,7 @@ function lifecycleRow(
       condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true"));
   const waitingOnActiveRun = waitingForCode && requiredAction.target?.run_id === lastRun?.run_id;
   if (!projection.paused && activeRun && !waitingOnActiveRun) {
-    return syncingStatus(lastRun.started_at ?? null, options.now, Boolean(lastRun.waiting_for_save));
+    return syncingStatus(lastRun.started_at ?? null, options, Boolean(lastRun.waiting_for_save));
   }
 
   switch (source.terminal_setup_disposition) {
@@ -409,7 +411,7 @@ function lifecycleRow(
 }
 
 function fallbackPillRow(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus | null {
-  const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+  const name = serviceNameOf(source, options);
   const label = source.rendered_verdict?.pill.label;
   if (!label) return null;
   const when = formatWhen(lastSuccessfulSync(source), options);
@@ -595,8 +597,9 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
   return { needsOwner: cause.needsPerson || (failed && canStartSync(source) && !cause.slowDown) ? true : undefined, row: 16, words: sentence, tone: cause.action === "Sign in again" ? "attention" : "plain", action: label && canStartSync(source) ? action(cause.action === "Sign in again" ? "repair_sign_in" : "sync_now", label, !cause.slowDown) : null, sentence: { text: sentence, slot: null }, problem: true };
 }
 
-function serviceNameOf(source: RefConnectorSummary): string {
-  return stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+/** The name every sentence about this source uses: the one the page was given, else the service's own name. */
+function serviceNameOf(source: RefConnectorSummary, options: Pick<SourceStatusOptions, "name">): string {
+  return options.name ?? stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
 }
 
 /**
@@ -606,7 +609,7 @@ function serviceNameOf(source: RefConnectorSummary): string {
  */
 function notCopiedSentences(source: RefConnectorSummary, options: SourceStatusOptions): string[] {
   const { whole, share } = mainLineKinds(source);
-  const service = { displayName: serviceNameOf(source) };
+  const service = { displayName: serviceNameOf(source, options) };
   const words = { streams: options.streams, serviceName: service.displayName };
   return [
     ...(whole.length > 0 ? [`Not copied: ${joinHuman(whole.map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []),
@@ -634,7 +637,7 @@ function didNotComeRow(source: RefConnectorSummary, options: SourceStatusOptions
   // A sign-in the person must redo names every kind that did not come, whatever its size. Otherwise only a kind
   // with none of it, or a real share missing, reaches the main line.
   const asksForPerson = known?.needsPerson === true && known.action === "Sign in again";
-  const service = { displayName: serviceNameOf(source) };
+  const service = { displayName: serviceNameOf(source, options) };
   const lines = asksForPerson
     ? allGapKinds(source).length > 0 ? [`Not copied: ${joinHuman(allGapKinds(source).map(kind => sourceRecordLabelInSentence(kind, options.streams, service)))}.`] : []
     : notCopiedSentences(source, options);
@@ -667,7 +670,7 @@ function olderItemsStatus(source: RefConnectorSummary, options: SourceStatusOpti
     )) {
       return null;
     }
-    const service = { displayName: serviceNameOf(source) };
+    const service = { displayName: serviceNameOf(source, options) };
     const nouns = exhausted.map(({ stream }) => {
       const label = options.streams?.find(entry => entry.name === stream)?.display?.label;
       const noun = label?.trim().replace(POSSESSIVE_LABEL_PREFIX, "") ?? "";
@@ -712,7 +715,7 @@ function lastSyncedStatus(source: RefConnectorSummary, options: SourceStatusOpti
 }
 
 function matchSourceStatus(source: RefConnectorSummary, options: SourceStatusOptions): MatchedStatus {
-  const name = stripConnectorPackageSuffix(source.connector_display_name || formatConnectorKeyForDisplay(source.connector_id));
+  const name = serviceNameOf(source, options);
   const projection = projectSourceActionability(source);
   const lifecycle = lifecycleRow(source, projection, options);
   if (lifecycle) {

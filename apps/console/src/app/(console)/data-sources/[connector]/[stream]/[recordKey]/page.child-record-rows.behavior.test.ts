@@ -13,6 +13,8 @@ mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", 
 mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, {
   namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => "America/New_York" },
 });
+// The person's other connections of the service decide the source's one name; these records have just the one.
+mock.module(new URL("../../../../lib/other-connections.ts", import.meta.url).href, { namedExports: { readOtherConnections: async () => [] } });
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
     connectorInstanceIdForConnection: () => "instance-1",

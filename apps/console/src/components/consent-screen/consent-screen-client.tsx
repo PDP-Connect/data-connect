@@ -73,6 +73,7 @@ import type {
   ConsentSourceModel,
   ConsentStreamModel,
 } from "./consent-screen-model.ts";
+import { SourceName } from "../source-name.tsx";
 import { jumpToSourceList } from "./consent-jump.ts";
 import { clientPublishedLinks, plainCopy, plainCopyKeepingName } from "./consent-screen-model.ts";
 import { Button, buttonClass } from "../../app/(console)/components/button.tsx";
@@ -521,7 +522,7 @@ function SourceRow({
               }}
               type="checkbox"
             />
-            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{rowLabel}</bdi></span>
+            <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
             <span className={styles.sourceCount}>{selected.length} of {total} kinds{limited ? " · some limited" : ""}</span>
           </label>
         </span>
@@ -590,8 +591,8 @@ function ReviewSourceRow({
         </span> : null}
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
-            <span className={`pdpp-body ${styles.sourceName}`}><bdi>{label}</bdi></span>
-            {!grouped && shownAccount ? <span className={styles.sourceAccount}><bdi>{shownAccount}</bdi></span> : null}
+            <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={label} /></span>
+            {!grouped && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
           </span>
         </span>
@@ -1123,7 +1124,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const singleService = services.length === 1 && services[0]![1].length > 1;
   const dataSourceCount = singleService ? null : `${model.sources.length} data source${model.sources.length === 1 ? "" : "s"}`;
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
-    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><bdi>{accounts[0]!.name}</bdi></span><span className="pdpp-caption">{accounts.length} data sources</span></div>
+    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{accounts.length} data sources</span></div>
   );
   const noMatch = visibleSources.length === 0 ? (
     <div className={styles.searchEmpty}>

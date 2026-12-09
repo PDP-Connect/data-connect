@@ -137,6 +137,10 @@ export interface ExplorerPeekData {
   bodyJson: string | null;
   /** Human-readable connection label; falls back to `null` when identity is not resolved. */
   connectionDisplayName: string | null;
+  /** The service's own name, for words that are about the service rather than this one connection. */
+  connectionServiceName?: string | null;
+  /** The one name this connection is shown under everywhere else (service, or service and account when connected more than once). */
+  connectionSourceName?: string | null;
   connectionId: string | null;
   connectorId: string;
   emittedAt: string;

@@ -57,12 +57,12 @@ const RECORD_DETAIL_NO_STREAM_HREF_APPEND_RE =
 const INSPECTOR_STREAM_HREF_RE =
   /streamRecordsHref=\{!feedStateOnly && data\.peek \? buildStreamRecordsHref\(recordsBasePath, data\.peek\) : null\}/;
 const INSPECTOR_STREAM_LINK_RE =
-  /<a className="rr-x-stream-all" href=\{streamRecordsHref\}>\{browseKindLinkText\(streamLabel \?\? humanizeFieldLabel\(record\.stream\)\)\}<\/a>/;
+  /<a className="rr-x-stream-all" href=\{streamRecordsHref\}>\{browseKindLinkText\(streamLabel \?\? humanizeFieldLabel\(record\.stream\), source\)\}<\/a>/;
 const CANVAS_PASSES_RECORDS_BASE_RE =
   /<RecordInspector[\s\S]*record=\{feedStateOnly \? null : data\.peek\}[\s\S]*relationships=\{peekRelationships\}/;
 const HEADER_FULL_STREAM_USES_HELPER_RE =
   /const fullListHref =[\s\S]*buildCompleteStreamHref\(\s*recordsBasePath,[\s\S]*connectionId: scopedConnection\.connectionId,[\s\S]*connectorId: scopedConnection\.connectorId,[\s\S]*stream: selectedStreams\[0\] \?\? ""[\s\S]*fullListHref=\{fullListHref\}/;
-const BURST_STREAM_LABEL_RE = /const kindLabel = rep\?\.stream \? humanizeFieldLabel\(rep\.stream\) : "Records";[\s\S]*<div className="rr-x-burst__head">\{kindLabel\} · \{sourceName\}<\/div>/;
+const BURST_STREAM_LABEL_RE = /const kindLabel = rep\?\.stream \? humanizeFieldLabel\(rep\.stream\) : "Records";[\s\S]*<div className="rr-x-burst__head"><SourceName value=\{`\$\{kindLabel\} · \$\{sourceName\}`\} \/><\/div>/;
 // R2: feed rows MUST render a per-record time-of-day in the LIVE FeedRow (the
 // console renders explore-canvas.tsx FeedRow, not the operator-ui card). Pin the
 // semantic contract: the row carries the time wrapper, labels non-semantic rows
@@ -362,10 +362,10 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.ok(src.includes("return <RecordRow account={exploreRowAccount(entry)} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
-  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
+  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{endsInName ? <SourceName value={second} /> : second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
@@ -490,10 +490,10 @@ test("Explore rows use Today's relative time and amount presentation", async () 
 test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
+  assert.ok(src.includes("return <RecordRow account={exploreRowAccount(entry)} entry={entry} hideKind={kindChosen} hideMark={singleSource} language={language} now={useExploreNow()} zone={zone} />"));
   assert.ok(row.includes("href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}"));
   assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
-  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
+  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{endsInName ? <SourceName value={second} /> : second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 

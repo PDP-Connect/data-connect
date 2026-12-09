@@ -42,6 +42,7 @@ export const SOURCE_PRACTICE_STATES = [
 	"dialog-disconnect",
 	"dialog-delete",
 	"dialog-delete-running",
+	"dialog-delete-long-name",
 ] as const;
 
 function buildPracticeModel(
@@ -237,7 +238,7 @@ function buildPracticeModel(
     model.streams = [...model.streams, { name: "coverage_diagnostics", object: "stream", record_count: 0, count_state: "known_zero", last_updated: null }];
     model.manifest = { ...model.manifest, streams: [...model.manifest.streams ?? [], { name: "coverage_diagnostics", display: { label: "Copy checks" }, description: "Copy checks" }] };
   }
-  if (state === "long-account-name") model.source = { ...model.source, display_name: "Northwind - a deliberately long account." };
+  if (state === "long-account-name" || state === "dialog-delete-long-name") model.source = { ...model.source, display_name: "Northwind - a deliberately long account." };
   // A part of the page that could not be read offers a Try again button, never an instruction to reload.
   if (state === "newest-failed") model.newestRecordsFailed = true;
   // A sync that met a busy save path: it waits and carries on; or it stopped and the schedule resumes it; or no schedule can.
@@ -261,11 +262,12 @@ function buildPracticeModel(
       saving_stalled_after_ms: 1_200_000,
     };
   }
-  // A second connection of this same source: the account goes on the line under the title.
+  // A second connection of this same service: each is then named in full, service and account, everywhere.
   if (state === "two-accounts") {
     const [first] = buildRecoveryDemoModel(1).sourceInstances;
     if (first) model.sourceInstances = [first, { ...first, connector_instance_id: "cin_second_account", source_instance_id: "si_second_account" }];
-    model.source = { ...model.source, display_name: "Northwind · Work" };
+    model.source = { ...model.source, display_name: "Northwind - Work" };
+    model.otherConnections = [{ connection_id: "cin_second_account", connector_display_name: "Northwind", connector_id: "northwind", display_name: "Northwind - Home" }];
   }
   if (state === "own-account") model.otherAccounts = [{ connectionId: model.connectionId, displayName: "Northwind" }, { connectionId: "cin_sample_other", displayName: "Northwind (work)" }];
   if (state === "settings-machine-change" || state === "settings-migration-choice" || state === "settings-long-list") {
@@ -294,6 +296,8 @@ function buildPracticeModel(
 export function buildSourcePracticeModel(state: string): ConnectorPageModel | null {
   let model = state.startsWith("agreement-") ? agreementPractice(state.slice(10)) : buildPracticeModel(state);
   if (!model) return null;
+  // A practice source is connected once unless its state adds another connection of the same service.
+  model = { ...model, otherConnections: model.otherConnections ?? [] };
   if (state === "trouble-unknown") {
     const healthy = buildRecoveryDemoModel(19);
     const verdict = { ...fixtureValue(model.source.rendered_verdict), required_actions: [] };

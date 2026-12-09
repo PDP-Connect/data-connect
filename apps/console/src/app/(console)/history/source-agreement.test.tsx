@@ -7,7 +7,7 @@ import {renderToStaticMarkup} from "react-dom/server";
 import {JSDOM} from "jsdom";
 import {AGREEMENT_STATES,agreementPractice} from "../sources/[connector]/agreement-practice.ts";
 import {sourceStatusWords,sourceStateSentence} from "../lib/source-status-words.ts";
-import {toSourceInstanceView} from "../sources/sources-view-model.ts";
+import {toSourcesView} from "../sources/sources-view-model.ts";
 import {buildHomeViewModel} from "../components/views/standing-view-model.ts";
 import {SourceRowStatus} from "../sources/source-row-status.tsx";
 import {SourceStatusText} from "../components/source-status-text.tsx";
@@ -29,10 +29,10 @@ function labels(node:React.ReactElement){const dom=new JSDOM(renderToStaticMarku
 for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(t)=>{
  t.mock.timers.enable({apis:["Date"],now});
  const model=agreementPractice(state);assert.ok(model);const {source}=model;const status=sourceStatusWords(source,{now});
- const list=toSourceInstanceView(source);const home=buildHomeViewModel({ ...{...homeInputs,sourcePage:{kind:"ok",hasMore:false,sources:[source]}}, language: "en-US" });
+ const [list]=toSourcesView([source]);assert.ok(list);const home=buildHomeViewModel({ ...{...homeInputs,sourcePage:{kind:"ok",hasMore:false,sources:[source]}}, language: "en-US" });
  const homeItems=home.needs.flatMap(need=>need.kind==="group"?need.items:[need]);
  const homeRow=[...homeItems,...home.dataSources].find(candidate=>candidate.id===source.connection_id);
- const historySource:HistorySource={id:source.connection_id,connector:source.connector_id,name:source.display_name,serviceName:source.connector_display_name??undefined};
+ const historySource:HistorySource={id:source.connection_id,connector:source.connector_id,name:list.rowTitle,serviceName:source.connector_display_name??undefined};
  applyCurrentSourceWords([source],[historySource]);
  const fixture=syncPractice("mixed",0);assert.equal(fixture.history.mode,"days");if(fixture.history.mode!=="days") { return; }
  const [stored]=fixture.history.data;assert.ok(stored);
@@ -41,7 +41,7 @@ for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(
  const [currentRow]=current;assert.ok(currentRow);
  const history=<SyncHistoryDays language="en-US" rows={current} sources={[historySource]} offset={0} expand />;
  const {OneSyncView}=await import("../syncs/[runId]/one-sync-view.tsx");
- const one=Object.assign(oneSyncPractice("failed"),{connection:source.connection_id,name:source.display_name,currentSource:historySource});
+ const one=Object.assign(oneSyncPractice("failed"),{connection:source.connection_id,name:list.rowTitle,currentSource:historySource});
  const sync=<OneSyncView language="en-US" model={one} offset={0} practice />;
  const page=text(<SourceStateSentenceText connectionId={source.connection_id} status={status} sentence={sourceStateSentence(source,{now,name:"Northwind"})} />);
  assert.equal(text(<SourceRowStatus instance={list} />).replace(/\s+/g," "),status.words.replace(" · ",""));

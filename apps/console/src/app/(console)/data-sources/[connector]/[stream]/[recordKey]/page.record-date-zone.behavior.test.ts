@@ -38,6 +38,8 @@ const streams = [
 ];
 const parent = { data: { due_at: INSTANT, id: "e-1", title: "Lease signing" }, emitted_at: INSTANT, expanded: { notes: { data: [{ data: { event_id: "e-1", id: "n-1" }, emitted_at: INSTANT, id: "n-1", object: "record", stream: "notes", warnings: [] }], has_more: false, object: "list" } }, id: "e-1", object: "record", stream: "events", warnings: [] };
 
+// The person's other connections of the service decide the source's one name; these records have just the one.
+mock.module(new URL("../../../../lib/other-connections.ts", import.meta.url).href, { namedExports: { readOtherConnections: async () => [] } });
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
     connectorInstanceIdForConnection: () => "inst-1",

@@ -10,7 +10,6 @@ import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import Link from "next/link";
 import { ConnectorMark } from "../../components/connector-mark.tsx";
-import { relativeTime } from "@pdpp/display/relative-time";
 import type { PersonZone } from "../../history/day-cut.ts";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
@@ -18,7 +17,7 @@ import { resolveSyncCause, startedByHandWords, STOPPED_SYNC, SIGN_IN_PAGE_UNEXPE
 import { setAsideItemsSentence } from "../../lib/gap-reason-sentence.ts";
 import { runStatusWithGaps } from "../../lib/run-gaps.ts";
 import { RunInteractionForm } from "./interaction-form.tsx";
-import { CUT_OFF_BY_CLOSE } from "../../lib/source-status-words.ts";
+import { CUT_OFF_BY_CLOSE, syncingSentence, WAITING_FOR_SAVE } from "../../lib/source-status-words.ts";
 import { currentStateAddsToFailure, durationWords, oneSyncHeading, recordKindName, runCountPhrase, runCountSentence, storedSourceCountSentence, type OneSyncModel } from "./one-sync-model.ts";
 export function OneSyncView({ model, offset, zone = offset, language, now = new Date().getTime(), practice = false }: { model: OneSyncModel; offset: number; zone?: PersonZone; language: string; now?: number; practice?: boolean }) {
   const m = model; const took = durationWords(m.started,m.completed);
@@ -29,13 +28,13 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
     ? `/data-sources/${encodeURIComponent(m.connection)}`
     : historySourceDetailHref(m.currentSource);
   const viewerIsRunOwner = m.viewerIsRunOwner ?? m.currentSource?.viewerIsRunOwner ?? false;
-  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.currentSource?.serviceName ?? m.name,{viewerIsRunOwner});
+  const cause = resolveSyncCause(m.evidence ?? {error:m.cause},m.name,{viewerIsRunOwner});
   const waiting = answer?.row === 8 ? answer.sentence.text.split(/(?<=\.)\s/)[0] ?? null : null;
   const unexpectedSignIn = m.outcome === "failed" && cause.signInPageUnexpected === true;
   const withGaps = runStatusWithGaps(m.outcome, m.missing.length > 0) === "succeeded_with_gaps";
-  const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.currentSource?.serviceName ?? m.name });
+  const setAsideSentence = setAsideItemsSentence(m.setAside ?? [], { displayName: m.name });
   const sentence = unexpectedSignIn ? SIGN_IN_PAGE_UNEXPECTED_HEADING : m.outcome === "finished" ? `Finished${withGaps ? " with gaps" : ""}.${took ? ` It took ${took}.` : ""}`
-    : m.outcome === "syncing" ? `Syncing now.${m.started ? ` Started ${relativeTime(m.started, { now, zone, language })}.` : ""}`
+    : m.outcome === "syncing" ? syncingSentence(m.started, { now: new Date(now), zone, language }, answer?.sentence.text === WAITING_FOR_SAVE)
     : m.outcome === "needs_you" ? (waiting ?? "Needs you to finish signing in.")
     : m.outcome === "could_not_start" ? "DataConnect could not start this sync."
     : m.outcome === "stopped" ? (cause.stop?.head(m.name, false, m.currentSource?.savingLimitMs) ?? STOPPED_SYNC)
@@ -61,8 +60,8 @@ export function OneSyncView({ model, offset, zone = offset, language, now = new 
       {m.trigger ? <p className="rr-g-second">{m.trigger === "manual" ? `${startedByHandWords(viewerIsRunOwner)}.` : m.trigger === "scheduled" ? "Automatic" : m.trigger === "retry" ? "A second try after a failure." : ""}</p> : null}
     </div>}
     technical={`/sync-history/${encodeURIComponent(m.id)}/technical${practice ? "?demo=technical" : ""}`}
-    title={heading.title}
-    sourceHeading={{ under: heading.under }}
+    title={heading.line}
+    sourceHeading
     intro={heading.time}
     trail={navTrail("/sync-history", { href: sourceHref ?? "/data-sources", label: m.name })}
   >

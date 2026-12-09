@@ -74,6 +74,35 @@ test("record inspector keeps readable fields visible and technical facts under D
   assert.match(details, FIELD_TYPE_RE);
 });
 
+test("record inspector footer and heading name the source by its one shared name, with the kind's own case", () => {
+  Object.assign(globalThis, { React: { createElement } });
+  const chase = { ...RECORD, connectionDisplayName: "Chase - saved as", stream: "transactions" };
+  const markup = renderToStaticMarkup(createElement(RecordInspector, {
+    record: chase,
+    recordHref: "/records/chase/transactions/record-1",
+    source: { line: "Chase - Joint", serviceName: "Chase" },
+    streamLabel: "Your Chase transactions",
+    streamRecordsHref: "/records/chase/transactions",
+  }));
+  const text = markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(text, /Browse all Chase transactions in Chase - Joint →/);
+  assert.match(markup, /<p class="rr-x-facets__note">Chase - Joint<\/p>/, "the heading under the title says the same name");
+  assert.doesNotMatch(text, /saved as/);
+  const once = renderToStaticMarkup(createElement(RecordInspector, {
+    record: chase,
+    source: { line: "Chase", serviceName: "Chase" },
+    streamLabel: "Your Chase transactions",
+    streamRecordsHref: "/records/chase/transactions",
+  })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.match(once, /Browse all Chase transactions →/, "connected once: no account in the link");
+});
+
+test("the Explore canvas hands the inspector the peeked record's shared source name and its service", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const canvas = await readFile(new URL("explore-canvas.tsx", import.meta.url), "utf8");
+  assert.match(canvas, /source=\{[^}]*data\.peek\.connectionSourceName[^}]*serviceName: data\.peek\.connectionServiceName/);
+});
+
 test("record inspector uses the shared field formatter and keeps both raw times under Details", () => {
   Object.assign(globalThis, { React: { createElement } });
   const record: ExplorerPeekData = {

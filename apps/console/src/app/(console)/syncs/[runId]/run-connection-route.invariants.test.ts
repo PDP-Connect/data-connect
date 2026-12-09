@@ -20,7 +20,7 @@ test("all run source links share the encoded resolved connection route", async (
   assert.ok(src.includes('const sourceHref = connectionId ? `/data-sources/${encodeURIComponent(connectionId)}` : null;'));
   // DIRECTION.md, “What must stay true” #4: keep the source path but show one source breadcrumb.
   assert.equal((src.match(/href: sourceHref/g) ?? []).length, 1);
-  assert.ok(src.includes("{ href: sourceHref, label: connectorName }"));
+  assert.ok(src.includes("{ href: sourceHref, label: sourceTitle }"));
   assert.equal((src.match(/\x2fdata-sources\x2f\$\{/g) ?? []).length, 1);
   assert.ok(!src.includes("encodeURIComponent(connectorId)"));
 });
@@ -39,9 +39,9 @@ test("the header no longer duplicates the source breadcrumb in its description",
 test("breadcrumbs include a source only when its connection route is known", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md, “What must stay true” #4: the source breadcrumb remains conditional and singular.
-  assert.match(src, /trail=\{navTrail\("\/sync-history"[\s\S]*?\.\.\.\(sourceHref \? \[\{ href: sourceHref, label: connectorName \}\] : \[\]\)/);
+  assert.match(src, /trail=\{navTrail\("\/sync-history"[\s\S]*?\.\.\.\(sourceHref \? \[\{ href: sourceHref, label: sourceTitle \}\] : \[\]\)/);
   assert.match(src, /navTrail\("\/sync-history"/);
-  assert.match(src, /label: `\$\{connectorName\} sync`/);
+  assert.match(src, /label: `\$\{sourceTitle\} sync`/);
 });
 
 // Collection Profile 0.2.0, Section 5.11: the run page MUST NOT present a

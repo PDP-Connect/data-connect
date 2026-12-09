@@ -9,6 +9,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, mock, test } from "node:test";
@@ -40,6 +41,8 @@ type Theme = (typeof THEMES)[number];
 const LONG_LABEL = `connection-${"very-long-name-".repeat(12)}example.com`;
 /** The Explore facet rail is 230px wide. */
 const RAIL_WIDTH = 230;
+/** The stylesheet the Explore page itself imports (explore-canvas.tsx); the global sheet does not hold it. */
+const EXPLORE_PAGE_CSS = readFileSync(new URL("./explore-page.css", import.meta.url), "utf8");
 
 // Unset when the launch failed: the `after` hook must not throw its own
 // TypeError over the launch error, which says what to install.
@@ -285,40 +288,33 @@ async function fadedExcludeStates(
 	return faded;
 }
 
-/** Why a long label does not stay on one line inside the rail, if it does not. */
+/**
+ * Why a long name is not shown whole inside the rail, if it is not. A name wraps (at "@", "." and "-" first) and is never
+ * cut with an ellipsis, as the Explore page ships it: its own sheet is loaded and the row sits under `.explore-page`.
+ */
 async function facetLabelProblems(
 	options: PageOptions = {},
 ): Promise<string[]> {
 	return await withPage(
-		await facetRowHtml(false),
-		{ ...options, width: RAIL_WIDTH },
+		`<div class="rr-x explore-page">${await facetRowHtml(false)}</div>`,
+		{ ...options, extraCss: `${EXPLORE_PAGE_CSS}\n${options.extraCss ?? ""}`, width: RAIL_WIDTH },
 		async (page) => {
 			// No nested helper functions in here: the transpiler would reference a
 			// helper that does not exist in the page.
 			const box = await page.evaluate(() => {
 				const row = document.querySelector(".rr-x-facet-row");
 				const exclude = document.querySelector(".rr-x-facet-not");
-				// The label is whichever element directly holds the text.
+				const label = document.querySelector(".rr-x-facet__label");
 				const leading = document.querySelector(
 					".pdpp-monogram, .pdpp-connector-icon",
 				);
-				let text: Node | null = null;
-				for (const element of document.querySelectorAll("#mount *")) {
-					for (const child of element.childNodes) {
-						if (
-							child.nodeType === 3 &&
-							child.textContent?.includes("example.com")
-						) {
-							text = child;
-						}
-					}
-				}
-				const label = text?.parentElement;
-				if (!(row && label && leading && text && exclude)) {
+				if (!(row && label && leading && exclude)) {
 					throw new Error("the facet row did not render");
 				}
+				// Where the name's text is painted, wherever it wraps or overflows to.
 				const textRange = document.createRange();
-				textRange.selectNodeContents(text);
+				textRange.selectNodeContents(label);
+				const lines = [...textRange.getClientRects()];
 				const rowBox = row.getBoundingClientRect();
 				const excludeBox = exclude.getBoundingClientRect();
 				const style = getComputedStyle(label);
@@ -326,10 +322,7 @@ async function facetLabelProblems(
 					// text-overflow paints an ellipsis only on a clipping block container.
 					ellipsis:
 						style.textOverflow === "ellipsis" &&
-						style.overflowX !== "visible" &&
-						(style.display === "block" ||
-							style.display === "flow-root" ||
-							style.display === "inline-block"),
+						style.overflowX !== "visible",
 					excludeLeft: excludeBox.left,
 					excludeRight: excludeBox.right,
 					leadingRight: leading.getBoundingClientRect().right,
@@ -339,33 +332,27 @@ async function facetLabelProblems(
 						Number.parseFloat(style.fontSize) * 1.5,
 					rowLeft: rowBox.left,
 					rowRight: rowBox.right,
-					labelRight: label.getBoundingClientRect().right,
-					textLeft: textRange.getBoundingClientRect().left,
-					truncated: label.scrollWidth > label.clientWidth,
+					textLeft: Math.min(...lines.map((line) => line.left)),
+					textRight: Math.max(...lines.map((line) => line.right)),
 				};
 			});
 			const problems: string[] = [];
-			if (box.labelHeight > box.lineHeight * 1.2) {
-				problems.push(
-					`label wraps onto ${Math.round(box.labelHeight / box.lineHeight)} lines`,
-				);
+			if (box.labelHeight <= box.lineHeight * 1.2) {
+				problems.push("the long name does not wrap");
 			}
-			if (box.labelRight > box.rowRight) {
-				problems.push("the label extends past the row");
+			if (box.textRight > box.rowRight + 0.5) {
+				problems.push("the name extends past the row");
 			}
 			if (box.excludeRight > box.rowRight || box.excludeLeft < box.rowLeft) {
 				problems.push("the exclude control is pushed outside the row");
 			}
 			if (box.textLeft - box.leadingRight < 8) {
 				problems.push(
-					`the label starts ${Math.round(box.textLeft - box.leadingRight)}px after the icon, less than 8px`,
+					`the name starts ${Math.round(box.textLeft - box.leadingRight)}px after the icon, less than 8px`,
 				);
 			}
-			if (!box.truncated) {
-				problems.push("the long label is not truncated");
-			}
-			if (!box.ellipsis) {
-				problems.push("the truncated label has no ellipsis");
+			if (box.ellipsis) {
+				problems.push("the name is cut with an ellipsis");
 			}
 			return problems;
 		},
@@ -373,7 +360,7 @@ async function facetLabelProblems(
 }
 
 for (const theme of THEMES) {
-	test(`a long facet label stays on one line, truncated, inside the rail in the ${theme} theme`, async () => {
+	test(`a long facet name wraps whole inside the rail in the ${theme} theme`, async () => {
 		assert.deepEqual(await facetLabelProblems({ theme }), []);
 	});
 
@@ -547,27 +534,31 @@ test("the page cannot reach the network", async () => {
 
 // ── a later override must bring the bug back as a failure ─────────
 
-test("a later rule that lets the label wrap is detected, even when it says white-space: normal", async () => {
+test("a later rule that cuts the name with an ellipsis is detected", async () => {
 	const problems = await facetLabelProblems({
-		extraCss: ".rr-x-facet__label { white-space: normal; }",
+		extraCss:
+			".explore-page .rr-x-facet__label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .explore-page .rr-x-facet__label .rr-source-name { display: block; width: max-content; }",
 	});
-	assert.match(problems.join("; "), /label wraps onto/);
+	assert.match(problems.join("; "), /cut with an ellipsis/);
+	assert.match(problems.join("; "), /does not wrap/);
+	assert.match(problems.join("; "), /extends past the row/);
 });
 
-test("the label stays on one line even if the name's own white-space is reset", async () => {
+test("a later rule that stops the name wrapping is detected", async () => {
+	const problems = await facetLabelProblems({
+		extraCss: ".explore-page .rr-x-facet__label .rr-source-name { display: inline-block; width: max-content; }",
+	});
+	assert.match(problems.join("; "), /does not wrap/);
+	assert.match(problems.join("; "), /extends past the row/);
+});
+
+test("the name wraps even if the facet name container's own white-space is reset", async () => {
 	assert.deepEqual(
 		await facetLabelProblems({
-			extraCss: ".rr-x-facet__name { white-space: normal; }",
+			extraCss: ".explore-page .rr-x-facet__name { white-space: nowrap; }",
 		}),
 		[],
 	);
-});
-
-test("a later rule that stops the label truncating is detected", async () => {
-	const problems = await facetLabelProblems({
-		extraCss: ".rr-x-facet__label { overflow: visible; text-overflow: clip; }",
-	});
-	assert.deepEqual(problems, ["the truncated label has no ellipsis"]);
 });
 
 test("a later rule that fades the exclude control again is detected in every state", async () => {

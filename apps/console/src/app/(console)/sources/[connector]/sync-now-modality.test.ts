@@ -260,8 +260,8 @@ test("paused schedules keep Resume alone at the top and offer one-off sync below
   // DIRECTION.md §One data source: the secondary control keeps its existing source-scoped target.
   assert.ok(sync.includes("connectionId={connectorInstanceId ?? connectionId}"));
   // DIRECTION.md §One data source: the secondary control forwards the same source and run state.
-  for (const prop of ["connectorId", "displayName", "installPromptShown"]) {
-    assert.ok(sync.includes(`${prop}={${prop}}`), `forwards ${prop} like ordinary sync`);
+  for (const [prop, value] of [["connectorId", "connectorId"], ["displayName", "sourceName"], ["installPromptShown", "installPromptShown"]] as const) {
+    assert.ok(sync.includes(`${prop}={${value}}`), `forwards ${prop} like ordinary sync`);
   }
   assert.match(sync, /idleLabel=\{syncIdleLabel\}/);
   assert.match(sync, /initialRunning=\{running\}/);
@@ -289,8 +289,9 @@ test("a paused schedule keeps its one primary server action and secondary sync c
   assert.match(button, /disabled=\{busy\}/);
 });
 
-test("a renamed source page identifies its connector: the title is the source's own name", async () => {
+test("the source page is titled with the one shared source name, not a name of its own", async () => {
   const src = await readFile(new URL("./source-page.tsx", import.meta.url), "utf8");
-  assert.match(src, /sourceHeaderLines\(\{ displayName, serviceName,/);
-  assert.match(src, /title=\{header\.title\}/);
+  assert.match(src, /connectionPresentationName\(source, model\.otherConnections,/);
+  assert.match(src, /title=\{sourceName\}/);
+  assert.doesNotMatch(src, /sourceHeaderLines/);
 });

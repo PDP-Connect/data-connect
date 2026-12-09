@@ -270,10 +270,16 @@ test("the column picker names the id field Record id", async () => {
   assert.match(src, /href="\?columns=\*&view=table"/);
 });
 
-test("the kind page uses the shared connection-name rule, never the lowercase key", async () => {
-  // Round 3 brief item 2: the header, breadcrumb and rows use the manifest name when the saved label is the connector key.
-  assert.equal(sourceDisplayName({ connector_display_name: "Spotify", connector_id: "spotify", display_name: "spotify" }), "Spotify");
-  assert.equal(sourceDisplayName({ connector_id: "spotify", display_name: "Family Spotify" }), "Family Spotify");
+test("the kind page names its source as the source page does: the service when connected once, 'Service - Account' when connected more than once, never the lowercase key", async () => {
+  const row = (id: string, label: string, saved = "Spotify") => ({ connection_account_label: label, connection_id: id, connector_display_name: "Spotify", connector_id: "spotify", display_name: saved });
+  const room = row("cin_room", "Family");
+  const kid = row("cin_kid", "Kid");
+  // Saved under the connector key: the service's presentation name, not the key.
+  assert.equal(sourceDisplayName({ ...room, display_name: "spotify" }, []), "Spotify");
+  assert.equal(sourceDisplayName(room, [kid]), "Spotify · Family");
+  assert.equal(sourceDisplayName(kid, [room, row("cin_third", "Third")]), "Spotify · Kid");
+  // The person's other connections could not be read: the name keeps the account it was saved with.
+  assert.equal(sourceDisplayName(room, undefined), "Spotify · Family");
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, /sourceLabel = sourceDisplayName\(connection\);/);
+  assert.match(src, /sourceLabel = sourceDisplayName\(connection, otherConnections, formatDate\);/);
 });

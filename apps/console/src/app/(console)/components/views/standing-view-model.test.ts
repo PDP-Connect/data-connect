@@ -1427,7 +1427,39 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
       source_kind: "local_device",
     }));
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
-  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service - Laptop and Parcel service - Office|Parcel service - Office and Parcel service - Laptop/);
+  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service · Laptop and Parcel service · Office|Parcel service · Office and Parcel service · Laptop/);
+});
+
+test("Home, the lists and the sync lists name one source the same way: the service once, the full name when connected twice", () => {
+  const pair = (suffix: string) => ["Work", "Home"].map((account, index) =>
+    statusSource(20 + index, `Steam${suffix}`, {
+      connection_account_label: account,
+      connection_id: `cin_steam_${account.toLowerCase()}${suffix}`,
+      connector_display_name: "Steam",
+      connector_id: `steam${suffix}`,
+      display_name: "Steam",
+    }));
+  const twice = pair("");
+  const [once] = pair("-solo");
+  const home = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: twice } })), language: "en-US" });
+  const homeNames = [...home.dataSources, ...home.needingSources].map((row) => row.name).sort();
+  assert.deepEqual(homeNames, ["Steam · Home", "Steam · Work"]);
+  assert.deepEqual(toSourcesView(twice, { now: NOW }).map((row) => row.rowTitle).sort(), homeNames, "the Sources list");
+  assert.deepEqual(buildSyncsViewModel({ connectors: twice, runs: [] }).groups.map((group) => group.name).sort(), homeNames, "the sync list");
+  const alone = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [once!] } })), language: "en-US" });
+  assert.deepEqual([...alone.dataSources, ...alone.needingSources].map((row) => row.name), ["Steam"]);
+});
+
+test("Home's needs line joins two sources with one form: an account, or an added date only between unnamed ones of a service", () => {
+  const unnamed = (suffix: string, at: string) => statusSource(8, "Steam", {
+    connection_account_label: "", connection_added_at: at, connection_id: `cin_steam_${suffix}`,
+    connector_display_name: "Steam", connector_id: "steam", display_name: "Steam",
+  });
+  const github = statusSource(8, "GitHub", { connection_account_label: "scene-account", connection_id: "cin_github", connector_display_name: "GitHub", connector_id: "github", display_name: "GitHub" });
+  const lone = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [unnamed("a", "2026-12-09T12:00:00Z"), github] } })), language: "en-US" });
+  assert.match(lone.needs.find((need) => need.kind === "group")?.detail ?? "", /^(Steam and GitHub|GitHub and Steam)$/, "a service connected once is the service alone, named or not");
+  const two = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [unnamed("a", "2026-12-09T12:00:00Z"), unnamed("b", "2026-11-03T12:00:00Z")] } })), language: "en-US" });
+  assert.deepEqual([...two.dataSources, ...two.needingSources].map((row) => row.name).sort(), ["Steam · added Dec 9", "Steam · added Nov 3"]);
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {

@@ -408,7 +408,7 @@ test("a request for one named account shows that account under the source name",
     consent_display: { accounts: ["Spotify · work@example.com"], sourceName: "Spotify", streamLabels: {} },
   });
   const html = visibleMarkup(render(detail));
-  assert.match(html, /work@example\.com/);
+  assert.match(html, /work@(<wbr\/>)?example\.(<wbr\/>)?com/);
 });
 
 // Risk: the registered time on the technical page was worded in UTC and en-US whatever the viewer's clock said.

@@ -8,6 +8,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import type { PersonZone } from "../history/day-cut.ts";
 import { declaredRecordDateTime, recordTimeValue } from "../explore/record-calendar-day.ts";
 import { exploreRecordRow, exploreRecordSecond, exploreRecordTime, recordLead } from "../explore/explore-presentation.ts";
+import { SourceName } from "../../../components/source-name.tsx";
 import { Row } from "./row.tsx";
 import { ConnectorMark } from "./connector-mark.tsx";
 /** Same namer as Explore; undeclared generic fields never become a raw-data headline. */
@@ -37,13 +38,17 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
       ? row.time
       : formatReadRelativeTime(displayTime, { language, now, zone });
   const eventTime = underDayHeading ? null : declaredRecordDateTime(entry.preview?.eventAt, zone, language);
-  const second = detail ?? exploreRecordSecond(entry, { account: account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });
+  const accountName = account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined;
+  const second = detail ?? exploreRecordSecond(entry, { account: accountName, hideKind });
+  // A second line that ends in the source's name (no record text after it) is drawn whole, wrapping at the name's own
+  // punctuation; a line that carries record text after the name stays one line, cut at its end.
+  const endsInName = detail === undefined && Boolean(accountName) && typeof second === "string" && second.endsWith(accountName!);
   const lead = detail === undefined ? recordLead(entry) : undefined;
   return (
     <Row
       name={<span className="rr-g-record-name">{row.title}</span>}
-      second={lead ? <span className={lead.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={lead.text}>{lead.text}</span> : second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{second}</span>}
-      oneLine
+      second={lead ? <span className={lead.muted ? "rr-g-record-second text-muted-foreground" : "rr-g-record-second"} title={lead.text}>{lead.text}</span> : second === undefined ? undefined : <span className="rr-g-record-second" title={second}>{endsInName ? <SourceName value={second} /> : second}</span>}
+      oneLine={!endsInName}
       mark={hideMark ? undefined : <ConnectorMark connectorId={entry.connectorId} name={row.source} />}
       href={dashboardRoutes.record(entry.connectionId ?? entry.connectorId, entry.stream, entry.recordId)}
       time={

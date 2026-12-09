@@ -601,7 +601,8 @@ test("a draft connection produces a PendingSetupCard, not a SyncGroup or Failure
   assert.ok(card);
   assert.equal(card.connectionId, "cin_draft");
   assert.equal(card.connectorId, "gmail");
-  assert.equal(card.name, "Gmail - owner@example.com");
+  // Connected once, so the service's name; the account joins it only when the service is connected more than once.
+  assert.equal(card.name, "Gmail");
   // Same durable target every other draft surface (Sources row, next-action,
   // source-detail redirect) resolves to.
   assert.equal(card.continueHref, "/connect/status/cin_draft");
@@ -1743,7 +1744,7 @@ test("the health band counts only the failure cards actually rendered, not advis
 
 test("recent syncs list every run newest-first and links each to its run detail route", () => {
   const model = buildSyncsViewModel({
-    connectors: [connector({ connection_id: "cin_a", display_name: "Gmail — personal" })],
+    connectors: [connector({ connection_id: "cin_a", connector_display_name: "Gmail", display_name: "Gmail — personal" })],
     runs: [
       run({ connection_id: "cin_a", last_at: "2026-06-13T04:00:06Z", run_id: "run_old" }),
       run({ connection_id: "cin_a", last_at: "2026-06-13T06:00:06Z", run_id: "run_new" }),
@@ -1758,7 +1759,7 @@ test("recent syncs list every run newest-first and links each to its run detail 
     model.recentSyncs.map((entry) => entry.href),
     ["/sync-history/run_new", "/sync-history/run_old"]
   );
-  assert.equal(model.recentSyncs[0]?.connectionName, "Gmail — personal");
+  assert.equal(model.recentSyncs[0]?.connectionName, "Gmail", "connected once: the service's name");
 });
 
 test("a recent sync without a loaded connection or manifest name uses the generic label", () => {
@@ -1866,4 +1867,31 @@ test("recent syncs render every run the caller passes in — no hidden re-trunca
   });
 
   assert.equal(model.recentSyncs.length, 25);
+});
+
+test("sync lists name each source by the one shared name: the service once, the full name when connected twice", () => {
+  const steam = (id: string, account: string) => connector({
+    connection_account_label: account, connection_id: id, connector_display_name: "Steam", connector_id: "steam", display_name: "Steam",
+  });
+  const work = steam("cin_work", "Work");
+  const home = steam("cin_home", "Home");
+  const runs = [run({ connection_id: "cin_work", run_id: "run_work" }), run({ connection_id: "cin_home", last_at: "2026-06-13T04:00:05Z", run_id: "run_home" })];
+  const twice = buildSyncsViewModel({ connectors: [work, home], runs });
+  assert.deepEqual(twice.groups.map((group) => group.name).sort(), ["Steam · Home", "Steam · Work"]);
+  assert.deepEqual(twice.recentSyncs.map((entry) => entry.connectionName).sort(), ["Steam · Home", "Steam · Work"]);
+  const once = buildSyncsViewModel({ connectors: [work], runs: [runs[0]!] });
+  assert.deepEqual(once.groups.map((group) => group.name), ["Steam"]);
+  assert.deepEqual(once.recentSyncs.map((entry) => entry.connectionName), ["Steam"]);
+});
+
+test("sync list names reach the setup-in-progress cards too", () => {
+  const model = buildSyncsViewModel({
+    connectors: [
+      draftConnector({ connection_account_label: "Work", connection_id: "cin_work", connector_display_name: "Steam", connector_id: "steam", display_name: "Steam" }),
+      connector({ connection_account_label: "Home", connection_id: "cin_home", connector_display_name: "Steam", connector_id: "steam", display_name: "Steam" }),
+    ],
+    runs: [],
+  });
+  assert.deepEqual(model.pendingSetupCards.map((card) => card.name), ["Steam · Work"]);
+  assert.deepEqual(model.groups.map((group) => group.name), ["Steam · Home"]);
 });
