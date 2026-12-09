@@ -34,6 +34,7 @@ import { OWNER_PASSWORD_MIN_LENGTH } from "../../../server/owner-password-verifi
 import { isPostgresStorageBackend } from "../../../server/postgres-storage.ts";
 import { personScopeFromCheckedSubject } from "../../../server/person-scope.ts";
 import { drainConnectorInstanceIndexWorkForTests } from "../../../server/records.ts";
+import { settleSearchIndexSelfHealForTests } from "../../../server/search-index-reconcile.ts";
 import { reconcilePersonalRetainedSize, rebuildPersonalRetainedSize } from "../../../server/retained-size-read-model.ts";
 import { buildStreamDiscoveryCapabilities } from "../../../server/schema-capabilities.ts";
 import { createPeopleStore, sqlAll } from "../../../server/stores/people-store.ts";
@@ -1611,6 +1612,12 @@ export async function seedAndMark(world: PeopleWorld): Promise<Targets> {
 	return seedTargets(world, callerA, callerB);
 }
 
+/** Finish the connector index jobs and the search self-heal a read started, so no background write lands in a later route's window. */
+async function settleBackgroundIndexWork(): Promise<void> {
+	await drainConnectorInstanceIndexWorkForTests();
+	await settleSearchIndexSelfHealForTests();
+}
+
 export async function driveRoutes(
 	world: PeopleWorld,
 	keys: readonly string[],
@@ -1679,7 +1686,7 @@ export async function driveRoutes(
 		const before = mutating ? await snapshotA() : "";
 		// A previous canonical write may be acknowledged before its index work
 		// settles. Finish those real jobs before attributing a change to B.
-		if (mutating) await drainConnectorInstanceIndexWorkForTests();
+		if (mutating) await settleBackgroundIndexWork();
 		const rowsBefore = mutating ? await hashRows() : undefined;
 		// Each leg saves what it saw before the next one starts. A leg that fails
 		// makes only its own claim unobserved; it never erases what an earlier leg found.
@@ -1789,7 +1796,7 @@ export async function driveRoutes(
 		if (mutating) {
 			try {
 				// A change queued by B still belongs to B, not the next window.
-				await drainConnectorInstanceIndexWorkForTests();
+				await settleBackgroundIndexWork();
 				changedRows = changedTables(rowsBefore as NonNullable<typeof rowsBefore>, await hashRows());
 			} catch {
 				unobserved.push("rows");
@@ -1849,7 +1856,7 @@ export async function driveRoutes(
 			if (mutating) {
 				try {
 					const pages = await snapshotA();
-					await drainConnectorInstanceIndexWorkForTests();
+					await settleBackgroundIndexWork();
 					anonBefore = { pages, rows: await hashRows() };
 				} catch {
 					unobserved.push("rows");
@@ -1877,7 +1884,7 @@ export async function driveRoutes(
 			}
 			if (anonBefore) {
 				try {
-					await drainConnectorInstanceIndexWorkForTests();
+					await settleBackgroundIndexWork();
 					const moved = changedTables(anonBefore.rows, await hashRows());
 					if (moved.length > 0) changedRows = [...(changedRows ?? []), ...moved.map((entry) => `${entry} [anonymous]`)];
 				} catch {

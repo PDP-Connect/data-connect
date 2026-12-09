@@ -26,6 +26,8 @@ export type BearerOutcome =
 	| { outcome: "refused"; status: number }
 	/** 2xx; A's own control shows the route holds A's things, and B's answer holds none of them and changed nothing. */
 	| { outcome: "scoped"; status: number }
+	/** As scoped, but the replay compared only part of the answer (some answer paths are not pinned), so it is pinned by name. */
+	| { outcome: "partial"; status: number }
 	/** 2xx; nothing of A's in B's answer and no change, but A's own control saw none of A's things either, so empty proves little. */
 	| { detail: string; outcome: "empty"; status: number }
 	/** The request failed before it read anything about A (400, 409, a server error) or could not be observed. Not a finding, not proof. */
@@ -58,8 +60,8 @@ export function classifyBearerAnswer(cls: RouteClass, key: string, seen: Observa
 		return { detail: `not observed: ${seen.unobservedLegs?.join(", ") ?? "the request failed in transport"}`, outcome: "inconclusive" };
 	if (typeof seen.status === "number" && (seen.status === 401 || seen.status === 403 || seen.status === 404))
 		return { outcome: "refused", status: seen.status };
-	if (judged.kind === "green" || judged.kind === "partial")
-		return { outcome: "scoped", status: seen.status as number };
+	if (judged.kind === "green") return { outcome: "scoped", status: seen.status as number };
+	if (judged.kind === "partial") return { outcome: "partial", status: seen.status as number };
 	if (ok(seen.status))
 		return { detail: judged.kind === "undriven" ? judged.detail : "no answer to judge", outcome: "empty", status: seen.status as number };
 	return {

@@ -47,6 +47,21 @@ const red = JSON.parse(
 ) as Record<string, ExpectedFinding>;
 
 /**
+ * Routes that answered without a refusal and without a finding, but whose answer the replay could not fully judge. They
+ * are named, so a route that moves out of "refused" or "answered only the caller's own" into one of these (or out of
+ * one) fails until a person reads it. Each has the reason it stays here.
+ */
+const UNJUDGED: Record<"empty" | "inconclusive" | "partial", Record<string, string>> = {
+	empty: {},
+	inconclusive: {
+		"AS POST /agent-connect": "answers 400 before it reads any person; the replay's own judge reads it as refused (the answer for A's URI equals the unknown one), but the bearer classifier takes only 401, 403 and 404 as a refusal",
+	},
+	partial: {
+		"RS GET /v1/connectors": "answers 200 with the caller's own connectors; the replay compares only the answer paths it pins, not the whole body",
+	},
+};
+
+/**
  * Routes this pass does not send, each with the reason. A public route reads no credential, so a bearer decides
  * nothing there; the access replay already sends it with no credential at all. A `cannot_drive` route cannot be
  * sent to any person's credential by this world (a protocol artifact, a live run, a missing service): its code and
@@ -131,16 +146,22 @@ test("every server route is either sent with the owner bearer or skipped with a 
 test("the owner bearer exposes or changes another person's data in exactly the routes of the red list", (t) => {
 	const results = outcomes();
 	const found = new Map<string, { detail: string; kind: string }>();
-	const tally: Record<string, number> = { empty: 0, finding: 0, inconclusive: 0, refused: 0, scoped: 0 };
-	const lists: Record<string, string[]> = { empty: [], inconclusive: [] };
+	const tally: Record<string, number> = { empty: 0, finding: 0, inconclusive: 0, partial: 0, refused: 0, scoped: 0 };
+	const unjudged: Record<"empty" | "inconclusive" | "partial", string[]> = { empty: [], inconclusive: [], partial: [] };
 	for (const [key, result] of results) {
 		tally[result.outcome] = (tally[result.outcome] ?? 0) + 1;
 		if (result.outcome === "finding") found.set(key, { detail: result.detail, kind: result.kind });
-		else if (result.outcome === "empty" || result.outcome === "inconclusive")
-			lists[result.outcome]?.push(`${key}: ${result.detail}`);
+		else if (result.outcome === "empty" || result.outcome === "inconclusive" || result.outcome === "partial")
+			unjudged[result.outcome].push(key);
 	}
+	for (const outcome of ["empty", "inconclusive", "partial"] as const)
+		assert.deepEqual(
+			unjudged[outcome].sort(),
+			Object.keys(UNJUDGED[outcome]).sort(),
+			`routes whose answer was ${outcome} must be exactly the named ones in UNJUDGED (a route moved in or out of refused/scoped)`,
+		);
 	t.diagnostic(
-		`owner bearer: ${drivenKeys.length} sent, ${skipped.size} skipped; ${tally.refused} refused, ${tally.scoped} answered only the caller's own, ${tally.empty} empty answers, ${tally.finding} findings, ${tally.inconclusive} inconclusive`,
+		`owner bearer: ${drivenKeys.length} sent, ${skipped.size} skipped; ${tally.refused} refused, ${tally.scoped} answered only the caller's own, ${tally.empty} empty answers, ${tally.partial} partly judged, ${tally.finding} findings, ${tally.inconclusive} inconclusive`,
 	);
 	for (const [reason, count] of Object.entries(
 		[...skipped.values()].reduce<Record<string, number>>((all, text) => {
