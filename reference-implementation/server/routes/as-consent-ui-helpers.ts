@@ -1095,7 +1095,7 @@ async function buildConnectorPickerRows(
         // An archived entry is offered only while it holds records: with none it has nothing to give an app.
         return null;
       }
-      return {
+      const row: HostedMcpPickerRow = {
         connectionId: connectionId ?? null,
         connectionName,
         connectorId,
@@ -1112,9 +1112,19 @@ async function buildConnectorPickerRows(
         sourceKind,
         streams: streamSummaries,
       };
+      return { isArchived, row };
     })
   );
-  return rows.filter((row): row is NonNullable<typeof row> => row !== null);
+  const offeredRows = rows.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+  // An archived entry that reads exactly like another one (same service, same sentence, same holdings) is not
+  // offered: the person could give an app the wrong one of their own removed data sources. It stays off until the
+  // chooser shows a fact that tells such entries apart. No account name, date or number is made up to do it.
+  const looks = ({ row }: (typeof offeredRows)[number]) => JSON.stringify([row.connectorTypeLabel, row.connectionName, row.meta]);
+  const archivedLooks = new Map<string, number>();
+  for (const entry of offeredRows) {
+    if (entry.isArchived) archivedLooks.set(looks(entry), (archivedLooks.get(looks(entry)) ?? 0) + 1);
+  }
+  return offeredRows.filter((entry) => !(entry.isArchived && (archivedLooks.get(looks(entry)) ?? 0) > 1)).map(({ row }) => row);
 }
 
 function ownerFacingConnectorKey(connectorId: string, caps: ConsentPickerCapabilities): string {
