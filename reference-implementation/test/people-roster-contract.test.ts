@@ -7,9 +7,12 @@ import { createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS } from "../server/s
 import { startPeopleWorld } from "./helpers/people/world.ts";
 import { managementPath, peoplePath, requestPeople } from "./helpers/people/roster-request.ts";
 
-test("the management roster has only the targets an admin needs", async () => {
+test("People roster contract", async (t) => {
+  // Both cases share the one world admitted to this test file’s database.
   const world = await startPeopleWorld();
-  try {
+  t.after(() => world.close());
+
+  await t.test("the management roster has only the targets an admin needs", async () => {
     const { A, B } = world.people;
     const person = await createPeopleStore().findBySubject(B.subject);
     assert.ok(person);
@@ -55,14 +58,9 @@ test("the management roster has only the targets an admin needs", async () => {
     const ordinaryBody = await ordinary.text();
     assert.equal(ordinaryBody.includes(person.personId), false);
     assert.equal(ordinaryBody.includes("canRestore"), false);
-  } finally {
-    await world.close();
-  }
-});
+  });
 
-test("People offers Bring back only when a removed person could sign in again", async (t) => {
-  const world = await startPeopleWorld();
-  try {
+  await t.test("People offers Bring back only when a removed person could sign in again", async (t) => {
     t.diagnostic(`People roster restore offer backend: ${world.backend}`);
     const { A, B } = world.people;
     const store = createPeopleStore();
@@ -83,9 +81,9 @@ test("People offers Bring back only when a removed person could sign in again", 
       verifier: null,
     });
     const now = Math.floor(Date.now() / 1000);
-    // Seed only these synthetic rows' retention state. The test exercises the authorized read, not a restore write.
+    // Seed the removed state for these synthetic rows, clearing the earlier pause as the removal path does.
     await store.withPeopleWriteFence(["people"], async (tx) => {
-      await tx.exec("UPDATE people SET removed_at = ? WHERE person_id IN (?, ?)", [now, withPassword.personId, noWayIn.personId]);
+      await tx.exec("UPDATE people SET removed_at = ?, paused_at = NULL WHERE person_id IN (?, ?)", [now, withPassword.personId, noWayIn.personId]);
       await tx.exec("UPDATE people SET removed_at = ? WHERE person_id = ?", [now - PERSON_REMOVAL_RETENTION_SECONDS - 1, expired.personId]);
     });
 
@@ -126,7 +124,5 @@ test("People offers Bring back only when a removed person could sign in again", 
     const expiredRow = sections.find((section) => section.includes("Expired removal"));
     assert.ok(expiredRow);
     assert.doesNotMatch(expiredRow, /Bring back|Can’t be brought back/);
-  } finally {
-    await world.close();
-  }
+  });
 });
