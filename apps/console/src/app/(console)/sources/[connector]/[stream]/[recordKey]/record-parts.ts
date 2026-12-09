@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { type FeedStream, streamFeedRole } from "@pdpp/connector-protocol";
 import { formattedRecordText, isPageCode } from "@pdpp/display";
-import { isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { fieldPolicyOf, isFieldGranted, omitWithheldFields } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type {
 	ExpandCapability,
 	StreamMetadata,
@@ -46,7 +46,7 @@ export async function readWithOptionalParts<T>(
 }
 
 export function presentRecordParts(
-	links: { stream: string; relation?: string; href: string }[],
+	links: { stream: string; relation?: string; href: string; fullListLabel?: string }[],
 	capabilities: ExpandCapability[],
 	expanded: StreamRecord["expanded"] = {},
 	metadata: Record<string, StreamMetadata | null> = {},
@@ -60,7 +60,12 @@ export function presentRecordParts(
 		const value =
 			capability?.usable === true && isFieldGranted(capability)
 				? expanded?.[capability.name] : undefined;
-		const records = value ? ("id" in value ? [value] : value.data) : [];
+		const read = value ? ("id" in value ? [value] : value.data) : [];
+		// A linked record's dates, previews and text all read the same scrubbed body.
+		const policy = fieldPolicyOf(metadata[link.stream]);
+		const records = policy
+			? read.map((record) => ({ ...record, data: omitWithheldFields(record.data, policy) ?? {} }))
+			: [];
 		const properties = streams.find((stream) => stream.name === link.stream)?.schema?.properties;
 		const texts: { text: string; markdown?: true }[] = [];
 		const rows: StreamRecord[] = [];
@@ -89,17 +94,15 @@ export function presentRecordParts(
 			}
 		}
 		const list = value && !("id" in value) ? value : null;
-		const total = list?.total ?? records.length;
+		const total = list?.total ?? read.length;
 		return {
 			...link,
 			texts,
 			rows: rows.slice(0, 5),
-			fallback: !value || (!records.length && (Boolean(list?.has_more) || total > 0)),
+			fallback: !policy || !value || (!records.length && (Boolean(list?.has_more) || total > 0)),
 			allLabel:
 				rows.length > 5 || list?.has_more
-					? list?.has_more && list.total === undefined
-						? "All"
-						: `All ${total}`
+					? link.fullListLabel ?? (list?.has_more && list.total === undefined ? "All" : `All ${total}`)
 					: null,
 		};
 	});
