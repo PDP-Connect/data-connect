@@ -9,6 +9,7 @@
 
 import { appSourceName, formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
 import { personDay, personOffsetAt, type PersonClock } from "../../history/day-cut.ts";
+import type { PersonDateSettings } from "../../history/person-date-context.tsx";
 import { newestRead, readInstant } from "../../lib/newest-read.ts";
 import { homeAppReadLine, homeRecordsTodayLine } from "./home-copy.ts";
 
@@ -61,10 +62,12 @@ export function homeActivityLine(input: {
   now: number;
   offset: number | null;
   clock: PersonClock | null;
+  /** The language and zone Home writes its dates in: the last read is said in the person's own day. */
+  person: PersonDateSettings;
 }): string | null {
   const read = input.apps === null ? null : newestAppRead(input.apps, input.now);
   if (read !== null && readToday(read.at, input.now, input.offset, input.clock)) {
-    return homeAppReadLine(read.app, read.sources, formatAppLastRead(read.at, input.now));
+    return homeAppReadLine(read.app, read.sources, formatAppLastRead(read.at, input.now, input.person));
   }
   if (input.records !== null && input.records.records > 0) {
     return homeRecordsTodayLine(input.records.records, input.records.sources, input.records.partial);

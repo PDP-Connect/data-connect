@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { personDate, type PersonZone } from "../../history/day-cut.ts"
+import { personDate, TIME_NOT_AVAILABLE } from "@pdpp/display/date-words"
+import type { PersonZone } from "../../history/day-cut.ts"
 import type { OwnerBearerView } from "../../settings/owner-sessions-data.ts"
 import type {
   OwnerIssuedClient,
@@ -72,7 +73,8 @@ export function tokenGroups(
   return groups
 }
 export function madeDate(value: string, zone: PersonZone, language: string, now = Date.now()) {
-  return Number.isNaN(Date.parse(value)) ? "Date not known" : `Made ${personDate(value, zone, language, now)}`
+  const shown = personDate(value, zone, language, now)
+  return shown === TIME_NOT_AVAILABLE ? shown : `Made ${shown}`
 }
 export function buildTokenPractice(state: string) {
   if (!["none", "scripts", "created", "many"].includes(state)) return null

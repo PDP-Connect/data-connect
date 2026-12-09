@@ -12,7 +12,9 @@ export async function readReportedPersonClock(): Promise<PersonClock | null> {
   return reportedPersonClock(store.get(DAY_COOKIE)?.value, store.get(TIME_ZONE_COOKIE)?.value);
 }
 export async function readPersonClock(): Promise<PersonClock> {
-  return (await readReportedPersonClock()) ?? { offset: personOffset(undefined) };
+  const store = await cookies();
+  const offset = store.get(DAY_COOKIE)?.value;
+  return reportedPersonClock(offset, store.get(TIME_ZONE_COOKIE)?.value) ?? { offset: personOffset(offset) };
 }
 /** The person's own zone on a server page: the browser's named zone from its cookie, else its offset. */
 export async function readPersonZone(): Promise<PersonZone> {
