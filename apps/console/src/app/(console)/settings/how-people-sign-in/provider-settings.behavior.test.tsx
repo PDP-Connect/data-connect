@@ -25,7 +25,8 @@ const dependencyRefusal = /needs to add a password or be removed/;
 /** What is said when a change may or may not have been saved: no instruction to reload the page. */
 const unconfirmed = "Couldn’t confirm the change. It may have been saved.";
 const discoveryFailure = /address didn’t answer/;
-const inviteOnly = /Only people you invite can join/;
+/** "Who can join" (R26) has its own tests (who-can-join.behavior.test.tsx); here its read stays unanswered, so it shows only this. */
+const whoCanJoinLoading = /Loading who can join…/;
 /** A request that never answers: it ends only when the page gives up on it. */
 const stalled = Symbol("stalled");
 /** A request whose headers arrive (as a failure) but whose body never does, and which ignores being aborted. */
@@ -51,6 +52,7 @@ async function withSettings(
     fetch: (path: string, init: RequestInit) => {
       assert.equal(init.credentials, "same-origin");
       assert.equal(init.cache, "no-store");
+      if (path.startsWith("/owner/provider/admission")) return new Promise<Response>(() => {});
       const answer = respond(path, init);
       if (answer === stalledBody) {
         return Promise.resolve(new Response(new ReadableStream({ start() {} }), { status: 500 }));
@@ -340,7 +342,8 @@ for (const scenario of [
         await act(async () => button(container, scenario.action).click());
         assert.equal(reads, 2);
         assert.equal(writes, scenario.action === "Test sign-in" ? 0 : 1);
-        assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", inviteOnly);
+        assert.match(container.textContent ?? "", /Pocket ID is on\./);
+        assert.match(container.textContent ?? "", whoCanJoinLoading);
         const fold = container.querySelector("details");
         assert.ok(fold);
         assert.equal(fold.open, scenario.open);
@@ -364,7 +367,7 @@ test("an enabled service shows its settings in a closed, named fold with no Chec
     },
     async (container) => {
       assert.match(container.textContent ?? "", /Pocket ID is on\./);
-      assert.match(container.textContent ?? "", inviteOnly);
+      assert.match(container.textContent ?? "", whoCanJoinLoading);
       const fold = container.querySelector("details");
       assert.ok(fold);
       assert.equal(fold.open, false);
@@ -405,7 +408,7 @@ test("an unconfirmed turn-on offers only Check, which reads the saved settings a
       assert.doesNotMatch(container.textContent ?? "", /Reload/);
       await act(async () => button(container, "Check").click());
       assert.equal(reads, 2);
-      assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", /Pocket ID is on\./);
+      assert.match(container.textContent ?? "", /Pocket ID is on\./);
       assert.equal(container.querySelector("details")?.open, false);
       assert.doesNotMatch(container.textContent ?? "", /Reload|It may have been saved/);
     }
@@ -783,7 +786,7 @@ test("a turn-on that succeeded but whose read-back fails offers only Check, whic
       await act(async () => button(container, "Turn on Pocket ID").click());
       checkOnly(container);
       await act(async () => button(container, "Check").click());
-      assert.match(container.querySelector('[aria-label="Who gets in"]')?.textContent ?? "", /Pocket ID is on\./);
+      assert.match(container.textContent ?? "", /Pocket ID is on\./);
       assert.equal(container.querySelector("details")?.open, false);
     }
   );
@@ -866,7 +869,7 @@ test("turns the provider off once nobody is left with no way in", async () => {
       password(container).value = "the admin password";
       await act(async () => button(container, "Turn off Pocket ID").click());
       assert.equal(off, true);
-      assert.equal(container.querySelector('[aria-label="Who gets in"]'), null, "the page shows it as off");
+      assert.equal(container.querySelector('[aria-label="Turn off"]'), null, "the page shows it as off");
     }
   );
 });
@@ -903,7 +906,7 @@ test("a wrong password leaves the provider on and says so", async () => {
       password(container).value = "a guess";
       await act(async () => button(container, "Turn off Pocket ID").click());
       assert.match(container.textContent ?? "", /That password didn’t match/);
-      assert.ok(container.querySelector('[aria-label="Who gets in"]'), "still on");
+      assert.ok(container.querySelector('[aria-label="Turn off"]'), "still on");
     }
   );
 });
@@ -1117,7 +1120,7 @@ test("a turn-off whose read-back never answers offers only Check, which shows th
       checkOnly(container);
       await act(async () => button(container, "Check").click());
       assert.equal(container.querySelector('[role="alert"]'), null);
-      assert.equal(container.querySelector('[aria-label="Who gets in"]'), null, "the page shows it as off");
+      assert.equal(container.querySelector('[aria-label="Turn off"]'), null, "the page shows it as off");
     },
     "",
     true,
@@ -1145,7 +1148,7 @@ test("Check re-reads the saved state in place: a failed check keeps the note, a 
       assert.ok(button(container, "Check"));
       await act(async () => button(container, "Check").click());
       assert.equal(container.querySelector('[role="alert"]'), null);
-      assert.ok(container.querySelector('[aria-label="Who gets in"]'), "the page now shows the service on");
+      assert.ok(container.querySelector('[aria-label="Turn off"]'), "the page now shows the service on");
       assert.equal(dom.window.document, before, "the page was not reloaded");
     },
     "?test=success"
@@ -1168,7 +1171,7 @@ test("a Check that never answers ends at Check again, and the next Check works",
       await act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
       checkOnly(container);
       await act(async () => button(container, "Check").click());
-      assert.ok(container.querySelector('[aria-label="Who gets in"]'), "a read that works shows the service on");
+      assert.ok(container.querySelector('[aria-label="Turn off"]'), "a read that works shows the service on");
     },
     "?test=success",
     true,

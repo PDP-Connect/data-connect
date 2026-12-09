@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { joinedThrough, noLongerIn, removeKeepsOut } from "pdpp-reference-implementation/people-admission-words";
 import { Menu } from "@base-ui/react/menu";
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { useRouter } from "next/navigation";
@@ -132,6 +133,14 @@ function PersonActions({
   );
 }
 
+const dateStyle = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
+
+/** An instant from the server, as "Dec 8, 2026". */
+function shortDate(at: string): string {
+  const time = Date.parse(at);
+  return Number.isNaN(time) ? "" : dateStyle.format(time);
+}
+
 export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite }: Props) {
   const router = useRouter();
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -169,7 +178,11 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
   }
 
   const confirm = confirmation;
-  const confirmCopy = confirm ? confirmationWords(confirm.change, confirm.name) : "";
+  let confirmCopy = confirm ? confirmationWords(confirm.change, confirm.name) : "";
+  if (confirm && confirm.change !== "pause") {
+    const service = roster.people.find((person) => person.id === confirm.id)?.signInService;
+    if (service) confirmCopy = `${confirmCopy} ${removeKeepsOut(service)}`;
+  }
 
   const alone = roster.people.length === 1 && roster.invites.length === 0;
   return (
@@ -196,6 +209,12 @@ export function PeopleRoster({ roster, inviteAction, changePerson, cancelInvite 
                     {person.state === "being removed" ? <span className={styles.badge}>Being removed</span> : null}
                   </p>
                   <p className={styles.signInName}>{[...new Set([person.signInContact, person.signInName].filter(Boolean))].join(" · ") || "—"}</p>
+                  {person.joinedThroughService && person.signInService ? (
+                    <p className={styles.signInName}>{joinedThrough(person.signInService, shortDate(person.joinedThroughService))}</p>
+                  ) : null}
+                  {person.noLongerIn ? (
+                    <p className={styles.signInName}>{noLongerIn(person.noLongerIn.groups, shortDate(person.noLongerIn.since))}</p>
+                  ) : null}
                 </div>
               </div>
               <div className={styles.signInDetails}>

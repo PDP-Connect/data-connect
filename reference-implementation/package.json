@@ -17,6 +17,8 @@
     "./connection-setup-plan": "./server/connection-setup-plan.ts",
     "./owner-session": "./server/owner-session.ts",
     "./owner-session-constants": "./server/owner-session-constants.ts",
+    "./people-admission-words": "./server/people-admission-words.ts",
+    "./people-admission": "./server/people-admission.ts",
     "./remote-access-config": "./server/remote-access-config.ts",
     "./owner-password-owner-set": "./server/owner-password-owner-set.ts",
     "./live-topics": "./server/live-topics.ts",
