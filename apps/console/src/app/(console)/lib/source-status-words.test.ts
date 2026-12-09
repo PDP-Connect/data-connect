@@ -1599,7 +1599,7 @@ test("someone who may not update sees the ask line and no Update button, and the
   for (const [hint, head] of UPDATE_STOPS) {
     const answer = sourceAnswer(stoppedWithHint(hint), { ...HINT_OPTIONS, updateReady: true, viewerCanUpdateConnectors: false });
     assert.equal(answer.sentence.text, `${head} ${ASK_TO_UPDATE}`, hint);
-    assert.equal(answer.sentence.text.endsWith("Ask the person who runs this server to update it."), true);
+    assert.equal(answer.sentence.text.endsWith("Ask an admin to update it."), true, "the design lead's ruling 13");
     assert.equal(answer.action, null, hint);
     assert.equal(answer.needsYou, false, hint);
   }

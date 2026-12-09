@@ -232,6 +232,8 @@ export type HomeInputs = HomeReads & {
   clock?: PersonClock | null;
   /** Whether an update is ready for a connector; read only when a source's stop needs one. */
   updateReadyFor?: (connectorId: string) => boolean | undefined;
+  /** Whether the person reading may update connectors for everyone (`personMayChangeInstall`). Absent means no. */
+  viewerCanUpdateConnectors?: boolean;
   /** The person's own zone from the request (named zone, else offset), for every time Home words. Left out: the clock's zone, else the offset. */
   zone?: PersonZone;
 };
@@ -285,7 +287,7 @@ export function homeHasVisibleSource(sources: readonly RefConnectorSummary[], ob
   return sources.some((source) => visibleInHome(source, observedAt));
 }
 
-function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"]): PreparedSource[] {
+function prepareSources(sources: readonly RefConnectorSummary[], now: Date, hrefs: HomeHrefs, person: PersonDateSettings, offset?:number, updateReadyFor?: HomeInputs["updateReadyFor"], viewerCanUpdateConnectors?: boolean): PreparedSource[] {
   const observedAt = now.getTime();
   const visible = sources.filter((source) => visibleInHome(source, observedAt));
   const labels = sourceAccountLabels(visible);
@@ -296,7 +298,7 @@ function prepareSources(sources: readonly RefConnectorSummary[], now: Date, href
     name: sourceConnectionDisplayName(source, labels.get(source.connection_id)),
     sortAt: sourceSortTime(source),
     source,
-    status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone, updateReady: updateReadyFor?.(source.connector_id) }),
+    status: sourceStatusWords(source, { language: person.language, now, offset, zone: person.zone, updateReady: updateReadyFor?.(source.connector_id), viewerCanUpdateConnectors }),
   }));
 }
 
@@ -414,7 +416,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
   // The zone every time on Home is worded in: the request's own, else the reported clock's, else its offset.
   const person: PersonDateSettings = { language, zone: input.zone ?? (input.clock ? zoneOfClock(input.clock) : input.offset ?? 0) };
   const sourceReadFailed = input.sourcePage.kind === "error";
-  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor);
+  const preparedSources = sourceReadFailed ? [] : prepareSources(input.sourcePage.sources, input.now, input.hrefs, person, input.offset ?? undefined, input.updateReadyFor, input.viewerCanUpdateConnectors);
   const reads = input.apps.status === "read" ? input.apps.reads : null;
   const appGroups = reads === null ? [] : homeAppGroups(reads, input.now.getTime());
   const ownerClients = reads === null || reads.ownerClientsFailed ? [] : reads.ownerClients;
