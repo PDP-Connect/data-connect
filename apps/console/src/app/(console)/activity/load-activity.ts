@@ -50,7 +50,9 @@ export async function loadActivity(params: Record<string,string | undefined>) {
   if (page && history.mode === "days") {
     history.data = history.data.filter(row => row.day >= page.cutoff);
     history.changes = history.changes.filter(row => row.day >= page.cutoff);
-    history.looks = history.looks.filter(row => row.day >= page.cutoff);
+    // The server chose these looks for this page. Only when the next page (before the cutoff) will list the older ones are they left
+    // for it; on the last page every look stays.
+    if (page.beforeDay !== null) history.looks = history.looks.filter(row => row.day >= page.cutoff);
     history.before_day = page.beforeDay;
     history.first_day = page.firstDay;
     history.has_more = page.beforeDay !== null;

@@ -69,10 +69,14 @@ test("a newer day with only a look does not take the one-day page from an older 
   assert.doesNotMatch(html, /Nothing matches/);
 });
 
-test("a look older than the page's oldest day waits for the page that holds that day", () => {
+test("every look the server sent for the page is shown: a one-day page keeps an older look and the day limit trims only the other items", () => {
   const groups = onePage([look({ day: "2026-11-21", at: "2026-11-21T10:00:00.000Z" })]);
-  assert.deepEqual(groups.map((group) => group.id), ["2026-11-23"]);
-  // When the page is not full, nothing is waiting: the look shows.
-  const sparse = activityDayGroups({ rows: [], changes: [], looks: [look({ day: "2026-11-21", at: "2026-11-21T10:00:00.000Z" })], apps: [app], sources: [], offset: 0, language: "en-US", days: 7, now: Date.parse("2026-11-26T00:00:00Z") });
-  assert.deepEqual(sparse.map((group) => group.id), ["2026-11-21"]);
+  assert.deepEqual(groups.map((group) => group.id), ["2026-11-23", "2026-11-21"]);
+  assert.equal(groups[1]?.rows[0]?.title, `${app.name} looked at the list of what it can read.`);
+  // Two ordinary days on a one-day view: the older one is trimmed, the look is not.
+  const trimmed = activityDayGroups({
+    rows: [], changes: [change("2026-11-23", "2026-11-23T10:00:00.000Z"), change("2026-11-22", "2026-11-22T10:00:00.000Z")],
+    looks: [look({ day: "2026-11-21", at: "2026-11-21T10:00:00.000Z" })], apps: [app], sources: [], offset: 0, language: "en-US", days: 1, now: Date.parse("2026-11-26T00:00:00Z"),
+  });
+  assert.deepEqual(trimmed.map((group) => group.id), ["2026-11-23", "2026-11-21"]);
 });

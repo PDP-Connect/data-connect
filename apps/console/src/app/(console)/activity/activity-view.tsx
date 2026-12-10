@@ -120,12 +120,11 @@ export function activityDayGroups({rows,changes,looks=[],apps,sources,removals,o
   const byClient = new Map(apps.flatMap(app => app.clientIds.map(id => [id,app] as const)));
   const items = activityItems({rows,changes,looks,apps,sources,removals,params});
   const appTitle = (app: AppAccess) => apps.some(other => other !== app && other.name === app.name) ? `${app.name} · ${app.place}` : app.name;
-  // A look is never one of the page's days: a newer day on which an app only looked must not push an older read or access change
-  // out of a one-day page. It shows on any day from the oldest day of something else up to the newest.
-  const others = items.filter(item => !("look" in item && item.look));
-  const shownDays = visibleDays(others, days);
-  const oldest = shownDays.length >= days ? shownDays.at(-1) : undefined;
-  const listed = items.filter(item => !("look" in item && item.look) || oldest === undefined || item.day >= oldest);
+  // The server decides which looks belong to the page (a look is never one of the page's days, and the last page also holds the
+  // older ones), so every look it sent is shown and the day limit trims only the other items.
+  const isLook = (item: object) => "look" in item;
+  const shownDays = new Set(visibleDays(items.filter(item => !isLook(item)), days));
+  const listed = items.filter(item => isLook(item) || shownDays.has(item.day));
   return [...new Set(listed.map(item => item.day))].sort().reverse().map(day => ({
     id: day,
     heading: dayLabel(day,zone,language,now),
