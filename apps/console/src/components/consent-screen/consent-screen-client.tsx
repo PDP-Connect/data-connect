@@ -561,9 +561,9 @@ function SourceRow({
             <input
               aria-label={archiveLine ? `${rowLabel}, ${archiveLine}` : rowLabel}
               checked={allSelected}
-              disabled={!source.streams.some(stream => !stream.inventoryOnly)}
-              form={formId}
-              name={formId ? PICK_FIELD.source : undefined}
+              // Until the scripts run, a tick on the source cannot tick the types under it, and the form sends only
+              // the types ticked one by one: the source's own tick is not one of the page's choices yet.
+              disabled={!source.streams.some(stream => !stream.inventoryOnly) || showAllTypes}
               onChange={(e) => onToggleSource(e.target.checked)}
               ref={(el) => {
                 if (el) {
@@ -571,7 +571,6 @@ function SourceRow({
                 }
               }}
               type="checkbox"
-              value={formId ? source.id : undefined}
             />
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
             {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}

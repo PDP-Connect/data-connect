@@ -5,20 +5,19 @@
  * The permission page as a plain HTML form.
  *
  * The page's scripts add the live count, "Select all" and the per-kind limits. They are not what makes the
- * page work: the source and kind ticks, the confirmation tick, the length and Allow are ordinary form fields, so
+ * page work: the kind ticks, the confirmation tick, the length and Allow are ordinary form fields, so
  * a browser whose scripts never load (a slow link, a blocked chunk) can still tick a source and press Allow. This
  * module is the one place that reads those fields back into a decision. The server action that receives the form
  * and the page's own mount step both use it, so the two never read the same ticks differently.
  *
- * What a form without scripts can say is smaller than what the scripted page can: every field of a ticked kind,
- * no date limits, and the length the page opened on (or one-time access). Nothing here widens what an owner can
+ * What a form without scripts can say is smaller than what the scripted page can: the kinds ticked one by one,
+ * every field of a ticked kind, no date limits, and the length the page opened on (or one-time access). Nothing here widens what an owner can
  * grant; the AS still validates every field.
  */
 
 import { approvalNeedsConfirmation, approvalNotCompleted, approvalPageChanged, approvalPickerNeedsSource } from "@pdpp/display";
 import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts";
 import type { ConsentDecision, ConsentScreenModel, ConsentSourceModel } from "./consent-screen-model.ts";
-import { withBulkChoice } from "./consent-stream-presentation.ts";
 
 /** The form the Allow button belongs to. Fields elsewhere on the page join it with the `form` attribute. */
 export const PICK_FORM_ID = "console-consent-pick";
@@ -28,7 +27,6 @@ export const PICK_FIELD = {
   confirm: "confirm_reviewed_decision",
   duration: "duration",
   reviewDigest: "review_digest",
-  source: "source",
   stream: "stream",
 } as const;
 
@@ -68,17 +66,14 @@ function strings(fields: PickFields, name: string): string[] {
 }
 
 /**
- * Which kinds are chosen, in the page's own shape (source id, then kind name). A ticked source stands for its
- * ordinary lists, as the page's source tick does; a ticked kind is chosen by its own tick. Ids that name nothing on
- * this page are ignored.
+ * Which kinds are chosen, in the page's own shape (source id, then kind name): exactly the kinds whose own box is
+ * ticked, and no others. A source's box is not a form field. On the scripted page it ticks every ordinary kind of
+ * its source, but a page without scripts cannot do that, and a box that stands for kinds whose own boxes read
+ * "unticked" would send what the person can see they did not choose. Ids that name nothing on this page are ignored.
  */
 export function selectionFromFields(sources: readonly ConsentSourceModel[], fields: PickFields): Record<string, Record<string, boolean>> {
-  const ticked = new Set(strings(fields, PICK_FIELD.source));
   const kinds = new Set(strings(fields, PICK_FIELD.stream));
-  return Object.fromEntries(sources.map(source => {
-    const bySource = ticked.has(source.id) ? withBulkChoice(source, true, {}) : {};
-    return [source.id, Object.fromEntries(source.streams.map(stream => [stream.name, Boolean(bySource[stream.name]) || kinds.has(stream.id)]))];
-  }));
+  return Object.fromEntries(sources.map(source => [source.id, Object.fromEntries(source.streams.map(stream => [stream.name, kinds.has(stream.id)]))]));
 }
 
 /**

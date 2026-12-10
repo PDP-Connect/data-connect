@@ -29,25 +29,35 @@ const confirmed = [
   [PICK_FIELD.reviewDigest, model.reviewDigest],
 ] as const;
 
-test("a ticked source stands for its ordinary lists, as the page's own source tick does", () => {
-  const selection = selectionFromFields(model.sources, form([[PICK_FIELD.source, firstSource.id]]));
-  for (const stream of firstSource.streams) {
-    assert.equal(selection[firstSource.id]![stream.name], !stream.inventoryOnly, `${stream.name}`);
-  }
-});
+/** Every ordinary kind of the first source, each ticked by its own box. */
+const firstKinds = firstSource.streams.filter(stream => !stream.inventoryOnly);
+const allFirstKinds = firstKinds.map(stream => [PICK_FIELD.stream, stream.id] as const);
 
-test("a ticked kind is chosen by its own tick, and an id naming nothing on the page is ignored", () => {
+test("a kind is chosen by its own tick, and an id naming nothing on the page is ignored", () => {
   const stream = firstSource.streams[0]!;
-  const selection = selectionFromFields(model.sources, form([[PICK_FIELD.stream, stream.id], [PICK_FIELD.stream, "not-a-kind"], [PICK_FIELD.source, "not-a-source"]]));
+  const selection = selectionFromFields(model.sources, form([[PICK_FIELD.stream, stream.id], [PICK_FIELD.stream, "not-a-kind"], ["source", "not-a-source"]]));
   assert.equal(selection[firstSource.id]![stream.name], true);
   assert.equal(Object.values(selection).flatMap(kinds => Object.values(kinds)).filter(Boolean).length, 1);
 });
 
-test("a form with a source, the tick and a length is the decision the scripted page would send", () => {
-  const read = decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...confirmed]));
+test("a source's own box chooses nothing: the choice is exactly the kinds whose own boxes are ticked", () => {
+  assert.ok(firstKinds.length > 1, "the picture needs a source of several kinds");
+  const [left, ...ticked] = firstKinds;
+  // The source's box rides along with every kind but one: the one left unticked stays unchosen.
+  const selection = selectionFromFields(model.sources, form([["source", firstSource.id], ...ticked.map(stream => [PICK_FIELD.stream, stream.id] as const)]));
+  assert.equal(selection[firstSource.id]![left!.name], false);
+  for (const stream of ticked) assert.equal(selection[firstSource.id]![stream.name], true);
+  assert.deepEqual(decisionFromFields(model, form([["source", firstSource.id], ...confirmed])), { ok: false, problem: "no-source" });
+  const read = decisionFromFields(model, form([["source", firstSource.id], ...ticked.map(stream => [PICK_FIELD.stream, stream.id] as const), ...confirmed]));
+  assert.equal(read.ok && read.decision.sources[0]!.streamIds.includes(left!.id), false);
+  assert.equal(read.ok && read.decision.streamFields[left!.id], undefined);
+});
+
+test("a form with its kinds, the tick and a length is the decision the scripted page would send", () => {
+  const read = decisionFromFields(model, form([...allFirstKinds, ...confirmed]));
   assert.equal(read.ok, true);
   if (!read.ok) return;
-  const chosen = firstSource.streams.filter(stream => !stream.inventoryOnly);
+  const chosen = firstKinds;
   assert.deepEqual(read.decision.sources, [{ sourceId: firstSource.id, streamIds: chosen.map(stream => stream.id), streamNames: chosen.map(stream => stream.name) }]);
   assert.equal(read.decision.confirmed, true);
   assert.equal(read.decision.reviewDigest, model.reviewDigest);
@@ -66,26 +76,26 @@ test("nothing ticked is refused before anything else is asked", () => {
 
 test("a form without the person's own tick is refused", () => {
   const withoutTick = confirmed.filter(([name]) => name !== PICK_FIELD.confirm);
-  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...withoutTick])), { ok: false, problem: "unconfirmed" });
-  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], [PICK_FIELD.confirm, "0"], ...withoutTick])), { ok: false, problem: "unconfirmed" });
+  assert.deepEqual(decisionFromFields(model, form([...allFirstKinds, ...withoutTick])), { ok: false, problem: "unconfirmed" });
+  assert.deepEqual(decisionFromFields(model, form([...allFirstKinds, [PICK_FIELD.confirm, "0"], ...withoutTick])), { ok: false, problem: "unconfirmed" });
 });
 
 test("a length the page did not offer, or a missing digest, is refused", () => {
   const without = (name: string) => confirmed.filter(([field]) => field !== name);
-  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...without(PICK_FIELD.duration), [PICK_FIELD.duration, "custom"]])), { ok: false, problem: "refused" });
-  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...without(PICK_FIELD.duration)])), { ok: false, problem: "refused" });
-  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...without(PICK_FIELD.reviewDigest)])), { ok: false, problem: "stale" });
+  assert.deepEqual(decisionFromFields(model, form([...allFirstKinds, ...without(PICK_FIELD.duration), [PICK_FIELD.duration, "custom"]])), { ok: false, problem: "refused" });
+  assert.deepEqual(decisionFromFields(model, form([...allFirstKinds, ...without(PICK_FIELD.duration)])), { ok: false, problem: "refused" });
+  assert.deepEqual(decisionFromFields(model, form([...allFirstKinds, ...without(PICK_FIELD.reviewDigest)])), { ok: false, problem: "stale" });
 });
 
 test("a page drawn from an older picture of the owner's sources is out of date", () => {
   const withOldDigest = confirmed.map(([name, value]) => (name === PICK_FIELD.reviewDigest ? [name, `${model.reviewDigest}-older`] : [name, value]) as [string, string]);
-  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...withOldDigest])), { ok: false, problem: "stale" });
+  assert.deepEqual(decisionFromFields(model, form([...allFirstKinds, ...withOldDigest])), { ok: false, problem: "stale" });
   assert.equal(pickProblemMessage("stale"), approvalPageChanged);
 });
 
 test("one-time access is single use with no end date, as on the scripted page", () => {
   const withoutDuration = confirmed.filter(([name]) => name !== PICK_FIELD.duration);
-  const read = decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...withoutDuration, [PICK_FIELD.duration, "once"]]));
+  const read = decisionFromFields(model, form([...allFirstKinds, ...withoutDuration, [PICK_FIELD.duration, "once"]]));
   assert.equal(read.ok && read.decision.accessMode, "single_use");
   assert.equal(read.ok && read.decision.grantExpiry, "never");
 });

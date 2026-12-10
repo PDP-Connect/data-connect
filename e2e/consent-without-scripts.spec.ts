@@ -15,6 +15,7 @@
  */
 import { expect, test, type BrowserContext, type Page } from "@playwright/test"
 import { createHash, randomBytes } from "node:crypto"
+import { DatabaseSync } from "node:sqlite"
 import { join } from "node:path"
 
 const BASE = process.env.E2E_BASE_URL!
@@ -124,7 +125,7 @@ async function pendingRequest(session: string, appName: string) {
   expect(authorize.response.status, `open ${appName} request`).toBe(302)
   const challenge = new URL(authorize.response.headers.get("location") ?? "", AS).searchParams.get("challenge")
   expect(challenge, `challenge for ${appName}`).toBeTruthy()
-  return { path: `/consent?challenge=${encodeURIComponent(challenge!)}`, state }
+  return { clientId: String(registration.body.client_id), path: `/consent?challenge=${encodeURIComponent(challenge!)}`, state }
 }
 
 async function signIn(page: Page) {
@@ -156,6 +157,31 @@ async function watchCallback(context: BrowserContext) {
   return reached
 }
 
+/** The boxes of one source's types of data: each is a choice of its own. */
+function kindBoxes(page: Page, source: string) {
+  return page.locator("section", { has: page.getByRole("checkbox", { name: source, exact: true }) }).locator('input[type="checkbox"][name="stream"]')
+}
+
+/** Tick the types of data of a source one by one, as a page without scripts needs: the source's own box chooses none. */
+async function tickKinds(page: Page, source: string, leave: readonly string[] = []) {
+  for (const box of await kindBoxes(page, source).all()) {
+    if (!leave.includes((await box.getAttribute("value")) ?? "")) await box.check()
+  }
+}
+
+/** The types of data the app was granted, read from the instance's own store. */
+function grantedKinds(clientId: string): string[] {
+  const store = new DatabaseSync(join(process.env.E2E_DATA_DIR!, "e2e.sqlite"), { readOnly: true })
+  try {
+    const rows = store.prepare("SELECT grant_json FROM grants WHERE client_id = ?").all(clientId) as { grant_json: string }[]
+    expect(rows, "one grant for the app").toHaveLength(1)
+    const grant = JSON.parse(rows[0]!.grant_json) as { streams?: { name: string }[] }
+    return (grant.streams ?? []).map(stream => stream.name).sort()
+  } finally {
+    store.close()
+  }
+}
+
 const ALLOW = { name: "Allow", exact: true } as const
 const DENY = { name: "Don’t allow", exact: true } as const
 const SHARE = { name: "This is what I want to share.", exact: true } as const
@@ -176,12 +202,12 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       await signIn(page)
     })
 
-    test("ticking a source and pressing Allow reaches the app with a code", async ({ context, page }) => {
+    test("ticking a type of data and pressing Allow reaches the app with a code", async ({ context, page }) => {
       const request = await pendingRequest(session, `app with ${mode}`)
       const reached = await watchCallback(context)
       await page.goto(`${BASE}${request.path}`)
       await expect(page.getByRole("button", ALLOW)).toBeEnabled()
-      await page.getByRole("checkbox", { name: "Strava", exact: true }).check()
+      await tickKinds(page, "Strava")
       await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
       await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
@@ -191,21 +217,29 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       expect(callback.searchParams.has("error")).toBe(false)
     })
 
-    test("every type of data a ticked source sends is on the page before Allow is pressed", async ({ context, page }) => {
+    test("what the app is granted is exactly the types of data the person left ticked", async ({ context, page }) => {
       const request = await pendingRequest(session, `app with several types, ${mode}`)
       const reached = await watchCallback(context)
       await page.goto(`${BASE}${request.path}`)
       const fitbit = page.locator("section", { has: page.getByRole("checkbox", { name: "Fitbit", exact: true }) })
-      // Ticking the source stands for every type of data listed under it. The lists cannot be opened without the
-      // page's scripts, so they show: the person sees each type before pressing Allow.
-      const kinds = fitbit.locator('input[type="checkbox"][name="stream"]')
+      // The lists cannot be opened without the page's scripts, so every type shows before Allow is pressed.
+      const kinds = kindBoxes(page, "Fitbit")
       await expect.poll(() => kinds.count(), { message: "the source offers several types of data" }).toBeGreaterThan(1)
       for (const kind of await kinds.all()) await expect(kind).toBeVisible()
-      await fitbit.getByRole("checkbox", { name: "Fitbit", exact: true }).check()
+      const names = await kinds.evaluateAll(boxes => boxes.map(box => (box as HTMLInputElement).value))
+      // One type is left unticked, whatever the source's own box says: "Anything you leave unticked stays private".
+      const left = names[0]!
+      const source = fitbit.getByRole("checkbox", { name: "Fitbit", exact: true })
+      if (await source.isEnabled()) await source.check()
+      await tickKinds(page, "Fitbit", [left])
       await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
       await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
       expect(Boolean(new URL(reached[0]!).searchParams.get("code")), "a code was issued").toBe(true)
+      const stream = (id: string) => id.slice(id.lastIndexOf(":") + 1)
+      const granted = grantedKinds(request.clientId)
+      expect(granted, "the type left unticked was not granted").not.toContain(stream(left))
+      expect(granted, "every type left ticked was granted").toEqual(names.filter(id => id !== left).map(stream).sort())
     })
 
     test("pressing Allow with nothing ticked comes back to the page with the reason", async ({ context, page }) => {
@@ -219,7 +253,7 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       expect(reached, "no code was issued").toEqual([])
 
       // The same request is still open: the person can go on from here.
-      await page.getByRole("checkbox", { name: "Strava", exact: true }).check()
+      await tickKinds(page, "Strava")
       await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
       await expect.poll(() => reached.length).toBe(1)
@@ -229,7 +263,7 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       const request = await pendingRequest(session, `app without confirmation, ${mode}`)
       const reached = await watchCallback(context)
       await page.goto(`${BASE}${request.path}`)
-      await page.getByRole("checkbox", { name: "Strava", exact: true }).check()
+      await tickKinds(page, "Strava")
       await page.getByRole("button", ALLOW).click()
       await expect(page.getByRole("alert")).toContainText("Confirm that this is what you want to share")
       expect(reached, "no code was issued").toEqual([])
@@ -249,7 +283,7 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       expect(refusal.searchParams.get("error")).toBe("access_denied")
       expect(refusal.searchParams.has("code"), "no code was issued").toBe(false)
 
-      await other.getByRole("checkbox", { name: "Strava", exact: true }).check()
+      await tickKinds(other, "Strava")
       await other.getByRole("checkbox", SHARE).check()
       await other.getByRole("button", ALLOW).click()
       // The request is gone: this copy is not sent to the app, and no code was issued for it.
@@ -271,7 +305,7 @@ test.describe("pressing Allow twice, scripts off", () => {
     const request = await pendingRequest(session, appName)
     await signIn(page)
     await page.goto(`${BASE}${request.path}`)
-    await page.getByRole("checkbox", { name: "Strava", exact: true }).check()
+    await tickKinds(page, "Strava")
     await page.getByRole("checkbox", SHARE).check()
     const fields = await page.evaluate(() => {
       const form = document.getElementById("console-consent-pick") as HTMLFormElement
@@ -328,7 +362,7 @@ test("ticks made before the scripts arrive are still there once they do", async 
     await route.continue()
   })
   await page.goto(`${BASE}${request.path}`, { waitUntil: "domcontentloaded" })
-  await page.getByRole("checkbox", { name: "Strava", exact: true }).check()
+  await tickKinds(page, "Strava")
   release()
   await expect(page.locator('[data-hydrated="true"]')).toBeVisible()
   await expect(page.getByRole("checkbox", { name: "Strava", exact: true })).toBeChecked()
