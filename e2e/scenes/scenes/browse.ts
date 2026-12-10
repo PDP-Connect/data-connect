@@ -63,8 +63,8 @@ export const browseScenes = [
     // "Remove access" is for apps that return to a verified address). Open the connection's menu, then its removal.
     pages: [{
       actions: [
-        { exact: false, name: "More actions for Connected", role: "button" },
-        { exact: false, name: "Remove Connected", role: "menuitem" },
+        { exact: false, name: "More actions for Allowed", role: "button" },
+        { exact: false, name: "Remove Allowed", role: "menuitem" },
       ],
       expect: "will no longer be able to read your data",
       name: "app-remove",
