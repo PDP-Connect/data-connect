@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { rethrowControlFlow } from "../../../lib/control-flow.ts";
 import type { ProviderAuthClaimResponse } from "../../../lib/ref-client.ts";
 
 export type HeldSignInOutcome =
@@ -17,14 +16,17 @@ export type HeldSignInOutcome =
  */
 export async function finishHeldSignIn(
   connectorId: string,
-  claim: (connectorId: string) => Promise<ProviderAuthClaimResponse>
+  deps: {
+    claim: (connectorId: string) => Promise<ProviderAuthClaimResponse>;
+    /** Lets a sign-in redirect and the like out as what they are, not as a failed claim. */
+    rethrowControlFlow: (err: unknown) => void;
+  }
 ): Promise<HeldSignInOutcome> {
   try {
-    const answer = await claim(connectorId);
+    const answer = await deps.claim(connectorId);
     return answer.claimed === false ? { kind: "nothing_waiting" } : { kind: "connected" };
   } catch (err) {
-    // A sign-in redirect and the like are control flow, not a failed claim.
-    rethrowControlFlow(err);
+    deps.rethrowControlFlow(err);
     return { kind: "failed", message: err instanceof Error ? err.message : "The sign-in could not be finished." };
   }
 }
