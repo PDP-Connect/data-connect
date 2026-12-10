@@ -446,8 +446,10 @@ test.describe("a request that is gone, scripts off", () => {
     await page.goto(`${BASE}${request.path}`)
     await page.getByRole("button", DENY).click()
     await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
-    await page.goto(`${BASE}${request.path}`)
-    await expectToldInText(page)
+    // The first page is on its way to the app's address, which this offline lane cannot reach: open the link again in a page of its own.
+    const again = await context.newPage()
+    await again.goto(`${BASE}${request.path}`)
+    await expectToldInText(again)
   })
 
   test("a request the instance never issued says it could not be loaded and what to do next", async ({ page }) => {
