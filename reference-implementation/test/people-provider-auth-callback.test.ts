@@ -4,9 +4,10 @@
 /**
  * The provider's redirect hits the callback with a `state` token and the browser's own cookies. The state names the
  * person the sign-in belongs to. The callback finishes it only in the session that started it. A return from another
- * person's session finishes nothing and creates no connection. A return that carries no session at all (the system
- * browser a desktop app opens) is held: nothing is exchanged or connected until the session that started the sign-in
- * claims it, and no other session can. This file is the proof the access manifest names for
+ * person's session finishes nothing and creates no connection. A return that carries no session at all is held only
+ * when it comes from the machine the server runs on (the system browser a desktop app opens): nothing is exchanged or
+ * connected until the session that started the sign-in claims it, and no other session can. From anywhere else it
+ * finishes nothing and holds nothing, so a link passed to someone else cannot be completed for the sender to claim. This file is the proof the access manifest names for
  * `GET /_ref/provider-auth/callback` and `POST /_ref/connectors/:connectorId/provider-auth-claim`.
  */
 
@@ -290,7 +291,21 @@ test("AS POST /_ref/connectors/:connectorId/provider-auth-claim", async () => {
       method: "POST",
     });
 
-  // The provider sends the system browser back, and it holds no session. The return is kept, not used.
+  // The link goes to someone elsewhere, who completes it in a browser with no session. A proxy in front of the
+  // server reports their address, so the request is not proven to come from this machine: it is refused, nothing is
+  // held, and A's sign-in is still alive.
+  for (const remoteHeaders of [{ "X-Forwarded-For": "203.0.113.7" }, { "X-Pdpp-For-Remote-Request": "1" }]) {
+    const remote = await json(`/_ref/provider-auth/callback?code=codeRemote&state=${state}`, { headers: remoteHeaders });
+    assert.equal(remote.status, 403, JSON.stringify(remote.body));
+    assert.equal(remote.body?.error?.code, "provider_auth_session_mismatch");
+  }
+  assert.equal(exchangedCodes.length, exchangedBefore, "a return from elsewhere exchanges nothing");
+  const nothingHeld = await claim("A");
+  assert.equal(nothingHeld.body?.claimed, false, "a return from elsewhere is not held for A to claim");
+  assert.equal(exchangedCodes.length, exchangedBefore, "the claim exchanged nothing");
+  assert.deepEqual(await connectionsOf("A"), aBefore, "A has no connection from a link someone else completed");
+
+  // The provider sends the system browser on this machine back, and it holds no session. The return is kept, not used.
   const returned = await json(`/_ref/provider-auth/callback?code=codeHeld&state=${state}`);
   assert.equal(returned.status, 200, JSON.stringify(returned.body));
   assert.match(String(returned.body), /Almost done/);

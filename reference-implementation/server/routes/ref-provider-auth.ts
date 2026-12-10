@@ -333,6 +333,12 @@ export interface MountRefProviderAuthContext {
   now?: () => string;
   pdppError: PdppErrorFn;
   pendingAuthStore: PendingAuthStore;
+  /**
+   * True only for a request proven to come from the device the server runs on: a loopback connection whose headers
+   * (Host, forwarded hosts and client addresses, the console's remote-request marker) all say so, and only while no
+   * relay may be carrying remote callers in. The same answer every owner gate asks when the install has no password.
+   */
+  requestIsFromThisDevice: (req: unknown) => boolean;
   requireOwnerSession: MiddlewareHandler;
   resolveCallbackBaseUrl: (req: unknown) => string;
   /**
@@ -740,9 +746,9 @@ async function rejectWithStateInvalid(ctx: MountRefProviderAuthContext, res: Rou
 }
 
 /**
- * The provider's return came from a browser signed in to a different session than the one that started the
- * sign-in. The state is kept: the session that started it can still finish, and this one cannot cancel it. The
- * words do not ask the person to pass the address on.
+ * The provider's return cannot finish this sign-in: it came from another session, or from no session on a device
+ * other than the one that started it. The state is kept: the session that started it can still finish, and this
+ * request cannot cancel it. The words do not ask the person to pass the address on.
  */
 async function rejectWithSessionMismatch(
   ctx: MountRefProviderAuthContext,
@@ -760,15 +766,18 @@ async function rejectWithSessionMismatch(
     res,
     403,
     "provider_auth_session_mismatch",
-    "This sign-in belongs to another session, so nothing was saved. Close this page and start connecting again from DataConnect."
+    "This sign-in can only be finished in the DataConnect window that started it, so nothing was saved. Close this page and start connecting again from DataConnect."
   );
   return "rejected";
 }
 
 /**
- * How the request that carries the provider's return relates to the session that started the sign-in: it is that
- * session (or the install has no sign-in at all), it carries no session (the system browser a desktop app opens,
- * or a cookie the browser did not send across sites), or it carries another session.
+ * How the request that carries the provider's return relates to the session that started the sign-in:
+ * - `own`: it is that session (or the install has no sign-in at all);
+ * - `absent`: it carries no session but comes from this device, as the system browser a desktop app opens does;
+ * - `other`: anything else, which finishes nothing. That is another person's session, and also a return with no
+ *   session from anywhere but this device: a person elsewhere cannot reach this device, so a link passed to
+ *   them (who completes it in a browser with no session) cannot be held for the sender to claim.
  */
 type SessionRelation = "absent" | "other" | "own";
 
@@ -781,7 +790,7 @@ async function relateSession(
   if (!pending || hash === pending.ownerSessionIdHash) {
     return "own";
   }
-  return hash === null ? "absent" : "other";
+  return hash === null && ctx.requestIsFromThisDevice(req) ? "absent" : "other";
 }
 
 async function rejectWithStateExpired(
@@ -873,8 +882,8 @@ async function validateCallbackStateAndCode(
   const { stateToken, code, providerError } = params;
   const pending = stateToken ? ctx.pendingAuthStore.get(stateToken) : null;
 
-  // Before anything reads or consumes the state: another person's session never touches this sign-in. A return
-  // with no session is checked like any other and then held for the session that started it (see `holdCode`).
+  // Before anything reads or consumes the state: only the starting session, or a return with no session on this
+  // same device, may touch this sign-in. The latter is checked like any other and then held (see `holdCode`).
   const relation = await relateSession(ctx, req, pending);
   if (pending && relation === "other") {
     return rejectWithSessionMismatch(ctx, res, pending);
@@ -1200,8 +1209,8 @@ const HELD_PAGE =
   "<body><h1>Almost done</h1><p>Go back to DataConnect to finish connecting. You can close this page.</p></body></html>";
 
 /**
- * The provider's return carries no session (a desktop app opens the provider in the system browser, which has
- * none; a browser may also not send its cookie across sites). The code is kept with the sign-in and nothing is
+ * The provider's return carries no session and comes from this device (a desktop app opens the provider in the
+ * system browser, which has none). The code is kept with the sign-in and nothing is
  * exchanged or connected: only the session that started the sign-in can claim it, so the return can never attach
  * to anyone else.
  */
