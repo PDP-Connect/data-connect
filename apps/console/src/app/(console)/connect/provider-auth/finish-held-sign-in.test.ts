@@ -1,0 +1,42 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { finishHeldSignIn } from "./[connectorId]/finish-held-sign-in.ts";
+
+const PAGE_FILE = fileURLToPath(new URL("./[connectorId]/page.tsx", import.meta.url));
+const CLAIM_BEFORE_LOAD_RE = /finishHeldSignIn\(connectorId\)[\s\S]*loadServiceContext\(connectorId\)/;
+const CONNECTED_REDIRECT_RE = /held\.kind === "connected"\) \{\s*redirect\("\/sources"\)/;
+const FAILED_REDIRECT_RE = /held\.kind === "failed"\) \{[\s\S]*?\?error=|held\.kind === "failed"\) \{[\s\S]*?error: held\.message/;
+
+test("a sign-in held for this session is finished, and the page says it is connected", async () => {
+  const asked: string[] = [];
+  const outcome = await finishHeldSignIn("test-provider", (connectorId) => {
+    asked.push(connectorId);
+    return Promise.resolve({ claimed: true, connections: [{ connection_id: "cin_1" }], connector_id: connectorId });
+  });
+  assert.deepEqual(outcome, { kind: "connected" });
+  assert.deepEqual(asked, ["test-provider"]);
+});
+
+test("with no sign-in waiting, the page loads as it did and nothing is connected", async () => {
+  const outcome = await finishHeldSignIn("test-provider", (connectorId) =>
+    Promise.resolve({ claimed: false, connector_id: connectorId })
+  );
+  assert.deepEqual(outcome, { kind: "nothing_waiting" });
+});
+
+test("a sign-in that could not be finished says why instead of loading the page as if nothing happened", async () => {
+  const outcome = await finishHeldSignIn("test-provider", () => Promise.reject(new Error("The provider refused the code.")));
+  assert.deepEqual(outcome, { kind: "failed", message: "The provider refused the code." });
+});
+
+test("the provider page claims a held sign-in before it reads anything else, and sends the result on", async () => {
+  const page = await readFile(PAGE_FILE, "utf8");
+  assert.match(page, CLAIM_BEFORE_LOAD_RE);
+  assert.match(page, CONNECTED_REDIRECT_RE);
+  assert.match(page, FAILED_REDIRECT_RE);
+});

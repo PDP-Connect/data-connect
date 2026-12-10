@@ -509,9 +509,9 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the provider state token (pas_…), stored with the signed-in person's subject and the session that started the sign-in; the callback finishes only in that session. Proof: test/people-provider-auth-callback.test.ts \"a provider callback finishes only in the session that started it, and attaches the connection to that person\".",
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the provider state token (pas_…), stored with the signed-in person's subject and the session that started the sign-in; another person's session finishes nothing, and a return with no session is held for the starting session to claim. Proof: test/people-provider-auth-callback.test.ts \"a provider callback finishes only in the session that started it, and attaches the connection to that person\".",
 			"readAuthority": "pending:S2",
-			"keyedBy": "the provider state token (pas_…), stored with the signed-in person's subject and the session that started the sign-in; the callback finishes only in that session",
+			"keyedBy": "the provider state token (pas_…), stored with the signed-in person's subject and the session that started the sign-in; another person's session finishes nothing, and a return with no session is held for the starting session to claim",
 			"proof": [
 				{
 					"file": "test/people-provider-auth-callback.test.ts",
@@ -1079,6 +1079,14 @@
 			"result": "refused",
 			"readAuthority": "pending:S2",
 			"status": 404
+		},
+		"AS POST /_ref/connectors/:connectorId/provider-auth-claim": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B answered 200 with none of A's things.",
+			"readAuthority": "function",
+			"noTwin": "the route takes no id of A's: it finishes only a sign-in held for the caller's own session, so B's session finds nothing and A's rows hash the same after it; test/people-provider-auth-callback.test.ts \"AS POST /_ref/connectors/:connectorId/provider-auth-claim\" shows A's session finishing its own and B's finishing nothing"
 		},
 		"AS POST /_ref/connectors/:connectorId/provider-auth-initiate": {
 			"class": "person",

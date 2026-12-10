@@ -3,9 +3,11 @@
 
 /**
  * The provider's redirect hits the callback with a `state` token and the browser's own cookies. The state names the
- * person the sign-in belongs to, and the callback finishes it only in the session that started it: a link passed to
- * someone else, with or without a session of their own, finishes nothing and creates no connection. This file is the
- * proof the access manifest names for `GET /_ref/provider-auth/callback`.
+ * person the sign-in belongs to. The callback finishes it only in the session that started it. A return from another
+ * person's session finishes nothing and creates no connection. A return that carries no session at all (the system
+ * browser a desktop app opens) is held: nothing is exchanged or connected until the session that started the sign-in
+ * claims it, and no other session can. This file is the proof the access manifest names for
+ * `GET /_ref/provider-auth/callback` and `POST /_ref/connectors/:connectorId/provider-auth-claim`.
  */
 
 import assert from "node:assert/strict";
@@ -151,11 +153,7 @@ test(PROVIDER_CALLBACK_PROOF, async () => {
   });
   assert.equal(forwarded.status, 403, JSON.stringify(forwarded.body));
   assert.equal(forwarded.body?.error?.code, "provider_auth_session_mismatch");
-  // A browser with no session at all is refused the same way.
-  const anonymous = await json(`/_ref/provider-auth/callback?code=codeA&state=${stateA}`);
-  assert.equal(anonymous.status, 403, JSON.stringify(anonymous.body));
-  assert.equal(anonymous.body?.error?.code, "provider_auth_session_mismatch");
-  // A call that says the provider refused cannot cancel A's sign-in from another session either.
+  // A call that says the provider refused cannot cancel A's sign-in from another person's session either.
   const cancelled = await json(`/_ref/provider-auth/callback?error=access_denied&state=${stateA}`, {
     headers: { Cookie: world.people.B.sessionCookie },
   });
@@ -277,4 +275,57 @@ test("AS GET /_ref/provider-auth/callback", async () => {
   }
   assert.deepEqual(await connectionsOf("A"), aAfter, "the replay made nothing for A");
   assert.deepEqual(await connectionsOf("B"), bBefore, "the replay made nothing for B");
+});
+
+test("AS POST /_ref/connectors/:connectorId/provider-auth-claim", async () => {
+  accountFor.tok_codeHeld = "acct_held_for_A";
+  const state = await authorizationFor("A");
+  const aBefore = await connectionsOf("A");
+  const bBefore = await connectionsOf("B");
+  const { db, hash, schema } = await rowsOf("B");
+  const exchangedBefore = exchangedCodes.length;
+  const claim = (who: "A" | "B") =>
+    json("/_ref/connectors/test-provider/provider-auth-claim", {
+      headers: { Cookie: world.people[who].sessionCookie },
+      method: "POST",
+    });
+
+  // The provider sends the system browser back, and it holds no session. The return is kept, not used.
+  const returned = await json(`/_ref/provider-auth/callback?code=codeHeld&state=${state}`);
+  assert.equal(returned.status, 200, JSON.stringify(returned.body));
+  assert.match(String(returned.body), /Almost done/);
+  assert.equal(exchangedCodes.length, exchangedBefore, "a return with no session exchanges nothing");
+  assert.deepEqual(await connectionsOf("A"), aBefore, "nothing was saved for A yet");
+  assert.deepEqual(await connectionsOf("B"), bBefore, "nothing was saved for B");
+
+  // B is signed in, but B started nothing: B's session claims nothing and cannot take A's return, and a return
+  // that carries B's session is refused without disturbing what is held.
+  const bClaim = await claim("B");
+  assert.equal(bClaim.status, 200, JSON.stringify(bClaim.body));
+  assert.equal(bClaim.body?.claimed, false);
+  const bReturn = await json(`/_ref/provider-auth/callback?code=codeBad&state=${state}`, {
+    headers: { Cookie: world.people.B.sessionCookie },
+  });
+  assert.equal(bReturn.status, 403, JSON.stringify(bReturn.body));
+  assert.equal(exchangedCodes.length, exchangedBefore, "B's attempts exchanged nothing");
+  assert.deepEqual(await connectionsOf("B"), bBefore, "B has no connection from A's sign-in");
+  assert.deepEqual(changedTables(hash, await hashPersonRows(db, schema, world.people.B.subject)), [], "none of B's rows changed");
+
+  // A's session claims it: the connection is A's, made from the code the provider returned.
+  const claimed = await claim("A");
+  assert.equal(claimed.status, 201, JSON.stringify(claimed.body));
+  assert.deepEqual(exchangedCodes.slice(exchangedBefore), ["codeHeld"], "the held code was exchanged once, by the claim");
+  const aAfter = await connectionsOf("A");
+  assert.equal(aAfter.length, aBefore.length + 1, "the connection is A's");
+  assert.ok(aAfter.some((connection) => connection.includes("acct_held_for_A")));
+  assert.deepEqual(await connectionsOf("B"), bBefore, "B's connections did not change");
+  assert.deepEqual(changedTables(hash, await hashPersonRows(db, schema, world.people.B.subject)), [], "none of B's rows changed");
+
+  // It is used up: a second claim finds nothing, and replaying the return creates nothing.
+  const again = await claim("A");
+  assert.equal(again.body?.claimed, false);
+  const replay = await json(`/_ref/provider-auth/callback?code=codeHeld&state=${state}`);
+  assert.equal(replay.status, 400);
+  assert.equal(exchangedCodes.length, exchangedBefore + 1, "nothing was exchanged again");
+  assert.deepEqual(await connectionsOf("A"), aAfter, "A's list did not change again");
 });

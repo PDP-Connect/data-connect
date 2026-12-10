@@ -943,6 +943,7 @@
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
+			"AS POST /_ref/connectors/:connectorId/provider-auth-claim",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
@@ -1108,6 +1109,7 @@
 			"AS POST /_ref/connectors/:connectorId/draft-connection",
 			"AS POST /_ref/connectors/:connectorId/manual-upload-draft-connection",
 			"AS POST /_ref/connectors/:connectorId/manual-upload-validation-preview",
+			"AS POST /_ref/connectors/:connectorId/provider-auth-claim",
 			"AS POST /_ref/connectors/:connectorId/provider-auth-initiate",
 			"AS POST /_ref/dataset/summary/rebuild",
 			"AS POST /_ref/device-exporters/:deviceId/revoke",
@@ -2255,6 +2257,7 @@
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/sources/add/connect-parts.tsx#ConnectTask)"
 		],
 		"console page /connect/provider-auth/:connectorId": [
+			"/sources",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/connect/provider-auth/[connectorId]/provider-auth-body.tsx#ProviderAuthBody)",

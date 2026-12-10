@@ -806,6 +806,30 @@ test("callback with valid code + successful inventory activates exactly one conn
   });
 });
 
+test("with owner sign-in off, a provider sign-in finishes with no session at all and leaves nothing to claim", async () => {
+  const exchanger = buildTestExchanger({
+    onInventory: () => [{ accountId: "account_open", displayLabel: "open@example.com" }],
+  });
+  await withServer(exchanger, {}, async ({ asUrl }) => {
+    await initiateProviderAuth(asUrl, OPEN_SESSION_COOKIE, "test-provider");
+    const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
+
+    // No cookie on either side: the install has no sign-in, so the return is the starter's own and finishes at once.
+    const returned = await fetchJson(
+      `${asUrl}/_ref/provider-auth/callback?state=${encodeURIComponent(stateToken)}&code=valid_code`
+    );
+    assert.equal(returned.status, 201, JSON.stringify(returned.body));
+    assert.equal(returned.body.connections.length, 1);
+    assert.equal(exchanger.calls.store.length, 1);
+
+    // Nothing was held, so a claim has nothing to add.
+    const claim = await fetchJson(`${asUrl}/_ref/connectors/test-provider/provider-auth-claim`, { method: "POST" });
+    assert.equal(claim.status, 200, JSON.stringify(claim.body));
+    assert.equal(claim.body.claimed, false);
+    assert.equal(exchanger.calls.store.length, 1);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Two accounts → two distinct connection_ids
 // ---------------------------------------------------------------------------

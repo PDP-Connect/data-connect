@@ -1638,6 +1638,26 @@ export async function initiateProviderAuthorization(connectorId: string): Promis
   })) as ProviderAuthInitiateResponse;
 }
 
+export interface ProviderAuthClaimResponse {
+  /** False when this session has no sign-in waiting; otherwise the sign-in finished and its connections exist. */
+  claimed?: boolean;
+  connections?: { connection_id: string }[];
+  connector_id: string;
+}
+
+/**
+ * Finishes a provider sign-in whose return reached the server through a browser with no session (the system
+ * browser a desktop app opens): the server kept the provider's code, and only the session that started the
+ * sign-in can claim it. Safe to repeat: with nothing waiting it answers `claimed: false`.
+ */
+export async function claimProviderAuthorization(connectorId: string): Promise<ProviderAuthClaimResponse> {
+  return (await refFetch(`/_ref/connectors/${encodeURIComponent(connectorId)}/provider-auth-claim`, undefined, {
+    body: "{}",
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  })) as ProviderAuthClaimResponse;
+}
+
 // Deployment-time provider-app configuration (e.g. a shared OAuth app's
 // client id/secret). Grouped by `identity_group` — a manifest-declared
 // grouping token for connectors that share one provider-app registration

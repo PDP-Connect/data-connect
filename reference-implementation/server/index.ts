@@ -612,6 +612,7 @@ import {
 import {
   createInProcessPendingAuthStore,
   mountRefProviderAuthCallback,
+  mountRefProviderAuthClaim,
   mountRefProviderAuthInitiate,
   type ProviderAuthExchanger,
   type ProviderSignInRelease,
@@ -7173,6 +7174,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   if (providerAuthCtx.exchanger) {
     mountRefProviderAuthInitiate(app, providerAuthCtx as unknown as Parameters<typeof mountRefProviderAuthInitiate>[1]);
     mountRefProviderAuthCallback(app, providerAuthCtx as unknown as Parameters<typeof mountRefProviderAuthCallback>[1]);
+    mountRefProviderAuthClaim(app, providerAuthCtx as unknown as Parameters<typeof mountRefProviderAuthClaim>[1]);
   }
 
   // Deployment-level provider-app registration config (e.g. a shared OAuth

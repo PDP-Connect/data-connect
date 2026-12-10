@@ -166,6 +166,11 @@ export interface PendingAuthEntry {
    */
   readonly ownerSessionIdHash: string | null;
   /**
+   * The provider's authorization code, when the provider's return came from a browser with no session (the system
+   * browser a desktop app opens). It is not exchanged until the session that started the sign-in claims it.
+   */
+  readonly heldCode?: string | null;
+  /**
    * The exact `redirect_uri` sent to the provider's authorization endpoint
    * in `initiateAuthorization`. The callback recomputes a redirect_uri from
    * its own request (`buildCallbackRedirectUri`) and must match this stored
@@ -184,6 +189,15 @@ export interface PendingAuthStore {
   delete: (stateToken: string) => void;
   get: (stateToken: string) => PendingAuthEntry | null;
   put: (stateToken: string, entry: PendingAuthEntry) => void;
+  /**
+   * Removes and returns the unexpired sign-in of this connector, started by this session, whose return is waiting
+   * to be claimed. The read and the removal are one step, so two claims never finish the same sign-in.
+   */
+  takeHeld: (match: {
+    connectorId: string;
+    now: string;
+    ownerSessionIdHash: string | null;
+  }) => { entry: PendingAuthEntry; stateToken: string } | null;
 }
 
 /** Default in-process pending-auth store backed by a plain Map. */
@@ -198,6 +212,20 @@ export function createInProcessPendingAuthStore(): PendingAuthStore {
     },
     put(stateToken, entry) {
       map.set(stateToken, entry);
+    },
+    takeHeld({ connectorId, now, ownerSessionIdHash }) {
+      for (const [stateToken, entry] of map) {
+        if (
+          entry.heldCode &&
+          entry.connectorId === connectorId &&
+          entry.ownerSessionIdHash === ownerSessionIdHash &&
+          entry.expiresAt >= now
+        ) {
+          map.delete(stateToken);
+          return { entry, stateToken };
+        }
+      }
+      return null;
     },
   };
 }
@@ -215,6 +243,7 @@ interface RouteRequest {
 interface RouteResponse {
   json: (body: unknown) => unknown;
   redirect: (url: string) => void;
+  send: (body: string) => unknown;
   setHeader: (name: string, value: string) => void;
   status: (code: number) => RouteResponse;
 }
@@ -711,8 +740,9 @@ async function rejectWithStateInvalid(ctx: MountRefProviderAuthContext, res: Rou
 }
 
 /**
- * The provider's return came from a different session than the one that started the sign-in (or from none).
- * The state is kept: the person who started it can still finish, and a stranger cannot cancel it by calling.
+ * The provider's return came from a browser signed in to a different session than the one that started the
+ * sign-in. The state is kept: the session that started it can still finish, and this one cannot cancel it. The
+ * words do not ask the person to pass the address on.
  */
 async function rejectWithSessionMismatch(
   ctx: MountRefProviderAuthContext,
@@ -730,23 +760,28 @@ async function rejectWithSessionMismatch(
     res,
     403,
     "provider_auth_session_mismatch",
-    "This sign-in was started from a different session, so nothing was saved. Open DataConnect where you started it, or start connecting again."
+    "This sign-in belongs to another session, so nothing was saved. Close this page and start connecting again from DataConnect."
   );
   return "rejected";
 }
 
-/** True when the sign-in exists and the request is not from the session that started it; the refusal is already sent. */
-async function refuseForeignSession(
+/**
+ * How the request that carries the provider's return relates to the session that started the sign-in: it is that
+ * session (or the install has no sign-in at all), it carries no session (the system browser a desktop app opens,
+ * or a cookie the browser did not send across sites), or it carries another session.
+ */
+type SessionRelation = "absent" | "other" | "own";
+
+async function relateSession(
   ctx: MountRefProviderAuthContext,
   req: RouteRequest,
-  res: RouteResponse,
   pending: PendingAuthEntry | null
-): Promise<boolean> {
-  if (!pending || (await ctx.getOwnerSessionIdHash(req)) === pending.ownerSessionIdHash) {
-    return false;
+): Promise<SessionRelation> {
+  const hash = pending ? await ctx.getOwnerSessionIdHash(req) : null;
+  if (!pending || hash === pending.ownerSessionIdHash) {
+    return "own";
   }
-  await rejectWithSessionMismatch(ctx, res, pending);
-  return true;
+  return hash === null ? "absent" : "other";
 }
 
 async function rejectWithStateExpired(
@@ -819,6 +854,8 @@ async function rejectWithCodeMissing(
 interface ValidatedCallbackState {
   code: string;
   connectorId: string;
+  /** False when the provider's return carried no session: the code waits for the session that started the sign-in. */
+  fromOwnSession: boolean;
   now: string;
   ownerSubjectId: string;
   pending: PendingAuthEntry;
@@ -836,9 +873,11 @@ async function validateCallbackStateAndCode(
   const { stateToken, code, providerError } = params;
   const pending = stateToken ? ctx.pendingAuthStore.get(stateToken) : null;
 
-  // Before anything reads or consumes the state: only the session that started the sign-in may finish it.
-  if (await refuseForeignSession(ctx, req, res, pending)) {
-    return "rejected";
+  // Before anything reads or consumes the state: another person's session never touches this sign-in. A return
+  // with no session is checked like any other and then held for the session that started it (see `holdCode`).
+  const relation = await relateSession(ctx, req, pending);
+  if (pending && relation === "other") {
+    return rejectWithSessionMismatch(ctx, res, pending);
   }
 
   if (providerError) {
@@ -878,7 +917,7 @@ async function validateCallbackStateAndCode(
     return rejectWithCodeMissing(ctx, res, stateToken, connectorId, ownerSubjectId);
   }
 
-  return { code, connectorId, now, ownerSubjectId, pending, stateToken };
+  return { code, connectorId, fromOwnSession: relation === "own", now, ownerSubjectId, pending, stateToken };
 }
 
 // The provider's return consumed this sign-in: each answer below says to start a new one.
@@ -1054,118 +1093,204 @@ function accountsIncompleteMessage(connected: number, total: number): string {
 }
 
 // ---------------------------------------------------------------------------
+// Finishing a sign-in: the provider's return (callback) or the starting session's claim
+// ---------------------------------------------------------------------------
+
+/**
+ * Exchanges the code, runs inventory and connects each account to the person who started the sign-in. Answers
+ * 201 with the connections, or the error that stopped it. The state is consumed first (replay protection).
+ */
+async function completeSignIn(
+  ctx: MountRefProviderAuthContext,
+  res: RouteResponse,
+  validated: ValidatedCallbackState
+): Promise<void> {
+  const { connectorId, ownerSubjectId } = validated;
+  ctx.pendingAuthStore.delete(validated.stateToken);
+
+  // The code exchange always uses the redirect_uri recorded at initiate:
+  // it's the value the provider actually authorized against, regardless
+  // of what this callback request's own headers happen to recompute.
+  const release = await resolveStartedRelease(ctx, res, validated);
+  if (release === "rejected") {
+    return;
+  }
+  const exchanged = await exchangeCodeAndRunInventory(ctx, res, validated, release, validated.pending.redirectUri);
+  if (exchanged === "rejected") {
+    return;
+  }
+
+  // The provider's answers took network time: confirm the release and settings again before writing.
+  if ((await resolveStartedRelease(ctx, res, validated)) === "rejected") {
+    return;
+  }
+  const { activated: activatedInstances, failures } = await activateAllAccounts(
+    ctx,
+    validated,
+    release,
+    exchanged.tokens,
+    exchanged.accounts
+  );
+  if (failures.length > 0 && activatedInstances.length === 0) {
+    throw failures[0];
+  }
+  if (failures.length > 0) {
+    await emitCallbackAudit(ctx, res, {
+      accountIds: activatedInstances.map((i) => i.connectorInstanceId),
+      connectorId,
+      error: failures[0],
+      failureReason: "accounts_incomplete",
+      outcome: "failed",
+      ownerSubjectId,
+    });
+    ctx.pdppError(
+      res,
+      500,
+      "provider_auth_accounts_incomplete",
+      accountsIncompleteMessage(activatedInstances.length, exchanged.accounts.length)
+    );
+    return;
+  }
+
+  await emitCallbackAudit(ctx, res, {
+    accountIds: activatedInstances.map((i) => i.connectorInstanceId),
+    // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
+    connectionId: activatedInstances[0]?.connectorInstanceId ?? null,
+    connectorId,
+    outcome: "succeeded",
+    ownerSubjectId,
+  });
+
+  res.status(201).json({
+    connections: activatedInstances.map((inst) => ({
+      connection_id: inst.connectorInstanceId,
+      connector_id: inst.connectorId,
+      connector_instance_id: inst.connectorInstanceId,
+      status: inst.status,
+    })),
+    connector_id: connectorId,
+    next_step: {
+      kind: "run_connection",
+      reason: "Provider authorization completed and account inventory succeeded. The connection is now active.",
+    },
+    object: "provider_auth_callback",
+  });
+}
+
+/** Audits and answers an error nothing above turned into its own answer. */
+async function failSignIn(
+  ctx: MountRefProviderAuthContext,
+  res: RouteResponse,
+  err: unknown,
+  who: { connectorId: string | null; ownerSubjectId: string | null }
+): Promise<void> {
+  await emitCallbackAudit(ctx, res, {
+    connectorId: who.connectorId,
+    error: err,
+    failureReason: "unexpected_error",
+    outcome: "failed",
+    ownerSubjectId: who.ownerSubjectId,
+  });
+  ctx.handleError(res, err);
+}
+
+const HELD_PAGE =
+  "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Almost done</title></head>" +
+  "<body><h1>Almost done</h1><p>Go back to DataConnect to finish connecting. You can close this page.</p></body></html>";
+
+/**
+ * The provider's return carries no session (a desktop app opens the provider in the system browser, which has
+ * none; a browser may also not send its cookie across sites). The code is kept with the sign-in and nothing is
+ * exchanged or connected: only the session that started the sign-in can claim it, so the return can never attach
+ * to anyone else.
+ */
+async function holdCode(
+  ctx: MountRefProviderAuthContext,
+  res: RouteResponse,
+  validated: ValidatedCallbackState
+): Promise<void> {
+  ctx.pendingAuthStore.put(validated.stateToken, { ...validated.pending, heldCode: validated.code });
+  res.status(200);
+  res.setHeader("cache-control", "no-store");
+  res.setHeader("content-type", "text/html; charset=utf-8");
+  res.send(HELD_PAGE);
+}
+
+// ---------------------------------------------------------------------------
 // GET /_ref/provider-auth/callback
 // ---------------------------------------------------------------------------
 
 export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProviderAuthContext): void {
   app.get("/_ref/provider-auth/callback", async (req: RouteRequest, res: RouteResponse) => {
     const params = parseCallbackQueryParams(req);
-    let resolvedConnectorId = "";
-    let resolvedOwnerSubjectId = "";
-
+    const who = { connectorId: null as string | null, ownerSubjectId: null as string | null };
     try {
-      const recomputedRedirectUri = buildCallbackRedirectUri(ctx, req);
-      const hasForwardedOriginSignal = ctx.hasForwardedOriginSignal?.(req) ?? false;
       const validated = await validateCallbackStateAndCode(
         ctx,
         req,
         res,
         params,
-        recomputedRedirectUri,
-        hasForwardedOriginSignal
+        buildCallbackRedirectUri(ctx, req),
+        ctx.hasForwardedOriginSignal?.(req) ?? false
       );
       if (validated === "rejected") {
         return;
       }
-
-      resolvedConnectorId = validated.connectorId;
-      resolvedOwnerSubjectId = validated.ownerSubjectId;
-
-      // Consume the state token immediately — replay protection.
-      ctx.pendingAuthStore.delete(validated.stateToken);
-
-      // The code exchange always uses the redirect_uri recorded at initiate:
-      // it's the value the provider actually authorized against, regardless
-      // of what this callback request's own headers happen to recompute.
-      const release = await resolveStartedRelease(ctx, res, validated);
-      if (release === "rejected") {
-        return;
-      }
-      const exchanged = await exchangeCodeAndRunInventory(ctx, res, validated, release, validated.pending.redirectUri);
-      if (exchanged === "rejected") {
-        return;
-      }
-
-      // The provider's answers took network time: confirm the release and settings again before writing.
-      if ((await resolveStartedRelease(ctx, res, validated)) === "rejected") {
-        return;
-      }
-      const { activated: activatedInstances, failures } = await activateAllAccounts(
-        ctx,
-        validated,
-        release,
-        exchanged.tokens,
-        exchanged.accounts
-      );
-      if (failures.length > 0 && activatedInstances.length === 0) {
-        throw failures[0];
-      }
-      if (failures.length > 0) {
-        await emitCallbackAudit(ctx, res, {
-          accountIds: activatedInstances.map((i) => i.connectorInstanceId),
-          connectorId: resolvedConnectorId,
-          error: failures[0],
-          failureReason: "accounts_incomplete",
-          outcome: "failed",
-          ownerSubjectId: resolvedOwnerSubjectId,
-        });
-        ctx.pdppError(
-          res,
-          500,
-          "provider_auth_accounts_incomplete",
-          accountsIncompleteMessage(activatedInstances.length, exchanged.accounts.length)
-        );
-        return;
-      }
-
-      await emitCallbackAudit(ctx, res, {
-        accountIds: activatedInstances.map((i) => i.connectorInstanceId),
-        // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-        connectionId: activatedInstances[0]?.connectorInstanceId ?? null,
-        connectorId: resolvedConnectorId,
-        outcome: "succeeded",
-        ownerSubjectId: resolvedOwnerSubjectId,
-      });
-
-      res.status(201).json({
-        connections: activatedInstances.map((inst) => ({
-          connection_id: inst.connectorInstanceId,
-          connector_id: inst.connectorId,
-          connector_instance_id: inst.connectorInstanceId,
-          status: inst.status,
-        })),
-        connector_id: resolvedConnectorId,
-        next_step: {
-          kind: "run_connection",
-          reason: "Provider authorization completed and account inventory succeeded. The connection is now active.",
-        },
-        object: "provider_auth_callback",
-      });
+      who.connectorId = validated.connectorId;
+      who.ownerSubjectId = validated.ownerSubjectId;
+      await (validated.fromOwnSession ? completeSignIn(ctx, res, validated) : holdCode(ctx, res, validated));
     } catch (err) {
-      await emitCallbackAudit(ctx, res, {
-        connectorId:
-          resolvedConnectorId ||
-          // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-          (params.stateToken ? (ctx.pendingAuthStore.get(params.stateToken)?.connectorId ?? null) : null),
-        error: err,
-        failureReason: "unexpected_error",
-        outcome: "failed",
-        ownerSubjectId:
-          resolvedOwnerSubjectId ||
-          // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-          (params.stateToken ? (ctx.pendingAuthStore.get(params.stateToken)?.ownerSubjectId ?? null) : null),
+      const pending = params.stateToken ? ctx.pendingAuthStore.get(params.stateToken) : null;
+      await failSignIn(ctx, res, err, {
+        connectorId: who.connectorId ?? pending?.connectorId ?? null,
+        ownerSubjectId: who.ownerSubjectId ?? pending?.ownerSubjectId ?? null,
       });
-      ctx.handleError(res, err);
     }
   });
+}
+
+// ---------------------------------------------------------------------------
+// POST /_ref/connectors/:connectorId/provider-auth-claim
+// ---------------------------------------------------------------------------
+
+/**
+ * The session that started a sign-in finishes it when the provider's return reached the server through a browser
+ * with no session (see `holdCode`). Answers 200 `claimed: false` when this session has nothing waiting, and
+ * otherwise what the callback would have answered. It takes only a sign-in this session started, so it names no one.
+ */
+export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAuthContext): void {
+  app.post(
+    "/_ref/connectors/:connectorId/provider-auth-claim",
+    ctx.requireOwnerSession,
+    async (req: RouteRequest, res: RouteResponse) => {
+      const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
+      const connectorId = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
+      const who = { connectorId, ownerSubjectId: null as string | null };
+      try {
+        const now = ctx.now ? ctx.now() : new Date().toISOString();
+        const held = ctx.pendingAuthStore.takeHeld({
+          connectorId,
+          now,
+          ownerSessionIdHash: await ctx.getOwnerSessionIdHash(req),
+        });
+        if (!held) {
+          res.status(200).json({ claimed: false, connector_id: connectorId, object: "provider_auth_claim" });
+          return;
+        }
+        const { entry, stateToken } = held;
+        who.ownerSubjectId = entry.ownerSubjectId;
+        await completeSignIn(ctx, res, {
+          code: entry.heldCode ?? "",
+          connectorId,
+          fromOwnSession: true,
+          now,
+          ownerSubjectId: entry.ownerSubjectId,
+          pending: entry,
+          stateToken,
+        });
+      } catch (err) {
+        await failSignIn(ctx, res, err, who);
+      }
+    }
+  );
 }
