@@ -111,7 +111,9 @@ test("the consent page and its actions are server-only, never cached", () => {
   assert.match(PAGE_SOURCE, /export const dynamic = "force-dynamic"/, "a single-use challenge must not be cached");
   assert.match(PAGE_SOURCE, /robots:\s*\{[^}]*index:\s*false/, "a consent decision must never be indexed");
   assert.match(ACTIONS_SOURCE, /^"use server";$/m, "actions module must be a Server Actions module");
-  assert.match(FORM_ACTIONS_SOURCE, /^"use server";$/m, "form actions module must be a Server Actions module");
+  // The form helpers are not Server Actions of their own: only the page's bound closures are entry points, so the
+  // challenge always comes from the page and never from a caller.
+  assert.doesNotMatch(FORM_ACTIONS_SOURCE, /^"use server";$/m, "form helpers must not be addressable Server Actions");
   for (const source of [LOAD_CHALLENGE_SOURCE, ACTIONS_SOURCE]) {
     assert.match(source, /cache:\s*"no-store"/, "every challenge fetch must bypass the cache");
   }

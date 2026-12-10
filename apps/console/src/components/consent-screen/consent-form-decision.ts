@@ -15,7 +15,7 @@
  * grant; the AS still validates every field.
  */
 
-import { approvalPickerNeedsSource } from "@pdpp/display";
+import { approvalNeedsConfirmation, approvalNotCompleted, approvalPageChanged, approvalPickerNeedsSource } from "@pdpp/display";
 import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts";
 import type { ConsentDecision, ConsentScreenModel, ConsentSourceModel } from "./consent-screen-model.ts";
 import { withBulkChoice } from "./consent-stream-presentation.ts";
@@ -33,14 +33,13 @@ export const PICK_FIELD = {
 } as const;
 
 /** Why a form could not be turned into a decision. The page shows fixed words for each code, never text from the request. */
-export type PickProblem = "no-source" | "unconfirmed" | "duration" | "stale" | "refused";
+export type PickProblem = "no-source" | "unconfirmed" | "stale" | "refused";
 
 const PROBLEM_MESSAGES: Readonly<Record<PickProblem, string>> = {
   "no-source": approvalPickerNeedsSource,
-  unconfirmed: "Tick “This is what I want to share.” first.",
-  duration: "Choose how long first.",
-  stale: "This page is out of date. Reload it and choose again. Nothing was shared.",
-  refused: "This request could not be completed. Nothing was shared.",
+  unconfirmed: approvalNeedsConfirmation,
+  stale: approvalPageChanged,
+  refused: approvalNotCompleted,
 };
 
 export function pickProblemMessage(code: string | undefined): string | null {
@@ -95,14 +94,16 @@ export function decisionFromFields(model: ConsentScreenModel, fields: PickFields
   if (sources.length === 0) return { ok: false, problem: "no-source" };
   if (fields.get(PICK_FIELD.confirm) !== "1") return { ok: false, problem: "unconfirmed" };
 
-  // The length is one the page offered (or one-time access); a day picked by hand needs the page's scripts.
+  // The length is one the page offered (or one-time access); a day picked by hand needs the page's scripts. The page
+  // always posts one of these, so any other value is a form the page did not draw.
   const duration = fields.get(PICK_FIELD.duration);
   const offered = new Set(["once", ...model.grantExpiry.options.map(option => option.id)]);
-  if (typeof duration !== "string" || !offered.has(duration)) return { ok: false, problem: "duration" };
+  if (typeof duration !== "string" || !offered.has(duration)) return { ok: false, problem: "refused" };
 
-  // The digest the page was drawn from; the AS refuses the approval if the owner's connections changed since.
+  // The digest the page was drawn from. If the owner's connections changed since, it is not the model's digest now:
+  // say so in the page's own words (the AS refuses such an approval in any case).
   const reviewDigest = fields.get(PICK_FIELD.reviewDigest);
-  if (typeof reviewDigest !== "string" || reviewDigest === "") return { ok: false, problem: "stale" };
+  if (typeof reviewDigest !== "string" || reviewDigest === "" || reviewDigest !== model.reviewDigest) return { ok: false, problem: "stale" };
 
   const chosen = new Set(sources.flatMap(source => source.streamIds));
   const streamFields: Record<string, string[]> = {};

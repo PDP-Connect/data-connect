@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
+import { approvalNeedsConfirmation, approvalNotCompleted, approvalPageChanged } from "@pdpp/display";
 import { buildConsentDemoModel } from "./consent-screen-demo.ts";
 import {
   decisionFromFields,
@@ -71,9 +72,15 @@ test("a form without the person's own tick is refused", () => {
 
 test("a length the page did not offer, or a missing digest, is refused", () => {
   const without = (name: string) => confirmed.filter(([field]) => field !== name);
-  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...without(PICK_FIELD.duration), [PICK_FIELD.duration, "custom"]])), { ok: false, problem: "duration" });
-  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...without(PICK_FIELD.duration)])), { ok: false, problem: "duration" });
+  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...without(PICK_FIELD.duration), [PICK_FIELD.duration, "custom"]])), { ok: false, problem: "refused" });
+  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...without(PICK_FIELD.duration)])), { ok: false, problem: "refused" });
   assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...without(PICK_FIELD.reviewDigest)])), { ok: false, problem: "stale" });
+});
+
+test("a page drawn from an older picture of the owner's sources is out of date", () => {
+  const withOldDigest = confirmed.map(([name, value]) => (name === PICK_FIELD.reviewDigest ? [name, `${model.reviewDigest}-older`] : [name, value]) as [string, string]);
+  assert.deepEqual(decisionFromFields(model, form([[PICK_FIELD.source, firstSource.id], ...withOldDigest])), { ok: false, problem: "stale" });
+  assert.equal(pickProblemMessage("stale"), approvalPageChanged);
 });
 
 test("one-time access is single use with no end date, as on the scripted page", () => {
@@ -85,6 +92,8 @@ test("one-time access is single use with no end date, as on the scripted page", 
 
 test("the reason shown for a returned form is fixed words chosen by code, never text from the request", () => {
   assert.equal(pickProblemMessage("no-source"), "Tick at least one data source.");
+  assert.equal(pickProblemMessage("unconfirmed"), approvalNeedsConfirmation);
+  assert.equal(pickProblemMessage("refused"), approvalNotCompleted);
   assert.equal(pickProblemMessage("<script>alert(1)</script>"), null);
   assert.equal(pickProblemMessage("toString"), null);
   assert.equal(pickProblemMessage(undefined), null);

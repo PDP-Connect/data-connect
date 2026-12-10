@@ -6,7 +6,9 @@
  * Failure: Allow stays greyed in the HTML and a tick changes nothing, so the page is stuck on
  * "Tick at least one data source." with no way forward.
  * Oracle: with scripts off, or with the page's script files blocked, ticking a source and pressing Allow reaches the
- * app's callback with a code; pressing Allow with nothing ticked comes back to this page with the reason and no code.
+ * app's callback with a code; pressing Allow with nothing ticked comes back to this page with the reason and no code;
+ * pressing Allow twice before anything answers still gives the app the one code; Don’t allow sends the app a refusal,
+ * and a copy of the page left open cannot allow the request afterwards.
  * Existing unit tests render the page in one process; they cannot show what a browser does when the scripts never arrive.
  * Runs against the E2E harness's disposable SQLite instance and loopback services. It runs before the household spec
  * (which names the first person and turns the password-only sign-in into a named one).
@@ -139,6 +141,7 @@ async function watchCallback(context: BrowserContext) {
 }
 
 const ALLOW = { name: "Allow", exact: true } as const
+const DENY = { name: "Don’t allow", exact: true } as const
 const SHARE = { name: "This is what I want to share.", exact: true } as const
 
 let session: string
@@ -195,11 +198,90 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       await page.goto(`${BASE}${request.path}`)
       await page.getByRole("checkbox", { name: "Strava", exact: true }).check()
       await page.getByRole("button", ALLOW).click()
-      await expect(page.getByRole("alert")).toContainText("This is what I want to share.")
+      await expect(page.getByRole("alert")).toContainText("Confirm that this is what you want to share")
       expect(reached, "no code was issued").toEqual([])
+    })
+
+    test("pressing Don’t allow sends the app a refusal, and a copy of the page left open cannot allow it afterwards", async ({ context, page }) => {
+      const request = await pendingRequest(session, `app refused, ${mode}`)
+      const reached = await watchCallback(context)
+      // A second copy of the page, drawn before the refusal.
+      const other = await context.newPage()
+      await other.goto(`${BASE}${request.path}`)
+      await page.goto(`${BASE}${request.path}`)
+      await page.getByRole("button", DENY).click()
+      await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
+      const refusal = new URL(reached[0]!)
+      expect(refusal.searchParams.get("state")).toBe(request.state)
+      expect(refusal.searchParams.get("error")).toBe("access_denied")
+      expect(refusal.searchParams.has("code"), "no code was issued").toBe(false)
+
+      await other.getByRole("checkbox", { name: "Strava", exact: true }).check()
+      await other.getByRole("checkbox", SHARE).check()
+      await other.getByRole("button", ALLOW).click()
+      // The request is gone: this copy is not sent to the app, and no code was issued for it.
+      await other.waitForLoadState("networkidle")
+      expect(other.url().startsWith(`${CALLBACK}`), "this copy was not sent to the app").toBe(false)
+      expect(reached, "only the refusal reached the app").toHaveLength(1)
     })
   })
 }
+
+// A person on a slow link, with no script to grey Allow, presses it again. The browser sends both posts and drops the
+// first answer's redirect, so the app gets its code only if the second post gets the same answer. These tests send the
+// form's own fields again, as the browser does, and read the answers themselves.
+test.describe("pressing Allow twice, scripts off", () => {
+  test.use({ javaScriptEnabled: false })
+
+  /** The permission page with a source and the confirmation ticked, and its form as the browser would post it. */
+  async function readyToPost(context: BrowserContext, page: Page, appName: string) {
+    const request = await pendingRequest(session, appName)
+    await signIn(page)
+    await page.goto(`${BASE}${request.path}`)
+    await page.getByRole("checkbox", { name: "Strava", exact: true }).check()
+    await page.getByRole("checkbox", SHARE).check()
+    const fields = await page.evaluate(() => {
+      const form = document.getElementById("console-consent-pick") as HTMLFormElement
+      return [...new FormData(form).entries()].map(([name, value]) => [name, String(value)] as const)
+    })
+    const post = (change: (sent: typeof fields) => typeof fields = sent => sent) => {
+      const body = new FormData()
+      for (const [name, value] of change(fields)) body.append(name, value)
+      return context.request.post(`${BASE}${request.path}`, { headers: { origin: BASE }, maxRedirects: 0, multipart: body })
+    }
+    return { post, request }
+  }
+
+  test("a second press after the first was answered gets the same redirect, with the same code", async ({ context, page }) => {
+    const { post, request } = await readyToPost(context, page, "app pressed twice in a row")
+    const first = await post()
+    expect(first.status(), "the first press is answered with a redirect").toBe(303)
+    const location = new URL(first.headers().location!)
+    expect(location.searchParams.get("state")).toBe(request.state)
+    expect(Boolean(location.searchParams.get("code")), "a code was issued").toBe(true)
+    const second = await post()
+    expect(second.status()).toBe(303)
+    expect(second.headers().location, "the second press gets the first press's redirect").toBe(first.headers().location)
+  })
+
+  test("two presses that arrive together get one code", async ({ context, page }) => {
+    const { post, request } = await readyToPost(context, page, "app pressed twice at once")
+    const [a, b] = await Promise.all([post(), post()])
+    expect([a.status(), b.status()]).toEqual([303, 303])
+    expect(a.headers().location, "both presses get the same redirect").toBe(b.headers().location)
+    const location = new URL(a.headers().location!)
+    expect(location.searchParams.get("state")).toBe(request.state)
+    expect(Boolean(location.searchParams.get("code")), "a code was issued").toBe(true)
+  })
+
+  test("a press with other ticks after the first was answered is refused", async ({ context, page }) => {
+    const { post } = await readyToPost(context, page, "app pressed twice with other ticks")
+    expect((await post()).status()).toBe(303)
+    // The same page and request, but the confirmation is not ticked: not the press that was answered.
+    const other = await post(sent => sent.filter(([name]) => name !== "confirm_reviewed_decision"))
+    expect(other.headers().location ?? "", "no code for a different press").not.toContain("code=")
+  })
+})
 
 test("ticks made before the scripts arrive are still there once they do", async ({ context, page }) => {
   await signIn(page)
