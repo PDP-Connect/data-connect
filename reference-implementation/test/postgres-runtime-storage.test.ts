@@ -1484,6 +1484,7 @@ if (POSTGRES_URL) {
       const deletedClient = await deleteRegisteredClient(dynamicClientId, {
         actingSubjectId: ownerSubjectId,
         requestId: `delete_req_${suffix}`,
+        scope: scopeFor(ownerSubjectId),
         traceId,
       });
       assert.ok(deletedClient.revokedOwnerTokenCount >= 1);
