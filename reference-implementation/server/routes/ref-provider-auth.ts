@@ -379,7 +379,9 @@ export interface MountRefProviderAuthContext {
    * relay may be carrying remote callers in. The same answer every owner gate asks when the install has no password.
    */
   requestIsFromThisDevice: (req: unknown) => boolean;
-  /** Whether remote access is on right now, from the server's own reachability state, never from a request. */
+  /** Whether the install has a configured public address (AS_PUBLIC_URL, a tunnel or a relay's), never from a request. */
+  publicAddressConfigured: () => boolean;
+  /** Whether remote access is on right now, from the owner's saved setting and the public address, never from a request. */
   remoteAccessIsOn: () => Promise<boolean>;
   requireOwnerSession: MiddlewareHandler;
   resolveCallbackBaseUrl: (req: unknown) => string;
@@ -842,9 +844,27 @@ async function rejectForRemoteAccess(
 }
 
 /**
+ * Whether a configured public address reaches this server from outside this device. The desktop always configures a
+ * loopback address for its own console, which is not remote access; anything else (a hostname, a LAN or tunnel
+ * address) is, and so is an address that cannot be read as loopback.
+ */
+export function addressIsOutsideThisDevice(address: string | null | undefined): boolean {
+  const text = address?.trim();
+  if (!text) {
+    return false;
+  }
+  const host = URL.parse(text)?.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!host) {
+    return true;
+  }
+  return !(host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host));
+}
+
+/**
  * How the request that carries the provider's return relates to the session that started the sign-in:
  * - `own`: it is that session (or the install has no sign-in at all);
- * - `absent`: it carries no session but comes from this device, as the system browser a desktop app opens does;
+ * - `absent`: it carries no session but comes from this device, as the system browser a desktop app opens does,
+ *   and the install has no public address that a proxy on this device could be using;
  * - `remote_access`: it carries no session and is not proven to be this device's, while remote access is on in any
  *   form. It finishes nothing, and its refusal says why and what to do;
  * - `other`: anything else, which finishes nothing. That is another person's session, and also a return with no
@@ -865,7 +885,9 @@ async function relateSession(
   if (hash !== null) {
     return "other";
   }
-  if (ctx.requestIsFromThisDevice(req)) {
+  // A public address means a proxy may stand in front of this server, and one on this machine reaches it from a
+  // loopback address with the client's own headers gone, so "from this device" proves nothing there. Hold nothing.
+  if (!ctx.publicAddressConfigured() && ctx.requestIsFromThisDevice(req)) {
     return "absent";
   }
   // Nothing is proven about where the request came from, and the message does not need it: while remote access is

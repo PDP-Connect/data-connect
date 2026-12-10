@@ -666,13 +666,8 @@ export interface PeopleWorldOptions {
 	readonly autostartStore?: NonNullable<Parameters<typeof startServer>[0]>["autostartStore"];
 	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
-	/**
-	 * Whether remote access is on right now; a test turns it on and off with this. As on a real install, the owner's
-	 * setting and the server's reachability both follow it.
-	 */
-	readonly remoteAccessIsOn?: () => boolean;
-	/** Whether a public address is configured right now (ngrok, Cloudflare or AS_PUBLIC_URL); a test turns it on and off. */
-	readonly publicAddressConfigured?: () => boolean;
+	/** The address the server is reached at from outside right now, as configured; a test changes it between requests. */
+	readonly configuredPublicAddress?: () => string | null;
 	readonly connectorInstallService?: NonNullable<Parameters<typeof startServer>[0]>["connectorInstallService"];
 	readonly credentialCaptureTest?: boolean;
 	/** Quiesce unrelated evidence writers before this world seeds data for byte-for-byte route replay. */
@@ -821,10 +816,7 @@ export async function startPeopleWorld(
 				}
 			: {}),
 		...(options.reachability ? { reachability: options.reachability } : {}),
-		...(options.remoteAccessIsOn
-			? { reachableFromOutside: options.remoteAccessIsOn, remoteAccessIsOn: options.remoteAccessIsOn }
-			: {}),
-		...(options.publicAddressConfigured ? { publicAddressConfigured: options.publicAddressConfigured } : {}),
+		...(options.configuredPublicAddress ? { configuredPublicAddress: options.configuredPublicAddress } : {}),
 		...(options.connectorInstallService ? { connectorInstallService: options.connectorInstallService } : {}),
 		...(options.appConfigStore ? { appConfigStore: options.appConfigStore } : {}),
 		...(options.autostartStore ? { autostartStore: options.autostartStore } : {}),

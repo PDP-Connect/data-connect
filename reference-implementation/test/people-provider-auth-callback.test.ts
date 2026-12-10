@@ -12,9 +12,11 @@
  */
 
 import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
 import test, { after, before } from "node:test";
 
 import { registerConnector } from "../server/auth.ts";
+import { createRemoteAccessConfigStore, remoteAccessConfigPath } from "../server/remote-access-store.ts";
 import { createInProcessPendingAuthStore } from "../server/routes/ref-provider-auth.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
@@ -87,8 +89,30 @@ const exchanger = {
 const ENV = { TEST_PROVIDER_CLIENT_ID: "test-provider-client-id", TEST_PROVIDER_CLIENT_SECRET: "test-provider-client-secret" };
 const previousEnv = new Map(Object.keys(ENV).map((key) => [key, process.env[key]]));
 let world: PeopleWorld;
-let remoteAccessOn = false;
-let publicAddress = false;
+// What the desktop configures for its own console, whatever the owner's remote-access setting: not remote access.
+const DESKTOP_ADDRESS = "http://127.0.0.1:7664";
+const PUBLIC_ADDRESS = "https://vault.example.com";
+let publicAddress: string | null = DESKTOP_ADDRESS;
+// The owner's saved setting is the real file the server reads; a host that has settled and carries no relay.
+const reachabilityService = { mayCarryOutsideRequests: () => false, publishedOrigins: () => [], stop: async () => {} };
+const savedSetting = () => createRemoteAccessConfigStore(process.env.PDPP_DATA_DIR as string);
+async function setSavedRemoteAccess(on: boolean): Promise<void> {
+  if (!on) {
+    await rm(remoteAccessConfigPath(process.env.PDPP_DATA_DIR as string), { force: true });
+    return;
+  }
+  await savedSetting().save({
+    console_port: 4310,
+    fields: {
+      PDPP_BIND_HOST: "127.0.0.1",
+      PDPP_REFERENCE_ORIGIN: "https://vault.example.com",
+      PDPP_TRUSTED_HOSTS: "vault.example.com",
+      PDPP_TRUSTED_PROXIES: "",
+    },
+    posture: "public_url",
+    provider: "user_supplied_origin",
+  });
+}
 let uninstall: () => void = () => undefined;
 before(async () => {
   Object.assign(process.env, ENV);
@@ -96,8 +120,8 @@ before(async () => {
   uninstall = await installReleasesForServer([MANIFEST as Record<string, unknown>]);
   world = await startPeopleWorld({
     providerAuth: { configuredConnectorKeys: ["test-provider"], exchanger: exchanger as never },
-    publicAddressConfigured: () => publicAddress,
-    remoteAccessIsOn: () => remoteAccessOn,
+    configuredPublicAddress: () => publicAddress,
+    reachability: { service: reachabilityService as never },
   });
   await registerConnector(MANIFEST);
 });
@@ -363,7 +387,7 @@ test("a provider return with no session is refused with the remote-access reason
 
   // The system browser on this computer returns with no session, but a relay may be carrying outside callers, so
   // nothing can be proven. The page says why and what to do, nothing is held, and the sign-in stays alive.
-  remoteAccessOn = true;
+  await setSavedRemoteAccess(true);
   try {
     const refused = await json(`/_ref/provider-auth/callback?code=codeRemoteOn&state=${state}`);
     assert.equal(refused.status, 403, JSON.stringify(refused.body));
@@ -396,7 +420,7 @@ test("a provider return with no session is refused with the remote-access reason
     assert.match(String(told.body?.message), /turn off remote access in DataConnect Settings/);
     assert.equal((await claim()).body?.blocked, undefined, "the reason is shown once");
   } finally {
-    remoteAccessOn = false;
+    await setSavedRemoteAccess(false);
   }
 
   // The state was kept: with remote access off, the same sign-in is held for A and then finishes under A.
@@ -425,13 +449,13 @@ test("the remote-access words follow the owner's setting now: a public address c
   assert.equal((await claim()).body?.blocked, undefined);
 
   // A public address is configured (ngrok, Cloudflare or AS_PUBLIC_URL): remote access is on in that form too.
-  publicAddress = true;
+  publicAddress = PUBLIC_ADDRESS;
   try {
     const viaPublicUrl = await returnFrom({ "X-Forwarded-For": "203.0.113.7" });
     assert.equal(viaPublicUrl.status, 403, JSON.stringify(viaPublicUrl.body));
     assert.equal(viaPublicUrl.body?.error?.code, "provider_auth_remote_access_on");
   } finally {
-    publicAddress = false;
+    publicAddress = DESKTOP_ADDRESS;
   }
 
   // The refusal marked A's sign-in. The owner then turns remote access off: the first claim after that is not told
@@ -442,13 +466,68 @@ test("the remote-access words follow the owner's setting now: a public address c
   assert.equal(afterOff.body?.blocked, undefined, "a retry right after turning remote access off is not told to turn it off");
 
   // Setting on, mark set, then the claim runs while it is still on: the window is told.
-  remoteAccessOn = true;
+  await setSavedRemoteAccess(true);
   try {
     assert.equal((await returnFrom({ "X-Pdpp-For-Remote-Request": "1" })).body?.error?.code, "provider_auth_remote_access_on");
     assert.equal((await claim()).body?.blocked, "remote_access_on");
   } finally {
-    remoteAccessOn = false;
+    await setSavedRemoteAccess(false);
   }
+});
+
+test("a configured public address holds nothing, even when the return looks like this device", async () => {
+  // A proxy on the same machine reaches the server from a loopback address and adds no client address, so the return
+  // looks exactly like the desktop's own browser. The install is told its public address, so nothing is held.
+  const state = await authorizationFor("A");
+  const claim = () =>
+    json("/_ref/connectors/test-provider/provider-auth-claim", {
+      headers: { Cookie: world.people.A.sessionCookie },
+      method: "POST",
+    });
+  const exchangedBefore = exchangedCodes.length;
+
+  publicAddress = PUBLIC_ADDRESS;
+  try {
+    const viaProxy = await json(`/_ref/provider-auth/callback?code=codeViaProxy&state=${state}`);
+    assert.equal(viaProxy.status, 403, JSON.stringify(viaProxy.body));
+    assert.equal(viaProxy.body?.error?.code, "provider_auth_remote_access_on");
+    assert.equal(exchangedCodes.length, exchangedBefore, "nothing was exchanged");
+  } finally {
+    publicAddress = DESKTOP_ADDRESS;
+  }
+  const nothingHeld = await claim();
+  assert.equal(nothingHeld.body?.claimed, false, "nothing was held for A to claim");
+
+  // The same return with no public address is the desktop's own browser, and is held: the test is about the address.
+  const held = await json(`/_ref/provider-auth/callback?code=codeNoProxy&state=${state}`);
+  assert.equal(held.status, 200, JSON.stringify(held.body));
+  assert.match(String(held.body), /Almost done/);
+});
+
+test("the desktop's own inputs (a loopback console address, remote access off) hold this device's return and keep the plain words for any other", async () => {
+  assert.equal(publicAddress, DESKTOP_ADDRESS, "the world is configured as the desktop is");
+  const claim = () =>
+    json("/_ref/connectors/test-provider/provider-auth-claim", {
+      headers: { Cookie: world.people.A.sessionCookie },
+      method: "POST",
+    });
+
+  // A return from this device is held, and A's window claims it.
+  const heldState = await authorizationFor("A");
+  const held = await json(`/_ref/provider-auth/callback?code=codeDesktop&state=${heldState}`);
+  assert.equal(held.status, 200, JSON.stringify(held.body));
+  assert.match(String(held.body), /Almost done/);
+  assert.equal((await claim()).status, 201);
+
+  // A return that is not proven to be this device's gets the plain mismatch, not words about remote access that
+  // is already off, and A's window is told nothing.
+  const otherState = await authorizationFor("A");
+  const other = await json(`/_ref/provider-auth/callback?code=codeElsewhere&state=${otherState}`, {
+    headers: { "X-Forwarded-For": "203.0.113.7" },
+  });
+  assert.equal(other.status, 403, JSON.stringify(other.body));
+  assert.equal(other.body?.error?.code, "provider_auth_session_mismatch");
+  assert.equal((await claim()).body?.blocked, undefined);
 });
 
 test("a sign-in a claim already took is not found again by a late remote-access refusal", () => {
