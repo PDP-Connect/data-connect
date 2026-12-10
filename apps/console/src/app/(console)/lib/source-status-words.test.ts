@@ -157,7 +157,7 @@ function fixture(row: SourceStatusRow): RefConnectorSummary {
   }
 }
 
-test("row 1 words an archived source", () => assertRow(1, "Archived", "faint"));
+test("row 1 words a removed data source whose records are kept", () => assertRow(1, "Removed", "faint"));
 // DIRECTION.md, "One status table": row 2 is faint with an outlined action.
 test("row 2 words a setup that never completed", () => assertRow(2, "Example source was never connected.", "faint", { kind: "continue_setup", label: "Set up again", filled: true }));
 test("row 3 words a revoked source", () => assertRow(3, "Disconnected", "faint", { kind: "set_up_again", label: "Set up again", filled: false }));
