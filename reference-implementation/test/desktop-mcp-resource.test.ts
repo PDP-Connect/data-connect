@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { getGrantPackageAccess } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
@@ -681,7 +682,7 @@ for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
   for (const decision of ["accept", "reject"] as const) {
     test(`on a fresh install through ${shape.name}, pressing ${decision === "accept" ? "Allow" : "Reject"} sends ChatGPT back with the issuer it discovered`, async (t) => {
       const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
-      const { pickerConsentAcceptBody, seedDefaultHostedInstance } =
+      const { introspectAccessToken, pickerConsentAcceptBody, seedDefaultHostedInstance } =
         (await import("./hosted-mcp-oauth.fixture.ts")) as typeof import("./hosted-mcp-oauth.fixture.ts");
       const { canonicalConnectorKeyFromManifest } = await import("../server/connector-key.ts");
       const forwarding = "../../apps/console/src/lib/forward-incoming-request.ts";
@@ -724,7 +725,109 @@ for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
         assert.equal(callback.searchParams.get("state"), "walk-3");
         assert.equal(callback.searchParams.get(decision === "accept" ? "code" : "error") !== null, true);
         assert.equal(callback.searchParams.get("iss"), issuer, "RFC 9207 iss matches the discovered issuer");
+        if (decision === "accept") {
+          // The console answered from loopback, but the request ChatGPT made named this computer's own MCP address:
+          // the grant is the filter-capable one (0.2.0), which is decided from what /authorize saw.
+          const exchanged = await fetch(`${asUrl}/oauth/token`, {
+            body: new URLSearchParams({
+              client_id: clientId, code: callback.searchParams.get("code") ?? "",
+              code_verifier: "fresh-install-verifier-long-enough-for-pkce-s256", grant_type: "authorization_code",
+              redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+            }).toString(),
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            method: "POST",
+          });
+          assert.equal(exchanged.status, 200, await exchanged.clone().text());
+          const packageId = ((await exchanged.json()) as { grant_package_id: string }).grant_package_id;
+          const pkg = (await getGrantPackageAccess(packageId)) as { members: Array<{ token: string }> } | null;
+          assert.ok(pkg?.members[0], "the approval made a grant");
+          const info = await introspectAccessToken(asUrl, pkg.members[0].token);
+          assert.equal((info.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
+        }
       }, { ownerAuthPassword: password });
     });
   }
+}
+
+// The other way to a pending approval: an app (the Apps page, or an app that sends the grant it wants)
+// starts the sign-in with the data it asks for, the person approves it later on the approval page, and
+// the page's server action presses the button from loopback. The redirect back to the app still names
+// the address the app asked on.
+for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
+  test(`an approval waiting through ${shape.name} sends the app back with the issuer it discovered when it is answered from loopback`, async (t) => {
+    const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
+    const { pkceChallenge, seedDefaultHostedInstance } =
+      (await import("./hosted-mcp-oauth.fixture.ts")) as typeof import("./hosted-mcp-oauth.fixture.ts");
+    const { canonicalConnectorKeyFromManifest } = await import("../server/connector-key.ts");
+    const forwarding = "../../apps/console/src/lib/forward-incoming-request.ts";
+    const { forwardingHeadersFor } = await import(forwarding);
+    const password = "fresh-install-owner-password";
+    const start = await stubbedStart(t, { origin: shape.origin });
+    start.answer();
+    await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async ({ asUrl }) => {
+      const session = await ownerSession(asUrl, password);
+      const spotify = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/spotify.json", import.meta.url), "utf8")) as Record<string, unknown>;
+      const manifest = { ...spotify, connector_id: canonicalConnectorKeyFromManifest(spotify) };
+      const registered = await fetch(`${asUrl}/connectors`, {
+        body: JSON.stringify(manifest),
+        headers: { "Content-Type": "application/json", Cookie: session },
+        method: "POST",
+      });
+      assert.equal(registered.status, 201, await registered.clone().text());
+      await seedDefaultHostedInstance(manifest as unknown as Parameters<typeof seedDefaultHostedInstance>[0]);
+      const client = await fetch(`${asUrl}/oauth/register`, {
+        body: JSON.stringify({
+          application_type: "web", client_name: "Apps", grant_types: ["authorization_code"],
+          redirect_uris: ["https://app.example/callback"], response_types: ["code"], token_endpoint_auth_method: "none",
+        }),
+        headers: { "content-type": "application/json", cookie: session },
+        method: "POST",
+      });
+      assert.equal(client.status, 201, await client.clone().text());
+      const clientId = ((await client.json()) as { client_id: string }).client_id;
+
+      // The app's request, as the relay delivers it: the published host and scheme.
+      const published = { "x-forwarded-host": new URL(shape.origin).host, "x-forwarded-proto": new URL(shape.origin).protocol.slice(0, -1) };
+      const authorize = new URL(`${asUrl}/oauth/authorize`);
+      authorize.search = new URLSearchParams({
+        authorization_details: JSON.stringify([{
+          access_mode: "continuous",
+          purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use my data in an app.",
+          source: { id: `https://registry.pdpp.dev/connectors/${encodeURIComponent(String(manifest.connector_id))}`, kind: "connector" },
+          streams: [{ name: "*" }],
+          type: "https://pdpp.dev/data-access",
+        }]),
+        client_id: clientId, code_challenge: pkceChallenge("pending-approval-verifier-long-enough-for-pkce-s256"),
+        code_challenge_method: "S256", redirect_uri: "https://app.example/callback", response_type: "code", state: "apps-1",
+      }).toString();
+      const started = await fetch(authorize, { headers: { ...published, cookie: session }, redirect: "manual" });
+      assert.equal(started.status, 302, await started.clone().text());
+      const requestUri = new URL(started.headers.get("location") ?? "", shape.origin).searchParams.get("request_uri");
+      assert.ok(requestUri, "the request waits for the person's answer");
+
+      // The person presses Allow: the page's server action sends the request from loopback with only the host.
+      const incoming = new Headers({ ...shape.headers, host: new URL(shape.origin).host, origin: shape.origin });
+      const answerHeaders = { cookie: session, ...Object.fromEntries(forwardingHeadersFor(incoming, "GET")) };
+      const review = await fetch(`${asUrl}/consent/review`, {
+        body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+        headers: { ...answerHeaders, accept: "application/json", "content-type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(review.status, 200, await review.clone().text());
+      const revision = ((await review.json()) as { approval_review_revision: string }).approval_review_revision;
+      const approve = await fetch(`${asUrl}/consent/approve`, {
+        body: JSON.stringify({ approval_review_revision: revision, confirm_reviewed_decision: true, request_uri: requestUri }),
+        headers: { ...answerHeaders, accept: "application/json", "content-type": "application/json" },
+        method: "POST",
+        redirect: "manual",
+      });
+      assert.equal(approve.status, 302, await approve.clone().text());
+      const callback = new URL(approve.headers.get("location") ?? "");
+      assert.equal(callback.origin, "https://app.example");
+      assert.equal(callback.searchParams.get("state"), "apps-1");
+      assert.ok(callback.searchParams.get("code"), "a success redirect carries the code");
+      assert.equal(callback.searchParams.get("iss"), shape.origin, "RFC 9207 iss names the address the app asked on");
+    }, { ownerAuthPassword: password });
+  });
 }

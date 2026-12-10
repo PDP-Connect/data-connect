@@ -559,6 +559,7 @@ interface OAuthPendingCodeRow extends DbRow {
   grant_id: string | null;
   issued_at: string | null;
   issued_code: string | null;
+  issuer: string | null;
   package_id: string | null;
   redirect_uri: string;
   state: string | null;
@@ -896,6 +897,7 @@ interface OAuthCodeStore {
     codeChallengeMethod: string;
     createdAt: string;
     expiresAt: string;
+    issuer: string | null;
   }) => MaybePromise<StoreWriteResult>;
 }
 
@@ -9968,7 +9970,7 @@ const postgresOAuthCodeStore: OAuthCodeStore = {
   getByDeviceCode: (deviceCode) =>
     pgOne<OAuthPendingCodeRow>(
       `SELECT id, device_code, client_id, redirect_uri, state, status, expires_at,
-              code AS issued_code, grant_id, package_id, token_id, issued_at, consumed_at
+              code AS issued_code, grant_id, package_id, token_id, issued_at, consumed_at, issuer
          FROM oauth_authorization_codes
          WHERE device_code = $1`,
       [deviceCode]
@@ -10003,12 +10005,13 @@ const postgresOAuthCodeStore: OAuthCodeStore = {
     codeChallengeMethod,
     createdAt,
     expiresAt,
+    issuer,
   }) =>
     pgExec(
       `INSERT INTO oauth_authorization_codes(
          id, device_code, client_id, redirect_uri, state, code_challenge,
-         code_challenge_method, status, created_at, expires_at
-       ) VALUES($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9)
+         code_challenge_method, status, created_at, expires_at, issuer
+       ) VALUES($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10)
        ON CONFLICT(device_code) DO UPDATE SET
          client_id = excluded.client_id,
          redirect_uri = excluded.redirect_uri,
@@ -10022,10 +10025,11 @@ const postgresOAuthCodeStore: OAuthCodeStore = {
          token_id = NULL,
          created_at = excluded.created_at,
          expires_at = excluded.expires_at,
+         issuer = excluded.issuer,
          issued_at = NULL,
          consumed_at = NULL
        WHERE oauth_authorization_codes.status NOT IN ('issued', 'consumed')`,
-      [id, deviceCode, clientId, redirectUri, state, codeChallenge, codeChallengeMethod, createdAt, expiresAt]
+      [id, deviceCode, clientId, redirectUri, state, codeChallenge, codeChallengeMethod, createdAt, expiresAt, issuer]
     ),
 };
 
@@ -10064,6 +10068,7 @@ const sqliteOAuthCodeStore: OAuthCodeStore = {
     codeChallengeMethod,
     createdAt,
     expiresAt,
+    issuer,
   }) =>
     exec(referenceQueries.authOauthAuthorizationCodesUpsertPending, [
       id,
@@ -10075,6 +10080,7 @@ const sqliteOAuthCodeStore: OAuthCodeStore = {
       codeChallengeMethod,
       createdAt,
       expiresAt,
+      issuer,
     ]),
 };
 
@@ -11569,6 +11575,7 @@ function authorizationCodeDelivery(row: OAuthPendingCodeRow): Record<string, unk
     client_id: row.client_id,
     code: row.issued_code,
     expires_at: row.expires_at,
+    issuer: row.issuer || null,
     redirect_uri: row.redirect_uri,
     state: row.state || null,
   };
@@ -11679,6 +11686,7 @@ export async function stageOAuthAuthorizationCodeRequest({
   codeChallenge,
   codeChallengeMethod,
   expiresInSeconds = 300,
+  issuer = null,
 }: {
   deviceCode: unknown;
   clientId: unknown;
@@ -11687,6 +11695,8 @@ export async function stageOAuthAuthorizationCodeRequest({
   codeChallenge: unknown;
   codeChallengeMethod: unknown;
   expiresInSeconds?: number;
+  /** The issuer the app discovered; echoed as `iss` when the approval is answered, whichever address answers it. */
+  issuer?: string | null;
 }): Promise<Record<string, unknown>> {
   if (!isNonEmptyString(deviceCode)) {
     throw buildOAuthAuthorizationCodeError("invalid_request", "device_code is required");
@@ -11715,6 +11725,7 @@ export async function stageOAuthAuthorizationCodeRequest({
     deviceCode,
     expiresAt: expiresInIso(expiresInSeconds),
     id: generateId("oac"),
+    issuer: issuer || null,
     redirectUri,
     state: state || null,
   };
@@ -11727,6 +11738,7 @@ export async function stageOAuthAuthorizationCodeRequest({
     deviceCode: row.deviceCode,
     expiresAt: row.expiresAt,
     id: row.id,
+    issuer: row.issuer,
     redirectUri: row.redirectUri,
     state: row.state,
   });
