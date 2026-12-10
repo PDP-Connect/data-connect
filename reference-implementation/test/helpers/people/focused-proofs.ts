@@ -54,16 +54,18 @@ export function passedLeafTitles(file: URL): Set<string> {
 	const run = spawnSync(process.execPath, ["--import", "tsx", RUN_FOCUSED_PROOF, fileURLToPath(file)], {
 		encoding: "utf8",
 		env,
-		timeout: 600_000,
+		// The wrapper owns the 600-second deadline and must remain alive long enough to clean up.
 	});
+	const stdout = run.stdout ?? "";
+	const stderr = run.stderr ?? "";
+	if (run.error || run.status !== 0) {
+		throw new Error(`${fileURLToPath(file)} must pass:\n${stdout.slice(-2000)}${stderr.slice(-500)}`);
+	}
 	const titles = new Set<string>();
-	for (const line of run.stdout.split("\n")) {
+	for (const line of stdout.split("\n")) {
 		// Top-level leaves only: nested subtests are indented and may share a title with another file's leaf.
 		const ok = /^ok \d+ - (.*?)(?: # (SKIP|TODO).*)?$/.exec(line);
 		if (ok?.[1] && !ok[2]) titles.add(ok[1].trim());
-	}
-	if (run.status !== 0) {
-		throw new Error(`${fileURLToPath(file)} must pass:\n${run.stdout.slice(-2000)}${run.stderr.slice(-500)}`);
 	}
 	return titles;
 }
