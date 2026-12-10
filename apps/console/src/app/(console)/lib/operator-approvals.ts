@@ -166,12 +166,12 @@ export async function approvePendingApproval(input: {
   confirmed?: boolean;
   requestUri?: string;
   userCode?: string | null;
+  /** @deprecated Ignored on the wire; the server uses the signed-in owner. */
   subjectId?: string;
 }) {
   if (!input.approvalId) {
     throw new Error(`${input.kind} approval requires approval_id`);
   }
-  const subjectId = input.subjectId || "owner_local";
 
   if (input.kind === "consent") {
     if (!(input.requestUri && input.approvalReviewRevision)) {
@@ -210,7 +210,6 @@ export async function approvePendingApproval(input: {
   const response = await fetchAs("/device/approve", {
     body: asForm({
       approval_id: input.approvalId,
-      subject_id: subjectId,
       user_code: input.userCode.trim(),
     }),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -227,12 +226,12 @@ export async function denyPendingApproval(input: {
   kind: "consent" | "owner_device";
   approvalId: string;
   userCode?: string | null;
+  /** @deprecated Ignored on the wire; the server uses the signed-in owner. */
   subjectId?: string;
 }) {
   if (!input.approvalId) {
     throw new Error(`${input.kind} denial requires approval_id`);
   }
-  const subjectId = input.subjectId || "owner_local";
 
   if (input.kind === "consent") {
     const response = await fetchAs("/consent/deny", {
@@ -252,7 +251,6 @@ export async function denyPendingApproval(input: {
   const response = await fetchAs("/device/deny", {
     body: asForm({
       approval_id: input.approvalId,
-      subject_id: subjectId,
     }),
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     method: "POST",
