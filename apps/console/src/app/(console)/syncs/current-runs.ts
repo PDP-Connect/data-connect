@@ -1,12 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { isExcludedFromRunningSyncList } from "@pdpp/display/run-status";
 import { unstable_rethrow } from "next/navigation";
 import { listRuns, type RunSummary } from "../lib/ref-client.ts";
 import type { HistorySource } from "../history/source-names.ts";
 
 /** Keep the run list’s legacy live filter, including statuses that still need input. */
 export function isLiveRun(run: RunSummary): boolean {
-  return !["cancelled", "completed", "deferred", "failed", "rejected", "succeeded"].includes(run.status);
+  return !isExcludedFromRunningSyncList(run.status);
 }
 
 /** More running syncs than this many pages is not a real state; stop and report the list unread. */

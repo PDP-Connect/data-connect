@@ -12,10 +12,15 @@
 //
 // See: openspec/changes/add-run-timeline-terminal-status
 
+import {
+  syncDetailStatusFromRunHandle,
+  syncDetailStatusFromTimeline,
+  type SyncDetailTerminalStatus,
+} from "@pdpp/display/run-status";
 import { runStatusWithGaps } from "../../lib/run-gaps.ts";
 import type { RunHandleStatus, TimelineEnvelope } from "../../lib/ref-client.ts";
 
-export type TerminalRunStatus = "succeeded" | "succeeded_with_gaps" | "failed" | "cancelled" | "deferred" | null;
+export type TerminalRunStatus = SyncDetailTerminalStatus;
 
 export type EnvelopeTerminalStatus = NonNullable<TimelineEnvelope["terminal_status"]>;
 
@@ -52,36 +57,11 @@ export function isRunHandleActive(status: RunHandleStatus | null): boolean {
  * it renders as `failed` (matching how a non-cancelled `run.failed` is treated).
  */
 export function mapEnvelopeTerminalToDisplay(envelopeTerminal: EnvelopeTerminalStatus): TerminalRunStatus {
-  switch (envelopeTerminal) {
-    case "completed":
-      return "succeeded";
-    case "cancelled":
-      return "cancelled";
-    case "failed":
-    case "abandoned":
-      return "failed";
-    default:
-      return null;
-  }
+  return syncDetailStatusFromTimeline(envelopeTerminal);
 }
 
 export function mapRunHandleStatusToDisplay(status: RunHandleStatus | null): TerminalRunStatus {
-  switch (status) {
-    case "completed":
-      return "succeeded";
-    case "cancelled":
-      return "cancelled";
-    case "deferred":
-      return "deferred";
-    case "abandoned":
-    case "expired":
-    case "failed":
-    case "released":
-    case "surface_failed":
-      return "failed";
-    default:
-      return null;
-  }
+  return syncDetailStatusFromRunHandle(status);
 }
 
 /**
