@@ -585,6 +585,14 @@ function shippedCatalog() {
   return buildOwnerConnectorCatalog(manifests, []).map(entry => ({ ...entry, serviceId: undefined, serviceName: undefined }));
 }
 
+test("missing catalog labels fall back to the same service name as Sources", () => {
+  const entry = shippedCatalog().find((item) => item.connectorKey === "oura-browser");
+  assert.ok(entry);
+  const model = build({}, [{ ...entry, displayName: "", publicTier: "supported" }]);
+  const row = [...model.rows, ...model.blocked].find((item) => item.connectorKey === entry.connectorKey);
+  assert.equal(row?.catalogLabel, "Oura Browser");
+});
+
 test("published Add rows with the same service name have distinguishable ways", () => {
   const model = build({}, shippedCatalog());
   const seen = new Set<string>();

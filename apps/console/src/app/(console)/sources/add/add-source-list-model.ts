@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatConnectorNameForDisplay } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
@@ -346,7 +347,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       accountCount,
       action: action ?? null,
       block,
-      catalogLabel: entry.displayName.trim() || entry.connectorKey,
+      catalogLabel: dataSourceServiceName({ display_name: entry.displayName }, entry.connectorKey),
       connectorKey: entry.connectorKey,
       definition: entry.definition,
       displayName,

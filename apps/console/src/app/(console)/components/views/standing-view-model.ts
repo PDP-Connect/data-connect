@@ -597,7 +597,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     needs,
     needsError: needsReadFailed,
     needsMore: (!needsReadFailed && input.approvalsHaveMore) || remainingNeeds.some(row => row.kind === "approval"),
-    moreSourceNeeds: remainingSources ? homeMoreNeeds(remainingSources) : null,
+    moreSourceNeeds: remainingSources ? homeMoreNeeds(remainingSources, language) : null,
     needingSources,
     setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
@@ -605,7 +605,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     noSources,
     now: input.now.getTime(),
     sourcesSummary: sourceReadComplete
-      ? homeSourcesSummary(connectedSources.length, syncedTodayCount)
+      ? homeSourcesSummary(connectedSources.length, syncedTodayCount, language)
       : null,
     sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed
       ? (firstRun || noSources ? NO_DATA_SOURCES_YET : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))
@@ -626,8 +626,8 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     serverChecksHeadline: input.serverChecksHeadline ?? null,
     olderNeeds: olderSourceCount + olderApprovalCount > 0
       ? [
-          ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0) }] : []),
-          ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount) }] : []),
+          ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0, language) }] : []),
+          ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount, language) }] : []),
         ]
       : null,
     tokensHref: input.hrefs.deploymentTokens,
