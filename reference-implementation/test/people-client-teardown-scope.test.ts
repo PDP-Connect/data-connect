@@ -299,12 +299,19 @@ for (const [how, suffix] of [
 	["a query string", (id: string) => `/oauth/client-metadata/${id}?v=1`],
 	["a bare question mark", (id: string) => `/oauth/client-metadata/${id}?`],
 	["a second slash before the id", (id: string) => `/oauth/client-metadata//${id}`],
+	["an upper-case scheme", (id: string) => `/oauth/client-metadata/${id}`],
+	["a leading space", (id: string) => `/oauth/client-metadata/${id}`],
 ] as const) {
 	test(`a hosted client document's delete is refused while another person approved the app under an id with ${how}`, async (t) => {
 		const { A, B } = world.people;
 		const { clientId, documentId } = await createHostedApp(t, "A");
 		const grantA = await approveAppFor("A", clientId);
-		const variant = `${issuer}${suffix(documentId)}`;
+		const variant =
+			how === "an upper-case scheme"
+				? `HTTPS://issuer.example${suffix(documentId)}`
+				: how === "a leading space"
+					? ` ${issuer}${suffix(documentId)}`
+					: `${issuer}${suffix(documentId)}`;
 		const grantB = await approveAppFor("B", variant);
 		assert.equal(await statusOf(grantB), "active", "control: B's approval under the variant is live");
 
