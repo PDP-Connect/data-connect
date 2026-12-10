@@ -26,6 +26,14 @@ export const dynamic = "force-dynamic";
 
 const currentTime = () => Date.now();
 
+type Settled<T> = { value: T } | { error: unknown };
+/** A lookup started early: its failure waits in the result until the page needs the answer, and is raised only then. */
+const settled = <T,>(lookup: Promise<T>): Promise<Settled<T>> => lookup.then((value) => ({ value }), (error: unknown) => ({ error }));
+function unsettled<T>(result: Settled<T>): T {
+  if ("error" in result) throw result.error;
+  return result.value;
+}
+
 export default async function ApprovalReviewPage({
   params,
   searchParams,
@@ -34,6 +42,11 @@ export default async function ApprovalReviewPage({
   searchParams: Promise<{ approval_error?: string; confirm?: string; technical?: string }>;
 }) {
   const [{ approvalId }, query] = await Promise.all([params, searchParams]);
+  // Every lookup starts now, so the page waits for the slowest one and not for all of them in turn. A lookup the page
+  // turns out not to need (a damaged request has no review to fetch) is simply not read; its failure is not raised.
+  const reviewRead = settled(getPendingApprovalReview(approvalId));
+  const manifestsRead = settled(loadGrantConnectorManifests());
+  const personRead = settled(readPersonDateSettings());
   // One read of the approvals list says who is asking. If that read fails the page still decides on what it has,
   // and says it could not check who is asking.
   const { failed: clientListFailed, row: listed } = await listPendingApprovals()
@@ -53,10 +66,8 @@ export default async function ApprovalReviewPage({
   let detail: ApprovalReviewData;
   let manifestRead: Awaited<ReturnType<typeof loadGrantConnectorManifests>>;
   try {
-    [detail, manifestRead] = await Promise.all([
-      getPendingApprovalReview(approvalId),
-      loadGrantConnectorManifests(),
-    ]);
+    detail = unsettled(await reviewRead);
+    manifestRead = unsettled(await manifestsRead);
   } catch (err) {
     if (!(err instanceof RefNotFoundError)) throw err;
     const outcome = await findApprovalOutcome(approvalId);
@@ -104,7 +115,7 @@ export default async function ApprovalReviewPage({
     { client, client_id: detailClientId, kind: detail.kind },
     clientListFailed,
   );
-  const person = await readPersonDateSettings();
+  const person = unsettled(await personRead);
   const now = currentTime();
   return (
     <RecordroomShellWithPalette>
