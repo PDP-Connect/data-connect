@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Metadata } from "next";
-import Image from "next/image";
 import styles from "./invite.module.css";
 import { InviteFlow } from "./invite-flow.tsx";
+import { StandaloneBrandHeader } from "../standalone-brand-header.tsx";
 
 export const metadata: Metadata = {
   title: "Accept an invitation · DataConnect",
@@ -14,10 +14,7 @@ export const metadata: Metadata = {
 export default function InvitePage() {
   return (
     <main className={styles.page}>
-      <header className={styles.brand}>
-        <Image alt="" height={28} src="/brand/dataconnect-mark.svg" width={28} />
-        DataConnect
-      </header>
+      <StandaloneBrandHeader />
       <InviteFlow />
     </main>
   );
