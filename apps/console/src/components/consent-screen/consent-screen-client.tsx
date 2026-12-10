@@ -76,7 +76,7 @@ import {
   approvalTypeCount,
   groupApprovalSources,
 } from "@pdpp/display";
-import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
+import { approvalFoot, approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { APPROVAL_SOURCE_STAND_IN, BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
@@ -1163,19 +1163,22 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   const searchFrom = approvalSourceSearchFrom(reviewing);
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
   const allowBlocked = nothingChosen || invalidRange || invalidExpiry || !confirmed;
+  // The foot says two things in two places: the summary line (what is chosen and for how long) and, only while Allow
+  // is greyed, the reason. The summary waits for a choice it can state; the reason is the first thing that greys Allow.
   let summary = "";
+  let reason = "";
   if (model.sources.length && !scriptsPending) {
-    const count = chosenSources.length;
     if (nothingChosen) {
-      summary = approvalPickerNeedsSource;
+      reason = approvalPickerNeedsSource;
     } else if (invalidExpiry) {
-      summary = approvalChooseEndDate;
+      reason = approvalChooseEndDate;
     } else if (invalidRange) {
-      summary = approvalCheckDates;
+      reason = approvalCheckDates;
     } else if (!confirmed) {
-      summary = approvalConfirmFirst;
-    } else {
-      summary = approvalSummaryLine(count, durationSentence);
+      reason = approvalConfirmFirst;
+    }
+    if (!nothingChosen && !invalidExpiry && !invalidRange && durationSentence) {
+      summary = approvalSummaryLine(chosenSources.length, durationSentence);
     }
   }
 
@@ -1197,45 +1200,68 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       {busy ? "Working…" : approvalLabels.allow}
     </PendingButton>
   );
-  const decision = (
-    <aside aria-label="Your choice" className={styles.decision}>
-      {/* While Allow is greyed this line is its reason, as plain words directly above the two buttons. */}
-      {summary ? <p data-approval-reason={allowBlocked ? "" : undefined}>{summary}</p> : null}
-      <div className="rr-g-buttons">
-        {review ? (
-          <form action={review.approveAction} id={REVIEW_FORM_ID}>
-            <input name="approval_id" type="hidden" value={review.facts.approvalId} />
-            <input name="kind" type="hidden" value="consent" />
-            <input name="request_uri" type="hidden" value={review.facts.requestUri} />
-            <input name="approval_review_revision" type="hidden" value={model.reviewDigest} />
-            {allow}
-          </form>
-        ) : plainForm && model.sources.length > 0 ? (
-          <form action={allowFormAction} className={styles.plainAllow} id={PICK_FORM_ID} ref={takeFormTicks} onSubmit={event => { event.preventDefault(); void submit("accept"); }}>
-            <input name={PICK_FIELD.reviewDigest} type="hidden" value={model.reviewDigest} />
-            <input name={PICK_FIELD.duration} type="hidden" value={durationChoice} />
-            {allow}
-          </form>
-        ) : model.sources.length > 0 ? allow : null}
-        {review ? (
-          <form action={review.denyAction}>
-            <input name="approval_id" type="hidden" value={review.facts.approvalId} />
-            <input name="kind" type="hidden" value="consent" />
-            <input name="deny_confirmation" type="hidden" value="yes" />
-            <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
-          </form>
-        ) : denyFormAction ? (
-          <form action={denyFormAction} onSubmit={event => { event.preventDefault(); void submit("reject"); }}>
-            <Button tone="outlined" size="large" disabled={busy} type="submit">
-              {approvalLabels.deny}
-            </Button>
-          </form>
-        ) : (
-          <Button tone="outlined" size="large" disabled={busy} onClick={() => submit("reject")} type="button">
+  const buttons = (
+    <div key="actions" className="rr-g-buttons">
+      {review ? (
+        <form action={review.approveAction} id={REVIEW_FORM_ID}>
+          <input name="approval_id" type="hidden" value={review.facts.approvalId} />
+          <input name="kind" type="hidden" value="consent" />
+          <input name="request_uri" type="hidden" value={review.facts.requestUri} />
+          <input name="approval_review_revision" type="hidden" value={model.reviewDigest} />
+          {allow}
+        </form>
+      ) : plainForm && model.sources.length > 0 ? (
+        <form action={allowFormAction} className={styles.plainAllow} id={PICK_FORM_ID} ref={takeFormTicks} onSubmit={event => { event.preventDefault(); void submit("accept"); }}>
+          <input name={PICK_FIELD.reviewDigest} type="hidden" value={model.reviewDigest} />
+          <input name={PICK_FIELD.duration} type="hidden" value={durationChoice} />
+          {allow}
+        </form>
+      ) : model.sources.length > 0 ? allow : null}
+      {review ? (
+        <form action={review.denyAction}>
+          <input name="approval_id" type="hidden" value={review.facts.approvalId} />
+          <input name="kind" type="hidden" value="consent" />
+          <input name="deny_confirmation" type="hidden" value="yes" />
+          <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
+        </form>
+      ) : denyFormAction ? (
+        <form action={denyFormAction} onSubmit={event => { event.preventDefault(); void submit("reject"); }}>
+          <Button tone="outlined" size="large" disabled={busy} type="submit">
             {approvalLabels.deny}
           </Button>
-        )}
-      </div>
+        </form>
+      ) : (
+        <Button tone="outlined" size="large" disabled={busy} onClick={() => submit("reject")} type="button">
+          {approvalLabels.deny}
+        </Button>
+      )}
+    </div>
+  );
+  // The foot's parts, in the one order every approval page uses; the technical details are the page's own foot above.
+  const foot = approvalFoot<ReactNode>({
+    actions: buttons,
+    confirmation: model.sources.length > 0 ? (
+      <label key="confirmation" className={styles.confirmTick} data-approval-foot="confirmation">
+        <input
+          checked={confirmed}
+          disabled={busy}
+          form={review ? REVIEW_FORM_ID : plainForm ? PICK_FORM_ID : undefined}
+          name={PICK_FIELD.confirm}
+          onChange={(event) => setConfirmedFor(event.target.checked ? choiceKey : null)}
+          type="checkbox"
+          value="1"
+        />{" "}
+        {approvalConfirmation}
+      </label>
+    ) : null,
+    // While Allow is greyed this line is its reason, as plain words directly above the two buttons.
+    reason: reason ? <p key="reason" data-approval-foot="reason" data-approval-reason>{reason}</p> : null,
+    summary: summary ? <p key="summary" data-approval-foot="summary" data-approval-summary>{summary}</p> : null,
+    technical: null,
+  }).bar;
+  const decision = (
+    <aside aria-label="Your choice" className={styles.decision}>
+      {foot}
     </aside>
   );
   const duration = (
@@ -1441,7 +1467,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
         technical={review?.technicalHref ?? technicalHref}
         technicalFold={review ? review.technical : technicalHref ? undefined : <pre>{JSON.stringify(model, null, 2)}</pre>}
         intro={model.approver ? <ApprovingAsLine name={model.approver.name} ready={notYouToken !== null} /> : undefined}
-        title={approvalHeadline(vouchedName, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
+        title={approvalHeadline(vouchedName, model.sources.map(source => source.name))}
       >
         {model.approver ? <NotYouForm challenge={model.challenge} csrfToken={notYouToken} /> : null}
         {failure ? (
@@ -1452,19 +1478,6 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
         {identity}
         <fieldset disabled={busy} className={styles.controls}>
           {controls}
-          {model.sources.length > 0 ? (
-            <label className={styles.confirmTick}>
-              <input
-                checked={confirmed}
-                form={review ? REVIEW_FORM_ID : plainForm ? PICK_FORM_ID : undefined}
-                name={PICK_FIELD.confirm}
-                onChange={(event) => setConfirmedFor(event.target.checked ? choiceKey : null)}
-                type="checkbox"
-                value="1"
-              />{" "}
-              {approvalConfirmation}
-            </label>
-          ) : null}
         </fieldset>
         {policyLinks.length > 0 ? (
           <div className={`rr-g-links ${styles.endNotes}`}>

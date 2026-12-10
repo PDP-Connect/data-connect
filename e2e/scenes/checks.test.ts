@@ -131,7 +131,7 @@ test("approval order needs the same five lengths, in order, on a picker", async 
   }
 })
 
-test("approval order measures the whole pinned region against 132px", async () => {
+test("approval order measures the whole pinned region against 184px", async () => {
   const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
   const html = (below: number) => `
     <style>body{margin:0}.rr-g-page{display:grid;grid-template-rows:minmax(0,1fr) auto;height:600px}.rr-g-page__scroll{overflow-y:auto}</style>
@@ -149,9 +149,9 @@ test("approval order measures the whole pinned region against 132px", async () =
     await page.setContent(html(20))
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     assert.ok(!(await approvalOrderProblems(page, expected)).some(problem => problem.includes("pinned region")))
-    await page.setContent(html(80))
+    await page.setContent(html(160))
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
-    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is \d+px/.test(problem)))
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 184px; it is \d+px/.test(problem)))
   } finally {
     await page.close()
   }
@@ -172,7 +172,7 @@ test("approval order measures a pin that does not use the grammar's class", asyn
     assert.deepEqual((await approvalOrderProblems(page, expected)).filter(problem => /pinned/i.test(problem)), [])
     await page.setContent(html(300))
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
-    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is 300px/.test(problem)))
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 184px; it is 300px/.test(problem)))
     // Allow outside the pin it shares with nothing: not pinned at all.
     await page.setContent(html(100).replace("<button>Allow</button>", "").replace("</div>", "</div><button>Allow</button>"))
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
@@ -186,7 +186,7 @@ test("approval order does not subtract ordinary container padding from the pinne
   const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
   try {
     await page.setContent(`
-      <style>body{margin:0}.wrapper{padding-bottom:60px}#pin{position:fixed;left:0;right:0;bottom:0;height:140px;background:#fff}</style>
+      <style>body{margin:0}.wrapper{padding-bottom:60px}#pin{position:fixed;left:0;right:0;bottom:0;height:200px;background:#fff}</style>
       <div class="wrapper">
         <div data-account-head>Steam</div>
         <h2>For how long</h2>
@@ -195,7 +195,7 @@ test("approval order does not subtract ordinary container padding from the pinne
       <div id="pin"><p>1 data source</p><button>Allow</button><button>Don’t allow</button></div>`)
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     const expected = { mode: "pinned-review", sources: 1 } as const
-    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is 140px/.test(problem)))
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 184px; it is 200px/.test(problem)))
   } finally {
     await page.close()
   }

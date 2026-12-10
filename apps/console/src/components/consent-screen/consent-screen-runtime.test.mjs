@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
+import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { connectionAccountLabels, approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 import { zoneDayOfMs } from "@pdpp/display/zone";
 import { resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
@@ -1916,11 +1916,14 @@ test("one service with two data sources says '2 data sources' once", () => {
     reviewModel.sources.push(second);
     return reviewModel;
   });
-  const matches = (view.container.textContent ?? "").match(/2 data sources/g) ?? [];
-  // The service head names the count; the bar's summary is the only other place.
+  // The heading says what the app wants in one phrase, the same as every approval page: two data sources of one
+  // service are "data from 2 data sources", never one of them named alone.
+  assert.match(within(view.container).getByRole("heading", { level: 1 }).textContent ?? "", /wants to read data from 2 data sources$/);
+  // Under the heading the service head names the count; the bar's summary is the only other place.
   const outsideBar = view.container.cloneNode(true);
   outsideBar.querySelector(".rr-g-page__submit")?.remove();
-  assert.equal((outsideBar.textContent.match(/2 data sources/g) ?? []).length, 1, `${matches.length} in all`);
+  outsideBar.querySelector("h1")?.remove();
+  assert.equal((outsideBar.textContent.match(/2 data sources/g) ?? []).length, 1);
 });
 
 test("the editable and the fixed request draw the same who-is-asking block, with no 'not verified' line", () => {
@@ -2304,6 +2307,42 @@ test("the rendered consent picker uses the shared order before its decision cont
   const headings = [...view.container.querySelectorAll("h2")].filter(element => expected.includes(element.textContent?.trim()));
   assert.deepEqual(headings.map(element => element.textContent?.trim()), expected);
   assert.ok(headings.at(-1).compareDocumentPosition(view.getByRole("button", { name: "Allow" })) & Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+/** The parts of an approval page's foot found in the page, top to bottom, named as `APPROVAL_FOOT_ORDER` names them. */
+function footParts(container) {
+  const found = [
+    ["technical", container.querySelector("footer.rr-g-page__foot")],
+    ...["summary", "confirmation", "reason"].map(part => [part, container.querySelector(`[data-approval-foot="${part}"]`)]),
+    ["actions", container.querySelector(".rr-g-buttons")],
+  ].filter(([, element]) => element);
+  return found
+    .sort(([, a], [, b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    .map(([part]) => part);
+}
+
+test("the foot of a review and of a picker follow the one shared order, and the reason shows only while Allow is off", async () => {
+  const reviewModel = structuredClone(buildConsentDemoModel("review"));
+  const form = async () => {};
+  const review = render(createElement(ConsentScreen, {
+    model: reviewModel,
+    review: { approveAction: form, denyAction: form, facts: buildConsentDemoReviewFacts(reviewModel), technical: null, technicalHref: "/apps/approvals/demo?technical=1" },
+  }));
+  assert.deepEqual(footParts(review.container), [...APPROVAL_FOOT_ORDER], "a review with an unticked box shows every part");
+  const picker = render(createElement(ConsentScreen, {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    model: buildConsentDemoModel("some"),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  const unticked = footParts(picker.container);
+  assert.deepEqual(unticked, APPROVAL_FOOT_ORDER.filter(part => unticked.includes(part)), "the picker keeps the same order");
+  assert.ok(["confirmation", "reason", "actions"].every(part => unticked.includes(part)));
+  confirmShare(picker);
+  await act(async () => {});
+  const ticked = footParts(picker.container);
+  assert.ok(!ticked.includes("reason"), "ticked: no reason, Allow is on");
+  assert.ok(ticked.includes("summary"), "ticked: the summary line is said");
+  assert.deepEqual(ticked, APPROVAL_FOOT_ORDER.filter(part => ticked.includes(part)));
 });
 
 test("approval has one last counted technical fold; Select all leaves it out until its own box is ticked", async () => {

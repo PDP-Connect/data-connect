@@ -114,8 +114,8 @@ const SIZES = [
   { height: 900, name: "desktop", width: 1440 },
 ] as const;
 
-/** The most the pinned decision bar, and everything inside it, may take of the screen. */
-const PINNED_MAX_HEIGHT = 132;
+/** The most the pinned decision bar, and everything inside it, may take of the screen: summary line, tick, reason and buttons. */
+const PINNED_MAX_HEIGHT = 184;
 
 let browser: Browser;
 let html = "";

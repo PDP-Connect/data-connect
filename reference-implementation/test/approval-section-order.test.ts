@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { renderHostedMcpDecisionReview, type ConsentUiRenderer } from "../server/routes/as-consent-ui-helpers.ts";
-import { APPROVAL_SECTION_ORDER, approvalCopies, approvalLabels } from "../vendor/display/src/identity/approval-words.ts";
+import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER, approvalCopies, approvalLabels } from "../vendor/display/src/identity/approval-words.ts";
 
 const escapeHtml = (input: unknown): string => String(input ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const ui: ConsentUiRenderer = {
@@ -51,4 +51,31 @@ test("the request page of an unreviewed batch shows the shared section order and
   const at = [approvalLabels.identity, approvalLabels.duration, approvalLabels.after, approvalLabels.read].map(text => html.indexOf(`>${text}</h2>`));
   assert.ok(at.every(index => index >= 0), `all four sections appear: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at);
+});
+
+/** The parts of a server-drawn page's foot in page order, named as `APPROVAL_FOOT_ORDER` names them. */
+function footParts(html: string): string[] {
+  const marks = [...html.matchAll(/data-approval-foot="(\w+)"/g)].map(match => ({ at: match.index ?? 0, part: match[1] ?? "" }));
+  const lastMark = Math.max(...marks.map(mark => mark.at));
+  const actions = html.indexOf("<button", lastMark);
+  return [...marks, ...(actions >= 0 ? [{ at: actions, part: "actions" }] : [])].sort((a, b) => a.at - b.at).map(mark => mark.part);
+}
+
+test("every server-drawn approval page ends in the one foot order", async () => {
+  const { renderPendingGrantConsentHtml } = await import("../server/routes/as-consent-ui-helpers.ts");
+  const cards = [{ index: 0, resolvedStreams: [{ name: "saved_tracks" }], source: { id: "source-a", kind: "connector" } }];
+  const request = { client: { client_id: "example-client", client_display: { name: "Example App" } }, selection: {} };
+  const batchRequest = renderPendingGrantConsentHtml({ batch: true, cards, request } as never, "request-uri", null, "csrf", "Example", ui, ["Source A"]);
+  const decision = renderHostedMcpDecisionReview({
+    client: { displayName: "Example App", titleName: "Example App", selfDescribedName: null, domainLabel: null, verifiedDomain: null,
+      isUnverified: true, monogram: "EA", clientFacts: [], protocolFacts: [], policyLinks: [] },
+    duration: "Until you remove it",
+    keep: approvalCopies("Example App"),
+    sources: [{ name: "Gmail", streams: [{ name: "messages" }] }],
+    hidden: [],
+    returnTo: "https://app.example",
+  }, "Example", ui);
+  for (const [page, html] of [["the request page", batchRequest], ["the decision page", decision]] as const) {
+    assert.deepEqual(footParts(html), [...APPROVAL_FOOT_ORDER], page);
+  }
 });

@@ -1239,19 +1239,23 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-consent-identity .hosted-ui-authorship { border: 0; padding: 0; }
 .hosted-ui-consent-identity { display: flex; flex-direction: column; gap: 8px; }
 
+/* The console's warning: orange words after an orange dot. */
 .hosted-ui-approval-attention {
   display: flex;
   align-items: baseline;
   gap: 0.375rem;
-  color: var(--foreground);
+  margin: 0;
+  color: var(--attention, var(--warning));
 }
 .hosted-ui-approval-attention::before {
   content: "";
   flex: 0 0 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--warning);
+  background: currentColor;
 }
+/* A label and its line sit as close as on the console's page: the gap is the column's, not the paragraphs'. */
+.hosted-ui-consent-identity > p { margin: 0; }
 .hosted-ui-consent-source-mark {
   display: inline-flex;
   flex-shrink: 0;
