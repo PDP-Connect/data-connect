@@ -14,6 +14,7 @@ import { listConnectorManifests } from "../lib/rs-client.ts";
 import { SupportCopy } from "../components/support-copy.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
 import { EmptyRows, RowGroup } from "../components/row.tsx";
+import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
 import { ScheduleRow } from "./schedule-row.tsx";
 import { buildSchedulePractice, scheduledSources, scheduleSummaryLine } from "./schedule-presentation.ts";
 import { SchedulesPoller } from "./schedules-poller.tsx";
@@ -101,7 +102,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
           </ul>
         ) : (
           <RowGroup>
-            <EmptyRows add={{ href: "/data-sources/add", label: "Add a data source" }} note="No data sources yet." />
+            <EmptyRows add={{ href: "/data-sources/add", label: "Add a data source" }} note={NO_DATA_SOURCES_YET} />
           </RowGroup>
         )}
         <ConnectorSummaryPager

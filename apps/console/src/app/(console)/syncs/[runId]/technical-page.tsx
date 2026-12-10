@@ -4,6 +4,7 @@ import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { buttonClass } from "../../components/button.tsx";
+import { CANT_REACH_DATACONNECT } from "../../components/server-unreachable-words.ts";
 import { Callout, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { exploreHrefFromEnvelope } from "@pdpp/operator-ui/components/views/timeline-detail-view";
@@ -137,7 +138,7 @@ export default async function RunDetailPage({
       return (
         <RecordroomShellWithPalette>
           <section className="rounded-lg border border-destructive/30 p-6">
-            <h1 className="pdpp-heading text-foreground">Can't reach DataConnect right now.</h1>
+            <h1 className="pdpp-heading text-foreground">{CANT_REACH_DATACONNECT}</h1>
             <p className="mt-3 text-muted-foreground text-sm leading-6">
               Check server settings if it still does not work.
             </p>

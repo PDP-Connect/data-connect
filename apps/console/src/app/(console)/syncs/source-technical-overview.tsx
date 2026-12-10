@@ -50,6 +50,7 @@ import { DEMO_SYNCS_MODEL } from "./syncs-demo.ts";
 import { buildSyncsViewModel } from "./syncs-model.ts";
 import { loadSourceFilterOptions } from "./source-filter-options.ts";
 import { SyncsView } from "./syncs-view.tsx";
+import { SYNC_HISTORY_TECHNICAL_INTRO } from "./sync-history-words.ts";
 
 const SYNCS_PATH = "/sync-history";
 
@@ -131,7 +132,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <TechnicalPage intro="Details for someone helping you with a problem." title="Technical details for sync history">
+          <TechnicalPage intro={SYNC_HISTORY_TECHNICAL_INTRO} title="Technical details for sync history">
             <p className="rr-g-text-body text-muted-foreground">
               {COULD_NOT_BE_LOADED}{" "}<a className="text-primary underline" href={historyHref("/data-sources/technical/history", params, {})}>Try again</a>.
             </p>
@@ -150,7 +151,7 @@ export default async function RunsPage({ searchParams }: { searchParams: Promise
   if (connectorsPage.kind !== "ok") {
     return (
       <RecordroomShellWithPalette>
-        <TechnicalPage intro="Details for someone helping you with a problem." title="Technical details for sync history">
+        <TechnicalPage intro={SYNC_HISTORY_TECHNICAL_INTRO} title="Technical details for sync history">
           <ConnectorSummaryPageError basePath={SYNCS_PATH} currentParams={params} subject="data sources" />
         </TechnicalPage>
       </RecordroomShellWithPalette>

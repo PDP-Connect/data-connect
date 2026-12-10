@@ -128,8 +128,15 @@ import {
 } from "./stream-keyboard-focus.ts";
 import { claimPopupNotice, createPopupNoticeSeenRegistry } from "./stream-popup-notice-dedupe.ts";
 import { beginPresentationSession } from "./stream-presentation-session.ts";
-import { COULDNT_REACH_BROWSER, LOST_BROWSER_MEANS, plainBrowserTrouble, retryPlan, type SurfaceErrorKind } from "./browser-trouble-words.ts";
-import { classifyStreamReachFailure, type StreamReachProbeResult } from "./stream-reach-diagnostics.ts";
+import {
+  BROWSER_TROUBLE,
+  COULDNT_REACH_BROWSER,
+  LOST_BROWSER_MEANS,
+  plainBrowserTrouble,
+  retryPlan,
+  type SurfaceErrorKind,
+} from "./browser-trouble-words.ts";
+import { classifyStreamReachFailure, STREAM_REACH_MESSAGE, type StreamReachProbeResult } from "./stream-reach-diagnostics.ts";
 import { createStreamSurfaceMeasureCoordinator } from "./stream-surface-measure-gate.ts";
 import {
   cancelActiveViewerPresses,
@@ -443,14 +450,14 @@ function classifyMintError(err: unknown): ConnectionStatus {
     return {
       cause: "unavailable",
       display: "trouble",
-      troubleMessage: "The browser isn't available right now.",
+      troubleMessage: BROWSER_TROUBLE.unavailable,
     };
   }
   if (message.includes("expired") || message.includes("not_found")) {
     return {
       cause: "expired",
       display: "trouble",
-      troubleMessage: "This browser session expired. Try again.",
+      troubleMessage: BROWSER_TROUBLE.expired,
     };
   }
   return {
@@ -1468,7 +1475,7 @@ function LiveStreamSurface({
 }: StreamSurfaceProps) {
   const router = useRouter();
   const [open, setOpen] = useState(Boolean(previewState && !previewState.startsWith("card")));
-  const [status, setStatus] = useState<ConnectionStatus>(previewState === "card-error" || previewState === "browser-trouble" ? classifyMintError(new Error("Couldn't reach the browser.")) : previewState ? LIVE : CONNECTING);
+  const [status, setStatus] = useState<ConnectionStatus>(previewState === "card-error" || previewState === "browser-trouble" ? classifyMintError(new Error(COULDNT_REACH_BROWSER)) : previewState ? LIVE : CONNECTING);
   // Held minted session passed down to <StreamStage>. The modal effect
   // consumes this for first attach instead of minting itself — moving the
   // mint out of `useEffect` is the architectural fix for React StrictMode's
@@ -2131,7 +2138,7 @@ function StreamStage({
           onStatus({
             cause: "network",
             display: "trouble",
-            troubleMessage: "The browser opened, but its connection was incomplete.",
+            troubleMessage: BROWSER_TROUBLE.incomplete,
           });
           return;
         }
@@ -2647,7 +2654,7 @@ function StreamStage({
         onStatus({
           cause: "network",
           display: "trouble",
-          troubleMessage: "Couldn't open the browser after several tries.",
+          troubleMessage: STREAM_REACH_MESSAGE.unknown,
         });
         diagnoseGiveUp(viewerUrl).catch(() => {
           // Best-effort diagnostic: the generic give-up message is already shown.
@@ -3987,7 +3994,7 @@ function NekoSurface({
       });
       if (viewerRef.current?.getViewportState() === "error") {
         setErrorKind("viewport");
-        setError("The secure browser viewport could not be applied.");
+        setError(BROWSER_TROUBLE.viewportFailed);
       }
     },
     [logDebug, viewerRef]
@@ -4168,7 +4175,7 @@ function NekoSurface({
       .catch((err: unknown) => {
         if (!cancelled) {
           setErrorKind("mount");
-          setError(err instanceof Error ? plainBrowserTrouble(err.message) : "The browser could not start. Try again.");
+          setError(err instanceof Error ? plainBrowserTrouble(err.message) : BROWSER_TROUBLE.startFailed);
         }
       });
 

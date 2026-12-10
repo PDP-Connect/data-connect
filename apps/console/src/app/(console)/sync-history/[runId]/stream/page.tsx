@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { buttonClass } from "../../../components/button.tsx";
+import { CANT_REACH_DATACONNECT } from "../../../components/server-unreachable-words.ts";
 import type { Viewport } from "next";
 import { unstable_rethrow, notFound, redirect } from "next/navigation";
 import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
@@ -169,7 +170,7 @@ export default async function RunInteractionStreamPage({
       return (
         <SignInFrame connector={null} title={PAGE_LOST_CONTACT}>
           <section className="rounded-lg border border-destructive/30 p-6">
-            <h1 className="pdpp-heading text-foreground">Can't reach DataConnect right now.</h1>
+            <h1 className="pdpp-heading text-foreground">{CANT_REACH_DATACONNECT}</h1>
             <p className="mt-3 text-muted-foreground text-sm leading-6">
               Try again. If it still does not work, check server settings.
             </p>

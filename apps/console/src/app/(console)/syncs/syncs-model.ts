@@ -39,6 +39,7 @@ import { connectorRunSummaryId, isActiveConnectorRunSummaryStatus } from "../lib
 import type { RefCollectionReportEntry, RefConnectorSummary, RefSchedule, RunSummary } from "../lib/ref-client.ts";
 import {
   EMPTY_SOURCE_WORK_GROUPS,
+  FINISH_CONNECTING_FIRST_SYNC,
   isSetupInProgressConnector,
   projectSourceActionability,
   SETUP_IN_PROGRESS_CTA_LABEL,
@@ -883,7 +884,7 @@ function pendingSetupWorkItem(connector: RefConnectorSummary): SourceWorkItem {
     label: connectionNameForSummary(connector),
     routeId,
     statusLabel: NEEDS_YOU.toLowerCase(),
-    what: "Finish connecting this source to start its first sync.",
+    what: FINISH_CONNECTING_FIRST_SYNC,
   };
 }
 
