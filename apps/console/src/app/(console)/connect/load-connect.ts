@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { AppAccess } from "../apps/app-access.ts";
-import { loadSourceNames } from "../apps/load-source-names.ts";
+import { loadSourceInventory } from "../apps/load-source-names.ts";
 import { rethrowControlFlow } from "../lib/control-flow.ts";
 import { selectedAssistant } from "./assistants.ts";
 import { connectionApps, waitedClientIds } from "./connect-status.ts";
@@ -21,6 +21,8 @@ export interface ConnectModel {
   signedOut?: boolean;
   /** Undefined when the source inventory was not loaded; `{}` when it loaded and is empty. */
   sourceNames?: Record<string, string>;
+  /** True only when the inventory loaded and holds no connected data source (archived entries are not sources). */
+  noSources?: boolean;
   /** Client ids of requests this page has seen waiting. */
   waited: string[];
 }
@@ -41,12 +43,14 @@ export async function loadConnect(demo?: string, appId?: string, requestId?: str
     return { ...empty, serverAddress: await addressRead, apps: buildAppPractice(demo === "empty" || demo === "local" ? "empty" : demo || "empty").apps };
   }
   try {
-    const [status, names, serverAddress] = await Promise.all([
+    const [status, inventory, serverAddress] = await Promise.all([
       loadAppsForConnect(assistant.id, requestId),
-      loadSourceNames(),
+      loadSourceInventory(),
       addressRead,
     ]);
+    const { names, archived } = inventory;
     const sourceNames = Object.fromEntries(names);
+    const noSources = [...names.keys()].every((id) => archived.has(id));
     const apps = connectionApps(status, sourceNames);
     const waited = waitedClientIds([], apps);
     return {
@@ -55,6 +59,7 @@ export async function loadConnect(demo?: string, appId?: string, requestId?: str
       waited,
       moreApprovals: status.moreApprovals,
       sourceNames,
+      noSources,
       readFailed: false,
     };
   } catch (error) {

@@ -43,6 +43,15 @@ const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 function AddressUnread({ href }: { href: string }) {
   return <FailureNotice retry={<TryAgainLink href={href} />}>{SERVER_ADDRESS_UNCHECKED}</FailureNotice>;
 }
+/** Said before the address: an app added now would reach a permission page with nothing to allow. */
+export const noSourcesNote = (name: string) => `You have no data sources yet, so there is nothing for ${name} to read.`;
+function NoSourcesNote({ name }: { name: string }) {
+  return (
+    <p className="rr-g-second" role="note">
+      {noSourcesNote(name)} <Link className="underline" href="/sources/add">Add a data source</Link> first.
+    </p>
+  );
+}
 export function ConnectView({
   apps,
   appId,
@@ -50,6 +59,7 @@ export function ConnectView({
   latestRead,
   latestReadFailed = false,
   moreApprovals = 0,
+  noSources = false,
   readFailed = false,
   signedOut = false,
   remoteAccess,
@@ -66,6 +76,8 @@ export function ConnectView({
   latestRead?: LatestAppRead | undefined;
   latestReadFailed?: boolean;
   moreApprovals?: number;
+  /** The person has no data source yet: the app would have nothing to read. */
+  noSources?: boolean;
   readFailed?: boolean;
   /** The owner's session ended while this view stayed open. */
   signedOut?: boolean;
@@ -360,6 +372,7 @@ export function ConnectView({
       <p className="rr-g-second">{awaitingCopyValue(assistant.commandForAddress ? "command" : "address", steps.length)}</p>
     ) : (
       <>
+        {noSources ? <NoSourcesNote name={inlineName} /> : null}
         {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
         <ol className="rr-g-steps">
           {assistant.steps.map((step) => (

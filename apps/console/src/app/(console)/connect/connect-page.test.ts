@@ -727,3 +727,21 @@ test("the button word in ChatGPT's step 3 is the approval page's button word", (
 test("only ChatGPT carries the plan note", () => {
   for (const app of assistants) assert.equal(app.note !== undefined, app.id === "chatgpt");
 });
+
+test("with no data sources, Connect says so before the address and links to adding one", () => {
+  const serverAddress = { kind: "public" as const, address: "https://route.example", mcpUrl: "https://route.example/mcp" };
+  for (const app of assistants) {
+    const empty = render({ apps: [], appId: app.id, noSources: true, origin: "https://route.example", serverAddress });
+    const note = empty.match(/<p[^>]*role="note"[^>]*>[\s\S]*?<\/p>/)?.[0];
+    assert.ok(note, app.id);
+    assert.match(note, /You have no data sources yet, so there is nothing for [^<]+ to read\./);
+    assert.match(note, /<a[^>]+href="\/sources\/add"[^>]*>Add a data source<\/a> first/);
+    assert.ok(empty.indexOf('role="note"') < empty.indexOf("https://route.example/mcp"), `${app.id}: the note comes before the address`);
+    // The address is still shown: whether an app may be allowed with no sources is not decided here.
+    assert.match(empty, /https:\/\/route\.example\/mcp/);
+    for (const present of [false, undefined]) {
+      const withSources = render({ apps: [], appId: app.id, ...(present === undefined ? {} : { noSources: present }), origin: "https://route.example", serverAddress });
+      assert.doesNotMatch(withSources, /no data sources yet/i, `${app.id} noSources=${String(present)}`);
+    }
+  }
+});
