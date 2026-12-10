@@ -138,7 +138,7 @@ export function SourcesView({
       <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note="Continue setting up these data sources." continueSetup />
       <SourceGroup {...rowProps} instances={disconnected} label="Disconnected" note={recordsKept(language)} />
       {/* Archived entries hold records saved from removed data sources: after every data source, never among them. */}
-      <SourceGroup {...rowProps} instances={archived} label="Archived" note={`These data sources no longer sync. ${recordsKept(language)}`} />
+      <SourceGroup {...rowProps} instances={archived} label="Removed" note={`These data sources no longer sync. ${recordsKept(language)}`} />
       </section>
     </>
   );

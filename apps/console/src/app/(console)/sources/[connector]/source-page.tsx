@@ -1039,7 +1039,7 @@ export function ConnectorPageView({
             />
           ) : null}
           <SourceManage neverConnected={neverConnected}>
-      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}
+      {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} overdueStatedAbove={stateSentence.overdueScheduleStated === true} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}
             {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name="Recent syncs" href="/sync-history" /> : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
@@ -2012,8 +2012,10 @@ function AutoPausedBannerRow({ banner, connectorId, person }: { banner: AutoPaus
   );
 }
 
-export function ScheduleSummary({ displayName, lastSuccessfulAt = null, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true, asLink = false, connectorImplementation, person }: {
+export function ScheduleSummary({ displayName, lastSuccessfulAt = null, overdueStatedAbove = false, schedule, scheduleError, sourceInstances, now = new Date(), disconnected = false, paused = false, showDeviceLink=true, asLink = false, connectorImplementation, person }: {
   connectorImplementation?: RefConnectorSummary["connector_implementation"];
+  /** The page's status sentence already says the overdue sentence (`SourceStateSentence.overdueScheduleStated`): this section does not say it again. */
+  overdueStatedAbove?: boolean;
   asLink?: boolean; displayName: string; lastSuccessfulAt?: string | null; schedule: RefSchedule | null; scheduleError: string | null; sourceInstances: DeviceSourceInstance[]; now?: Date; disconnected?: boolean; paused?: boolean; showDeviceLink?:boolean; person: PersonDateSettings;
 }) {
   const notInstalled = isConnectorNotInstalled({ connector_implementation: connectorImplementation });
@@ -2025,15 +2027,18 @@ export function ScheduleSummary({ displayName, lastSuccessfulAt = null, schedule
   } else if (connectorImplementation?.state === "catalog_unavailable") {
     installText = "Not checked while DataConnect can’t check the connector catalog.";
   }
-  const text = disconnected ? "Not checked while disconnected." : notInstalled ? installText : paused ? "Not checked while paused." : (scheduleError ? null : overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt, person)) ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
-  const overdue = !scheduleError && !disconnected && !paused && !notInstalled && overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt, person) !== null;
+  const overdueText = !scheduleError && !disconnected && !paused && !notInstalled ? overdueScheduleSentence(displayName, schedule, now, lastSuccessfulAt, person) : null;
+  const overdue = overdueText !== null;
+  const saidAbove = overdue && overdueStatedAbove;
+  const text = disconnected ? "Not checked while disconnected." : notInstalled ? installText : paused ? "Not checked while paused." : saidAbove ? null : overdueText ?? scheduleSentence(displayName, scheduleError ? undefined : schedule);
   const next = !overdue && !disconnected && !paused && !notInstalled && schedule?.enabled && schedule.effective_mode !== "manual" && schedule.next_due_at && new Date(schedule.next_due_at).getTime() > now.getTime() ? sourceTimeLabel(schedule.next_due_at, person) : null;
   const device = sourceInstances[0];
   const deviceName = device?.device_display_name ?? device?.local_binding_name;
   const heard = sourceTimeLabel(device?.last_heartbeat_at, person);
-  if (!text && !next && !(device && deviceName && heard)) return null;
+  if (!text && !next && !saidAbove && !(device && deviceName && heard)) return null;
+  const said = Boolean(text || next || (device && deviceName && heard));
   if (asLink) return <>
-    <Row name="Schedule" href="/schedules" second={<span data-testid="source-schedule-summary">{text}{next ? ` Next check ${next}.` : ""}{device && deviceName && heard ? ` It runs on ${deviceName}, last heard from ${heard}.` : ""}</span>} />
+    <Row name="Schedule" href="/schedules" second={said ? <span data-testid="source-schedule-summary">{text}{next ? ` Next check ${next}.` : ""}{device && deviceName && heard ? ` It runs on ${deviceName}, last heard from ${heard}.` : ""}</span> : undefined} />
     {device && deviceName && heard && showDeviceLink ? <Row name="View this device" href={`/device-exporters#${encodeURIComponent(device.device_id)}`} /> : null}
   </>;
   return <RowGroup label="Schedule" action={disconnected ? undefined : <Link className="text-primary hover:underline" href="/schedules">Change</Link>}>

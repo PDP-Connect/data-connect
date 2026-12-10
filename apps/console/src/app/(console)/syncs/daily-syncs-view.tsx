@@ -116,6 +116,9 @@ export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, curren
   offset: number; zone?: PersonZone; now?: number; language: string; days?: number; params?: Record<string,string | undefined>; demo?: string;
 }) {
   const shown = visibleDays(rows,days);
+  // A running sync is listed once, under "Now": the day's list leaves out the runs that group already shows.
+  const runningNow = new Set(current.map(row => row.id));
+  const finishedOrStopped = runs.filter(run => !(run.id && runningNow.has(run.id)));
   return <ListPage title="Sync history">
     {sources.length ? <HistoryFilters path="/sync-history">
       {demo ? <input name="demo" type="hidden" value={demo} /> : null}
@@ -124,7 +127,7 @@ export function DailySyncsView({ runs = [], moreRuns = [], rows, sources, curren
       <label className="rr-g-filter"><input defaultChecked={params.only_problems === "true"} name="only_problems" type="checkbox" value="true" />Only problems</label><HistoryDateFilter date={params.date} />
     </HistoryFilters> : null}
     {current.length ? <RowGroup label="Now">{current.map(row => <Row action={row.needs ? <Link className={buttonClass({ tone: "outlined" })} href={`/sync-history/${encodeURIComponent(row.id)}/stream`}>Continue</Link> : undefined} href={row.needs ? undefined : `/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=syncing" : ""}`} key={row.id} label="now" name={row.needs ? <Link href={`/sync-history/${encodeURIComponent(row.id)}${demo ? "?demo=needs-you" : ""}`}>{row.name}</Link> : row.name} second={row.needs ? <StateMark tone="attention">{NEEDS_YOU} to finish signing in</StateMark> : <StateMark tone="accent">{`Syncing now · started ${relativeTime(row.at, { now, zone, language })}`}</StateMark>} />)}</RowGroup> : nowUnread ? <RowGroup label="Now"><p className="rr-g-empty">Couldn’t check for running syncs. <TryAgain /></p></RowGroup> : null}
-    <AppendHistory key={JSON.stringify(params)} initial={{content:<HistoryRuns rows={runs} more={moreRuns} sources={sources} offset={offset} zone={zone} now={now} language={language} demo={demo} />,next:beforeDay ?? null,firstDay:shown.length ? firstDay : null}} load={loadMore} label="Earlier" />
+    <AppendHistory key={JSON.stringify(params)} initial={{content:<HistoryRuns rows={finishedOrStopped} more={moreRuns} sources={sources} offset={offset} zone={zone} now={now} language={language} demo={demo} />,next:beforeDay ?? null,firstDay:shown.length ? firstDay : null}} load={loadMore} label="Earlier" />
     {(shown.length || current.length || nowUnread) ? null : params.connection_id || params.only_problems || demo === "no-match" ? <RowGroup><EmptyRows add={{ href: "/sync-history", label: "Show everything" }} note="Nothing matches." /></RowGroup> : <RowGroup><EmptyRows add={{ href: "/data-sources/add", label: "Add a data source" }} note="Nothing has synced yet. When you add a data source, each sync shows here." /></RowGroup>}
   </ListPage>;
 }

@@ -80,7 +80,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L3 duplicate review", /Name them/],
     ["L4 duplicate rows", /buildDuplicateSourceReview|instance\.needsOwnerLabel/],
     ["L5 disconnected group", /label="Disconnected"/],
-    ["L6 archived group", /label="Archived"/],
+    ["L6 removed group", /label="Removed"/],
     ["L8 row navigation", /href=\{instance\.detailHref\}/],
     ["L9 copyable id", /ariaLabel="Copy connection ID"/],
     ["L10 source page link", /label: "Open this data source"/],
