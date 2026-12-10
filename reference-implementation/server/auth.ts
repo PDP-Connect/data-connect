@@ -7368,20 +7368,28 @@ export async function resolveOAuthClient(
  * Enforce CIMD token-endpoint client authentication before consuming a grant.
  * An assertion issuer may supply the client_id when the token request omits it.
  */
+/** The client-visible answer stays one sentence; `reason` is what the token route writes to the server log. */
+function clientAuthenticationFailed(reason: unknown): AuthError {
+  return Object.assign(bindingError("invalid_client", "Client authentication failed"), {
+    reason: typeof reason === "string" ? reason : "assertion_rejected",
+  });
+}
+
 export async function authenticateOAuthTokenClient({
   baseUrl,
   clientAssertion,
   clientAssertionType,
   clientId,
   cimdFetchDependencies,
-  tokenEndpoint,
+  audiences,
 }: {
   baseUrl: string;
   clientAssertion: unknown;
   clientAssertionType: unknown;
   clientId: unknown;
   cimdFetchDependencies?: CimdFetchDependencies;
-  tokenEndpoint: string;
+  /** What a private_key_jwt assertion may name as its audience: this server's token endpoint or issuer. */
+  audiences: readonly string[];
 }): Promise<string | null> {
   const hasAssertion = clientAssertion !== undefined || clientAssertionType !== undefined;
   let resolvedClientId = isNonEmptyString(clientId) ? clientId : null;
@@ -7390,7 +7398,7 @@ export async function authenticateOAuthTokenClient({
   }
   if (!resolvedClientId) {
     if (hasAssertion) {
-      throw bindingError("invalid_client", "Client authentication failed");
+      throw clientAuthenticationFailed("client_unresolved");
     }
     return null;
   }
@@ -7398,7 +7406,7 @@ export async function authenticateOAuthTokenClient({
   const { isCimdClientId } = await import("./cimd.ts");
   if (!isCimdClientId(resolvedClientId)) {
     if (hasAssertion) {
-      throw bindingError("invalid_client", "Client authentication failed");
+      throw clientAuthenticationFailed("assertion_not_expected");
     }
     return resolvedClientId;
   }
@@ -7410,15 +7418,15 @@ export async function authenticateOAuthTokenClient({
       ...(cimdFetchDependencies ? { cimdFetchDependencies } : {}),
     });
   } catch {
-    throw bindingError("invalid_client", "Client authentication failed");
+    throw clientAuthenticationFailed("client_unresolved");
   }
   if (!registeredClient) {
-    throw bindingError("invalid_client", "Client authentication failed");
+    throw clientAuthenticationFailed("client_unresolved");
   }
 
   if (registeredClient.token_endpoint_auth_method === "private_key_jwt") {
     if (clientAssertionType !== OAUTH_JWT_BEARER_CLIENT_ASSERTION_TYPE) {
-      throw bindingError("invalid_client", "Client authentication failed");
+      throw clientAuthenticationFailed("assertion_type_mismatch");
     }
     try {
       await verifyPrivateKeyJwtClientAssertion({
@@ -7426,16 +7434,16 @@ export async function authenticateOAuthTokenClient({
         clientId: resolvedClientId,
         ...(cimdFetchDependencies ? { dependencies: cimdFetchDependencies } : {}),
         metadata: registeredClient.metadata,
-        tokenEndpoint,
+        audiences,
       });
-    } catch {
-      throw bindingError("invalid_client", "Client authentication failed");
+    } catch (err) {
+      throw clientAuthenticationFailed((err as { reason?: unknown }).reason);
     }
     return resolvedClientId;
   }
 
   if (hasAssertion) {
-    throw bindingError("invalid_client", "Client authentication failed");
+    throw clientAuthenticationFailed("assertion_not_expected");
   }
   return resolvedClientId;
 }
