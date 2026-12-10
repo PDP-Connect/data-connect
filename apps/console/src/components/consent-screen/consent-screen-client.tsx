@@ -760,8 +760,13 @@ type ConsentScreenProps = {
       problem?: string;
       rejectAction: () => Promise<ConsentActionResult>;
       review?: undefined;
+      /**
+       * The page that shows the request as sent. With it the page carries a "Technical details" link and none of
+       * that text inline: the text is as long as the request, and every byte of the page crosses a slow link first.
+       */
+      technicalHref?: string;
     }
-  | { acceptAction?: undefined; allowFormAction?: undefined; denyFormAction?: undefined; problem?: undefined; rejectAction?: undefined; review: ConsentReviewProps }
+  | { acceptAction?: undefined; allowFormAction?: undefined; denyFormAction?: undefined; problem?: undefined; rejectAction?: undefined; review: ConsentReviewProps; technicalHref?: undefined }
 );
 
 /**
@@ -776,7 +781,7 @@ function purposeLine(model: ConsentScreenModel, vouchedName: string | null): str
   return approvalPurpose(approvalSentenceName(vouchedName), purpose.description, purpose.code) || undefined;
 }
 
-export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false, denyFormAction, model: inputModel, openKinds = false, dataConnectAddress, problem, rejectAction, review }: ConsentScreenProps) {
+export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false, denyFormAction, model: inputModel, openKinds = false, dataConnectAddress, problem, rejectAction, review, technicalHref }: ConsentScreenProps) {
   const { language } = usePersonDate();
   const vouchedName = vouchedAppName(inputModel.client, review?.facts.identityChecked !== false);
   // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose. That rule is
@@ -1430,8 +1435,8 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
         stickySubmit
         submitPinned={barPinned}
         submit={decision}
-        technical={review?.technicalHref}
-        technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
+        technical={review?.technicalHref ?? technicalHref}
+        technicalFold={review ? review.technical : technicalHref ? undefined : <pre>{JSON.stringify(model, null, 2)}</pre>}
         intro={model.approver ? <ApprovingAsLine name={model.approver.name} ready={notYouToken !== null} /> : undefined}
         title={approvalHeadline(vouchedName, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
