@@ -603,6 +603,10 @@ function PasswordForm({
   );
 }
 
+/** The tick that lets the person on, and the line above a greyed Continue that says to tick it. */
+const SAVED_LABEL = "I saved it";
+const SAVED_FIRST = `Tick “${SAVED_LABEL}” first.`;
+
 function SaveRecoveryCode({
   code,
   hasPassword,
@@ -663,7 +667,10 @@ function SaveRecoveryCode({
             Continue
           </Link>
         ) : (
-          <Button disabled>Continue</Button>
+          <div className="rr-g-stack">
+            <p className="rr-g-second">{SAVED_FIRST}</p>
+            <Button disabled>Continue</Button>
+          </div>
         )
       }
       title="Save your recovery code"
@@ -688,7 +695,7 @@ function SaveRecoveryCode({
         </div>
         {failure ? <p role="status">{failure}</p> : null}
         <label className="rr-g-check">
-          <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> I saved it
+          <input checked={saved} onChange={(event) => setSaved(event.currentTarget.checked)} type="checkbox" /> {SAVED_LABEL}
         </label>
         {offerHelp ? (
           <label>

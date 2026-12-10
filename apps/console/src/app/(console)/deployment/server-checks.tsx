@@ -56,7 +56,7 @@ export function ServerChecksView({ rows }: { rows: PlainCheck[] }) {
           if (row.action === "Restart DataConnect.") {
             return (
               <Row expanded={restart} key={row.id ?? row.name} label="check" name={row.name} onClick={() => setRestart(!restart)} second={second}>
-                {restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, ask whoever installed it to restart it.</p> : null}
+                {restart ? <p role="status">On the computer that runs DataConnect, quit and reopen the app. If it runs as a service, restart that service.</p> : null}
               </Row>
             );
           }

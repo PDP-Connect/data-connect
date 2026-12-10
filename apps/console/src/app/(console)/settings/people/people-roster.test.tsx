@@ -207,6 +207,25 @@ test("people are listed as the admin, then active people, then paused people, th
   assert.deepEqual(names, ["Ada Lead", "Active One", "Active Two", "Paused One", "Leaving One"]);
 });
 
+test("each row says its state, so a phone can put a removed person's Bring back under the dated sentence", async () => {
+  const document = await renderRoster({
+    now: 1,
+    people: [
+      { ...base, id: "ad", current: true, role: "admin", name: "Sam Rivera", signInName: "sam", signInMethod: "Password", storageBytes: 0 },
+      { ...base, id: "p", name: "Pat Lee", signInName: "pat", signInMethod: "Password", state: "paused", canRestore: true, storageBytes: 0 },
+      { ...base, id: "r", name: "Rae Kim", signInName: "rae", signInMethod: "Password", state: "being removed", canRestore: true, deletesAt: 2_000_000_000, restoreDeadlinePassed: false, storageBytes: 0 },
+    ],
+    invites: [],
+  });
+  const rows = [...document.querySelectorAll("li")].map((li) => li.getAttribute("data-state"));
+  assert.deepEqual(rows, ["active", "paused", "being removed"]);
+  const removed = document.querySelector('li[data-state="being removed"]');
+  const sentence = [...(removed?.querySelectorAll("p") ?? [])].find((p) => p.textContent?.startsWith("Their data here is deleted on"));
+  const bringBack = [...(removed?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Bring back");
+  assert.ok(sentence && bringBack);
+  assert.ok(sentence.compareDocumentPosition(bringBack) & 4, "Bring back follows the sentence it belongs under");
+});
+
 test("a paused person has one visible action, Let back in, and Remove only in the menu", async () => {
   const document = await renderRoster({
     now: 1,

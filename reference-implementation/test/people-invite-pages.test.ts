@@ -76,14 +76,14 @@ test("the hosted sign-in page for several people explains recovery inline", asyn
   assert.equal(html.match(/Forgot password\?/gu)?.length, 1, "Forgot password? appears once");
   assert.match(
     html,
-    /<p class="pdpp-body">Forgot password\? <a href="\/owner\/recover">See the ways back in<\/a>\. Need an invite\? Ask the person who manages this DataConnect\.<\/p>/u,
+    /<p class="pdpp-body">Forgot password\? <a href="\/owner\/recover">See the ways back in<\/a>\. Need an invite\? Ask an admin\.<\/p>/u,
   );
   // Admin help is not built yet, so the page must not offer it.
   assert.doesNotMatch(html, /turned on help|ask them\./iu);
   assert.doesNotMatch(html, /<details/u, "nothing about signing in is folded away");
   assert.doesNotMatch(html, /Help signing in/u);
   // The single-person hint names a person who may no longer be the one to ask.
-  assert.doesNotMatch(html, /Ask whoever installed DataConnect/u);
+  assert.doesNotMatch(html, /whoever installed DataConnect|Change it there/u);
 });
 
 test("the Forgot password? page lists the recovery code, then what is lost, and no way it cannot do", async () => {

@@ -81,6 +81,9 @@ test("Privacy explains the limits of a server admin’s access in a shared house
   const copy = section.textContent ?? "";
   assert.ok(copy.includes("your name, how you sign in and how much space you use"));
   assert.ok(copy.includes("your role and access status"));
+  // One name for the role: the page does not know a name, so it says "an admin", as the badge does (sweep row 8).
+  assert.ok(copy.includes("An admin can see your name"));
+  assert.doesNotMatch(document.body.textContent ?? "", /people who manage this server|the operator/i);
   const details = section.querySelector("details");
   assert.equal(details?.querySelector("summary")?.textContent, "What that means");
   assert.equal(details?.open, false);

@@ -37,5 +37,7 @@ test("My sign-in prints \"Your name\" once, as the label of the textbox that hol
     assert.equal(textbox?.value, "Maya Chen");
     assert.ok(container.querySelector("#your-name"), "keeps the #your-name anchor");
     assert.equal(container.querySelector("#your-name .rr-g-group__label"), null, "no heading over the textbox");
+    // Heard once as well as seen once: the form has no name of its own that repeats the label (sweep row 14).
+    assert.equal(container.querySelectorAll('[aria-label="Your name"], [aria-labelledby]').length, 0, "no second name for the same box");
   } finally { await act(async () => root.unmount()); dom.window.close(); }
 });

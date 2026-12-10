@@ -272,7 +272,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
         </div>
         <ul className={styles.people}>
           {rosterOrder(roster.people).map((person) => (
-            <li className={styles.person} key={person.id}>
+            <li className={styles.person} data-state={person.state} key={person.id}>
               <div className={styles.identity}>
                 <span aria-hidden="true" className={styles.avatar}>
                   {initials(person.name)}

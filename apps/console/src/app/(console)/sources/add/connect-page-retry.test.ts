@@ -129,7 +129,7 @@ test("when the server cannot store keys, a person who is not confirmed to run it
   });
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
-  assert.match(html, /This server is not set up to store sign-in keys yet\. Ask the person who runs this server\./);
+  assert.match(html, /This server is not set up to store sign-in keys yet\. Ask an admin\./);
   assert.doesNotMatch(html, /PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE|Open setup guide/);
 });
 

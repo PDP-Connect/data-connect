@@ -526,7 +526,7 @@ peopleTest("someone-the-provider-knows-but-nobody-invited-is-told-so-plainly", (
 	const html = await refused.text();
 	// The words are the page's heading, in the page's own colour, with the one thing that can help.
 	assert.match(html, /<h1[^>]*>\s*You don’t have a DataConnect here yet\.\s*<\/h1>/u);
-	assert.match(html, /Ask whoever manages this server for an invite\./u);
+	assert.match(html, /Ask an admin for an invite\./u);
 	assert.doesNotMatch(html, /hosted-ui-error|role="alert"/u, "not an error message over a form");
 	assert.doesNotMatch(html, /name="password"|name="signInName"/u, "no sign-in form under it");
 	assert.doesNotMatch(html, /Not you\?/u);
@@ -2178,7 +2178,7 @@ peopleTest("the-forgot-password-page-puts-the-sign-in-service-way-below-the-devi
 	assert.equal(await isPersonLinkedToActiveOidc(active.revision, owner), true, "the admin's own service account is linked");
 	const alone = await forgotPage();
 	assert.doesNotMatch(alone, /Sign in with Household|Set a new password|Use your recovery code/u);
-	assert.match(alone, /Forgot it\? Ask whoever installed DataConnect to set a new one\./u);
+	assert.match(alone, /Forgot it\? The password is set where DataConnect was installed\. Change it there\./u);
 
 	// Several people, but nobody whose password DataConnect keeps (the admin's is the environment's, Maya signs in only
 	// through the service): neither the recovery code nor the service way can work for anyone, so neither is offered.
