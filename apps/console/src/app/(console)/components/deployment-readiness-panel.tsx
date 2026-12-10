@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "./button.tsx";
+import { Button } from "./button.tsx";
 import { Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import type { StatusVocabulary } from "@pdpp/operator-ui/components/status-vocabularies";
 import { useEffect, useState } from "react";
@@ -183,9 +183,9 @@ function ReadinessRowItem({ row }: { row: ReadinessRow }) {
       <p className="pdpp-body text-muted-foreground">{row.detail}</p>
       {row.hint ? <p className="pdpp-caption text-muted-foreground">Hint: {row.hint}</p> : null}
       {row.action ? (
-        <button className={buttonClass({ tone: "filled" })} onClick={row.action.onClick} type="button">
+        <Button onClick={row.action.onClick} tone="filled" type="button">
           {row.action.label}
-        </button>
+        </Button>
       ) : null}
     </li>
   );
