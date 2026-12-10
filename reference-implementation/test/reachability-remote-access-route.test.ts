@@ -770,7 +770,7 @@ test("the address of the owner's own way answers the challenge from the moment t
 });
 
 test("what other programs are given is an https origin only, and the ways and steps pass through unchanged", async (t) => {
-  const listed = wayOf(WAY, { facts: [{ id: "cost", label: "Cost", value: "paid" }], words: { description: "A way with a cost.", name: "Paid way", needs: "An account" } });
+  const listed = wayOf(WAY, { facts: [{ id: "cost", label: "Cost", value: "paid" }], words: { description: "A way with a cost.", name: "Paid way", needs: "An account", reader: "The paid service" } });
   const world = routeOver(t, { ways: (reach) => (reach === "internet" ? [listed] : []) });
   await world.route.boot();
   assert.deepEqual((await world.route.ways()).ways, [{ ...listed, need: "internet" }], "every fact the library lists reaches the page as it is");

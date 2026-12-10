@@ -61,7 +61,7 @@ export const way = (id: string, name: string, over: Partial<ListedWay> = {}): Li
   kind: "session",
   lifetime: "session",
   disclosures: null,
-  words: { name, description: `${name} description.`, needs: null },
+  words: { name, description: `${name} description.`, needs: null, reader: name },
   facts: [],
   steps: 1,
   asks: ["approve"],

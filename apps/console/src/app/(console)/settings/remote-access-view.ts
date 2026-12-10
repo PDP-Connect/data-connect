@@ -152,20 +152,24 @@ function factValue(fact: RouteStep["facts"][number]): string {
   return typeof value === "boolean" ? (value ? "Yes" : "No") : value === null ? "None" : String(value);
 }
 
-/** Who can read the traffic. `service` is the name of the way's own service, as the library gives it. */
+/**
+ * Who can read the traffic. `service` names the way's own service as the start of a sentence, in the library's words for a
+ * person ("The server behind your address"); null when the library gives none.
+ */
 function trafficReaders(disclosures: RouteWay["disclosures"] | undefined, service: string | null): string {
   const readers = disclosures?.readers;
   if (!readers) return "Not known";
-  const names = [...(readers.provider === true ? [service ?? "The service that carries your address"] : []), ...readers.others];
+  const carrier = service ?? "The service that carries your address";
+  const names = [...(readers.provider === true ? [carrier] : []), ...readers.others];
   const traffic = readers.provider === null
-    ? (names.length ? `${names.join("; ")}. Whether ${service ?? "the service that carries your address"} can read it is not known.` : "Not known")
+    ? (names.length ? `${names.join("; ")}. ${carrier} may also be able to read it.` : "Not known")
     : (names.length ? names.join("; ") : "No one else");
   return readers.metadata.length
     ? `${traffic}${traffic.endsWith(".") ? "" : "."} Connection details can be seen by: ${readers.metadata.join("; ")}`
     : traffic;
 }
 
-/** One step, as the page draws it. Operational detail reaches the page only through an approval. `service`: the way's name. */
+/** One step, as the page draws it. Operational detail reaches the page only through an approval. `service`: who runs the way. */
 export function stepView(step: RouteStep, service: string | null = null): StepView {
   const approval = step.kind === "approve";
   return {
@@ -221,7 +225,7 @@ function wayRow(way: ListedWay, assistant: ViewInput["assistant"]): WayRow {
     name: way.words.name,
     description: text(way.words.description),
     needs: text(way.words.needs),
-    readers: trafficReaders(way.disclosures, way.words.name),
+    readers: trafficReaders(way.disclosures, way.words.reader),
     note: forAssistant ? newAddressNote(assistant.name!) : null,
   };
 }
@@ -266,7 +270,7 @@ export function remoteAccessView(input: ViewInput): RemoteAccessView {
     case "starting":
       return { screen: "starting", headline: HEADLINE_TURNING_ON, words: text(route.progress?.words) };
     case "needs-you":
-      return { screen: "needs-you", headline: NEEDS_YOU, step: route.step ? stepView(route.step, route.way?.words.name ?? null) : null };
+      return { screen: "needs-you", headline: NEEDS_YOU, step: route.step ? stepView(route.step, route.way?.words.reader ?? null) : null };
     case "on": {
       const address = provenAddress(state, input.now);
       if (!address) {

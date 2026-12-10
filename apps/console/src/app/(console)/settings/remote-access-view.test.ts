@@ -16,6 +16,7 @@ import {
   stepView,
   valueProblem,
   type ViewInput,
+  wayRows,
 } from "./remote-access-view.ts";
 
 const dates = { language: "en", zone: 0 };
@@ -91,7 +92,7 @@ test("an approval names who can read the traffic, with the way's own name; no ot
     transport: "https" as const,
     readers: { provider: true, others: ["The relay operator"], metadata: ["The network"] },
   } as unknown as NonNullable<Parameters<typeof step>[0]["disclosures"]>;
-  const route = { ...needsYou({ kind: "approve", reason: "first-time", disclosures }), way: { id: "maple:session", kind: "session", lifetime: "session", provider: "maple", words: { name: "Maple" } } } as unknown as ReturnType<typeof snapshot>;
+  const route = { ...needsYou({ kind: "approve", reason: "first-time", disclosures }), way: { id: "maple:session", kind: "session", lifetime: "session", provider: "maple", words: { name: "Maple", reader: "Maple" } } } as unknown as ReturnType<typeof snapshot>;
   const view = remoteAccessView(input({ state: stateOf(route) }));
   assert.ok(view.screen === "needs-you" && view.step);
   if (view.screen !== "needs-you" || !view.step) return;
@@ -103,6 +104,27 @@ test("an approval names who can read the traffic, with the way's own name; no ot
   assert.deepEqual(unknown.facts.at(-1), { label: "Who can read your traffic", value: "Not known" });
   const value = stepView(step({ kind: "value", disclosures }));
   assert.equal(value.facts.some((fact) => fact.label === "Who can read your traffic"), false, "only an approval shows who can read");
+});
+
+test("a way's row says who can read in the library's words for a person, and names the way once", () => {
+  const disclosures = {
+    address: { canChange: false, conditions: [], ports: null, scope: "the owner-managed origin", stability: "stable" as const },
+    cost: { kind: "free" as const, summary: "Free here." },
+    reach: "internet" as const,
+    tlsEndsAt: "unknown" as const,
+    transport: "https" as const,
+    readers: { provider: null, others: ["the owner-managed proxy"], metadata: [] },
+  } as unknown as NonNullable<ReturnType<typeof way>["disclosures"]>;
+  const own = way("own-address:session", "Your own address", {
+    disclosures,
+    words: { name: "Your own address", description: "Needs a web address you already use.", needs: null, reader: "The server behind your address" },
+  });
+  const [row] = wayRows({ ways: [own], absent: [] }, undefined);
+  assert.equal(row!.readers, "the owner-managed proxy. The server behind your address may also be able to read it.");
+  assert.equal(row!.description?.includes(row!.name), false, "the name is said once");
+  const older = way("own-address:session", "Your own address", { disclosures, words: { name: "Your own address", description: null, needs: null, reader: null } });
+  assert.equal(wayRows({ ways: [older], absent: [] }, undefined)[0]!.readers,
+    "the owner-managed proxy. The service that carries your address may also be able to read it.", "a library without reader words");
 });
 
 test("an off route that carries an error says it in the owner's words and offers Turn on again", () => {
