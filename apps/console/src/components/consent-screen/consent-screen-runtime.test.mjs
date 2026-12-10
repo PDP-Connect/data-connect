@@ -182,6 +182,19 @@ test("a return place that cannot be read says DataConnect can't tell, and the te
   cleanup();
 });
 
+test("a page given the address of its technical details links to it and carries none of that text itself", () => {
+  const href = "/consent?challenge=example&technical=1";
+  const view = render(createElement(ConsentScreen, {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    model,
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    technicalHref: href,
+  }));
+  assert.equal(view.container.querySelectorAll("pre").length, 0, "the request as sent is not in the page");
+  assert.ok(view.container.querySelector(`a[href="${href}"]`), "the page links to it");
+  cleanup();
+});
+
 test("the header says where this DataConnect is in people's words, never a raw address", () => {
   const header = (address) => {
     const view = render(createElement(ConsentScreen, {
