@@ -57,7 +57,7 @@ async function approveAppFor(person: "A" | "B", clientId: string): Promise<strin
 		],
 		client_id: clientId,
 	};
-	const init = await initiateGrant(request, { issuerBase: world.asUrl });
+	const init = await initiateGrant(request, { issuerBase: URL.canParse(clientId) ? new URL(clientId).origin : world.asUrl });
 	const code = parsePendingConsentRequestUri(init.request_uri);
 	assert.ok(code, "a pending request for the app");
 	const review = await getPendingConsent(code, { finalizeReview: true, subjectId: subject });
@@ -140,20 +140,25 @@ test("a registration only its owner has approved is deleted as before", async ()
 
 test("deleting a hosted client document leaves another person's approval of that app standing", async () => {
 	const { A, B } = world.people;
+	// A client document's id is an https address, so the requests arrive as if through the install's public address.
+	const viaPublicAddress = { "X-Forwarded-Host": "issuer.example", "X-Forwarded-Proto": "https" };
 	const created = await fetch(`${world.asUrl}/_ref/cimd-client-documents`, {
 		body: JSON.stringify({ client_name: "Hosted app of A", redirect_uris: ["http://localhost:1455/cb"] }),
-		headers: { "Content-Type": "application/json", Cookie: A.sessionCookie },
+		headers: { "Content-Type": "application/json", Cookie: A.sessionCookie, ...viaPublicAddress },
 		method: "POST",
 	});
 	assert.equal(created.status, 201);
-	const documentId = ((await created.json()) as { document_id: string }).document_id;
-	const clientId = `${world.asUrl}/oauth/client-metadata/${encodeURIComponent(documentId)}`;
+	const { client_id: clientId, document_id: documentId } = (await created.json()) as {
+		client_id: string;
+		document_id: string;
+	};
+	assert.ok(clientId.startsWith("https://issuer.example/oauth/client-metadata/"), clientId);
 	const grantA = await approveAppFor("A", clientId);
 	const grantB = await approveAppFor("B", clientId);
 
 	const remove = () =>
 		fetch(`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, {
-			headers: { Cookie: A.sessionCookie },
+			headers: { Cookie: A.sessionCookie, ...viaPublicAddress },
 			method: "DELETE",
 		});
 	const refused = await remove();
