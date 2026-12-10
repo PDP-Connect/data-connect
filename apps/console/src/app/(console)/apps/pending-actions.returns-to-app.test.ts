@@ -117,8 +117,8 @@ async function approvalIdFor(requestUri: string): Promise<string> {
   throw new Error(`no pending approval for ${requestUri}`);
 }
 
-/** Press Allow in the console review, exactly as the form posts it; the tick is the person's own and is sent only when set. */
-async function allowInConsole(approvalId: string, ticked = true): Promise<string> {
+/** The form the review posts for Allow; the tick is the person's own and is sent only when set. */
+async function allowForm(approvalId: string, ticked = true): Promise<FormData> {
   const review = await asRequest(null, () => getPendingApprovalReview(approvalId));
   assert.equal(review.kind, "consent");
   const form = new FormData();
@@ -127,8 +127,14 @@ async function allowInConsole(approvalId: string, ticked = true): Promise<string
   form.set("approval_review_revision", review.approval_review_revision);
   form.set("kind", "consent");
   form.set("request_uri", review.request_uri);
+  return form;
+}
+
+/** Press Allow in the console review, exactly as the form posts it. */
+async function allowInConsole(approvalId: string, ticked = true, form?: FormData): Promise<string> {
+  const posted = form ?? await allowForm(approvalId, ticked);
   try {
-    await asRequest(null, () => approveReviewedPendingApprovalAction(form));
+    await asRequest(null, () => approveReviewedPendingApprovalAction(posted));
   } catch (err) {
     if (err instanceof RedirectSignal) return err.url;
     throw err;
@@ -229,8 +235,10 @@ test("Allow pressed without the tick shares nothing; the tick alone lets the sam
 
 test("Allow pressed twice sends the browser to the same address both times, and the one code works once", async () => {
   const { approvalId, clientId, redirectUri, verifier } = await requestAppAccess();
-  const first = await allowInConsole(approvalId);
-  const second = await allowInConsole(approvalId);
+  // The second press is the same form posted again: the page is not read a second time.
+  const form = await allowForm(approvalId);
+  const first = await allowInConsole(approvalId, true, form);
+  const second = await allowInConsole(approvalId, true, form);
   assert.equal(second, first, "the second press gets the first press's redirect, with the same code");
   const code = new URL(first).searchParams.get("code");
   assert.ok(code);
