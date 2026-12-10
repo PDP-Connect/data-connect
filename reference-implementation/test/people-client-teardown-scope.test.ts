@@ -44,7 +44,7 @@ async function registerAppFor(person: "A" | "B"): Promise<string> {
 /** `person` approves an app's request over their own connection; returns the grant id. */
 async function approveAppFor(person: "A" | "B", clientId: string): Promise<string> {
 	const { connectionId, subject } = world.people[person];
-	const init = await initiateGrant({
+	const request = {
 		authorization_details: [
 			{
 				access_mode: "continuous",
@@ -56,7 +56,8 @@ async function approveAppFor(person: "A" | "B", clientId: string): Promise<strin
 			},
 		],
 		client_id: clientId,
-	});
+	};
+	const init = await initiateGrant(request, { issuerBase: world.asUrl });
 	const code = parsePendingConsentRequestUri(init.request_uri);
 	assert.ok(code, "a pending request for the app");
 	const review = await getPendingConsent(code, { finalizeReview: true, subjectId: subject });
