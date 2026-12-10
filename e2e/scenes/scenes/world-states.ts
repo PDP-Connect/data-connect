@@ -39,11 +39,12 @@ export const worldStateScenes = [
   defineScene({
     id: "packages-install-verification",
     journey: "data-source-updates",
+    // The server refuses a sync while the installed files do not verify, so the data source's page offers no
+    // Sync now to press; what stopped it and what to do are said on its technical page.
     pages: [{
-      expect: "DataConnect couldn't verify the installed files for Steam.",
-      name: "source",
-      path: "/data-sources/{conn:a}",
-      press: "Sync now for Steam",
+      expect: "verify the installed files for Steam",
+      name: "source-technical",
+      path: "/data-sources/{conn:a}/technical",
     }],
     steps: [
       { catalog: [{ available: "0.1.25", connector: "steam", installed: "0.1.25" }] },

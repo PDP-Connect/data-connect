@@ -59,13 +59,10 @@ export const browseScenes = [
   defineScene({
     id: "app-remove-confirm",
     journey: "apps",
-    // The scene's app signs in from this computer, so its page removes one connection at a time (a page-wide
-    // "Remove access" is for apps that return to a verified address). Open the connection's menu, then its removal.
+    // The scene's app has a return address, so its page removes its access as a whole (an app that signs in from
+    // this computer removes one connection at a time, from each connection's menu).
     pages: [{
-      actions: [
-        { exact: false, name: "More actions for Connected", role: "button" },
-        { exact: false, name: "Remove Connected", role: "menuitem" },
-      ],
+      actions: [{ exact: true, name: "Remove access", role: "button" }],
       expect: "will no longer be able to read your data",
       name: "app-remove",
       path: "/apps/{grant:g}",

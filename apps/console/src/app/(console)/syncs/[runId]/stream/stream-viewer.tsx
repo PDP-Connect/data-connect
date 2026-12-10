@@ -5884,12 +5884,15 @@ function statusTone(state: ShownState): string {
   return "bg-[color:var(--warning)]";
 }
 
+/** The word for a browser that cannot be reached. The cause is said once, in the trouble notice beside it. */
+const NOT_CONNECTED = "Not connected";
+
 function statusLabel(state: ShownState, pictureSeen: boolean): string {
   if (state === "live") {
     return "Live";
   }
   if (state === "trouble") {
-    return "Couldn't reach the browser";
+    return NOT_CONNECTED;
   }
   if (state === "unsupported") return "This browser cannot confirm the picture is live";
   if (state === "stalled") {
@@ -5904,7 +5907,7 @@ function visibleStatusLabel(state: ShownState, pictureSeen: boolean): string | n
     return null;
   }
   if (state === "trouble") {
-    return "Not connected";
+    return NOT_CONNECTED;
   }
   if (state === "unsupported") return "Not supported";
   if (state === "stalled") {
