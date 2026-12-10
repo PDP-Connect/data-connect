@@ -140,10 +140,10 @@ function scratchDbPath(t: TestContext, prefix: string): string {
 }
 
 async function withHarness(
-  harnessOpts: Parameters<typeof startServer>[0] & { continuesInstall?: boolean },
+  harnessOpts: (Parameters<typeof startServer>[0] & { continuesInstall?: boolean }) | undefined,
   fn: (harness: Harness) => Promise<void>
 ): Promise<void> {
-  const { continuesInstall = false, ...opts } = harnessOpts;
+  const { continuesInstall = false, ...opts } = harnessOpts ?? {};
   if ((opts as { storageBackend?: string }).storageBackend === "postgres") {
     await forgetInstallOwner(POSTGRES_URL as string, { keepData: continuesInstall });
   }
