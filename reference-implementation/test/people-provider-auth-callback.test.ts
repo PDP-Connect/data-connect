@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The provider-authorization callback carries no session: the provider's redirect hits it with a `state` token.
- * Whose connection it creates is decided by who the state token was issued to, not by who is signed in when the
- * redirect arrives. This file is the proof the access manifest names for `GET /_ref/provider-auth/callback`.
+ * The provider's redirect hits the callback with a `state` token and the browser's own cookies. The state names the
+ * person the sign-in belongs to, and the callback finishes it only in the session that started it: a link passed to
+ * someone else, with or without a session of their own, finishes nothing and creates no connection. This file is the
+ * proof the access manifest names for `GET /_ref/provider-auth/callback`.
  */
 
 import assert from "node:assert/strict";
@@ -18,7 +19,7 @@ import { changedTables, hashPersonRows } from "./helpers/people/row-fingerprint.
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 export const PROVIDER_CALLBACK_PROOF =
-  "a provider callback attaches the connection to the person its state token was issued to, whoever is signed in";
+  "a provider callback finishes only in the session that started it, and attaches the connection to that person";
 
 const MANIFEST = withFixtureSourceDeclaration(
   {
@@ -55,10 +56,12 @@ const MANIFEST = withFixtureSourceDeclaration(
 );
 
 const states: string[] = [];
+const exchangedCodes: string[] = [];
 const accountFor: Record<string, string> = {};
 const exchanger = {
   // biome-ignore lint/suspicious/useAwait: matches the dependency contract
   async exchangeCode(args: { code: string }) {
+    exchangedCodes.push(args.code);
     return { accessToken: `tok_${args.code}`, tokenKind: "bearer" as const };
   },
   // biome-ignore lint/suspicious/useAwait: matches the dependency contract
@@ -139,29 +142,55 @@ test(PROVIDER_CALLBACK_PROOF, async () => {
   const stateA = await start("A");
   const stateB = await start("B");
   assert.notEqual(stateA, stateB);
+  const exchangedBefore = exchangedCodes.length;
 
-  // The redirect for A's authorization arrives, and it arrives while B is the person with a session open in that
-  // browser. It carries no session, and B's cookie changes nothing: the connection is A's.
-  const landed = await json(`/_ref/provider-auth/callback?code=codeA&state=${stateA}`, {
+  // A sends the authorization link to B. B authorizes B's own provider account, and the redirect for it reaches the
+  // callback in B's browser, carrying A's state and B's session. Nothing is exchanged and nothing is saved.
+  const forwarded = await json(`/_ref/provider-auth/callback?code=codeA&state=${stateA}`, {
     headers: { Cookie: world.people.B.sessionCookie },
+  });
+  assert.equal(forwarded.status, 403, JSON.stringify(forwarded.body));
+  assert.equal(forwarded.body?.error?.code, "provider_auth_session_mismatch");
+  // A browser with no session at all is refused the same way.
+  const anonymous = await json(`/_ref/provider-auth/callback?code=codeA&state=${stateA}`);
+  assert.equal(anonymous.status, 403, JSON.stringify(anonymous.body));
+  assert.equal(anonymous.body?.error?.code, "provider_auth_session_mismatch");
+  // A call that says the provider refused cannot cancel A's sign-in from another session either.
+  const cancelled = await json(`/_ref/provider-auth/callback?error=access_denied&state=${stateA}`, {
+    headers: { Cookie: world.people.B.sessionCookie },
+  });
+  assert.equal(cancelled.status, 403, JSON.stringify(cancelled.body));
+  assert.equal(exchangedCodes.length, exchangedBefore, "no code was exchanged for a refused callback");
+  assert.equal((await connectionsOf("A")).length, 0, "A has no connection yet");
+  assert.equal((await connectionsOf("B")).length, 0, "B has none: A's link did not connect B's account");
+
+  // The refusals kept A's sign-in alive: finishing it in A's own session works.
+  const landed = await json(`/_ref/provider-auth/callback?code=codeA&state=${stateA}`, {
+    headers: { Cookie: world.people.A.sessionCookie },
   });
   assert.equal(landed.status, 201, JSON.stringify(landed.body));
   const aOwn = await connectionsOf("A");
   const bOwn = await connectionsOf("B");
   assert.equal(aOwn.length, 1, "A has the connection");
   assert.ok(aOwn[0]?.includes("acct_of_A"), "it is the account A authorized");
-  assert.equal(bOwn.length, 0, "B has none, though B's session was open on the redirect");
+  assert.equal(bOwn.length, 0, "B has none");
 
   // The state token is used up: replaying it creates nothing for anyone.
   const replay = await json(`/_ref/provider-auth/callback?code=codeA&state=${stateA}`, {
-    headers: { Cookie: world.people.B.sessionCookie },
+    headers: { Cookie: world.people.A.sessionCookie },
   });
   assert.equal(replay.status, 400);
   assert.equal(replay.body?.error?.code, "provider_auth_state_invalid");
   assert.equal((await connectionsOf("B")).length, 0);
 
-  // B's own state belongs to B, with no session at all on the redirect.
-  const own = await json(`/_ref/provider-auth/callback?code=codeB&state=${stateB}`);
+  // B's own state finishes in B's own session, and not in A's.
+  const crossed = await json(`/_ref/provider-auth/callback?code=codeB&state=${stateB}`, {
+    headers: { Cookie: world.people.A.sessionCookie },
+  });
+  assert.equal(crossed.status, 403, JSON.stringify(crossed.body));
+  const own = await json(`/_ref/provider-auth/callback?code=codeB&state=${stateB}`, {
+    headers: { Cookie: world.people.B.sessionCookie },
+  });
   assert.equal(own.status, 201, JSON.stringify(own.body));
   const bAfter = await connectionsOf("B");
   assert.equal(bAfter.length, 1);
@@ -192,10 +221,17 @@ test("AS POST /_ref/connectors/:connectorId/provider-auth-initiate", async () =>
   accountFor.tok_codeInitiate = "acct_initiated_by_B";
   const aBefore = await connectionsOf("A");
   const bBefore = await connectionsOf("B");
-  // B starts the authorization. A is the person with a session open when the redirect arrives.
+  // B starts the authorization. A is the person with a session open when the redirect arrives: the sign-in belongs
+  // to B's session, so A's session finishes nothing and B's session finishes it as B's.
   const state = await authorizationFor("B");
-  const landed = await json(`/_ref/provider-auth/callback?code=codeInitiate&state=${state}`, {
+  const refused = await json(`/_ref/provider-auth/callback?code=codeInitiate&state=${state}`, {
     headers: { Cookie: world.people.A.sessionCookie },
+  });
+  assert.equal(refused.status, 403, JSON.stringify(refused.body));
+  assert.deepEqual(await connectionsOf("A"), aBefore, "A's connections did not change");
+  assert.deepEqual(await connectionsOf("B"), bBefore, "nothing was saved for B yet");
+  const landed = await json(`/_ref/provider-auth/callback?code=codeInitiate&state=${state}`, {
+    headers: { Cookie: world.people.B.sessionCookie },
   });
   assert.equal(landed.status, 201, JSON.stringify(landed.body));
   const bAfter = await connectionsOf("B");
@@ -210,9 +246,20 @@ test("AS GET /_ref/provider-auth/callback", async () => {
   const aBefore = await connectionsOf("A");
   const bBefore = await connectionsOf("B");
   const { db, hash, schema } = await rowsOf("B");
-  // The redirect arrives while B is the person signed in, and it carries A's state.
-  const landed = await json(`/_ref/provider-auth/callback?code=codeCallback&state=${state}`, {
+  const exchangedBefore = exchangedCodes.length;
+  // The redirect arrives while B is the person signed in, and it carries A's state: it is refused.
+  const refused = await json(`/_ref/provider-auth/callback?code=codeCallback&state=${state}`, {
     headers: { Cookie: world.people.B.sessionCookie },
+  });
+  assert.equal(refused.status, 403, JSON.stringify(refused.body));
+  assert.equal(refused.body?.error?.code, "provider_auth_session_mismatch");
+  assert.equal(exchangedCodes.length, exchangedBefore, "the provider's code was not exchanged");
+  assert.deepEqual(await connectionsOf("A"), aBefore, "nothing was saved for A");
+  assert.deepEqual(await connectionsOf("B"), bBefore, "nothing was saved for B");
+  assert.deepEqual(changedTables(hash, await hashPersonRows(db, schema, world.people.B.subject)), [], "none of B's rows changed");
+  // A's own session finishes it, and the connection is A's.
+  const landed = await json(`/_ref/provider-auth/callback?code=codeCallback&state=${state}`, {
+    headers: { Cookie: world.people.A.sessionCookie },
   });
   assert.equal(landed.status, 201, JSON.stringify(landed.body));
   const aAfter = await connectionsOf("A");

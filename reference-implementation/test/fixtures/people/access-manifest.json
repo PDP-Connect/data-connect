@@ -509,14 +509,15 @@
 			"evidence": "read",
 			"result": "cannot_drive",
 			"code": "protocol_credential",
-			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the provider state token (pas_…), stored with the signed-in person's subject when authorization was initiated; the redirect carries no session. Proof: test/people-provider-auth-callback.test.ts \"a provider callback attaches the connection to the person its state token was issued to, whoever is signed in\".",
+			"reason": "the route is entered with a protocol artifact (authorization or device code, token, consent challenge, provider state, pairing or enrollment code); the artifact's own stored record names the person it belongs to, and the replay cannot mint one. Keyed by the provider state token (pas_…), stored with the signed-in person's subject and the session that started the sign-in; the callback finishes only in that session. Proof: test/people-provider-auth-callback.test.ts \"a provider callback finishes only in the session that started it, and attaches the connection to that person\".",
 			"readAuthority": "pending:S2",
-			"keyedBy": "the provider state token (pas_…), stored with the signed-in person's subject when authorization was initiated; the redirect carries no session",
+			"keyedBy": "the provider state token (pas_…), stored with the signed-in person's subject and the session that started the sign-in; the callback finishes only in that session",
 			"proof": [
 				{
 					"file": "test/people-provider-auth-callback.test.ts",
-					"name": "a provider callback attaches the connection to the person its state token was issued to, whoever is signed in",
+					"name": "a provider callback finishes only in the session that started it, and attaches the connection to that person",
 					"asserts": [
+						"forwarded.status, 403",
 						"aOwn[0]?.includes(\"acct_of_A\")",
 						"bOwn.length, 0"
 					]

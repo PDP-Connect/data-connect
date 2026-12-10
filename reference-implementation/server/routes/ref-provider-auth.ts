@@ -160,6 +160,12 @@ export interface PendingAuthEntry {
   readonly expiresAt: string;
   readonly ownerSubjectId: string;
   /**
+   * Hash of the owner session that started this sign-in, or null when the install has no sign-in (owner auth off).
+   * The provider's redirect carries the `state` token and nothing else that names a person, so a link opened by
+   * someone else would otherwise finish under the person who started it. The callback needs the same session.
+   */
+  readonly ownerSessionIdHash: string | null;
+  /**
    * The exact `redirect_uri` sent to the provider's authorization endpoint
    * in `initiateAuthorization`. The callback recomputes a redirect_uri from
    * its own request (`buildCallbackRedirectUri`) and must match this stored
@@ -291,6 +297,8 @@ export interface MountRefProviderAuthContext {
   // Generates a cryptographically random state token. Prefix is "pas" (provider auth state).
   generateReferenceSecret: (prefix: string, bytes?: number) => string;
   generateSpineId: (prefix: string) => string;
+  /** Hash of the signed-in owner session on this request; null when there is none. */
+  getOwnerSessionIdHash: (req: unknown) => Promise<string | null>;
   getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
   now?: () => string;
@@ -597,6 +605,7 @@ export function mountRefProviderAuthInitiate(app: AppLike, ctx: MountRefProvider
           connectorId,
           createdAt: now,
           expiresAt,
+          ownerSessionIdHash: await ctx.getOwnerSessionIdHash(req),
           ownerSubjectId,
           redirectUri,
           releaseFence: release.fence,
@@ -701,6 +710,45 @@ async function rejectWithStateInvalid(ctx: MountRefProviderAuthContext, res: Rou
   return "rejected";
 }
 
+/**
+ * The provider's return came from a different session than the one that started the sign-in (or from none).
+ * The state is kept: the person who started it can still finish, and a stranger cannot cancel it by calling.
+ */
+async function rejectWithSessionMismatch(
+  ctx: MountRefProviderAuthContext,
+  res: RouteResponse,
+  pending: PendingAuthEntry
+): Promise<"rejected"> {
+  await emitCallbackAudit(ctx, res, {
+    connectorId: pending.connectorId,
+    error: errWithCode("provider_auth_session_mismatch"),
+    failureReason: "session_mismatch",
+    outcome: "failed",
+    ownerSubjectId: pending.ownerSubjectId,
+  });
+  ctx.pdppError(
+    res,
+    403,
+    "provider_auth_session_mismatch",
+    "This sign-in was started from a different session, so nothing was saved. Open DataConnect where you started it, or start connecting again."
+  );
+  return "rejected";
+}
+
+/** True when the sign-in exists and the request is not from the session that started it; the refusal is already sent. */
+async function refuseForeignSession(
+  ctx: MountRefProviderAuthContext,
+  req: RouteRequest,
+  res: RouteResponse,
+  pending: PendingAuthEntry | null
+): Promise<boolean> {
+  if (!pending || (await ctx.getOwnerSessionIdHash(req)) === pending.ownerSessionIdHash) {
+    return false;
+  }
+  await rejectWithSessionMismatch(ctx, res, pending);
+  return true;
+}
+
 async function rejectWithStateExpired(
   ctx: MountRefProviderAuthContext,
   res: RouteResponse,
@@ -777,8 +825,9 @@ interface ValidatedCallbackState {
   stateToken: string;
 }
 
-function validateCallbackStateAndCode(
+async function validateCallbackStateAndCode(
   ctx: MountRefProviderAuthContext,
+  req: RouteRequest,
   res: RouteResponse,
   params: CallbackParams,
   recomputedRedirectUri: string,
@@ -786,6 +835,11 @@ function validateCallbackStateAndCode(
 ): Promise<ValidatedCallbackState | "rejected"> {
   const { stateToken, code, providerError } = params;
   const pending = stateToken ? ctx.pendingAuthStore.get(stateToken) : null;
+
+  // Before anything reads or consumes the state: only the session that started the sign-in may finish it.
+  if (await refuseForeignSession(ctx, req, res, pending)) {
+    return "rejected";
+  }
 
   if (providerError) {
     return rejectWithProviderError(ctx, res, params, pending);
@@ -824,7 +878,7 @@ function validateCallbackStateAndCode(
     return rejectWithCodeMissing(ctx, res, stateToken, connectorId, ownerSubjectId);
   }
 
-  return Promise.resolve({ code, connectorId, now, ownerSubjectId, pending, stateToken });
+  return { code, connectorId, now, ownerSubjectId, pending, stateToken };
 }
 
 // The provider's return consumed this sign-in: each answer below says to start a new one.
@@ -1014,6 +1068,7 @@ export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProvider
       const hasForwardedOriginSignal = ctx.hasForwardedOriginSignal?.(req) ?? false;
       const validated = await validateCallbackStateAndCode(
         ctx,
+        req,
         res,
         params,
         recomputedRedirectUri,

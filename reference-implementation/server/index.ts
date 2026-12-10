@@ -7148,6 +7148,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     exchanger: providerAuthExchanger,
     generateReferenceSecret,
     generateSpineId,
+    getOwnerSessionIdHash: async (req: unknown) =>
+      ownerAuth.readOwnerSessionIdHash(req as Parameters<typeof ownerAuth.readOwnerSessionIdHash>[0]),
     getOwnerSubjectId,
     handleError,
     // A trusted proxy is not guaranteed to attach x-forwarded-host to every

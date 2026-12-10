@@ -572,8 +572,11 @@ test("callback via a trusted proxy without a forwarded-host header still matches
     // particular connection did not carry x-forwarded-host (e.g. the proxy's
     // callback route omits it, or the browser's redirect bypasses the proxy
     // hop that adds it). The peer is still trusted; nothing forged the
-    // request. The redirect_uri binding recorded at initiate must still hold.
-    const { status, body } = await fetchJson(`${asUrl}/_ref/provider-auth/callback?code=somecode&state=${stateToken}`);
+    // request. The redirect_uri binding recorded at initiate must still hold. The browser that signed in sends its
+    // session cookie on the provider's redirect, and the callback needs it: the sign-in is bound to that session.
+    const { status, body } = await fetchJson(`${asUrl}/_ref/provider-auth/callback?code=somecode&state=${stateToken}`, {
+      headers: { Cookie: session },
+    });
 
     assert.equal(
       status,
