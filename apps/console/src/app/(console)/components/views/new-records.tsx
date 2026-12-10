@@ -155,7 +155,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
         )}
         {more ? (
           <a className="rr-g-row__more hover:underline" href={entry.connectionId ? `/explore?connection=${encodeURIComponent(entry.connectionId)}` : "/explore"}>
-            <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry, twice.has(entry.connectorId)), partial)}</span>
+            <span className="rr-g-second">{homeMoreRecords(more, moreFromName(sources, entry, twice.has(entry.connectorId)), partial, language)}</span>
           </a>
         ) : null}
       </Fragment>
