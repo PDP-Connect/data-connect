@@ -820,7 +820,7 @@ test("on a request page Allow waits for the person's tick too, and the tick is a
  const {JSDOM}=createRequire(import.meta.url)("jsdom") as {JSDOM:new(html:string,options:{runScripts:string})=>{window:Win}};
  const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
  const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>"href" in a?`<a href="${a.href}">${a.label}</a>`:`<form action="${a.action}"><button>${a.label}</button></form>`).join("")};
- const {review:_review,reviewRevision:_revision,...single}=structuredClone(PENDING);
+ const single=Object.fromEntries(Object.entries(structuredClone(PENDING)).filter(([key])=>key!=="review"&&key!=="reviewRevision"));
  const batch={
   batch:true,
   request:{client:{client_id:"example-client",client_display:{name:"Example App"}},selection:{}},
