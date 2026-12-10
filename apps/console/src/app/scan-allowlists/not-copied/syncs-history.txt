@@ -1,0 +1,6 @@
+# Files in syncs-history that still break "not-copied". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/syncs/[runId]/one-sync-model.ts
+apps/console/src/app/(console)/syncs/[runId]/one-sync-view.tsx
+apps/console/src/app/(console)/syncs/daily-syncs-view.tsx
+apps/console/src/app/(console)/syncs/day/sync-day-view.tsx
+apps/console/src/app/(console)/syncs/syncs-demo.ts
