@@ -7,17 +7,19 @@ import { steam, steamRun } from "./kit.ts"
 
 // This is a reverse proxy address forwarded by the browser, not a running tunnel.
 const publicOrigin = "https://data.scene.example"
+// The practice desktop has no background service, so the connect page says one cause once in place of its steps.
+const serviceNotRunning = "DataConnect isn’t running on this computer."
 const assistantPath = "/connect-an-app?app=chatgpt"
 const assistantPage = (expect: string) => [{ path: assistantPath, expect }]
 
 export const redesignScenes = [
   defineScene({
     id: "assistant-address-unreachable",
-    title: "Connect ChatGPT: the address works only on this computer",
+    title: "Connect ChatGPT: the practice desktop's service is not running, so the page says that and shows no address steps",
     steps: [],
     pages: [{
       path: "/connect-an-app?app=chatgpt",
-      expect: "Get an address ChatGPT can reach",
+      expect: serviceNotRunning,
       expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "DataConnect isn’t running on this computer", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
     }],
   }),
@@ -35,10 +37,10 @@ export const redesignScenes = [
   defineScene({
     id: "assistant-waiting",
     advertisedOrigin: publicOrigin,
-    title: "Connect ChatGPT: a public address forwarded, waiting for the assistant",
+    title: "Connect ChatGPT: a public address forwarded, and the practice desktop's service is not running",
     publicOrigin,
     steps: [],
-    pages: assistantPage("Waiting for ChatGPT to ask"),
+    pages: assistantPage(serviceNotRunning),
   }),
   defineScene({
     id: "assistant-forwarded-address",
@@ -46,7 +48,7 @@ export const redesignScenes = [
     advertisedOrigin: publicOrigin,
     steps: [],
     pages: [
-      { path: assistantPath, expect: `${publicOrigin}/mcp` },
+      { path: assistantPath, expect: serviceNotRunning },
       { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp` },
     ],
   }),
