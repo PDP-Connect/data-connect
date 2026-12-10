@@ -235,3 +235,42 @@ test("a hosted client document's delete is refused by what is stored, not by the
 	assert.equal(removed.status, 200);
 	assert.equal(await statusOf(grantA), "revoked", "A's own approval ended with the document");
 });
+
+const issuer = "https://issuer.example";
+
+for (const [how, suffix] of [
+	["a query string", (id: string) => `/oauth/client-metadata/${id}?v=1`],
+	["a bare question mark", (id: string) => `/oauth/client-metadata/${id}?`],
+	["a second slash before the id", (id: string) => `/oauth/client-metadata//${id}`],
+] as const) {
+	test(`a hosted client document's delete is refused while another person approved the app under an id with ${how}`, async (t) => {
+		const { A, B } = world.people;
+		const { clientId, documentId } = await createHostedApp(t, "A");
+		const grantA = await approveAppFor("A", clientId);
+		const variant = `${issuer}${suffix(documentId)}`;
+		const grantB = await approveAppFor("B", variant);
+		assert.equal(await statusOf(grantB), "active", "control: B's approval under the variant is live");
+
+		const remove = () =>
+			fetch(`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, {
+				headers: { Cookie: A.sessionCookie, "X-Forwarded-Host": "issuer.example", "X-Forwarded-Proto": "https" },
+				method: "DELETE",
+			});
+		const refused = await remove();
+		const text = await refused.text();
+		assert.equal(refused.status, 409, text);
+		assert.equal(await statusOf(grantB), "active", "B's approval survives");
+		assert.equal(await statusOf(grantA), "active", "a refused delete ends none of A's approvals either");
+		assert.equal(
+			(await sqlAll("SELECT 1 FROM cimd_client_documents WHERE document_id = ?", [documentId])).length,
+			1,
+			"the document stays, so B's app still resolves"
+		);
+
+		assert.equal(await revokeAsOwner(grantB, B.ownerToken), 200);
+		const removed = await remove();
+		await removed.arrayBuffer();
+		assert.equal(removed.status, 200);
+		assert.equal(await statusOf(grantA), "revoked", "A's own approval ended with the document");
+	});
+}
