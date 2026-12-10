@@ -130,10 +130,13 @@ test("one prompt and one button ask for the password everywhere, and the native 
   for (const file of [`${HERE}remote-access-setting.tsx`, `${HERE}../connect/connect-page.tsx`]) {
     const source = await readFile(file, "utf8")
     assert.match(source, /PASSWORD_PROMPT/)
-    assert.match(source, /PASSWORD_EFFECT/, "every place that asks for a password says what choosing one does")
     assert.match(source, /CHOOSE_PASSWORD/)
     assert.doesNotMatch(source, /DataConnect made a password|Choose your own password|Set password/)
   }
+  // The first password in Remote access never says what choosing one does to other sign-ins (the behavior is
+  // pinned in remote-access-password.test.ts); the Connect step says it only when another sign-in exists.
+  assert.doesNotMatch(await readFile(`${HERE}remote-access-setting.tsx`, "utf8"), /PASSWORD_EFFECT/)
+  assert.match(await readFile(`${HERE}../connect/connect-page.tsx`, "utf8"), /PASSWORD_EFFECT/, "the Connect step says what choosing one does")
   for (const file of [`${HERE}owner-password-setting.tsx`, `${HERE}people/before-invite-check.tsx`]) {
     assert.match(await readFile(file, "utf8"), /CHOOSE_PASSWORD/, `${file} asks with the shared button`)
   }
