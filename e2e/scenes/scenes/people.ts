@@ -277,9 +277,16 @@ export const peopleScenes = [
   defineScene({
     id: "accept-intro-open",
     title: "Joining: the invitation's first page with what the privacy words mean opened",
-    notReached: "The invitation has no fold to open on integration: the approved 'What that means' block is not built.",
     steps: [admin, invite("maya", "Maya Rivera")],
-    pages: [{ name: "intro-open", path: inviteLink("maya"), signedOut: true, expect: "Whoever controls the server could get at what it stores." }],
+    pages: [{
+      name: "intro-open",
+      path: inviteLink("maya"),
+      signedOut: true,
+      // The fold is a button with a marker, as the approval page's "What happens to data it has read".
+      actions: [{ role: "button", name: "What that means" }],
+      expect: "DataConnect gives Sam Rivera no page for reading your data.",
+      also: ["The sign-in service you use to get in could also get at what is stored here."],
+    }],
   }),
   defineScene({
     id: "accept-method",
@@ -319,6 +326,8 @@ export const peopleScenes = [
         { fill: "Password", text: MAYA_PASSWORD },
       ],
       press: "Continue",
+      // Continue is greyed until the code is saved, and says so above itself.
+      also: ["Tick “I saved it” first."],
       expect: "Save your recovery code",
     }],
   }),
@@ -369,7 +378,7 @@ export const peopleScenes = [
     id: "signin-several",
     title: "Sign in: several people on this server",
     steps: household,
-    pages: [{ path: "/owner/login", signedOut: true, expect: "Sign-in name" }],
+    pages: [{ path: "/owner/login", signedOut: true, expect: "Sign-in name", also: ["Need an invite? Ask an admin."], absent: ["person who manages", "whoever installed"] }],
   }),
   defineScene({
     id: "signin-away",
@@ -396,7 +405,7 @@ export const peopleScenes = [
     id: "recover-password",
     title: "Forgot password: choose a new one with the recovery code",
     steps: household,
-    pages: [{ path: "/owner/recover", signedOut: true, expect: "Enter your recovery code and choose a new password." }],
+    pages: [{ path: "/owner/recover", signedOut: true, expect: "Enter your recovery code and choose a new password.", also: ["Use your recovery code", "Ask an admin"], absent: ["person who manages", "whoever installed"] }],
   }),
 
   // How people sign in (the sign-in service)
@@ -404,7 +413,13 @@ export const peopleScenes = [
     id: "provider-empty",
     title: "How people sign in: no sign-in service yet",
     steps: [steam("a", steamRun(2)), admin],
-    pages: [{ path: "/settings/how-people-sign-in", heading: "How people sign in", expect: "Provider address" }],
+    pages: [{
+      path: "/settings/how-people-sign-in",
+      heading: "How people sign in",
+      expect: "Provider address",
+      also: ["Set one in Remote access first.", "as “Continue with the name you type”."],
+      absent: ["Set one first.", "<name>"],
+    }],
   }),
   defineScene({
     id: "provider-tested",
@@ -451,6 +466,7 @@ export const peopleScenes = [
     pages: [{
       path: "/settings/how-people-sign-in",
       actions: [{ open: `Change ${SERVICE.label} settings` }, { fill: "Provider address", text: "https://new-sign-in.hearth.example" }],
+      also: [`${SERVICE.label} is on, but this server has no address people can reach it at yet`],
       expect: "Before you change these settings, each of these people needs to add a password or be removed.",
     }],
   }),
@@ -473,7 +489,7 @@ export const peopleScenes = [
     id: "my-signin",
     title: "My sign-in, for an invited person",
     steps: [admin, invite("maya", "Maya Rivera"), join("maya", "maya", MAYA_PASSWORD)],
-    pages: [{ path: "/settings/password-and-sign-in", signedInAs: "maya", expect: "Password and sign-in" }],
+    pages: [{ path: "/settings/password-and-sign-in", signedInAs: "maya", heading: "My sign-in", expect: "Shown in your account menu, to the people here, and on invitations you send." }],
   }),
   defineScene({
     id: "remote-access-admin",
@@ -485,8 +501,8 @@ export const peopleScenes = [
   // Pausing and removing a person
   defineScene({
     id: "pause-person",
-    title: "Pause a person: the question, and a person already paused",
-    steps: [...household, { personAccess: { action: "pause", person: "jo" } }],
+    title: "Pause a person: the question, then the person paused",
+    steps: household,
     pages: [
       {
         path: people,
@@ -494,13 +510,21 @@ export const peopleScenes = [
         actions: [{ role: "button", name: "More actions for Maya Rivera" }, { role: "menuitem", name: "Pause" }],
         expect: "Pause Maya Rivera?",
       },
-      { path: people, name: "paused", expect: "Let back in" },
+      {
+        // The same press the person makes: open the question for Maya, then confirm it. Only Maya is paused afterwards.
+        path: people,
+        name: "paused",
+        changesWorld: true,
+        actions: [{ role: "button", name: "More actions for Maya Rivera" }, { role: "menuitem", name: "Pause" }, { role: "button", name: "Pause Maya Rivera" }],
+        also: ["Paused", "Let back in"],
+        expect: "Let back in",
+      },
     ],
   }),
   defineScene({
     id: "remove-person",
-    title: "Remove a person: the question, and a person being removed",
-    steps: [...household, { personAccess: { action: "remove", person: "jo" } }],
+    title: "Remove a person: the question, then the person being removed",
+    steps: household,
     pages: [
       {
         path: people,
@@ -508,7 +532,14 @@ export const peopleScenes = [
         actions: [{ role: "button", name: "More actions for Maya Rivera" }, { role: "menuitem", name: "Remove" }],
         expect: "Remove Maya Rivera?",
       },
-      { path: people, name: "removed", expect: "Being removed" },
+      {
+        path: people,
+        name: "removed",
+        changesWorld: true,
+        actions: [{ role: "button", name: "More actions for Maya Rivera" }, { role: "menuitem", name: "Remove" }, { role: "button", name: "Remove Maya Rivera" }],
+        also: ["Being removed", "Bring back"],
+        expect: "Being removed",
+      },
     ],
   }),
 
