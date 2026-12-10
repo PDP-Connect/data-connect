@@ -22,10 +22,12 @@ export async function loadActivity(params: Record<string,string | undefined>) {
         const selected = activityClientIds(apps, params.app);
         history.data = history.data.filter(row => selected.has(row.client_id));
         history.changes = history.changes.filter(row => selected.has(row.client_id));
+        history.looks = history.looks.filter(row => selected.has(row.client_id));
       }
       if (params.connection_id) {
         history.data = history.data.map(row=>{ const sources = row.sources.filter(source=>source.connection_id===params.connection_id); return {...row,sources,reads:sources.reduce((n,s)=>n+s.reads,0),across_sources:0}; }).filter(row=>row.reads);
         history.changes = history.changes.filter(row=>row.connection_id===params.connection_id);
+        history.looks = [];
       }
     }
     return { history, apps, sources: historyPracticeSources(), removals: [], removalsTruncated: false, offset, language, zone: offset, now };
@@ -42,12 +44,13 @@ export async function loadActivity(params: Record<string,string | undefined>) {
   ]);
   const page = history.mode === "days" ? connectorRemovalPage({
     removals: definitionRemovals.removals, truncated: definitionRemovals.truncated,
-    appDays: [...history.data.map(row => row.day), ...history.changes.map(row => row.day)],
+    appDays: [...history.data.map(row => row.day), ...history.changes.map(row => row.day), ...history.looks.map(row => row.day)],
     appBefore: history.before_day, appFirst: history.first_day, before: params.before, last, zone, days,
   }) : null;
   if (page && history.mode === "days") {
     history.data = history.data.filter(row => row.day >= page.cutoff);
     history.changes = history.changes.filter(row => row.day >= page.cutoff);
+    history.looks = history.looks.filter(row => row.day >= page.cutoff);
     history.before_day = page.beforeDay;
     history.first_day = page.firstDay;
     history.has_more = page.beforeDay !== null;
@@ -58,6 +61,7 @@ export async function loadActivity(params: Record<string,string | undefined>) {
     const selected = activityClientIds(apps, params.app);
     history.data = history.data.filter(row => selected.has(row.client_id));
     history.changes = history.changes.filter(row => selected.has(row.client_id));
+    history.looks = history.looks.filter(row => selected.has(row.client_id));
   }
   return { history, apps, sources, removals: page?.removals ?? [], removalsTruncated: definitionRemovals.truncated, offset, language, zone, now };
 }

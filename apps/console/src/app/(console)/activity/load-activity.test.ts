@@ -6,7 +6,7 @@ import {buildAppPractice} from "../apps/app-practice.ts";
 const registration=buildAppPractice("mixed").registrations[0]!;
 let query: Record<string,unknown>={};
 let viewerZone: string | number = 120;
-mock.module("../lib/ref-client.ts",{exports:{listAppAccess:async()=>({data:[registration]}),listAppHistory:async(input:Record<string,unknown>)=>{query=input;return {mode:"days",identities:[{...registration,client_id:"https://chatgpt.com/metadata/repeat",sources:[]},{...registration,client_id:"cli_lookalike",domain_control_verified:false,sources:[]},{...registration,client_id:"never-allowed",client_name:"Claude",return_host:"claude.ai",sources:[]}],data:[registration.client_id,"https://chatgpt.com/metadata/repeat","cli_lookalike","never-allowed"].map(client_id=>({day:"2026-11-25",client_id,reads:3,across_sources:3,sources:[],permission_refusals:0,last_at:"2026-11-25T12:00:00.000Z"})),changes:[],has_more:false,next_cursor:null};}}});
+mock.module("../lib/ref-client.ts",{exports:{listAppAccess:async()=>({data:[registration]}),listAppHistory:async(input:Record<string,unknown>)=>{query=input;return {mode:"days",identities:[{...registration,client_id:"https://chatgpt.com/metadata/repeat",sources:[]},{...registration,client_id:"cli_lookalike",domain_control_verified:false,sources:[]},{...registration,client_id:"never-allowed",client_name:"Claude",return_host:"claude.ai",sources:[]}],data:[registration.client_id,"https://chatgpt.com/metadata/repeat","cli_lookalike","never-allowed"].map(client_id=>({day:"2026-11-25",client_id,reads:3,across_sources:3,sources:[],permission_refusals:0,last_at:"2026-11-25T12:00:00.000Z"})),changes:[],looks:[registration.client_id,"cli_lookalike"].map(client_id=>({id:`look-${client_id}`,client_id,grant_id:null,day:"2026-11-25",at:"2026-11-25T12:00:00.000Z"})),has_more:false,next_cursor:null};}}});
 mock.module("../history/server-day.ts",{exports:{readPersonLanguage: async () => "en-US", readPersonOffset:async()=>120, readPersonDateSettings: async () => ({ language: "en-US", zone: viewerZone })}});
 mock.module("../history/load-sources.ts",{exports:{loadHistorySources:async()=>[]}});
 const removalQueries: string[]=[];
@@ -22,6 +22,8 @@ test("app filtering keeps to one identity document's reads, never another docume
   assert.equal(result.history.mode,"days");
   assert.equal(result.history.data.length,1);
   assert.equal(query.client_ids,undefined);
+  // The same filter keeps one app's look at what it can read, not a lookalike's.
+  assert.deepEqual(result.history.mode==="days" ? result.history.looks.map(look=>look.client_id) : [],[registration.client_id]);
 });
 test("Activity uses the named viewer zone for both the list query and its date settings", async (t) => {
   const { loadActivity } = await import("./load-activity.ts");

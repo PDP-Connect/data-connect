@@ -13,9 +13,13 @@ import { appDayHref, ReadDayLines } from "../../activity/activity-view.tsx";
 import { dayLabel } from "../../history/day-cut.ts";
 import type { NamedAppDay } from "../../history/history-apps.ts";
 import type { HistorySource } from "../../history/source-names.ts";
-export function recentReadingEmptyLine(app?: Pick<AppAccess, "state" | "lastRead">) {
+export function recentReadingEmptyLine(app?: Pick<AppAccess, "state" | "lastRead" | "lastLooked">) {
   if (!app || app.lastRead) {
     return "No recent reading to show.";
+  }
+  // An app that asked what it can read has made a call: it has read no records, which is not "has not read anything".
+  if (app.lastLooked) {
+    return "It has looked at what it can read, but has read no records yet.";
   }
   return app.state === "stopped" ? "No reading is recorded from when it had access." : "It has not read anything yet.";
 }
@@ -42,7 +46,7 @@ export function RecentReading({
   /** The browser's named zone, when it reported one; `offset` otherwise. */
   timeZone?: string | undefined;
   demo?: string;
-  app?: Pick<AppAccess,"state"|"lastRead"|"hrefId">;
+  app?: Pick<AppAccess,"state"|"lastRead"|"lastLooked"|"hrefId">;
 }) {
   // One reading of the clock for this view, unless the page sent the moment it was read.
   const [shownAt] = useState(() => Date.now());

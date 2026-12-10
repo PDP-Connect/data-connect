@@ -1276,13 +1276,29 @@ test("Home uses the same later client-attributed read as Apps even without a gra
   const { applyAppReading } = await import("../../apps/app-reading.ts");
   const { appReadsPhrase } = await import("../../apps/app-rows.tsx");
   const inputs = base({grants:[grant("a","Atlas")]});
-  const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",sources:[]}];
+  const lastReads = [{client_id:"Atlas",last_at:"2026-11-24T11:30:00.000Z",looked_at:null,sources:[]}];
   const projectedApps = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads));
   const app = projectedApps.find(row=>row.name==="Atlas")!;
   const home = buildHomeViewModel({ ...(withApps(inputs,{projectedApps})), language: "en-US" }).apps.find(row=>row.name==="Atlas")!;
   assert.equal(app.lastRead,lastReads[0]!.last_at);
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime(),PERSON));
   assert.equal(home.reads,appReadsPhrase(app));
+});
+test("Home says an app looked at what it can read, and keeps 'never read' for an app that made no call", async () => {
+  const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
+  const { applyAppReading } = await import("../../apps/app-reading.ts");
+  const { appHomeReadingLine } = await import("../../apps/app-access-words.ts");
+  const inputs = base({grants:[grant("a","Atlas"),grant("b","Beacon")]});
+  const lastReads = [{client_id:"Atlas",last_at:null,looked_at:"2026-11-24T11:30:00.000Z",sources:[]}];
+  const projectedApps = groupGrantAccessByApp(appsReadsOf(inputs).appRegistrations!,NOW.getTime()).map(app=>applyAppReading(app,lastReads,NOW.getTime()));
+  const apps = buildHomeViewModel({ ...(withApps(inputs,{projectedApps})), language: "en-US" }).apps;
+  const atlas = apps.find(row=>row.name==="Atlas")!;
+  const beacon = apps.find(row=>row.name==="Beacon")!;
+  assert.equal(atlas.lastRead,null);
+  assert.equal(atlas.lastLooked,"30 minutes ago");
+  assert.equal(appHomeReadingLine(atlas.reads,atlas.lastRead,atlas.lastLooked ?? null),`${atlas.reads} · Looked at what it can read 30 minutes ago · no records read yet`);
+  assert.equal(beacon.lastLooked ?? null,null);
+  assert.equal(appHomeReadingLine(beacon.reads,beacon.lastRead,beacon.lastLooked ?? null),`${beacon.reads} · Has not read anything yet`);
 });
 test("Home counts apps the way Apps does: each verified document is an app, and a lookalike stays apart", async () => {
   const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");

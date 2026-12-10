@@ -245,7 +245,7 @@ export function buildAppPractice(demo: string) {
   const readingHistory: AppHistory = {mode:"days", data:apps.flatMap(app=>{
     const history=appPractice(!app.lastRead || demo === "app-never-read" || app.state !== "reading" ? "unread" : "app",-new Date().getTimezoneOffset(),app.lastRead ? Date.parse(app.lastRead) : now,app.sourceAccess);
     return history.mode === "days" ? history.data.map(row=>({...row,client_id:app.clientIds[0] ?? row.client_id})) : [];
-  }),changes:[],identities:[],has_more:false,next_cursor:null};
+  }),changes:[],looks:[],identities:[],has_more:false,next_cursor:null};
   // A pending registration has no past permission to show as stopped.
   return {
     registrations: data,

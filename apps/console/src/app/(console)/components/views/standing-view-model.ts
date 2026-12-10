@@ -150,6 +150,8 @@ export interface HomeAppRow {
   href: string;
   id: string;
   lastRead: string | null;
+  /** When the app last asked what it can read, in the person's words; set only by the projected app list. */
+  lastLooked?: string | null;
   endSoon?: string;
   name: string;
   reads: string;
@@ -499,6 +501,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
         name: app.name,
         reads: reads?.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
         lastRead: reads?.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime(), person) : relativeWhen(app.lastRead, input.now, person),
+        lastLooked: reads?.projectedApps && app.lastLooked ? formatAppLastRead(app.lastLooked, input.now.getTime(), person) : null,
         ...(endSoon ? { endSoon } : {}),
       };
     });

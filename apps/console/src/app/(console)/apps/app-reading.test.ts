@@ -75,7 +75,7 @@ test("a service-only read does not claim which of two accounts was read", () => 
 test("the last-read projection updates app and source timestamps", () => {
   const app = buildAppPractice("app-one").apps[0]!;
   const source = app.sourceAccess[0]!;
-  const updated = applyAppReading(app,[{client_id:app.clientIds[0]!,last_at:at,sources:[{
+  const updated = applyAppReading(app,[{client_id:app.clientIds[0]!,last_at:at,looked_at:null,sources:[{
     source_id:source.source.connector_id!,source_kind:"connector",connection_id:source.source.connection_id,last_at:at,
   }]}]);
   assert.equal(updated.lastRead,at);

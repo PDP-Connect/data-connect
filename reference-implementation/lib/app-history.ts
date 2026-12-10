@@ -23,9 +23,20 @@ export interface AppReadEntry {
   occurrences?: number;
   refused: boolean; reason: string | null;
 }
-export type AppHistory = (HistoryList<AppReadDay, "days"> & { changes: AccessChange[]; identities: AppAccess[] }) | (HistoryList<AppReadEntry, "reads"> & { discovery?: AppReadEntry[] });
+/**
+ * One approval's newest call that asked what the app can read (the schema, stream list, connector list or stream
+ * metadata). It reads no records. One per approval, whatever the number of calls; `day` is the day of that newest call.
+ */
+export interface AppLook { id: string; client_id: string; grant_id: string | null; day: string; at: string }
+export type AppHistory = (HistoryList<AppReadDay, "days"> & { changes: AccessChange[]; identities: AppAccess[]; looks: AppLook[] }) | (HistoryList<AppReadEntry, "reads"> & { discovery?: AppReadEntry[] });
 export interface AppLastRead {
   client_id: string; last_at: string | null;
+  /**
+   * The newest call (across this person's own approvals of the app) that asked what the app can read: the schema,
+   * stream list, connector list or stream metadata. Such a call reads no records, so it never moves `last_at`.
+   * Null: the app made none.
+   */
+  looked_at: string | null;
   sources: { source_id: string; source_kind: string | null; connection_id: string | null; last_at: string | null }[];
 }
 /** Discovery describes available data rather than disclosing its contents. */
@@ -106,6 +117,13 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
   const day = historyDaySql("e.occurred_at", backend, input.offset, input.time_zone);
   const disclosure = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
   const refusal = `e.event_type='query.rejected' AND ${reason} IN (${PERMISSION_REFUSALS.map(value => `'${value}'`).join(",")})`;
+  // The newest such call per approval over the whole range, so a call is listed once, on its newest day, and an older day's
+  // page does not list the same approval again. A data source filter hides them: they are not about one data source.
+  const looksOf = input.connection_id ? [] : (await historyRows<{ grant_id: string | null; client_id: string; at: string; day: string }>(`SELECT e.grant_id AS grant_id, ${client} AS client_id,
+    MAX(e.occurred_at) AS at, ${historyDaySql("MAX(e.occurred_at)", backend, input.offset, input.time_zone)} AS day
+    ${from} WHERE ${where} AND e.event_type='disclosure.served' AND coalesce(${shape},'') IN (${DISCOVERY_SHAPES.map(value=>`'${value}'`).join(",")})
+    GROUP BY e.grant_id, ${client}`, values, backend, query))
+    .map((row): AppLook => ({ id: `look-${row.grant_id ?? row.client_id}`, client_id: String(row.client_id), grant_id: row.grant_id, day: String(row.day), at: String(row.at) }));
   let page: { dates: string[]; selected: string[]; ids: string[]; where: string; values: unknown[] } | undefined;
   if (input.days !== undefined) {
     // Changes are assigned to the day of the newest event for each decision.
@@ -122,6 +140,8 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     UNION ALL
     SELECT ${latestDay} AS day, client_id FROM relevant WHERE is_read=0 GROUP BY trace_id, client_id, decision`,
       values, backend, query);
+    // A day on which an approval last looked at what its app can read is a day with something to show.
+    for (const look of looksOf) occupied.push({ day: look.day, client_id: look.client_id });
     const dates = [...new Set(occupied.map(row=>row.day))].sort().reverse();
     const selected = dates.filter(value=>!input.before || value<input.before).slice(0,input.days);
     const bounds = appHistorySql({ ...input, first:selected.at(-1) ?? input.last, last:selected[0] ?? input.last }, backend, subjectId);
@@ -172,7 +192,8 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     else if (source && !existing.sources?.some(row=>JSON.stringify(row)===JSON.stringify(source))) existing.sources?.push(source);
   }
   const decisions = [...byDecision.values()];
-  const ids = page?.ids ?? [...new Set([...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id)))];
+  const ids = page?.ids ?? [...new Set([...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id), looksOf.map(row=>row.client_id)))];
+  const looks = looksOf.filter(look => !page || page.selected.includes(look.day)).sort((a,b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
   const metadata = ids.length ? await historyRows<{client_id: string; metadata_json: unknown}>(`SELECT client_id, metadata_json FROM oauth_clients WHERE client_id IN (${ids.map(()=>"?").join(",")})`,ids,backend,query) : [];
   // The same evidence Apps uses: a trust signal the server stored on one of this person's grants for the client.
   const signals = ids.length ? await historyRows<{client_id: string; trust_signal_json: unknown}>(`SELECT client_id, trust_signal_json FROM grants WHERE subject_id = ? AND trust_signal_json IS NOT NULL AND client_id IN (${ids.map(()=>"?").join(",")})`,[subjectId,...ids],backend,query) : [];
@@ -184,16 +205,16 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     return { client_id: id, client_name: typeof data.client_name === "string" ? data.client_name : "", return_host: host, return_host_from: returnHostFrom(data.redirect_uris, null), returns_to_this_computer: host !== null && ["localhost","127.0.0.1","[::1]"].includes(host), domain_control_verified: hasDomainControlEvidence(id,null,recorded) || signals.some(row=>row.client_id===id && hasDomainControlEvidence(id,row.trust_signal_json)), sources: [], reads_last_7_days: 0 };
   });
   const allData=[...days.values()].sort((a,b)=>b.day.localeCompare(a.day) || (b.last_at ?? "").localeCompare(a.last_at ?? "") || a.client_id.localeCompare(b.client_id));
-  const dates=page?.dates ?? [...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day)])].sort().reverse();
+  const dates=page?.dates ?? [...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day),...looksOf.map(row=>row.day)])].sort().reverse();
   const eligible=dates.filter(day=>!input.before || day<input.before);
   if(input.days !== undefined && (!Number.isInteger(input.days) || input.days<1 || input.days>366)) throw new HistoryInputError("Invalid day page size");
   const selected=page?.selected ?? eligible;
   const hasMore=selected.length<eligible.length;
-  return { mode:"days", identities, data:allData.filter(row=>selected.includes(row.day)),changes:decisions.filter(row=>selected.includes(row.day)),has_more:hasMore,next_cursor:null,
+  return { mode:"days", identities, data:allData.filter(row=>selected.includes(row.day)),changes:decisions.filter(row=>selected.includes(row.day)),looks:looks.filter(row=>selected.includes(row.day)),has_more:hasMore,next_cursor:null,
     ...(input.days ? {first_day:dates.at(-1) ?? null,before_day:hasMore ? selected.at(-1) ?? null : null} : {}) };
 }
 
-type ReadingRow = {client_id:string|null;source_id:string|null;source_kind:string|null;connection_id:string|null;grant_id:string|null;event_connection:string|null;grant_subject:string|null;last_at:string|null;grant_at:string};
+type ReadingRow = {client_id:string|null;source_id:string|null;source_kind:string|null;connection_id:string|null;grant_id:string|null;event_connection:string|null;grant_subject:string|null;last_at:string|null;looked_at:string|null;grant_at:string};
 
 /**
  * The reading rows from the combination index (`SERVED_COMBINATION_INDEX_NAME`), with the same columns, filters and
@@ -220,11 +241,14 @@ function combinationReadingSql(input: AppHistoryInput, subjectId: string): { sql
   // A key column holds `v` + the value, or `n` for NULL, so an empty string stays a value (as it was when grouped by the column itself).
   const val = (index: number) => `CASE WHEN left(c.k${index}, 1) = 'v' THEN substr(c.k${index}, 2) END`;
   const sameKey = keyOf("e").map((expression, index) => `${expression} = c.${columns[index]}`).join(" AND ");
-  let scope = `client_id IS NOT NULL AND ${notInternalOwnerClient("client_id", 4)} AND shape NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
+  let clientScope = `client_id IS NOT NULL AND ${notInternalOwnerClient("client_id", 4)}`;
   if (input.client_ids?.length) {
     params.push(input.client_ids);
-    scope += ` AND client_id = ANY($${params.length}::text[])`;
+    clientScope += ` AND client_id = ANY($${params.length}::text[])`;
   }
+  // A call that asked what the app can read is the app's own, whichever data source it named: only the app filter applies.
+  const lookScope = `${clientScope} AND shape IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
+  let scope = `${clientScope} AND shape NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
   if (input.connection_id) {
     params.push(input.connection_id);
     scope += ` AND (source_id = $${params.length} OR connection_id = $${params.length})`;
@@ -242,7 +266,7 @@ function combinationReadingSql(input: AppHistoryInput, subjectId: string): { sql
       ORDER BY ${tuple("e")}, e.occurred_at DESC LIMIT 1) n
   )
   SELECT client_id, source_id, source_kind, connection_id, grant_id, event_connection, grant_subject,
-    MAX(CASE WHEN ${scope} THEN at END) AS last_at, MAX(at) AS grant_at
+    MAX(CASE WHEN ${scope} THEN at END) AS last_at, MAX(CASE WHEN ${lookScope} THEN at END) AS looked_at, MAX(at) AS grant_at
   FROM (
     SELECT coalesce(${val(2)}, g.client_id) AS client_id,
       coalesce(${val(3)}, ${val(7)}, ${val(4)}) AS source_id,
@@ -290,17 +314,20 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
   let appScope = `${client} IS NOT NULL AND ${notInternalOwnerClient(client)}`;
   const sourceValues: unknown[] = [...INTERNAL_OWNER_CLIENT_IDS];
   if (input.client_ids?.length) { appScope += ` AND ${client} IN (${input.client_ids.map(()=>"?").join(",")})`; sourceValues.push(...input.client_ids); }
+  // A call that asked what the app can read is the app's own, whichever data source it named: only the app filter applies.
+  const lookScope = `e.event_type='disclosure.served' AND coalesce(${shape},'') IN (${DISCOVERY_SHAPES.map(value=>`'${value}'`).join(",")}) AND ${client} IS NOT NULL AND ${notInternalOwnerClient(client)}${input.client_ids?.length ? ` AND ${client} IN (${input.client_ids.map(()=>"?").join(",")})` : ""}`;
+  const lookValues: unknown[] = [...INTERNAL_OWNER_CLIENT_IDS, ...(input.client_ids ?? [])];
   if (input.connection_id) { appScope += ` AND (${source}=? OR ${connection}=?)`; sourceValues.push(input.connection_id,input.connection_id); }
   const sourceSql = (clientPredicate: string) => `SELECT ${client} AS client_id, ${source} AS source_id, ${sourceKind} AS source_kind,
     ${connection} AS connection_id, e.grant_id, e.connector_instance_id AS event_connection, g.subject_id AS grant_subject,
-    MAX(CASE WHEN ${eligible} AND ${appScope} THEN e.occurred_at END) AS last_at, MAX(e.occurred_at) AS grant_at ${from}
+    MAX(CASE WHEN ${eligible} AND ${appScope} THEN e.occurred_at END) AS last_at, MAX(CASE WHEN ${lookScope} THEN e.occurred_at END) AS looked_at, MAX(e.occurred_at) AS grant_at ${from}
     WHERE e.occurred_at>=? AND e.occurred_at<? AND (e.subject_id=? OR g.subject_id=?) AND e.event_type='disclosure.served' AND ${clientPredicate}
     GROUP BY ${client}, ${source}, ${sourceKind}, ${connection}, e.grant_id, e.connector_instance_id, g.subject_id`;
-  const sourceParams=[...sourceValues,first,end,subjectId,subjectId];
+  const sourceParams=[...sourceValues,...lookValues,first,end,subjectId,subjectId];
   const rows = await historyRows<ReadingRow>(
     backend === "sqlite" ? `${sourceSql("e.client_id IS NOT NULL")} UNION ALL ${sourceSql("e.client_id IS NULL AND e.grant_id IS NOT NULL")}` : sourceSql("1=1"),
     backend === "sqlite" ? [...sourceParams,...sourceParams] : sourceParams,backend,heavy);
-  const apps = new Map(latest.map(row=>({client_id:row.client_id,last_at:[row.direct_at,row.fallback_at].filter((at): at is string=>Boolean(at)).sort().at(-1) ?? null,sources:[]} as AppLastRead)).filter(row=>row.last_at).map(row=>[row.client_id,row]));
+  const apps = new Map(latest.map(row=>({client_id:row.client_id,last_at:[row.direct_at,row.fallback_at].filter((at): at is string=>Boolean(at)).sort().at(-1) ?? null,looked_at:null,sources:[]} as AppLastRead)).filter(row=>row.last_at).map(row=>[row.client_id,row]));
   return projectReading(rows, subjectId, false, apps);
 }
 
@@ -311,13 +338,20 @@ export async function readAppReadingProjection(subjectId: string, input: AppHist
  */
 function projectReading(rows: ReadingRow[], subjectId: string, deriveApps: boolean, given?: Map<string,AppLastRead>): {apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]} {
   const apps = given ?? new Map<string,AppLastRead>();
-  if (deriveApps) {
-    for (const row of rows) {
-      // An empty client id is an app of its own here, as in the older app list (only a missing one is skipped).
-      if (row.client_id === null || !row.last_at) continue;
+  for (const row of rows) {
+    // An empty client id is an app of its own here, as in the older app list (only a missing one is skipped).
+    if (row.client_id === null) continue;
+    // The app list comes from these rows only when no other statement gave it; the call that asked what an app can
+    // read is read from them either way, and makes an app of its own when nothing else did (it read no records).
+    if (deriveApps && row.last_at) {
       const app = apps.get(row.client_id);
-      if (!app) apps.set(row.client_id, {client_id:row.client_id,last_at:row.last_at,sources:[]});
+      if (!app) apps.set(row.client_id, {client_id:row.client_id,last_at:row.last_at,looked_at:null,sources:[]});
       else if (row.last_at > (app.last_at ?? "")) app.last_at = row.last_at;
+    }
+    if (row.looked_at) {
+      let app = apps.get(row.client_id);
+      if (!app) { app = {client_id:row.client_id,last_at:null,looked_at:null,sources:[]}; apps.set(row.client_id, app); }
+      if (row.looked_at > (app.looked_at ?? "")) app.looked_at = row.looked_at;
     }
   }
   const grants = new Map<string,{grant_id:string;connector_instance_id:string|null;last_read_at:string}>();
