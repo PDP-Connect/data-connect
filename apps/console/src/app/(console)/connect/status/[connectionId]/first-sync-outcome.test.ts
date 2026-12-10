@@ -291,11 +291,22 @@ test("authentication, confirmed copy failure, and unknown setup failure name dif
   assert.deepEqual([auth.title, copy.title, unknown.title], ["Amazon didn’t accept the sign-in.", "Nothing was copied from Amazon.", "Nothing was copied from Amazon."]);
   assert.deepEqual(auth.primary, { href: "/connect/browser-session/amazon?connection_id=conn_1", label: "Sign in again" });
   assert.deepEqual(copy.primary, { action: "retry", label: "Try again" });
-  assert.equal(copy.note, "DataConnect doesn’t know why it stopped. Trying again syncs once more.");
+  assert.equal(copy.note, "DataConnect doesn’t know why it stopped.");
   assert.equal(auth.note, null, "the heading is the cause, so the note does not say it again");
-  assert.equal(unknown.note, "DataConnect doesn’t know why it stopped. Trying again syncs once more.");
+  assert.equal(unknown.note, "DataConnect doesn’t know why it stopped.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "surface_failed" }).note, "Couldn’t open the sign-in page for Amazon.");
   assert.equal(firstSyncOutcome(failed, "Amazon", { ...noCounts, runStatus: "deferred" }).note, "DataConnect was busy with another sign-in.");
+});
+
+test("an unexplained stop with no available retry does not promise another sync", async () => {
+  const outcome = firstSyncOutcome(failed, "Amazon", {
+    ...noCounts,
+    manualStart: { admitted: false, reason: "run_already_active", until: null },
+  });
+  assert.ok(outcome.primary && "href" in outcome.primary, "the person can go to the data source, not start another sync");
+  const shown = visibleText(await markup(outcome));
+  assert.match(shown, /DataConnect doesn’t know why it stopped/);
+  assert.doesNotMatch(shown, /Trying again syncs once more/);
 });
 
 test("the run’s typed reason wins over a stale status reason and over text that disagrees with it", () => {
