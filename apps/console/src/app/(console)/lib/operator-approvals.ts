@@ -16,10 +16,6 @@ import { describeError } from "./describe-error.ts";
 import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { requireOneClickConsentApproval } from "./pending-consent-review.ts";
 
-function asForm(body: Record<string, string>): string {
-  return new URLSearchParams(body).toString();
-}
-
 function readBody(res: Response): Promise<unknown> {
   const contentType = res.headers.get("content-type") ?? "";
   if (contentType.includes("application/json")) {
@@ -166,12 +162,10 @@ export async function approvePendingApproval(input: {
   confirmed?: boolean;
   requestUri?: string;
   userCode?: string | null;
-  subjectId?: string;
 }) {
   if (!input.approvalId) {
     throw new Error(`${input.kind} approval requires approval_id`);
   }
-  const subjectId = input.subjectId || "owner_local";
 
   if (input.kind === "consent") {
     if (!(input.requestUri && input.approvalReviewRevision)) {
@@ -207,13 +201,13 @@ export async function approvePendingApproval(input: {
   if (!input.userCode?.trim()) {
     throw new Error("Enter the code your device shows to allow this request");
   }
+  // JSON, like the consent calls: the server asks a form post for a CSRF token this caller does not hold.
   const response = await fetchAs("/device/approve", {
-    body: asForm({
+    body: JSON.stringify({
       approval_id: input.approvalId,
-      subject_id: subjectId,
       user_code: input.userCode.trim(),
     }),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: { "Content-Type": "application/json" },
     method: "POST",
   });
   const body = await readBody(response);
@@ -227,12 +221,10 @@ export async function denyPendingApproval(input: {
   kind: "consent" | "owner_device";
   approvalId: string;
   userCode?: string | null;
-  subjectId?: string;
 }) {
   if (!input.approvalId) {
     throw new Error(`${input.kind} denial requires approval_id`);
   }
-  const subjectId = input.subjectId || "owner_local";
 
   if (input.kind === "consent") {
     const response = await fetchAs("/consent/deny", {
@@ -250,11 +242,10 @@ export async function denyPendingApproval(input: {
   }
 
   const response = await fetchAs("/device/deny", {
-    body: asForm({
+    body: JSON.stringify({
       approval_id: input.approvalId,
-      subject_id: subjectId,
     }),
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    headers: { "Content-Type": "application/json" },
     method: "POST",
   });
   const body = await readBody(response);

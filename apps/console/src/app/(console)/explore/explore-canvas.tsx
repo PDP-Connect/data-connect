@@ -189,6 +189,7 @@ import {
 } from "./explore-presentation.ts";
 import { useExploreNow } from "./explore-clock.tsx";
 import { recordTimeValue } from "./record-calendar-day.ts";
+import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
 import "./explore-page.css";
 
 const PHONE_FILTERS_QUERY = "(max-width: 860px)";
@@ -1812,7 +1813,7 @@ export function ConnectionFacets({
             </div>
         ))}
         {connections.length > 0 && visibleRows.length === 0 ? <span className="rr-x-facets__note">No matching data sources or types of data. Try a different search.</span> : null}
-        {connections.length === 0 ? <span className="rr-x-facets__note">No data sources yet.</span> : null}
+        {connections.length === 0 ? <span className="rr-x-facets__note">{NO_DATA_SOURCES_YET}</span> : null}
       </div>
     </div>
   );

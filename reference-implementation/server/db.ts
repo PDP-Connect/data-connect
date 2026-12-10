@@ -1992,7 +1992,8 @@ CREATE TABLE IF NOT EXISTS oauth_authorization_codes (
   created_at            TEXT NOT NULL,
   expires_at            TEXT NOT NULL,
   issued_at             TEXT,
-  consumed_at           TEXT
+  consumed_at           TEXT,
+  issuer                TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_oauth_authorization_codes_code
@@ -3126,6 +3127,14 @@ function rekeyRecordRejectionReplayKeys(scope: SystemScope, raw: SqliteDatabase)
  */
 function migratePeopleOidcIdentityClient(raw: SqliteDatabase): void {
   addColumnIfMissing(raw, "people_oidc_identities", "client_id", "TEXT");
+}
+
+/**
+ * Approvals that were waiting when this column arrived have no recorded issuer; answering them falls back to the
+ * issuer of the request that finishes them, as before.
+ */
+function migrateOAuthAuthorizationCodeIssuer(raw: SqliteDatabase): void {
+  addColumnIfMissing(raw, "oauth_authorization_codes", "issuer", "TEXT");
 }
 
 function migrateRecordRejectionBytePayload(scope: SystemScope, raw: SqliteDatabase): void {
@@ -7517,6 +7526,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   reconcileRunOrderCounters(scope, raw);
   migrateRecordRejectionBytePayload(scope, raw);
   migratePeopleOidcIdentityClient(raw);
+  migrateOAuthAuthorizationCodeIssuer(raw);
   migrateConnectorCredentialKindCheck(raw, opts);
   migrateConnectorCredentialStatusRejected(raw, opts);
   migrateConnectorCredentialKindCheckAccessTokenApiKey(raw, opts);

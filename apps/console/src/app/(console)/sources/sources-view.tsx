@@ -10,6 +10,7 @@ import { FilterBox } from "../components/filter-box.tsx";
 import { NeedsYou, NeedListRow, useNeedActionTone, type NeedEntry } from "../components/needs-you.tsx";
 import { PendingButton } from "../components/pending-button.tsx";
 import { Row, RowGroup } from "../components/row.tsx";
+import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Menu } from "@base-ui/react/menu";
 import { Text } from "@pdpp/brand-react";
@@ -84,7 +85,7 @@ export function SourcesView({
   if (instances.length === 0 && !pagingInPlay) {
     return (
       <section className="rr-s-empty" data-testid="sources-empty">
-        <Text as="p">No data sources yet.</Text>
+        <Text as="p">{NO_DATA_SOURCES_YET}</Text>
       </section>
     );
   }

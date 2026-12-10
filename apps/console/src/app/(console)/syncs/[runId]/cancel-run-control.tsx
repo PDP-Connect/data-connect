@@ -7,6 +7,7 @@ import { Callout } from "@pdpp/operator-ui/components/primitives";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { type CancelRunActionResult, cancelRunAction } from "./actions.ts";
+import { RUN_ALREADY_TERMINAL } from "./cancel-run-words.ts";
 import { Button } from "../../components/button.tsx";
 
 /**
@@ -96,7 +97,7 @@ function outcomeMessage(result: CancelRunActionResult): string {
     return "Cancellation requested — the run will stop shortly.";
   }
   if (result.kind === "already_terminal" || result.kind === "no_active_run") {
-    return "This run already reached a terminal state.";
+    return RUN_ALREADY_TERMINAL;
   }
   return result.message;
 }

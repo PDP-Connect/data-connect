@@ -6,4 +6,3 @@ apps/console/src/app/(console)/apps/grant-packages/[packageId]/page.tsx 4
 apps/console/src/app/(console)/apps/grant-packages/page.tsx 2
 apps/console/src/app/(console)/apps/technical/page.tsx 3
 apps/console/src/app/(console)/connect-an-app/technical/page.tsx 5
-apps/console/src/app/(console)/connect/connect-page.tsx 1
