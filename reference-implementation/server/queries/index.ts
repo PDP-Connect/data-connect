@@ -204,10 +204,13 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOauthAuthorizationCodesIssueForDeviceCode: MutationQuery;
   readonly authOauthAuthorizationCodesMarkExpiredByDeviceCode: MutationQuery;
   readonly authOauthAuthorizationCodesUpsertPending: MutationQuery;
+  readonly authOauthClientsClientIdsHeldByOtherPeople: SmallEnumerationQuery;
+  readonly authOauthClientsClientIdsHeldByPerson: SmallEnumerationQuery;
   readonly authOauthClientsDeleteByClientId: MutationQuery;
   readonly authOauthClientsGetByClientId: ReadOneQuery;
   readonly authOauthClientsGetByClientIdForOwner: ReadOneQuery;
   readonly authOauthClientsListByIssuerSubject: SmallEnumerationQuery;
+  readonly authOauthClientsOtherPeopleHoldAccess: ReadOneQuery;
   readonly authOauthClientsUpsert: MutationQuery;
   // Auth — oauth_refresh_tokens (hosted MCP durable OAuth sessions)
   readonly authOauthRefreshTokensGetByToken: ReadOneQuery;

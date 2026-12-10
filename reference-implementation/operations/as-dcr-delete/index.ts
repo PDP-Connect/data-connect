@@ -8,7 +8,7 @@
  * /oauth/register/:clientId`: client-id parameter resolution, acting-subject
  * derivation from the owner session, the cascading delete via the host
  * capability, and HTTP status mapping for the typed error codes
- * (`not_found` → 404, `forbidden` → 403, others → 400).
+ * (`not_found` → 404, `forbidden` → 403, `client_in_use` → 409, others → 400).
  *
  * The host adapter owns owner-session enforcement, request-id/trace-id
  * emission, and response writing.
@@ -61,6 +61,9 @@ function mapErrorStatus(code: string): number {
   }
   if (code === "forbidden") {
     return 403;
+  }
+  if (code === "client_in_use") {
+    return 409;
   }
   return 400;
 }

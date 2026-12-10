@@ -5472,6 +5472,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     >[1]["deleteRegisteredClient"],
     emitSpineEvent: emitSpineEvent as unknown as Parameters<typeof mountAsDcr>[1]["emitSpineEvent"],
     oauthError: (res, status, code, message) => oauthError(res as ResLike, status, code, message),
+    ownerPersonScope: ownerPersonScope as unknown as Parameters<typeof mountAsDcr>[1]["ownerPersonScope"],
     pdppError,
     publicDcrRateLimiter: publicDcrRateLimiter as unknown as Parameters<typeof mountAsDcr>[1]["publicDcrRateLimiter"],
     readOwnerSession: ownerAuth.readOwnerSession as unknown as Parameters<typeof mountAsDcr>[1]["readOwnerSession"],

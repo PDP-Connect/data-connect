@@ -776,11 +776,14 @@ interface OwnerDeviceCodeGuessStore {
 }
 
 interface RegisteredClientStore {
+  clientIdsHeldByOtherPeople: (scope: PersonScope, nowIso: string) => MaybePromise<readonly DbRow[]>;
+  clientIdsHeldByPerson: (scope: PersonScope) => MaybePromise<readonly DbRow[]>;
   countActiveTokensByClientId: (clientId: string) => MaybePromise<DbRow | null>;
   deleteByClientId: (clientId: string) => MaybePromise<StoreWriteResult>;
   getByClientId: (clientId: string) => MaybePromise<RegisteredClientRow | null>;
   getByClientIdForOwner: (clientId: string, subjectId: string) => MaybePromise<RegisteredClientRow | null>;
   listByIssuerSubject: (subjectId: string) => MaybePromise<readonly RegisteredClientRow[]>;
+  otherPeopleHoldAccess: (clientId: string, scope: PersonScope, nowIso: string) => MaybePromise<DbRow | null>;
   upsert: (input: {
     clientId: string;
     registrationMode: string;
@@ -3691,6 +3694,37 @@ const postgresRegisteredClientStore: RegisteredClientStore = {
         [subjectId]
       )
     ).rows,
+  clientIdsHeldByOtherPeople: async (scope, nowIso) =>
+    (
+      await postgresQuery<DbRow>(
+        `SELECT client_id FROM grants WHERE status = 'active' AND subject_id <> $1
+         UNION SELECT client_id FROM grant_packages WHERE status = 'active' AND subject_id <> $1
+         UNION SELECT client_id FROM tokens WHERE revoked = FALSE AND subject_id <> $1
+           AND (expires_at IS NULL OR expires_at > $2)`,
+        [requirePersonScope(scope).personId, nowIso]
+      )
+    ).rows,
+  clientIdsHeldByPerson: async (scope) =>
+    (
+      await postgresQuery<DbRow>(
+        `SELECT client_id FROM grants WHERE subject_id = $1
+         UNION SELECT client_id FROM grant_packages WHERE subject_id = $1
+         UNION SELECT client_id FROM tokens WHERE subject_id = $1`,
+        [requirePersonScope(scope).personId]
+      )
+    ).rows,
+  otherPeopleHoldAccess: (clientId, scope, nowIso) =>
+    pgOne(
+      `SELECT 1 AS held FROM (
+         SELECT 1 FROM grants WHERE client_id = $1 AND status = 'active' AND subject_id <> $2
+         UNION ALL
+         SELECT 1 FROM grant_packages WHERE client_id = $1 AND status = 'active' AND subject_id <> $2
+         UNION ALL
+         SELECT 1 FROM tokens WHERE client_id = $1 AND revoked = FALSE AND subject_id <> $2
+           AND (expires_at IS NULL OR expires_at > $3)
+       ) held LIMIT 1`,
+      [clientId, requirePersonScope(scope).personId, nowIso]
+    ),
   upsert: ({ clientId, registrationMode, tokenEndpointAuthMethod, clientSecret, persistedMetadataJson, timestamp }) =>
     pgExec(
       `INSERT INTO oauth_clients(
@@ -3719,6 +3753,35 @@ const sqliteRegisteredClientStore: RegisteredClientStore = {
     allowUnboundedReadAcknowledged<RegisteredClientRow>(referenceQueries.authOauthClientsListByIssuerSubject, [
       subjectId,
     ]),
+  clientIdsHeldByOtherPeople: (scope, nowIso) => {
+    const personId = requirePersonScope(scope).personId;
+    return allowUnboundedReadAcknowledged<DbRow>(referenceQueries.authOauthClientsClientIdsHeldByOtherPeople, [
+      personId,
+      personId,
+      personId,
+      nowIso,
+    ]);
+  },
+  clientIdsHeldByPerson: (scope) => {
+    const personId = requirePersonScope(scope).personId;
+    return allowUnboundedReadAcknowledged<DbRow>(referenceQueries.authOauthClientsClientIdsHeldByPerson, [
+      personId,
+      personId,
+      personId,
+    ]);
+  },
+  otherPeopleHoldAccess: (clientId, scope, nowIso) => {
+    const personId = requirePersonScope(scope).personId;
+    return getOne(referenceQueries.authOauthClientsOtherPeopleHoldAccess, [
+      clientId,
+      personId,
+      clientId,
+      personId,
+      clientId,
+      personId,
+      nowIso,
+    ]);
+  },
   upsert: ({ clientId, registrationMode, tokenEndpointAuthMethod, clientSecret, persistedMetadataJson, timestamp }) =>
     exec(referenceQueries.authOauthClientsUpsert, [
       clientId,
@@ -3733,6 +3796,23 @@ const sqliteRegisteredClientStore: RegisteredClientStore = {
 
 function getRegisteredClientStore() {
   return isPostgresStorageBackend() ? postgresRegisteredClientStore : sqliteRegisteredClientStore;
+}
+
+/**
+ * A client is shared when another person still holds access through it. Deleting it would end that person's access,
+ * which the person deleting it has no standing to do, so the delete is refused until nobody else holds access. The
+ * message names no one and gives no count.
+ */
+async function refuseDeleteWhileOtherPeopleHoldAccess(clientId: string, scope: PersonScope): Promise<void> {
+  if (await getRegisteredClientStore().otherPeopleHoldAccess(clientId, scope, new Date().toISOString())) {
+    throw clientInUseError();
+  }
+}
+
+function clientInUseError(): AuthError {
+  const err: AuthError = new Error("Other people still use this app, so it cannot be deleted yet");
+  err.code = "client_in_use";
+  return err;
 }
 
 const postgresCimdStore: CimdStore = {
@@ -5844,6 +5924,55 @@ export async function listCimdDocuments(scope: PersonScope): Promise<Record<stri
   }));
 }
 
+const CIMD_DOCUMENT_PATH = "/oauth/client-metadata/";
+
+/**
+ * The hosted client document a client id names, or null. This is the one rule for it: the server's lookup of a
+ * client id and the delete of a document both use it, so they cannot disagree about which ids belong to a document.
+ * Only the id's URL path counts (a query string or a second leading slash does not change the document). The origin
+ * is left to the caller: the lookup requires this install's own, the delete cannot know every address it was reached by.
+ */
+export function cimdDocumentIdOfClientId(clientId: string): string | null {
+  let pathname: string;
+  try {
+    pathname = new URL(clientId).pathname;
+  } catch {
+    return null;
+  }
+  return pathname.startsWith(CIMD_DOCUMENT_PATH)
+    ? pathname.slice(CIMD_DOCUMENT_PATH.length).replace(LEADING_SLASH_RE, "")
+    : null;
+}
+
+/**
+ * Whether another person holds access through any client id that resolves to the document, and the acting person's
+ * own client ids that do (plus the request's, when it resolves). The database only lists the ids; each id is
+ * judged here by `cimdDocumentIdOfClientId`.
+ */
+async function clientIdsOfCimdDocument(
+  documentId: string,
+  requestClientId: string | null,
+  scope: PersonScope
+): Promise<{ heldByOthers: boolean; own: string[] }> {
+  const store = getRegisteredClientStore();
+  const names = (row: DbRow): string | null =>
+    typeof row.client_id === "string" && cimdDocumentIdOfClientId(row.client_id) === documentId ? row.client_id : null;
+  const heldByOthers = (await store.clientIdsHeldByOtherPeople(scope, new Date().toISOString())).some(
+    (row) => names(row) !== null
+  );
+  const own = new Set<string>();
+  for (const row of await store.clientIdsHeldByPerson(scope)) {
+    const id = names(row);
+    if (id) {
+      own.add(id);
+    }
+  }
+  if (requestClientId && cimdDocumentIdOfClientId(requestClientId) === documentId) {
+    own.add(requestClientId);
+  }
+  return { heldByOthers, own: [...own] };
+}
+
 export async function deleteCimdDocument(
   documentId: string,
   {
@@ -5860,13 +5989,22 @@ export async function deleteCimdDocument(
     err.code = "not_found";
     throw err;
   }
-  let revokeResult: ClientAccessRevocationResult | null = null;
-  if (clientId) {
-    revokeResult = await revokeClientAccessArtifacts(clientId, {
-      requestId,
-      subscriptionDisableReason: "client_deleted",
-      traceId,
-    });
+  // Check and revoke by the client ids that grants, packages and tokens store for this document, not by the one the
+  // request's address implies: behind another name (or a forged forwarded host) that one names nobody.
+  const { heldByOthers, own: clientIds } = await clientIdsOfCimdDocument(documentId, clientId, scope);
+  if (heldByOthers) {
+    throw clientInUseError();
+  }
+  const revokeResults = new Map<string, ClientAccessRevocationResult>();
+  for (const id of clientIds) {
+    revokeResults.set(
+      id,
+      await revokeClientAccessArtifacts(id, {
+        requestId,
+        subscriptionDisableReason: "client_deleted",
+        traceId,
+      })
+    );
   }
   if (isPostgresStorageBackend()) {
     const result = await pgExec("DELETE FROM cimd_client_documents WHERE document_id = $1", [documentId]);
@@ -5878,12 +6016,14 @@ export async function deleteCimdDocument(
   } else {
     execDynamicSqlAcknowledged("DELETE FROM cimd_client_documents WHERE document_id = ?", [documentId]);
   }
-  if (clientId && revokeResult) {
-    invalidateCimdCache(clientId);
+  // Best effort for callers that only know the document id.
+  invalidateCimdCache(documentId);
+  for (const [id, revokeResult] of revokeResults) {
+    invalidateCimdCache(id);
     await emitSpineEvent({
       actor_id: "pdpp_as",
       actor_type: "authorization_server",
-      client_id: clientId,
+      client_id: id,
       data: {
         disabled_subscription_count: revokeResult.disabledSubscriptionCount,
         document_id: documentId,
@@ -5893,16 +6033,13 @@ export async function deleteCimdDocument(
         revoked_package_count: revokeResult.revokedPackageIds.length,
       },
       event_type: "client.deleted",
-      object_id: clientId,
+      object_id: id,
       object_type: "client",
       request_id: requestId || undefined,
       scenario_id: undefined,
       status: "succeeded",
       trace_id: traceId || undefined,
     });
-  } else {
-    // Best effort for callers that only know the document id.
-    invalidateCimdCache(documentId);
   }
 }
 
@@ -6263,8 +6400,9 @@ export async function deleteRegisteredClient(
   {
     actingSubjectId,
     requestId,
+    scope,
     traceId,
-  }: { actingSubjectId?: string; requestId?: string | null; traceId?: string | null } = {}
+  }: { actingSubjectId?: string; requestId?: string | null; scope: PersonScope; traceId?: string | null }
 ): Promise<{
   revokedGrantIds: string[];
   revokedPackageIds: string[];
@@ -6278,6 +6416,7 @@ export async function deleteRegisteredClient(
   }
 
   await requireOwnerClient(clientId, actingSubjectId);
+  await refuseDeleteWhileOtherPeopleHoldAccess(clientId, scope);
 
   const { revokedGrantIds, revokedPackageIds, revokedOwnerTokenCount, disabledSubscriptionCount } =
     await revokeClientAccessArtifacts(clientId, {
@@ -7294,8 +7433,8 @@ async function resolveCimdClientForGrant(
     try {
       const issuerUrl = new URL(issuerBase);
       const clientUrl = new URL(clientId);
-      if (clientUrl.origin === issuerUrl.origin && clientUrl.pathname.startsWith("/oauth/client-metadata/")) {
-        const docId = clientUrl.pathname.replace("/oauth/client-metadata/", "").replace(LEADING_SLASH_RE, "");
+      const docId = cimdDocumentIdOfClientId(clientId);
+      if (clientUrl.origin === issuerUrl.origin && docId !== null) {
         const localDoc = await getCimdDocumentInstanceWide(docId, systemScope("resolve a client id this server issued"));
         if (!localDoc) {
           const err: AuthError = new Error(`CIMD local document not found for ${clientId}`);
