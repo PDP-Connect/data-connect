@@ -7,6 +7,7 @@
  */
 
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
+import { adminName } from "pdpp-reference-implementation/forgot-password-words";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
 
@@ -188,8 +189,8 @@ export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect
 
 const chooseAnother = { href: "/data-sources/add", label: "Choose another data source" } as const;
 
-/** Whoever does not run the server cannot change it: they are told whom to ask, and shown no setup steps. */
-export const askWhoRunsThisServer = "Ask the person who runs this server.";
+/** Whoever is not an admin cannot change the server: they are told whom to ask, and shown no setup steps. */
+export const askAnAdmin = `Ask ${adminName()}.`;
 
 /**
  * `youRunThisServer` is the server's own answer about the person asking; anything but a confirmed `true`
@@ -208,7 +209,7 @@ export function addSourceBlockCopy(name: string, kind: AddSourceBlockKind, setti
       const notReady = kind === "key-storage" ? keyCopy.storageNotReady : savedSignInCopy.storageNotReady;
       return youRunThisServer
         ? { checkAgain: true, links: [{ href: keyStorageSetupGuide, label: "Open setup guide" }], message: notReady, settings }
-        : { checkAgain: true, links: [], message: `${notReady} ${askWhoRunsThisServer}` };
+        : { checkAgain: true, links: [], message: `${notReady} ${askAnAdmin}` };
     }
     case "browser-host":
       return { checkAgain: false, links: [chooseAnother], message: `This server can’t open the browser ${name} needs.` };

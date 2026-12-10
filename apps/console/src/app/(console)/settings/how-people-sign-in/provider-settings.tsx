@@ -3,6 +3,7 @@
 
 "use client";
 
+import Link from "next/link";
 import { continueWithService } from "pdpp-reference-implementation/sign-in-service-words";
 import { type FormEvent, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { BoundedLoading } from "../../components/bounded-loading.tsx";
@@ -116,9 +117,10 @@ function SetupScreen({
         <Field label={`Return address · copy this into ${providerLabel}`}>
           <CopyField label="Return address" value={returnAddress} />
         </Field>
-      ) : (
+      ) : active ? null : (
         <p role="status">
-          This server has no address people can reach it at yet, so there is no return address to copy. Set one first.
+          This server has no address people can reach it at yet, so there is no return address to copy. Set one in{" "}
+          <Link href={REMOTE_ACCESS_PATH}>Remote access</Link> first.
         </p>
       )}
 
@@ -179,7 +181,7 @@ function SetupScreen({
             Use a client without a secret
           </label>
         ) : null}
-        <Field id="provider-label" label="Name on the button" help={`People see this on the sign-in page, as "${continueWithService("<name>")}".`}>
+        <Field id="provider-label" label="Name on the button" help={`People see this on the sign-in page, as “${continueWithService(buttonName || "the name you type")}”.`}>
           <input
             disabled={settings.busy}
             id="provider-label"
@@ -210,7 +212,15 @@ function SetupScreen({
     <div className="rr-g-stack">
       {active ? (
         <>
-          <p>{active.label} is on.</p>
+          {returnAddress ? (
+            <p>{active.label} is on.</p>
+          ) : (
+            // The service is on, but a sign-in service elsewhere cannot send anyone back to this server: say so here, not beside "on".
+            <p role="status">
+              {active.label} is on, but this server has no address people can reach it at yet, so no one can sign in with it
+              from another device. Set one in <Link href={REMOTE_ACCESS_PATH}>Remote access</Link>.
+            </p>
+          )}
           <WhoCanJoin />
           <section aria-label="Turn off" className="rr-g-prose">
             <p>Passwords remain available.</p>
@@ -232,6 +242,7 @@ function SetupScreen({
   );
 }
 
+const REMOTE_ACCESS_PATH = "/settings/remote-access";
 const noConfirmation = "Set a password before testing these sign-in settings.";
 
 const REQUIRED_BOXES = [

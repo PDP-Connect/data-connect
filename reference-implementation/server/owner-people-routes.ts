@@ -36,7 +36,7 @@ import {
 	renderNewPasswordField,
 	renderPageIntro,
 } from "./hosted-ui.ts";
-import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
+import { adminName, FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import type { InstanceIdentity } from "./instance-identity.ts";
 import { renderCsrfHiddenField } from "./owner-csrf.ts";
 import { recoveryKitScope } from "./routes/owner-recovery-kit.ts";
@@ -275,10 +275,8 @@ const SIGN_IN_NAME_TAKEN_MESSAGE = "That name is taken. Try another.";
 const YOUR_NAME_REQUIRED_MESSAGE = "Add your name in Settings, then My sign-in, before inviting someone. The invitation shows it.";
 
 /** With several people, the admin-help way back in (people-sign-in-help.ts), listed after the other ways. */
-const RECOVER_ADMIN_HELP_WAY = `<section class="hosted-ui-surface">
-  <h2>Ask the person who manages this DataConnect</h2>
-  <p>If you turned on help, ask them for a link to choose a new password.</p>
-</section>`;
+const RECOVER_ADMIN_HELP_WAY = `<h2 class="pdpp-heading">Ask ${adminName()}</h2>
+<p class="pdpp-body">If you turned on help, ask them for a link to choose a new password.</p>`;
 
 function unavailableInvite(res: Res): void {
 	error(res, 404, "invite_unavailable", "This invite can't be used any more.");

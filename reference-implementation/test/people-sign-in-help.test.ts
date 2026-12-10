@@ -440,10 +440,14 @@ test("with several people, the Forgot password page lists every way back in", as
 	const html = await page.text();
 	// Nobody here was given a recovery code, so that way is not offered (#1404: only to someone who has one).
 	assert.ok(!html.includes("Use your recovery code"), "no recovery-code way without a code holder");
+	// Every way's heading is drawn the same size: a bare <h2> is larger than the others (sweep row 11).
+	const headings = [...html.matchAll(/<h2([^>]*)>([^<]*)<\/h2>/gu)].map((match) => `${match[1]?.trim()}|${match[2]}`);
+	assert.ok(headings.includes('class="pdpp-heading"|Ask an admin'), `the admin way is a sized heading: ${headings.join(", ")}`);
+	assert.ok(headings.every((heading) => heading.startsWith('class="pdpp-heading"|')), `no bare heading: ${headings.join(", ")}`);
 	for (const words of [
 		// #1404's sentence, ruled for this page with several people (design lead, #1418).
 		"A device that is still signed in keeps working. It can’t set a new password without the old one.",
-		"Ask the person who manages this DataConnect",
+		"Ask an admin",
 		"If you turned on help, ask them for a link to choose a new password.",
 		"Files you uploaded and history a service no longer keeps are gone.",
 	]) {

@@ -110,7 +110,7 @@ const roster: PeopleRosterModel = {
   invites: [],
 };
 
-async function mountRoster(changes: string[]) {
+async function mountRoster(changes: string[], model: PeopleRosterModel = roster) {
   const { PeopleRoster } = await import("./people-roster.tsx");
   doc.body.innerHTML = '<div id="root"></div>';
   const root = createRoot(doc.getElementById("root") as HTMLElement);
@@ -125,15 +125,15 @@ async function mountRoster(changes: string[]) {
         helpSignIn={async () => ({ ok: true as const, expiresAt: 2_000_000, link: "https://home.example.net/owner/sign-in-help#token=abc", onPersonsAddress: true })}
         inviteAction={<button type="button">Invite someone</button>}
         inviteOffered
-        roster={roster}
+        roster={model}
       />
     )
   );
   return root;
 }
 
-async function chooseFromMenu(choice: string) {
-  const menu = doc.querySelector('button[aria-label="More actions for Maya Rivera"]') as HTMLElement | null;
+async function chooseFromMenu(choice: string, name = "Maya Rivera") {
+  const menu = doc.querySelector(`button[aria-label="More actions for ${name}"]`) as HTMLElement | null;
   assert.ok(menu);
   await act(async () => {
     menu.dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true }));
@@ -186,6 +186,33 @@ for (const choice of ["Pause", "Remove"] as const) {
     assert.deepEqual(changes, [], "cancelling changed nobody");
     await act(async () => root.unmount());
   });
+}
+
+// Sweep row 7: the scene showed another person changed after a dialog that named Maya. The dialog names the person and
+// holds that person's id together, so the one pressed is the one named; this fails if the id and the name ever part.
+const withJo: PeopleRosterModel = {
+  ...roster,
+  people: [
+    ...roster.people,
+    { id: "jo", current: false, canHelpSignIn: false, canRestore: false, name: "Jo Park", signInName: "jo", signInContact: null, signInMethod: "Password", role: "person", state: "active", storageBytes: 1 },
+  ],
+};
+
+for (const [choice, change] of [["Pause", "pause"], ["Remove", "remove"]] as const) {
+  for (const [name, id, other] of [["Maya Rivera", "maya", "jo"], ["Jo Park", "jo", "maya"]] as const) {
+    test(`${choice} for ${name}: the dialog names ${name}, and confirming changes ${name} and nobody else`, async () => {
+      const changes: string[] = [];
+      const root = await mountRoster(changes, withJo);
+      await chooseFromMenu(choice, name);
+      assert.ok(doc.body.textContent?.includes(`${choice} ${name}?`));
+      const confirm = [...doc.querySelectorAll("button")].find((b) => b.textContent === `${choice} ${name}`);
+      assert.ok(confirm, `the dialog's button names ${name}`);
+      await act(async () => confirm.click());
+      await settle();
+      assert.deepEqual(changes, [`${id}:${change}`], `only ${name} was changed, not ${other}`);
+      await act(async () => root.unmount());
+    });
+  }
 }
 
 // base-ui draws no backdrop for a dialog that sits inside another dialog's root, and the app shell wraps every

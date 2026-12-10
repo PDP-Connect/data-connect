@@ -512,7 +512,7 @@ test("known missing key storage blocks a key service before its package download
   });
   assert.equal(model.rows.length, 0);
   // Not confirmed as the person who runs the server: told whom to ask, shown no setup link.
-  assert.equal(model.blocked[0]?.block?.message, "This server is not set up to store sign-in keys yet. Ask the person who runs this server.");
+  assert.equal(model.blocked[0]?.block?.message, "This server is not set up to store sign-in keys yet. Ask an admin.");
   assert.deepEqual(model.blocked[0]?.block?.links, []);
 });
 

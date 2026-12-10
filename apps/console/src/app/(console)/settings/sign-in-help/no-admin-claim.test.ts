@@ -62,7 +62,7 @@ test("no admin-help sentence says or implies that an admin cannot use the link",
   assert.ok(sentences.length > 10, "the words file was read");
   const server = await readFile(new URL("../../../../../../../reference-implementation/server/owner-people-routes.ts", import.meta.url), "utf8");
   // Found by what it shows, not by the constant that holds it.
-  const forgot = server.match(/<section[^>]*>\s*<h2>Ask the person who manages this DataConnect<\/h2>[\s\S]*?<\/section>/)?.[0];
+  const forgot = server.match(/<h2 class="pdpp-heading">Ask \$\{adminName\(\)\}<\/h2>\s*<p[^>]*>[\s\S]*?<\/p>/)?.[0];
   assert.ok(forgot, "the Forgot password page's help section was found");
   for (const sentence of [...sentences, forgot.replace(/<[^>]+>/g, " ")]) {
     assert.equal(claimIn(sentence), undefined, sentence);

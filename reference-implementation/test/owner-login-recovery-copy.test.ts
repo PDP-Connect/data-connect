@@ -40,7 +40,7 @@ for (const source of ["desktop", "env", "app"] as const) test(`login recovery hi
   await get({ headers: { accept: "text/html" }, query: {} }, response, () => response);
   // A password DataConnect keeps can be reset from the Forgot password page, so the hint links there.
   const expected = source === "desktop" ? /Open DataConnect on this computer, then go to Settings and choose My sign-in\./
-    : source === "app" ? /Forgot it\? <a href="\/owner\/recover">See the ways back in<\/a>/ : /Forgot it\? Ask whoever installed DataConnect to set a new one\./;
+    : source === "app" ? /Forgot it\? <a href="\/owner\/recover">See the ways back in<\/a>/ : /Forgot it\? The password is set where DataConnect was installed\. Change it there\./;
   assert.match(html, expected);
   assert.ok(html.indexOf('id="hosted-ui-password"') < html.search(source === "desktop" ? /Open DataConnect on this computer/ : /Forgot it/));
   const csrf = html.match(/name="_csrf" value="([^"]+)"/)?.[1]; assert.ok(csrf);
@@ -94,9 +94,9 @@ for (const variant of ["desktop", "env", "app", "app, no code"] as const) test(`
       assert.doesNotMatch(html, /Use your recovery code|action="\/owner\/recover"/u, "no code, so no code form");
     } else {
       assert.doesNotMatch(html, /recovery code|action="\/owner\/recover"/iu, "a password kept elsewhere is not offered a recovery code");
-      assert.match(html, source === "desktop" ? /Open DataConnect on this computer, then go to Settings and choose My sign-in\./u : /Forgot it\? Ask whoever installed DataConnect to set a new one\./u);
+      assert.match(html, source === "desktop" ? /Open DataConnect on this computer, then go to Settings and choose My sign-in\./u : /Forgot it\? The password is set where DataConnect was installed\. Change it there\./u);
     }
-    assert.doesNotMatch(html, /Sign in with|manages this DataConnect|Let an admin/u, "no sign-in service and no admin help here");
+    assert.doesNotMatch(html, /Sign in with|manages this DataConnect|whoever installed|Let an admin/u, "no sign-in service and no admin help here");
 
     // The form's answer follows the same rule: a code for a password kept elsewhere never resets it.
     await login({ headers: { accept: "text/html" }, query: {} }, response, () => response);

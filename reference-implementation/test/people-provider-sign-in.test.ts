@@ -340,7 +340,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		const passwordForm = /action="\/owner\/login"/u;
 		const keptReturnTo = /name="return_to" value="\/settings\?tab=tools"/u;
 		assert.deepEqual({
-			uninvitedAdvice: /Ask whoever manages this server for an invite/u.test(refusedHtml),
+			uninvitedAdvice: /Ask an admin for an invite/u.test(refusedHtml),
 			uninvitedPasswordForm: passwordForm.test(refusedHtml),
 			cancelledAdvice: /sign-in service didn’t finish/iu.test(cancelledHtml),
 			cancelledPasswordForm: passwordForm.test(cancelledHtml),
@@ -570,7 +570,7 @@ async function providerJourney(dbPath: string, databaseUrl?: string) {
 		assert.equal(pausedPage.status, 403);
 		assert.equal(pausedPage.headers.getSetCookie().some((value) => value.startsWith("pdpp_owner_session=")), false);
 		const pausedHtml = await pausedPage.text();
-		assert.equal(/Ask whoever manages this server for an invite/u.test(pausedHtml), false, "paused people should get general sign-in help");
+		assert.equal(/Ask an admin for an invite/u.test(pausedHtml), false, "paused people should get general sign-in help");
 		assert.match(pausedHtml, /This sign-in isn’t available/u);
 		assert.match(pausedHtml, passwordForm);
 		const pausedMachine = await authorize(await post("/owner/provider/login", {}), "maya");

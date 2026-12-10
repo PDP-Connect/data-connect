@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { adminName } from "pdpp-reference-implementation/forgot-password-words";
 import { isThisDeviceHost } from "pdpp-reference-implementation/this-device-host";
 
 const PRIVATE_172_ADDRESS = /^172\.(1[6-9]|2\d|3[01])\./;
@@ -10,7 +11,7 @@ const PLAIN_HTTP_ADDRESS = /^https?:\/\/(?:[a-z0-9._~-]+|\[[a-f0-9:.]+\])(?::[0-
 
 export const SAME_COMPUTER_ADDRESS_NOTE = "This address works only on this computer.";
 /** What a member of someone else's server is told when it has no address an assistant can reach: the admin sets that up. */
-export const MEMBER_ADDRESS_ASK = "Ask the person who runs this server to give it an address your assistant can reach.";
+export const MEMBER_ADDRESS_ASK = `Ask ${adminName()} to give it an address your assistant can reach.`;
 export const SERVER_ADDRESS_UNCHECKED = "DataConnect could not check how this server is reached.";
 export const LOCAL_APP_GUIDANCE = "Apps on this computer can connect now.";
 /** Under an app that runs on this computer when this server has no address from outside. */

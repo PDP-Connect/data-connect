@@ -39,11 +39,12 @@ test("an overdue schedule says what is true: it should check, but the last succe
 test("an overdue schedule falls back to the page's own last-synced time when the server sent none", async () => {
   const { overdueScheduleSentence } = await import("./schedule-words.ts");
   const now = new Date("2026-12-10T12:00:00Z");
-  const schedule = { active_run_id: null, effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: null } as never;
+  const scheduleFields = { active_run_id: null, effective_mode: "automatic", enabled: true, interval_seconds: 3600, last_successful_at: null };
+  const schedule = scheduleFields as never;
   assert.equal(overdueScheduleSentence("Steam", schedule, now, "2026-11-30T12:00:00Z", PERSON), "It should check about every hour, but the last successful sync was Nov\u00a030.");
   assert.equal(overdueScheduleSentence("Steam", schedule, now, null, PERSON), null);
   // A sync started by hand an hour ago counts, though the scheduler last succeeded on Nov 30.
-  assert.equal(overdueScheduleSentence("Steam", { ...(schedule as object), last_successful_at: "2026-11-30T12:00:00Z" } as never, now, "2026-12-10T11:30:00Z", PERSON), null);
+  assert.equal(overdueScheduleSentence("Steam", { ...scheduleFields, last_successful_at: "2026-11-30T12:00:00Z" } as never, now, "2026-12-10T11:30:00Z", PERSON), null);
 });
 
 // Risk: the last successful sync was worded in UTC and en-US whatever the viewer's zone and language.

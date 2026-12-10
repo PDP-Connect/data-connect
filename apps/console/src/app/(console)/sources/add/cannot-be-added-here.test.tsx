@@ -61,7 +61,7 @@ test("missing sign-in storage shows whom to ask unless the server says this pers
       <CannotBeAddedHere block={addSourceBlockCopy("Example", "sign-in-storage", [], admin)} connectorKey="example" name="Example" />
     </AppRouterContext.Provider>,
   );
-  assert.match(render(false), /store sign-in details yet\. Ask the person who runs this server\./);
+  assert.match(render(false), /store sign-in details yet\. Ask an admin\./);
   assert.doesNotMatch(render(false), /Open setup guide/);
   assert.match(render(true), /Open setup guide/);
 });
