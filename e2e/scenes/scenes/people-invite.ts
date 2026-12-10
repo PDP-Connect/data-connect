@@ -18,17 +18,14 @@ const refusedOnPurpose = [
 // Well formed but never issued: the same answer as a cancelled, used or expired link.
 const neverIssued = `/invite#token=${"A".repeat(43)}`
 const maya = { password: "a password for Maya on this server", signInName: "maya" }
-/** The owner's name in the mock is Sam; no owner route renames a person, so the fixture writes it. */
-const ownerIsSam = { store: "owner-name", sql: ["UPDATE people SET name = 'Sam' WHERE is_admin = 1"], why: "The fixture owner is named Sam, as in the approved mock; there is no owner route that renames a person." } as const
-
-/** The owner's sign-in name, chosen by the check before a first invitation. */
-const admin = { adminSignInName: "admin" } as const
+/** The owner, named Sam as in the approved mock, and their sign-in name: the check before a first invitation takes both. An invitation names its sender, so the name has to be there before anyone is invited. */
+const admin = { adminDisplayName: "Sam", adminSignInName: "admin" } as const
 
 export const peopleInviteScenes = [
   defineScene({
     id: "invite-pages",
     title: "An invite link: intro, what it means, choose how you'll sign in, unavailable, and the owner opening someone else's link",
-    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maya Rivera" } }],
+    steps: [admin, { invite: { as: "maya", name: "Maya Rivera" } }],
     pages: [
       {
         absent: ["Maya"],
@@ -45,7 +42,7 @@ export const peopleInviteScenes = [
         expect: "It can unlock the saved sign-ins for everyone’s sources here.",
         expectedConsole: refusedOnPurpose,
         name: "accept-intro-open",
-        actions: [{ open: "What that means" }],
+        actions: [{ name: "What that means", role: "button" }],
         path: link,
         signedOut: true,
       },
@@ -78,7 +75,7 @@ export const peopleInviteScenes = [
   defineScene({
     id: "invite-recovery",
     title: "A person joins by invite and is shown their recovery code once",
-    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maya Rivera" } }],
+    steps: [admin, { invite: { as: "maya", name: "Maya Rivera" } }],
     pages: [
       {
         absent: ["download a copy of your data"],
@@ -95,11 +92,11 @@ export const peopleInviteScenes = [
   defineScene({
     id: "invite-home",
     title: "A person joins by invite, saves the recovery code and lands on their own Home",
-    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maya Rivera" } }],
+    steps: [admin, { invite: { as: "maya", name: "Maya Rivera" } }],
     pages: [
       {
         acceptInvite: { ...maya, landOnHome: true },
-        also: ["DataConnect keeps a copy of your own data on Sam’s server."],
+        also: ["DataConnect keeps a copy of your own data on this server."],
         absent: ["on a computer you choose"],
         expect: "Set up DataConnect",
         expectedConsole: refusedOnPurpose,
@@ -112,7 +109,7 @@ export const peopleInviteScenes = [
   defineScene({
     id: "invite-home-long-name",
     title: "A person with a long name lands on Home: the name in the top bar stays clear of the menu button (photograph at 360 px)",
-    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maximiliano Alejandro Fernández-Villalobos" } }],
+    steps: [admin, { invite: { as: "maya", name: "Maximiliano Alejandro Fernández-Villalobos" } }],
     pages: [
       {
         acceptInvite: { ...maya, landOnHome: true },
@@ -127,10 +124,10 @@ export const peopleInviteScenes = [
   defineScene({
     id: "signin-several-forgot",
     title: "Sign in once a second person has joined: name, password, and one Forgot password? line",
-    steps: [ownerIsSam, admin, { invite: { as: "maya", name: "Maya Rivera" } }, { accept: { invite: "maya", ...maya } }],
+    steps: [admin, { invite: { as: "maya", name: "Maya Rivera" } }, { accept: { invite: "maya", ...maya } }],
     pages: [
       {
-        also: ["Sign-in name", "Use your recovery code"],
+        also: ["Sign-in name", "See the ways back in"],
         absent: ["Help signing in"],
         expect: "Forgot password?",
         name: "signin-several",

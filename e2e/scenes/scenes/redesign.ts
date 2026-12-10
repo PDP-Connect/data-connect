@@ -81,7 +81,7 @@ export const redesignScenes = [
     id: "app-request-expired-review",
     title: "An expired request explains what to do from its review link",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }, { clock: "+1h" }],
-    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Ask Practice Notebook to try again." }],
+    pages: [{ path: "/apps/approvals/{approval:r}", expect: "Ask the app to try again." }],
   }),
   defineScene({
     id: "app-request-refused-on-apps",
@@ -100,7 +100,7 @@ export const redesignScenes = [
     id: "assistant-connected-questions",
     title: "An app can read and has a question to copy",
     steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: assistantPath, expect: "Field Journal Assistant can read your data now", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r" } }],
+    pages: [{ path: assistantPath, expect: "This app can read your data now", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r" } }],
   }),
   // Reuse the disposable account picker and one approval; explicit accounts make these distinct readable names.
   ...([3, 4] as const).map(count => {
@@ -122,8 +122,8 @@ export const redesignScenes = [
       ],
       pages: [{
         path: `${assistantPath}&request={approval:r}`,
-        expect: "Field Journal Assistant can read your data now",
-        also: ["What it can read", ...(count === 3 ? accounts.map(account => account.name) : ["and 2 more"])],
+        expect: "This app can read your data now",
+        also: ["Says it is Field Journal Assistant.", "What it can read", ...(count === 3 ? accounts.map(account => account.name) : ["and 2 more"])],
         absent: ["more data sources"],
         expectedConsole: [missingBackgroundReachability],
       }],
@@ -133,7 +133,7 @@ export const redesignScenes = [
     id: "assistant-first-read",
     title: "The Connect page shows the first records an app read",
     steps: [steam("a", steamRun(8)), { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: assistantPath, expect: "Field Journal Assistant just read your data", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r", readStream: "owned_games" } }],
+    pages: [{ path: assistantPath, expect: "This app just read your data", expectedConsole: [missingBackgroundReachability], approveRequest: { as: "r", readStream: "owned_games" } }],
   }),
   defineScene({
     id: "app-latest-records",
