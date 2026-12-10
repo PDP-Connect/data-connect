@@ -378,7 +378,7 @@ export const pageScenes = [
     id: "settings-sections",
     journey: "settings",
     pages: [
-      { expect: "Password", name: "sign-in", path: "/settings/password-and-sign-in" },
+      { expect: "My sign-in", name: "sign-in", path: "/settings/password-and-sign-in" },
       { expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" },
       { expect: "For developers", name: "for-developers", path: "/settings/for-developers" },
       { expect: "Experimental data sources", name: "legacy-developer-mode", path: "/settings#developer-mode" },

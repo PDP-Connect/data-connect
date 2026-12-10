@@ -36,7 +36,7 @@ export const routeScenes = [
       { expect: "Scene Assistant, today", name: "audit-day", path: "/activity/day?app={grant:g}&day={date}" },
       { expect: "Technical details for Scene Assistant", name: "grant-technical", path: "/apps/{grant:g}/technical" },
       { expect: "Technical details for Steam", name: "source-technical", path: "/data-sources/{conn:a}/technical" },
-      { expect: "Technical details for Owned games", name: "stream-health", path: "/data-sources/{conn:a}/owned_games/health" },
+      { expect: "Technical details for Your owned games", name: "stream-health", path: "/data-sources/{conn:a}/owned_games/health" },
       { expect: "Technical details for this sync", name: "sync-technical", path: "/sync-history/{run:a}/technical" },
       { expect: "Finished · copied 3 records", name: "sync-day", path: "/sync-history/day?connection_id={conn:a}&day={date}" },
     ],
@@ -46,7 +46,7 @@ export const routeScenes = [
   defineScene({
     id: "routes-tools",
     pages: [
-      { expect: "No grant packages yet", name: "grant-packages", path: "/apps/grant-packages" },
+      { expect: "Turn on Developer mode", name: "grant-packages", path: "/apps/grant-packages" },
       { expect: "Access for scripts and tools", name: "grant-bootstrap", path: "/apps/bootstrap" },
       { expect: "Turn on Developer mode", name: "grant-request", path: "/apps/request" },
       { expect: "Server", name: "sources-deployment", path: "/sources/deployment" },
