@@ -38,6 +38,12 @@ export async function approveReviewedPendingApprovalAction(formData: FormData) {
     redirect(`/apps/approvals/${encodeURIComponent(approvalId)}`);
   }
   await requireDashboardAccess(`/apps/approvals/${encodeURIComponent(approvalId)}?confirm=1`);
+  // An app's request is allowed only by the person's own tick. The review's Allow is enabled before its scripts
+  // load, so a press without the tick comes here: send the person back to the same page with the reason in fixed
+  // words. The server refuses an unticked approval in any case.
+  if (kind === "consent" && !confirmed) {
+    redirect(`/apps/approvals/${encodeURIComponent(approvalId)}?problem=unconfirmed`);
+  }
   let error: string | undefined;
   let returnTo: string | undefined;
 

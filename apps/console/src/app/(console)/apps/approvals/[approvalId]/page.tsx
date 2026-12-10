@@ -31,7 +31,7 @@ export default async function ApprovalReviewPage({
   searchParams,
 }: {
   params: Promise<{ approvalId: string }>;
-  searchParams: Promise<{ approval_error?: string; confirm?: string; technical?: string }>;
+  searchParams: Promise<{ approval_error?: string; confirm?: string; problem?: string; technical?: string }>;
 }) {
   const [{ approvalId }, query] = await Promise.all([params, searchParams]);
   // One read of the approvals list says who is asking. If that read fails the page still decides on what it has,
@@ -119,6 +119,7 @@ export default async function ApprovalReviewPage({
         denyAction={denyPendingApprovalAction}
         detail={detail}
         error={query.approval_error}
+        unconfirmed={query.problem === "unconfirmed"}
         technical={query.technical === "1"}
         canAllow={requestsAgree}
         nameSource={appSourceNamer(connectorManifests)}

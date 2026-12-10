@@ -32,7 +32,8 @@ import type {
 } from "@/components/consent-screen/consent-screen-model.ts";
 import { acceptConsentChallenge, rejectConsentChallenge } from "./actions.ts";
 import { acceptConsentForm, denyConsentForm } from "./form-actions.ts";
-import { pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
+import { pickerSources, pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
+import { TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { loadChallenge } from "./load-challenge.ts";
 
 // A consent decision is per-request and carries the requesting client's
@@ -137,6 +138,18 @@ export default async function ConsentPage({
 
   const [origin, { manifests }] = await Promise.all([getReferencePublicOrigin(), loadGrantConnectorManifests()]);
   const presentedModel = withConsentStreamPresentation(model, manifests);
+  // The request as sent lives on its own page. Inline it would be sent with every visit, and the page's first bytes
+  // cross whatever link the person has.
+  const consentHref = `/consent?challenge=${encodeURIComponent(challenge)}`;
+  if (params.technical === "1") {
+    return (
+      <TechnicalPage title="Technical details" trail={[{ href: consentHref, label: "Permission request" }, { label: "Technical details" }]}>
+        <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-3 text-xs">
+          {JSON.stringify({ ...presentedModel, sources: pickerSources(presentedModel.sources) }, null, 2)}
+        </pre>
+      </TechnicalPage>
+    );
+  }
   return (
     <>
       <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
@@ -148,6 +161,7 @@ export default async function ConsentPage({
         model={presentedModel}
         problem={pickProblemMessage(typeof params.problem === "string" ? params.problem : undefined) ?? undefined}
         rejectAction={rejectAction}
+        technicalHref={`${consentHref}&technical=1`}
       />
     </>
   );

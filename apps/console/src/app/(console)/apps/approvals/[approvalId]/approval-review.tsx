@@ -12,6 +12,7 @@ import { buttonClass } from "../../../components/button.tsx";
 import { withConsentStreamPresentation } from "@/components/consent-screen/consent-stream-presentation.ts";
 import type { ConnectorManifest } from "../../../lib/rs-client.ts";
 import { ConsentScreen } from "@/components/consent-screen/consent-screen-client.tsx";
+import { pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
 import { BATCH_ARTIFACT_VERSION, reviewedConsent, type ConnectorIconMap } from "./review-consent-model.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { TaskPage, TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
@@ -266,6 +267,7 @@ export function ApprovalReview({
   denyAction,
   detail,
   error,
+  unconfirmed = false,
   technical = false,
   client,
   identityUnreadable = false,
@@ -283,6 +285,8 @@ export function ApprovalReview({
   denyAction: (formData: FormData) => void | Promise<void>;
   detail: ApprovalReviewData;
   error?: string;
+  /** Allow was pressed on a review whose confirmation tick was not set. */
+  unconfirmed?: boolean;
   technical?: boolean;
   /** Who is asking, from the approvals list; absent when that read failed. */
   client?: PendingApprovalClient | null;
@@ -330,7 +334,9 @@ export function ApprovalReview({
               approveAction,
               denyAction,
               facts: reviewed.facts,
-              failed: error ? "This request could not be updated. Review it again before trying." : undefined,
+              failed: error
+                ? "This request could not be updated. Review it again before trying."
+                : unconfirmed ? pickProblemMessage("unconfirmed") ?? undefined : undefined,
               technicalHref,
             }}
           />

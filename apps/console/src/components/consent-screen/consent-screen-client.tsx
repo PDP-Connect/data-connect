@@ -760,8 +760,13 @@ type ConsentScreenProps = {
       problem?: string;
       rejectAction: () => Promise<ConsentActionResult>;
       review?: undefined;
+      /**
+       * The page that shows the request as sent. With it the page carries a "Technical details" link and none of
+       * that text inline: the text is as long as the request, and every byte of the page crosses a slow link first.
+       */
+      technicalHref?: string;
     }
-  | { acceptAction?: undefined; allowFormAction?: undefined; denyFormAction?: undefined; problem?: undefined; rejectAction?: undefined; review: ConsentReviewProps }
+  | { acceptAction?: undefined; allowFormAction?: undefined; denyFormAction?: undefined; problem?: undefined; rejectAction?: undefined; review: ConsentReviewProps; technicalHref?: undefined }
 );
 
 /**
@@ -776,7 +781,7 @@ function purposeLine(model: ConsentScreenModel, vouchedName: string | null): str
   return approvalPurpose(approvalSentenceName(vouchedName), purpose.description, purpose.code) || undefined;
 }
 
-export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false, denyFormAction, model: inputModel, openKinds = false, dataConnectAddress, problem, rejectAction, review }: ConsentScreenProps) {
+export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false, denyFormAction, model: inputModel, openKinds = false, dataConnectAddress, problem, rejectAction, review, technicalHref }: ConsentScreenProps) {
   const { language } = usePersonDate();
   const vouchedName = vouchedAppName(inputModel.client, review?.facts.identityChecked !== false);
   // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose. That rule is
@@ -808,6 +813,8 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   const [submitError, setSubmitError] = useState<string | null>(null);
   // Allow and Deny are plain form posts until the page's scripts run (see consent-form-decision.ts).
   const plainForm = !review && allowFormAction !== undefined;
+  // A review is a plain form from the first byte too: its Allow posts the request's own form action.
+  const formDecides = plainForm || review !== undefined;
   // The reason a form post came back here stays until the person tries again.
   const [problemOpen, setProblemOpen] = useState(true);
   // Read the browser's clock after hydration. Before then the page shows the known length.
@@ -883,6 +890,13 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   const takeFormTicks = (form: HTMLFormElement | null) => {
     if (!form || tookFormTicks.current) return;
     tookFormTicks.current = true;
+    // A review's choices are fixed, so a confirmation ticked before the scripts arrived is for the choice that is
+    // still on screen. Keep it: the tick and Allow then agree with what the person did.
+    if (review) {
+      const confirm = form.elements.namedItem(PICK_FIELD.confirm);
+      if (confirm instanceof HTMLInputElement && confirm.checked) setConfirmedFor(JSON.stringify(buildChoice()));
+      return;
+    }
     const ticked = selectionFromFields(model.sources, new FormData(form));
     setSelection(previous => Object.fromEntries(model.sources.map(source => [
       source.id,
@@ -1176,15 +1190,16 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   }
 
   // One Allow for both modes: a picker posts the owner's choices; a review posts its own form.
-  // In a plain form Allow is enabled in the HTML: until the page's scripts run, the server is what checks the choice.
+  // In a plain form (a picker or a review) Allow is enabled in the HTML: until the page's scripts run, the server is
+  // what checks the choice.
   const allow = (
     <PendingButton
-      disabled={busy || (allowBlocked && (hydrated || !plainForm))}
-      onClick={review || plainForm ? undefined : () => submit("accept")}
+      disabled={busy || (allowBlocked && (hydrated || !formDecides))}
+      onClick={formDecides ? undefined : () => submit("accept")}
       pendingLabel="Working…"
       size="large"
       tone="filled"
-      type={review || plainForm ? "submit" : "button"}
+      type={formDecides ? "submit" : "button"}
     >
       {busy ? "Working…" : approvalLabels.allow}
     </PendingButton>
@@ -1195,7 +1210,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
       {summary ? <p data-approval-reason={allowBlocked ? "" : undefined}>{summary}</p> : null}
       <div className="rr-g-buttons">
         {review ? (
-          <form action={review.approveAction} id={REVIEW_FORM_ID}>
+          <form action={review.approveAction} id={REVIEW_FORM_ID} ref={takeFormTicks}>
             <input name="approval_id" type="hidden" value={review.facts.approvalId} />
             <input name="kind" type="hidden" value="consent" />
             <input name="request_uri" type="hidden" value={review.facts.requestUri} />
@@ -1430,8 +1445,8 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
         stickySubmit
         submitPinned={barPinned}
         submit={decision}
-        technical={review?.technicalHref}
-        technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
+        technical={review?.technicalHref ?? technicalHref}
+        technicalFold={review ? review.technical : technicalHref ? undefined : <pre>{JSON.stringify(model, null, 2)}</pre>}
         intro={model.approver ? <ApprovingAsLine name={model.approver.name} ready={notYouToken !== null} /> : undefined}
         title={approvalHeadline(vouchedName, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
       >
