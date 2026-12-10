@@ -5,17 +5,22 @@
 
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { ciScenes, ciScope, ciScopeProblems } from "./ci-scope.ts"
+import { ciScenes, ciScope, ciScopeProblems, sweptScenes } from "./ci-scope.ts"
 import { scenes } from "./scenes/index.ts"
 
 test("the scope names real scenes and every skip has a reason", () => {
   assert.deepEqual(ciScopeProblems(scenes), [])
 })
 
-test("the job runs the 34-source approval picker, large-account, Home, before-invite and archived-entry chooser scenes", () => {
+test("the job runs the 34-source approval picker, large-account, Home, before-invite and archived-entry chooser scenes, and the swept scenes", () => {
   const expected = scenes.map(scene => scene.id)
-    .filter(id => (id === "approval-order-picker-large" || id === "large-account" || id.startsWith("home-") || id.startsWith("before-invite-") || id === "approval-picker-archived-entry") && !(id in ciScope.skip))
+    .filter(id => (id === "approval-order-picker-large" || id === "large-account" || id.startsWith("home-") || id.startsWith("before-invite-") || id === "approval-picker-archived-entry" || sweptScenes.includes(id)) && !(id in ciScope.skip))
   assert.deepEqual(ciScenes(scenes).map(scene => scene.id), expected)
+})
+
+test("every swept scene exists, so a renamed scene cannot leave the scope with nothing to run", () => {
+  const known = new Set(scenes.map(scene => scene.id))
+  assert.deepEqual(sweptScenes.filter(id => !known.has(id)), [])
 })
 
 test("a stale or unexplained skip is reported", () => {
