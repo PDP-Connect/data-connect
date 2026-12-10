@@ -22,6 +22,7 @@ import test from "node:test";
 import { COLLECTOR_PROTOCOL_VERSION } from "../server/collector-protocol.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const CONNECTOR_INSTANCE_ID_PATTERN = /^cin_/;
@@ -316,7 +317,7 @@ test("startup migrates legacy local-device source namespaces to connector-instan
     db.prepare(
       `INSERT INTO device_exporters(device_id, owner_subject_id, display_name, status, created_at, updated_at)
        VALUES(?, ?, ?, 'active', ?, ?)`
-    ).run(device.device_id, "owner_ref", "Legacy Laptop", now, now);
+    ).run(device.device_id, OWNER_AUTH_DEFAULT_SUBJECT_ID, "Legacy Laptop", now, now);
     db.prepare(
       `INSERT INTO device_ingest_credentials(credential_id, device_id, token_hash, status, created_at)
        VALUES(?, ?, ?, 'active', ?)`
@@ -390,9 +391,14 @@ test("startup migrates legacy local-device source namespaces to connector-instan
         "instance row must exist after migration"
       );
       assert.equal(instanceRow.connector_id, newConnectorId);
-      assert.equal(instanceRow.owner_subject_id, "owner_ref");
+      assert.equal(instanceRow.owner_subject_id, OWNER_AUTH_DEFAULT_SUBJECT_ID);
       assert.equal(instanceRow.source_kind, "local_device");
-      assert.deepEqual(JSON.parse(instanceRow.source_binding_json), {
+      // Startup's schedule auto-enrollment also reaches this source now that it belongs to the configured owner,
+      // and may add why it was skipped; that runs in the background and is not what this test is about.
+      const { auto_enroll_skip_reason: _autoEnrollSkipReason, ...migratedBinding } = JSON.parse(
+        instanceRow.source_binding_json
+      ) as Record<string, unknown>;
+      assert.deepEqual(migratedBinding, {
         device_id: device.device_id,
         kind: "local_device",
         local_binding_name: device.local_binding_name,

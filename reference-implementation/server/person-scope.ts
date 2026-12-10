@@ -112,23 +112,27 @@ export function personScopeFromOwnerSession(
   return personScope(sessionSubject || configuredOwnerSubjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_session");
 }
 
-/**
- * A bearer token checked by `requireToken`: the subject of the token's grant,
- * else the token's own subject, else the install's default owner.
- */
+function requireTokenSubjectId(value: unknown): string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw Object.assign(new Error("Invalid or expired token"), { code: "authentication_error" });
+  }
+  return value;
+}
+
+/** A checked bearer token names a person through its grant or its own subject. */
 export function personScopeFromBearer(
   tokenInfo: { readonly grant?: unknown; readonly subject_id?: string | null } | null | undefined
 ): PersonScope {
   const grant = tokenInfo?.grant as { subject?: { id?: unknown } | null } | null | undefined;
   const grantSubject = typeof grant?.subject?.id === "string" ? grant.subject.id : undefined;
-  return personScope(grantSubject || tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID, "bearer");
+  return personScope(requireTokenSubjectId(grantSubject || tokenInfo?.subject_id), "bearer");
 }
 
-/** An owner token checked by `requireOwnerToken`: its subject, else the install's default owner. */
+/** A checked owner token must carry its own subject. */
 export function personScopeFromOwnerToken(req: {
   readonly tokenInfo?: { readonly subject_id?: string | null } | null;
 }): PersonScope {
-  return personScope(req.tokenInfo?.subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID, "owner_token");
+  return personScope(requireTokenSubjectId(req.tokenInfo?.subject_id), "owner_token");
 }
 
 /**

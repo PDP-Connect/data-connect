@@ -117,10 +117,15 @@ test("each maker resolves the person the way its request path always did", () =>
     }).personId,
     "token-person"
   );
-  assert.equal(personScopeFromBearer(null).personId, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+  // A checked token that names no person is refused; it is never taken for the install owner.
+  for (const tokenInfo of [null, undefined, { subject_id: "" }, { subject_id: null }, { grant: { subject: null } }]) {
+    assert.throws(() => personScopeFromBearer(tokenInfo), { code: "authentication_error" });
+  }
 
   assert.equal(personScopeFromOwnerToken({ tokenInfo: { subject_id: "alice" } }).personId, "alice");
-  assert.equal(personScopeFromOwnerToken({ tokenInfo: null }).personId, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+  for (const request of [{}, { tokenInfo: null }, { tokenInfo: { subject_id: "" } }, { tokenInfo: { subject_id: null } }]) {
+    assert.throws(() => personScopeFromOwnerToken(request), { code: "authentication_error" });
+  }
 });
 
 // Four connections' records: alice's, bob's, one under an owner id that names

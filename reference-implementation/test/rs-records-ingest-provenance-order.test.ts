@@ -118,6 +118,8 @@ test("rs.records.ingest preserves store/provenance order inside a batch", async 
       body: '{"id":"r1","key":"r1"}\n{"id":"r2","key":"r2"}',
       headers: {},
       params: { stream: "messages" },
+      // requireToken is not run when the handler is called directly; the route needs the signed-in person.
+      tokenInfo: { subject_id: "sub_ingest_probe" },
       query: { connector_id: "connector-1", connector_instance_id: "instance-1" },
     },
     response

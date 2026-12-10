@@ -10,15 +10,19 @@ import {
 /**
  * For test files whose Postgres cases share one database and each name their
  * own owner. A real install refuses to start under an owner other than the one
- * that adopted it, so each such start forgets the previous case's adoption
- * first, as if every case began on a new install. Data stays; only who adopted
- * the install resets.
+ * that adopted it, and refuses to adopt a new owner while the data it holds belongs
+ * to another one. So each such start forgets the previous case's adoption and the
+ * data that case seeded under its owner, as if every case began on a new install.
  */
 export async function forgetInstallOwner(databaseUrl: string): Promise<void> {
 	await initPostgresStorage({ backend: "postgres", databaseUrl });
 	try {
 		await postgresQuery("UPDATE people_install_state SET adopted_subject_id = NULL");
 		await postgresQuery("DELETE FROM people");
+		// The tables the start-up owner check reads (INSTALL_DATA_TABLES in people-store.ts), with what hangs off them.
+		await postgresQuery(
+			"TRUNCATE connector_instances, connector_instance_groups, grants, owner_show_on_today_preferences CASCADE",
+		);
 	} finally {
 		await closePostgresStorage();
 	}

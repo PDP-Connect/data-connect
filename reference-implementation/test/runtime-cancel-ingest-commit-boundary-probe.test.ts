@@ -441,6 +441,8 @@ test("HTTP wire-through: POST /v1/ingest/:stream's ?run_id= query param reaches 
           body: '{"id":"r1"}',
           headers: {},
           params: { stream: STREAM },
+          // requireToken is not run when the handler is called directly; the route needs the signed-in person.
+          tokenInfo: { subject_id: "sub_ingest_probe" },
           query: { connector_id: connectorId, connector_instance_id: connectorInstanceId, run_id: runId },
         },
         res
