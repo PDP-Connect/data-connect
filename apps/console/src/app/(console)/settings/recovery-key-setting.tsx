@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react";
 import { RECOVERY_KEY_NO_PASSWORD, RECOVERY_KEY_TOO_MANY_TRIES, RECOVERY_KEY_WRONG_PASSWORD } from "./recovery-key-words.ts";
 import { Diagnostics } from "./diagnostics.tsx"
 import { useEffect, useRef, useState } from "react"
@@ -185,12 +186,13 @@ export function RecoveryKeySetting({
             id="recovery-password"
             label="Enter your password to show your recovery code"
           >
-            <input
+            <IcInput
               autoComplete="current-password"
               id="recovery-password"
               onChange={event => setPassword(event.target.value)}
               required
               type="password"
+              unstyled
               value={password}
             />
           </Field>

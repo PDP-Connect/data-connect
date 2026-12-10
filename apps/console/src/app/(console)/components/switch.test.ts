@@ -18,3 +18,21 @@ test("the switch is a native button with the switch role, a name and its state",
   assert.match(off, /aria-checked="false"/);
   assert.match(off, /disabled/);
 });
+
+test("a switch with an id renders the same markup the settings page wrote by hand", () => {
+  const byHand = renderToStaticMarkup(
+    createElement("button", {
+      "aria-checked": true,
+      "aria-label": "Experimental data sources",
+      className: "rr-g-switch",
+      id: "developer-mode-switch",
+      onClick: () => {},
+      role: "switch",
+      type: "button",
+    }),
+  );
+  const shared = renderToStaticMarkup(
+    createElement(Switch, { checked: true, id: "developer-mode-switch", label: "Experimental data sources", onChange: () => {} }),
+  );
+  assert.equal(shared, byHand);
+});

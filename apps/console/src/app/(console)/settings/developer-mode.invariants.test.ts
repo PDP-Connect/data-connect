@@ -44,7 +44,8 @@ test("developer-only data sources share one settings gate", async () => {
   ])
 
   assert.match(panel, /if \(!developerMode\) \{/)
-  assert.match(setting, /setDeveloperMode\(!enabled\)/)
+  // The shared Switch passes the next value, so the setting hands it the setter directly.
+  assert.match(setting, /onChange=\{setDeveloperMode\}/)
   // RAISE-RULES.md 4: visible copy uses plain words for development data sources.
   assert.ok(setting.includes("Experimental data sources"))
   assert.match(setting, /in-development data sources/)
