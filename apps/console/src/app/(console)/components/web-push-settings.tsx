@@ -7,7 +7,7 @@ import { needsYouOf } from "@pdpp/display/standing-words";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buttonClass } from "./button.tsx";
+import { Button, buttonClass } from "./button.tsx";
 import { useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import type { WebPushConfig, WebPushSubscriptionSummary } from "../lib/ref-client.ts";
 import {
@@ -18,7 +18,6 @@ import {
   webPushUnavailableCause,
 } from "../lib/web-push-availability.ts";
 import { BoundedLoading } from "./bounded-loading.tsx";
-import { Button } from "./button.tsx";
 import type { PersonZone } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { deviceNameWithDates, webPushDeviceDates } from "./web-push-device-dates.ts";
@@ -967,14 +966,9 @@ export function WebPushSettings({
       ) : null}
 
       {!unavailable && !checking && !enabled ? (
-        <button
-          className={`${buttonClass({ tone: "filled" })} w-fit`}
-          disabled={busy}
-          onClick={enable}
-          type="button"
-        >
+        <Button className="w-fit" disabled={busy} onClick={enable} tone="filled" type="button">
           Turn on notifications
-        </button>
+        </Button>
       ) : null}
 
       {receivingDevices.length > 0 ? (
