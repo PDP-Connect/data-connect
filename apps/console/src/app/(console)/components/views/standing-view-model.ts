@@ -33,6 +33,7 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
 import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
 import { approvalNeedingSince, isRecentNeed, needingSince } from "./home-recent.ts";
+import { NO_DATA_SOURCES_YET } from "../source-empty-words.ts";
 
 
 export interface HomeHrefs {
@@ -607,7 +608,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
       ? homeSourcesSummary(connectedSources.length, syncedTodayCount)
       : null,
     sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed
-      ? (firstRun || noSources ? "No data sources yet." : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))
+      ? (firstRun || noSources ? NO_DATA_SOURCES_YET : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))
       : null,
     offeredSources: (input.offeredSources ?? []).slice(0, 5).map((entry) => ({ iconId: entry.connectorKey, name: entry.displayName })),
     recordCount: recordTotal === null ? null : formatCount(recordTotal, language),

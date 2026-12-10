@@ -272,6 +272,7 @@ export function verdictRequiresOwnerNow(verdict: RefRenderedVerdict | null | und
 
 /** The one owner-facing CTA label for a draft, not-yet-ingested connection. */
 export const SETUP_IN_PROGRESS_CTA_LABEL = "Continue setup";
+export const FINISH_CONNECTING_FIRST_SYNC = "Finish connecting this source to start its first sync.";
 
 /**
  * A draft connection's `rendered_verdict` carries no lifecycle concept (see
@@ -510,7 +511,7 @@ export function sourceWorkItemFromConnector(connector: RefConnectorSummary): Sou
     return itemFromConnector(connector, "needsOwner", {
       actionLabel: SETUP_IN_PROGRESS_CTA_LABEL,
       statusLabel: needsYouInSentence,
-      what: "Finish connecting this source to start its first sync.",
+      what: FINISH_CONNECTING_FIRST_SYNC,
     });
   }
 
