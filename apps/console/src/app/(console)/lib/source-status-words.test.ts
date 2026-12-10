@@ -300,6 +300,18 @@ test("row 17 says a refresh is due only when a schedule is on", () => {
   assert.equal(sourceStatusWords(due, { now: NOW }).words, "Last synced 2 hours ago");
   assert.equal(sourceStateSentence(due, { now: NOW, name: "Example source" }).text, "Last synced 2 hours ago. It should sync about every hour.");
 });
+// Sweep 1210 row 17: a source two days behind on an hourly schedule said "Last synced … It should sync about every hour."
+// above and "It should check about every hour, but the last successful sync was …" in the Schedule row. One sentence: the second.
+test("row 17 on a source far behind its schedule is the one overdue sentence, not two", () => {
+  const behind = { ...fixture(17), schedule: { ...(automaticSchedule as object), last_successful_at: "2026-11-22T12:00:00.000Z" }, last_device_sync_at: "2026-11-22T12:00:00.000Z" } as never;
+  const sentence = sourceStateSentence(behind, { now: NOW, name: "Example source" });
+  assert.match(sentence.text, /^It should check about every hour, but the last successful sync was /);
+  assert.doesNotMatch(sentence.text, /Last synced|It should sync about/);
+  assert.equal(sentence.overdueScheduleStated, true);
+  assert.equal(sourceStatusWords(behind, { now: NOW }).words, "Last synced 2 days ago", "the list row keeps its short words");
+  const onTime = sourceStateSentence({ ...fixture(17), schedule: automaticSchedule }, { now: NOW, name: "Example source" });
+  assert.equal(onTime.overdueScheduleStated, undefined, "two hours behind an hourly schedule is not overdue: the older sentence stands");
+});
 test("row 18 words a completed import", () => assertRow(18, "Imported 2 hours ago", "plain"));
 test("row 19 says up to date when healthy, green, observed and on time", () => assertRow(19, "Up to date · synced 2 hours ago", "plain"));
 test("row 20 words a healthy source without a proven on-time schedule", () => assertRow(20, "Synced 2 hours ago", "plain"));

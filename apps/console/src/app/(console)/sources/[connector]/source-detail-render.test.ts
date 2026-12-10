@@ -1244,6 +1244,22 @@ test("a schedule that has not produced a sync for days does not read as if all i
   assert.doesNotMatch(html, /DataConnect checks Steam about every hour/);
 });
 
+// Sweep 1210 row 17: the page said "Last synced … It should sync about every hour." under the title and "It should check about
+// every hour, but the last successful sync was …" in the Schedule row. Said once, as the second.
+test("a source far behind its schedule says so once on its page", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: NOW });
+  const model = buildRecoveryDemoModel(17, true);
+  const last = new Date(NOW.getTime() - 2 * 86_400_000).toISOString();
+  const schedule = { ...(model.source.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", interval_seconds: 3600, active_run_id: null, next_due_at: null, ineligibility_reason: null, last_successful_at: last } as never;
+  const behind = { ...model, schedule, source: { ...model.source, schedule, last_device_sync_at: last } } as typeof model;
+  const page = await renderModelPage(behind);
+  const sentence = page.document.querySelector('[data-testid="source-state-sentence"]')?.textContent ?? "";
+  assert.match(sentence, /^It should check about every hour, but the last successful sync was /);
+  assert.equal(page.text.split("the last successful sync was").length - 1, 1, "the overdue sentence is on the page once");
+  assert.doesNotMatch(page.text, /It should sync about every hour|Last synced/);
+  assert.ok(page.document.querySelector('a[href="/schedules"]'), "the Schedule row is still there");
+});
+
 test("every required recovery action on the source page is filled; optional ones are not", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const wrong: string[] = [];
