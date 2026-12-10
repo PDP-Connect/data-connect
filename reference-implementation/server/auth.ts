@@ -3697,9 +3697,9 @@ const postgresRegisteredClientStore: RegisteredClientStore = {
   clientIdsHeldByOtherPeople: async (scope, nowIso) =>
     (
       await postgresQuery<DbRow>(
-        `SELECT client_id FROM grants WHERE status = 'active' AND subject_id <> $1 AND client_id LIKE 'https:%'
-         UNION SELECT client_id FROM grant_packages WHERE status = 'active' AND subject_id <> $1 AND client_id LIKE 'https:%'
-         UNION SELECT client_id FROM tokens WHERE revoked = FALSE AND subject_id <> $1 AND client_id LIKE 'https:%'
+        `SELECT client_id FROM grants WHERE status = 'active' AND subject_id <> $1
+         UNION SELECT client_id FROM grant_packages WHERE status = 'active' AND subject_id <> $1
+         UNION SELECT client_id FROM tokens WHERE revoked = FALSE AND subject_id <> $1
            AND (expires_at IS NULL OR expires_at > $2)`,
         [requirePersonScope(scope).personId, nowIso]
       )
@@ -3707,9 +3707,9 @@ const postgresRegisteredClientStore: RegisteredClientStore = {
   clientIdsHeldByPerson: async (scope) =>
     (
       await postgresQuery<DbRow>(
-        `SELECT client_id FROM grants WHERE subject_id = $1 AND client_id LIKE 'https:%'
-         UNION SELECT client_id FROM grant_packages WHERE subject_id = $1 AND client_id LIKE 'https:%'
-         UNION SELECT client_id FROM tokens WHERE subject_id = $1 AND client_id LIKE 'https:%'`,
+        `SELECT client_id FROM grants WHERE subject_id = $1
+         UNION SELECT client_id FROM grant_packages WHERE subject_id = $1
+         UNION SELECT client_id FROM tokens WHERE subject_id = $1`,
         [requirePersonScope(scope).personId]
       )
     ).rows,
@@ -5946,7 +5946,7 @@ export function cimdDocumentIdOfClientId(clientId: string): string | null {
 
 /**
  * Whether another person holds access through any client id that resolves to the document, and the acting person's
- * own client ids that do (plus the request's, when it resolves). The database only narrows to https ids; each id is
+ * own client ids that do (plus the request's, when it resolves). The database only lists the ids; each id is
  * judged here by `cimdDocumentIdOfClientId`.
  */
 async function clientIdsOfCimdDocument(
