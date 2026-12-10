@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { formatCount } from "@pdpp/display/plain-words";
+import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { runCountPhrase } from "./[runId]/one-sync-model.ts";
 import { personDayWindow } from "@pdpp/display/date-words"
 import { Row, RowGroup } from "../components/row.tsx"
@@ -166,12 +166,14 @@ export function HistoryRuns({
               const summary = folded.get(row.connection_id)
               if (summary?.first !== row) return render(row, day)
               const name = sourceName(sources, row.connection_id, row.connector_id)
+              let checked: string | null = null;
+              if (summary.checked === 1) {
+                checked = "Checked once · Nothing to copy";
+              } else if (summary.checked > 1) {
+                checked = `Checked ${countWords(summary.checked, { one: "time", other: "times" }, language)} · Nothing to copy`;
+              }
               const second = [
-                summary.checked === 1
-                  ? "Checked once · Nothing to copy"
-                  : summary.checked > 1
-                    ? `Checked ${formatCount(summary.checked, language)} times · Nothing to copy`
-                    : null,
+                checked,
                 summary.couldNotStart
                   ? `${formatCount(summary.couldNotStart, language)} could not start`
                   : null,

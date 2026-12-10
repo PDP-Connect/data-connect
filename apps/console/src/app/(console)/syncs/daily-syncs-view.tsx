@@ -48,9 +48,18 @@ export function syncDaySentence(row: CurrentSyncDay, name: string, missingNames:
     const repeats = nowWords === causeWords || nowWords.startsWith(`${causeWords}.`);
     const failure = repeats ? nowWords : causeWords;
     const currentAfterFailure = row.currentState && (repeats || (resolved.needsPerson && now.startsWith("Waiting on a fix from the DataConnect maintainers"))) ? "" : currentPart;
-    return `Failed${row.failed > 1 ? ` ${formatCount(row.failed, language)} times` : ""}: ${failure}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${currentAfterFailure}`;
+    let failureTimes = "";
+    if (row.failed > 1) failureTimes = ` ${countWords(row.failed, { one: "time", other: "times" }, language)}`;
+    return `Failed${failureTimes}: ${failure}${row.could_not_start ? ` · ${formatCount(row.could_not_start, language)} could not start` : ""}${missing}${currentAfterFailure}`;
   }
-  const checked = row.ran === 1 ? row.manual === 1 ? startedByHandWords(viewerIsRunOwner) : "Checked once" : `Checked ${formatCount(row.ran, language)} times`;
+  let checked: string;
+  if (row.ran === 1 && row.manual === 1) {
+    checked = startedByHandWords(viewerIsRunOwner);
+  } else if (row.ran === 1) {
+    checked = "Checked once";
+  } else {
+    checked = `Checked ${countWords(row.ran, { one: "time", other: "times" }, language)}`;
+  }
   const incomplete = row.failed+row.stopped+row.interrupted;
   // The total includes cut-off runs, so it is a floor; with no count reported there is nothing true to say.
   const count = row.interrupted > 0 && row.records === 0 ? "" : ` · ${runCountPhrase(row.interrupted > 0 ? "interrupted" : "finished", row.records, language)}`;
