@@ -1,0 +1,21 @@
+/* Copyright The PDP-Connect Contributors */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* The fold marker and its spacing are the approval page's "What happens to data it has read" (consent-screen.module.css). */
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--scale-12);
+  align-self: flex-start;
+  text-align: left;
+}
+.chevron {
+  width: var(--scale-8);
+  height: var(--scale-8);
+  border-right: 1.5px solid var(--muted-foreground);
+  border-bottom: 1.5px solid var(--muted-foreground);
+  transform: rotate(-45deg);
+}
+.chevron[data-open="true"] {
+  transform: rotate(45deg);
+}

@@ -155,6 +155,8 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.deepEqual(calls, [previewPath, acceptPath]);
       assert.equal(container.querySelector('.rr-g-copy code')?.textContent, recoveryCode);
       assert.equal(button(container, "Continue").disabled, true);
+      // A greyed Continue says why, directly above it (sweep row 10); the line goes once the tick is set.
+      assert.equal(button(container, "Continue").previousElementSibling?.textContent, "Tick “I saved it” first.");
       const download = container.querySelector<HTMLAnchorElement>("a[download]");
       assert.ok(download);
       assert.equal(download.download, "dataconnect-recovery-code.txt");
@@ -165,7 +167,19 @@ test("accepts a fragment invite and waits for recovery acknowledgement before co
       assert.ok(acknowledgement);
       await act(async () => acknowledgement.click());
       assert.equal(container.querySelector('a[href="/"]')?.textContent?.trim(), "Continue");
+      assert.doesNotMatch(container.textContent ?? "", /first\./, "with the tick set there is nothing left to do first");
       assert.deepEqual(calls, [previewPath, acceptPath]);
+    }
+  );
+});
+
+test("the intro's \"What that means\" is a fold with a marker, not a bare indented label", async () => {
+  await withInvite(
+    () => Response.json(preview),
+    async (container) => {
+      const { button: fold } = whatThatMeans(container);
+      assert.ok(fold?.querySelector('span[aria-hidden="true"][data-open="false"]'), "the closed fold shows its marker");
+      assert.equal(fold?.getAttribute("aria-expanded"), "false");
     }
   );
 });
