@@ -24,6 +24,7 @@ import { relativeTime } from "@pdpp/display/relative-time";
 import { readPersonDateSettings } from "../../../history/server-day.ts";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
+import { DeveloperModeGate } from "../../developer-mode-gate.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -86,9 +87,11 @@ export default async function GrantPackageDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <ThingPage title="Apps">
-          <ServerUnreachable />
-          </ThingPage>
+          <DeveloperModeGate>
+            <ThingPage title="Apps">
+              <ServerUnreachable />
+            </ThingPage>
+          </DeveloperModeGate>
         </RecordroomShellWithPalette>
       );
     }
@@ -147,7 +150,8 @@ export default async function GrantPackageDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage title={appName} trail={navTrail("/apps", { label: appName })}>
+      <DeveloperModeGate>
+        <ThingPage title={appName} trail={navTrail("/apps", { label: appName })}>
 
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
@@ -303,7 +307,8 @@ export default async function GrantPackageDetailPage({
         </Section>
       ) : null}
       </details>
-      </ThingPage>
+        </ThingPage>
+      </DeveloperModeGate>
     </RecordroomShellWithPalette>
   );
 }

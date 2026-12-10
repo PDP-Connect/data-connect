@@ -42,11 +42,11 @@ export default async function GrantPackagesIndex() {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <ListPage title="Grant packages">
           <DeveloperModeGate>
-          <ServerUnreachable />
+            <ListPage title="Grant packages">
+              <ServerUnreachable />
+            </ListPage>
           </DeveloperModeGate>
-          </ListPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -57,26 +57,26 @@ export default async function GrantPackagesIndex() {
   const language = await readPersonLanguage();
   return (
     <RecordroomShellWithPalette>
-      <ListPage title="Grant packages" intro="One package per hosted-MCP approval. Each wraps one or more source-bounded child grants and a single bearer-token lifecycle.">
       <DeveloperModeGate>
-      <Section title={`Packages (${formatCount(items.length, language)})`}>
-        {items.length === 0 ? (
-          <EmptyState
-            hint="Grant packages appear here after a hosted-MCP OAuth flow approves more than one source in a single ceremony, or after a single-source MCP package ceremony."
-            title="No grant packages yet"
-          />
-        ) : (
-          <DataList>
-            {items.map((pkg) => (
-              <li key={pkg.package_id}>
-                <PackageRow language={language} pkg={pkg} />
-              </li>
-            ))}
-          </DataList>
-        )}
-      </Section>
+        <ListPage title="Grant packages">
+          <Section title={`Packages (${formatCount(items.length, language)})`}>
+            {items.length === 0 ? (
+              <EmptyState
+                hint="Grant packages appear here after a hosted-MCP OAuth flow approves more than one source in a single ceremony, or after a single-source MCP package ceremony."
+                title="No grant packages yet"
+              />
+            ) : (
+              <DataList>
+                {items.map((pkg) => (
+                  <li key={pkg.package_id}>
+                    <PackageRow language={language} pkg={pkg} />
+                  </li>
+                ))}
+              </DataList>
+            )}
+          </Section>
+        </ListPage>
       </DeveloperModeGate>
-      </ListPage>
     </RecordroomShellWithPalette>
   );
 }

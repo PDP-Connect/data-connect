@@ -404,7 +404,7 @@ function failurePresentation(
     name ?? "the service",
   );
   const repair = cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
-  // Only a cause the code knows is named; otherwise it says it does not know and what trying again does.
+  // Only name a known cause. A retry, when admitted, is offered by its control rather than promised in the explanation.
   let note: string;
   if (cause.unavailable) {
     note = words.serviceUnavailable(name);

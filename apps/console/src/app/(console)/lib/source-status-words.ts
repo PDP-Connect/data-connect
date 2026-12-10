@@ -1216,7 +1216,7 @@ export const firstSyncWords = {
   queuedProgress: "Getting ready",
   browserBusy: "DataConnect was busy with another sign-in.",
   connectApp: "Connect an app",
-  unknownStop: "DataConnect doesn’t know why it stopped. Trying again syncs once more.",
+  unknownStop: "DataConnect doesn’t know why it stopped.",
 } as const;
 export function sourcesNeedsLabel(count: number | null): string {
   return count === null ? NEEDS_YOU : `${NEEDS_YOU} · ${formatCount(count, DEFAULT_LANGUAGE)}`;
