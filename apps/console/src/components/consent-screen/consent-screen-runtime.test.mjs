@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, mock, test } from "node:test";
 import { JSDOM } from "jsdom";
-import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
+import { APPROVAL_SECTION_ORDER } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { connectionAccountLabels, approvalCopies, approvalEndDayBounds, approvalEndOfDay, approvalHeadline, approvalLabels, approvalSelectionLimits, approvalZoneChanged, recordIdentifierDisclosure, unverifiedAppWarning } from "@pdpp/display";
 import { zoneDayOfMs } from "@pdpp/display/zone";
 import { resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
@@ -2309,40 +2309,32 @@ test("the rendered consent picker uses the shared order before its decision cont
   assert.ok(headings.at(-1).compareDocumentPosition(view.getByRole("button", { name: "Allow" })) & Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
-/** The parts of an approval page's foot found in the page, top to bottom, named as `APPROVAL_FOOT_ORDER` names them. */
-function footParts(container) {
-  const found = [
-    ["technical", container.querySelector("footer.rr-g-page__foot")],
-    ...["summary", "confirmation", "reason"].map(part => [part, container.querySelector(`[data-approval-foot="${part}"]`)]),
-    ["actions", container.querySelector(".rr-g-buttons")],
-  ].filter(([, element]) => element);
-  return found
-    .sort(([, a], [, b]) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
-    .map(([part]) => part);
+/** The parts of the foot's bar the page shows now (the order they sit in is measured in a real browser by the scene checks). */
+function footPartsShown(container) {
+  return ["summary", "confirmation", "reason"].filter(part => container.querySelector(`[data-approval-foot="${part}"]`));
 }
 
-test("the foot of a review and of a picker follow the one shared order, and the reason shows only while Allow is off", async () => {
+test("the bar says why Allow is off only while it is off, and says its summary once a choice can be stated", async () => {
   const reviewModel = structuredClone(buildConsentDemoModel("review"));
   const form = async () => {};
   const review = render(createElement(ConsentScreen, {
     model: reviewModel,
     review: { approveAction: form, denyAction: form, facts: buildConsentDemoReviewFacts(reviewModel), technical: null, technicalHref: "/apps/approvals/demo?technical=1" },
   }));
-  assert.deepEqual(footParts(review.container), [...APPROVAL_FOOT_ORDER], "a review with an unticked box shows every part");
+  assert.deepEqual(footPartsShown(review.container), ["summary", "confirmation", "reason"], "a review with an unticked box shows every part");
+  assert.equal(within(review.container).getByRole("button", { name: "Allow" }).disabled, true, "and Allow is off");
   const picker = render(createElement(ConsentScreen, {
     acceptAction: async () => ({ ok: true, redirectUrl: "" }),
     model: buildConsentDemoModel("some"),
     rejectAction: async () => ({ ok: true, redirectUrl: "" }),
   }));
-  const unticked = footParts(picker.container);
-  assert.deepEqual(unticked, APPROVAL_FOOT_ORDER.filter(part => unticked.includes(part)), "the picker keeps the same order");
-  assert.ok(["confirmation", "reason", "actions"].every(part => unticked.includes(part)));
+  const unticked = footPartsShown(picker.container);
+  assert.ok(["confirmation", "reason"].every(part => unticked.includes(part)), "a picker with the box unticked shows the tick and the reason");
+  assert.equal(within(picker.container).getByRole("button", { name: "Allow" }).disabled, true);
   confirmShare(picker);
   await act(async () => {});
-  const ticked = footParts(picker.container);
-  assert.ok(!ticked.includes("reason"), "ticked: no reason, Allow is on");
-  assert.ok(ticked.includes("summary"), "ticked: the summary line is said");
-  assert.deepEqual(ticked, APPROVAL_FOOT_ORDER.filter(part => ticked.includes(part)));
+  assert.deepEqual(footPartsShown(picker.container), ["summary", "confirmation"], "ticked: no reason, the summary line is said");
+  assert.equal(within(picker.container).getByRole("button", { name: "Allow" }).disabled, false, "and Allow is on");
 });
 
 test("approval has one last counted technical fold; Select all leaves it out until its own box is ticked", async () => {
