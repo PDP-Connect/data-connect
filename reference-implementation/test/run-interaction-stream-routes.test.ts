@@ -5708,6 +5708,60 @@ for (const method of SESSION_END_METHODS) {
   });
 }
 
+test("a stream attach the browser drops while its owner check is running leaves no recheck behind", async () => {
+  const password = "stream-owner-test-password";
+  const store = getOwnerSessionStore();
+  const originalReadSession = store.readSession;
+  let reads = 0;
+  store.readSession = async (idHash, nowSeconds) => {
+    reads += 1;
+    return await originalReadSession.call(store, idHash, nowSeconds);
+  };
+  const hold = holdNextOwnerSessionRead();
+  try {
+    await withHarness(
+      { ownerAuthPassword: password, streamingOwnerSessionRecheckMs: 20 },
+      async ({ asUrl, spotifyManifest }) => {
+        const personA = await ownerSessionCookie(asUrl, password);
+        const started = await startRun(asUrl, spotifyManifest.connector_id, personA);
+        const pending = await waitForPendingInteraction(asUrl, started.run_id, 5000, personA);
+        try {
+          const mint = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/run-interaction-stream`, {
+            body: JSON.stringify({ interaction_id: pending.interaction_id }),
+            headers: { "Content-Type": "application/json", Cookie: personA },
+            method: "POST",
+          });
+          assert.equal(mint.status, 201, JSON.stringify(mint.body));
+          const mintBody = mint.body as MintBody;
+
+          // The attach passes its owner-session read, then the browser hangs up before the request acts on it.
+          hold.arm();
+          const abort = new AbortController();
+          const attach = fetch(`${asUrl}${mintBody.viewer_path}`, { headers: { Cookie: personA }, signal: abort.signal }).catch(
+            () => undefined
+          );
+          await waitForCondition(hold.hasRead, "stream attach reached its owner-session read");
+          abort.abort();
+          await attach;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          hold.release();
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          const settled = reads;
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          assert.equal(reads, settled, "no owner-session reads continue after the connection is gone");
+        } finally {
+          hold.release();
+          const fresh = await ownerSessionCookie(asUrl, password);
+          await cancelRun(asUrl, started.run_id, pending.interaction_id, fresh).catch(() => undefined);
+        }
+      }
+    );
+  } finally {
+    hold.restore();
+    store.readSession = originalReadSession;
+  }
+});
+
 async function waitUntilTrue(check: () => boolean, deadline: number, message: string): Promise<void> {
   while (!check()) {
     if (Date.now() >= deadline) throw new Error(`${message} did not happen before its deadline`);

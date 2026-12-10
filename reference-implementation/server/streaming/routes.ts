@@ -1174,6 +1174,7 @@ export function registerStreamingRoutes({
     stop: () => void;
   } {
     let ended = false;
+    let stopped = false;
     let closeConnection: (() => void) | null = null;
     let recheckTimer: ReturnType<typeof setInterval> | null = null;
     let rechecking = false;
@@ -1187,6 +1188,7 @@ export function registerStreamingRoutes({
     }
     const stopListening = ownerAuth.onSessionLogout?.(req, end) ?? (() => undefined);
     function stop(): void {
+      stopped = true;
       stopListening();
       if (recheckTimer) clearInterval(recheckTimer);
       recheckTimer = null;
@@ -1194,6 +1196,8 @@ export function registerStreamingRoutes({
     }
     return {
       arm(close, ownerSessionHash) {
+        // The connection ended while the owner check was still running: nothing is left to close or watch.
+        if (stopped) return;
         if (ended) {
           close();
           return;
@@ -2518,6 +2522,11 @@ body>p{display:none!important}
     res.raw.once("close", signOut.stop);
     const authorized = await authorizeStreamAttachment(req, res);
     if (!authorized) {
+      signOut.stop();
+      return;
+    }
+    // The browser hung up while the owner check was running: no close event is left to clean up after this attach.
+    if (res.raw.destroyed) {
       signOut.stop();
       return;
     }
