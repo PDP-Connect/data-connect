@@ -11616,6 +11616,31 @@ export async function pendingOAuthReturnHost(deviceCode: string, clientId: strin
   return knownRedirectHost([row.redirect_uri]);
 }
 
+/** The original callback for an OAuth consent that has been denied by this person. */
+export async function readDeniedOAuthResponse(
+  deviceCode: string,
+  scope: PersonScope
+): Promise<{ issuer: string | null; redirectUri: string; state: string | null } | null> {
+  const pending = await getPersonalPendingConsent({ deviceCode }, scope, { allowUnbound: false, surface: "waiting" });
+  if (pending?.status !== "denied" || pending.subject_id !== scope.personId) return null;
+
+  const client = readPendingConsentRequest(pending.params_json)?.client;
+  const clientId = isRecord(client) ? client.client_id : null;
+  if (!isNonEmptyString(clientId)) return null;
+
+  // Authorize checked registration before staging this callback under the
+  // consent's device code. Do not issue a code, or use decision-form fields.
+  const authorization = await getOAuthCodeStore().getByDeviceCode(deviceCode);
+  if (
+    !authorization ||
+    authorization.client_id !== clientId ||
+    authorization.status !== "pending" ||
+    isExpired(authorization) ||
+    !isNonEmptyString(authorization.redirect_uri)
+  ) return null;
+  return { issuer: authorization.issuer ?? null, redirectUri: authorization.redirect_uri, state: authorization.state };
+}
+
 async function issueOrRecoverOAuthAuthorizationCode(
   deviceCode: unknown,
   binding: OAuthAuthorizationCodeBinding

@@ -479,41 +479,69 @@ test("POST /oauth/authorize/mcp-package/cancel redirects with access_denied and 
 	}
 });
 
+async function stageSpotifyPendingConsent(asUrl: string, state: string): Promise<string> {
+	const manifest = await registerSpotify(asUrl);
+	const clientId = await registerClient(asUrl);
+	const url = authorizeUrl(asUrl, clientId, state);
+	url.searchParams.set(
+		"authorization_details",
+		JSON.stringify([
+			{
+				access_mode: "continuous",
+				purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+				purpose_description: "Use PDPP data through hosted MCP.",
+				source: {
+					id:
+						manifest.source_declaration?.source?.id ??
+						`https://registry.pdpp.dev/connectors/${encodeURIComponent(manifest.connector_id)}`,
+					kind: "connector",
+				},
+				streams: [{ name: "*" }],
+				type: "https://pdpp.dev/data-access",
+			},
+		]),
+	);
+	const authorize = await fetch(url, { redirect: "manual" });
+	assert.equal(authorize.status, 302);
+	const requestUri = new URL(
+		authorize.headers.get("location") ?? "",
+		asUrl,
+	).searchParams.get("request_uri");
+	assert.ok(
+		requestUri,
+		"authorize must hand off to /consent with a request_uri",
+	);
+	return requestUri;
+}
+
+test("POST /consent/deny returns access_denied to the waiting registered client", async () => {
+	const server = await startTestServer({ asIssuer: "https://issuer.example.test" });
+	const asUrl = `http://localhost:${server.asPort}`;
+	try {
+		const state = "pending-consent-denied";
+		const requestUri = await stageSpotifyPendingConsent(asUrl, state);
+
+		const deny = await fetch(`${asUrl}/consent/deny`, {
+			body: new URLSearchParams({ request_uri: requestUri }).toString(),
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			method: "POST",
+			redirect: "manual",
+		});
+		assert.equal(deny.status, 302);
+		const location = new URL(deny.headers.get("location") ?? "");
+		assertAuthorizationResponse(location, await metadataIssuer(asUrl), state);
+		assert.equal(location.searchParams.get("error"), "access_denied");
+		assert.equal(location.searchParams.has("code"), false);
+	} finally {
+		await closeTestServer(server);
+	}
+});
+
 test("POST /consent/approve code redirect carries iss equal to the metadata issuer", async () => {
 	const server = await startTestServer();
 	const asUrl = `http://localhost:${server.asPort}`;
 	try {
-		const manifest = await registerSpotify(asUrl);
-		const clientId = await registerClient(asUrl);
-		const url = authorizeUrl(asUrl, clientId, "consent-state");
-		url.searchParams.set(
-			"authorization_details",
-			JSON.stringify([
-				{
-					access_mode: "continuous",
-					purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
-					purpose_description: "Use PDPP data through hosted MCP.",
-					source: {
-						id:
-							manifest.source_declaration?.source?.id ??
-							`https://registry.pdpp.dev/connectors/${encodeURIComponent(manifest.connector_id)}`,
-						kind: "connector",
-					},
-					streams: [{ name: "*" }],
-					type: "https://pdpp.dev/data-access",
-				},
-			]),
-		);
-		const authorize = await fetch(url, { redirect: "manual" });
-		assert.equal(authorize.status, 302);
-		const requestUri = new URL(
-			authorize.headers.get("location") ?? "",
-			asUrl,
-		).searchParams.get("request_uri");
-		assert.ok(
-			requestUri,
-			"authorize must hand off to /consent with a request_uri",
-		);
+		const requestUri = await stageSpotifyPendingConsent(asUrl, "consent-state");
 		const review = await fetchJson(`${asUrl}/consent/review`, {
 			body: JSON.stringify({
 				request_uri: requestUri,

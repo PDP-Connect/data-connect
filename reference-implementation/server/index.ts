@@ -175,6 +175,7 @@ import {
   introspect,
   issueOAuthAuthorizationCodeForDeviceCode,
   pendingOAuthReturnHost,
+  readDeniedOAuthResponse,
   issueOAuthAuthorizationCodeForPackageDeviceCode,
   listActiveTokensForOwnerClient,
   listCimdDocuments,
@@ -7496,6 +7497,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     ownerAuth,
     pdppError,
     providerName,
+    readDeniedOAuthResponse,
     requireReadAuthority,
     resolveBaseUrl: (req: unknown) =>
       resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitAsBaseUrl),
