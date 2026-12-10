@@ -157,9 +157,9 @@ async function watchCallback(context: BrowserContext) {
   return reached
 }
 
-/** One source's own row: the innermost section that holds its box, not the list of every source. */
+/** One source's own row: the innermost section that names it, not the list of every source. */
 function sourceRow(page: Page, source: string) {
-  return page.locator("section").filter({ has: page.getByRole("checkbox", { name: source, exact: true }) }).filter({ hasNot: page.locator("section") })
+  return page.locator("section").filter({ hasText: source }).filter({ hasNot: page.locator("section") })
 }
 
 /** The boxes of one source's types of data: each is a choice of its own. */
@@ -276,7 +276,7 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       // One type is left unticked, whatever the source's own box says: "Anything you leave unticked stays private".
       const left = names[0]!
       const source = fitbit.getByRole("checkbox", { name: "Fitbit", exact: true })
-      if (await source.isEnabled()) await source.check()
+      if ((await source.count()) > 0 && (await source.isEnabled())) await source.check()
       await tickKinds(page, "Fitbit", [left])
       await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()

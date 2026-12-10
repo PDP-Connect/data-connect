@@ -456,6 +456,46 @@ test("a page that posts a plain form shows every type of data of a source before
   }
 });
 
+test("a page as served to a browser without its scripts has no count, no reason for Allow and no box switched off", async () => {
+  const { renderToString } = await import("react-dom/server");
+  const html = renderToString(createElement(ConsentScreen, {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    allowFormAction: async () => {},
+    denyFormAction: async () => {},
+    model,
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  const page = JSDOM.fragment(html);
+  const text = page.textContent ?? "";
+  assert.doesNotMatch(text, /\d+\s+of\s+\d+\s+types?\s+of\s+data/, "no count of ticked types");
+  assert.doesNotMatch(text, /Tick at least one data source/, "no reason for a button");
+  assert.doesNotMatch(text, /Select all|Clear\b/, "no choice that needs a script");
+  assert.equal(page.querySelectorAll("input:disabled, button:disabled").length, 0, "nothing drawn switched off");
+  assert.equal(page.querySelectorAll('button[aria-controls^="types-"]').length, 0, "no button that opens a list");
+  assert.ok(page.querySelectorAll('input[type="checkbox"][name="stream"]').length > 0, "each type has its own box");
+  // Once its scripts have run the page has them.
+  const nodeFormData = globalThis.FormData;
+  const nodeInput = globalThis.HTMLInputElement;
+  globalThis.FormData = dom.window.FormData;
+  globalThis.HTMLInputElement = dom.window.HTMLInputElement;
+  try {
+    const view = render(createElement(ConsentScreen, {
+      acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+      allowFormAction: async () => {},
+      denyFormAction: async () => {},
+      model,
+      rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+    }));
+    await act(async () => {});
+    assert.match(view.container.textContent ?? "", /\d+\s+of\s+\d+\s+types?\s+of\s+data/);
+    assert.ok(view.getByText("Tick at least one data source."));
+    assert.ok(view.getByText("Select all"));
+  } finally {
+    globalThis.FormData = nodeFormData;
+    globalThis.HTMLInputElement = nodeInput;
+  }
+});
+
 test("field titles label controls without exposing raw names", async () => {
   const titledModel = structuredClone(model);
   titledModel.sources[0].streams[0].fields = [
@@ -1026,9 +1066,14 @@ test("no connected data sources says to connect one, then return to the app", ()
   );
   assert.ok(view.getByText(/You have no data sources yet/));
   assert.equal(view.queryByRole("button", { name: "Allow" }), null);
-  // Two ways on: add a source, or leave the request for Home.
-  assert.equal(view.getByRole("link", { name: "Add a data source" }).getAttribute("href"), "/data-sources/add");
-  assert.equal(view.getByRole("link", { name: "Go to Home" }).getAttribute("href"), "/");
+  // The way on is to add a source, in a new tab so this page stays to come back to; refusing is the other choice.
+  const add = view.getByRole("link", { name: "Add a data source" });
+  assert.equal(add.getAttribute("href"), "/data-sources/add");
+  assert.equal(add.getAttribute("target"), "_blank");
+  assert.match(add.getAttribute("rel") ?? "", /noopener/);
+  assert.equal(view.queryByRole("link", { name: "Go to Home" }), null);
+  assert.ok(view.getByRole("button", { name: "Don’t allow" }));
+  assert.ok(view.getByText("You have no data sources yet, so there is nothing to allow. Add one, then come back to this page."));
 });
 
 test("Allow is greyed with its reason in plain words directly above the buttons until a data source is ticked", async () => {

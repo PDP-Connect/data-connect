@@ -246,6 +246,11 @@
   flex: 0 0 auto;
   accent-color: var(--primary);
 }
+.sourceBoxSpace {
+  width: var(--scale-18);
+  height: var(--scale-18);
+  flex: 0 0 auto;
+}
 .sourceName {
   min-width: 0;
   flex: 1 1 auto;
