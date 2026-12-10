@@ -45,7 +45,7 @@ export const peopleInviteScenes = [
         expect: "It can unlock the saved sign-ins for everyone’s sources here.",
         expectedConsole: refusedOnPurpose,
         name: "accept-intro-open",
-        actions: [{ open: "What that means" }],
+        actions: [{ name: "What that means", role: "button" }],
         path: link,
         signedOut: true,
       },

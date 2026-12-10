@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+
+// The page links to Remote access; the router behind a real link is not part of what these tests read.
+mock.module("next/link", { defaultExport: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> });
 
 const settingsPath = "/settings/how-people-sign-in";
 const configPath = "/owner/provider/config";
@@ -819,7 +822,9 @@ test("uses the provider's own words for its fields, and names the provider only 
       assert.ok(name);
       assert.equal(name.value, "", "the name is typed, not pre-filled");
       assert.equal(name.hasAttribute("placeholder"), false);
-      assert.match(text, /People see this on the sign-in page, as "Continue with <name>"\./, "the help quotes the sign-in page's button");
+      // No raw placeholder and no straight quotes: before a name is typed it says "the name you type" (sweep row 13).
+      assert.match(text, /People see this on the sign-in page, as “Continue with the name you type”\./, "the help quotes the sign-in page's button");
+      assert.doesNotMatch(text, /<name>|"Continue with/);
       assert.doesNotMatch(text, /Pocket ID|Authentik|Authelia|Keycloak/, "no product is named until the administrator names one");
       assert.ok(button(container, "Turn on your sign-in service"));
     }
@@ -829,6 +834,7 @@ test("uses the provider's own words for its fields, and names the provider only 
     () => Response.json({ active: null, callback, csrfToken: "csrf", draft: { ...active, label: "Keycloak" } }),
     (container) => {
       assert.match(container.textContent ?? "", /Return address · copy this into Keycloak/);
+      assert.match(container.textContent ?? "", /as “Continue with Keycloak”\./, "once a name is typed the help shows it");
       assert.ok(button(container, "Turn on Keycloak"));
     }
   );
@@ -842,6 +848,9 @@ test("never shows a loopback address as the return address", async () => {
       const text = container.textContent ?? "";
       assert.doesNotMatch(text, /127\.0\.0\.1/);
       assert.match(text, /no address people can reach it at/);
+      // "Set one first" named no place: it now says where, and links there (sweep row 13).
+      assert.match(text, /Set one in Remote access first\./);
+      assert.equal(container.querySelector('a[href="/settings/remote-access"]')?.textContent, "Remote access");
       assert.equal(container.querySelector('[aria-label="Return address"], input[readonly]'), null);
     }
   );
@@ -1209,6 +1218,23 @@ test("while the service is on, the return address and the whole form are inside 
       const outside = (container.textContent ?? "").replace(fold.textContent ?? "", "");
       assert.doesNotMatch(outside, /Return address|Provider address|Client ID/);
     }
+  );
+});
+
+test("a service that is on, on a server with no address people can reach, does not just say it is on", async () => {
+  await withSettings(
+    () => Response.json({ active, callback: "http://127.0.0.1:4000/owner/provider/callback", csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
+    (container) => {
+      const text = container.textContent ?? "";
+      assert.doesNotMatch(text, /Pocket ID is on\./, "it is not left saying only that it is on, beside a missing address");
+      assert.match(text, /Pocket ID is on, but this server has no address people can reach it at yet, so no one can sign in with it from another device\. Set one in Remote access\./);
+      assert.equal(container.querySelectorAll('a[href="/settings/remote-access"]').length, 1, "the way to fix it is said once");
+    }
+  );
+  // With an address people can reach, it is simply on.
+  await withSettings(
+    () => Response.json({ active, callback, csrfToken: "csrf", draft: null, providerOnlyPeople: [] }),
+    (container) => assert.doesNotMatch(container.textContent ?? "", /no address people can reach/)
   );
 });
 

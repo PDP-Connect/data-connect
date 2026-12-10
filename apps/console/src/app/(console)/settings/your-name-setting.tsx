@@ -16,7 +16,8 @@ export const YOUR_NAME_FIELD_ID = "your-name-field"
 
 /**
  * "Your name": the signed-in person names themself. The server keeps it as their own choice and shows it in the
- * account menu, the People list and the invitations they send. `save` is the `saveYourName` server action.
+ * account menu, the People list and the invitations they send. `save` is the `saveYourName` server action. The
+ * textbox's label is the only place that says "Your name": a name on the form too would be read out twice.
  */
 export function YourNameSetting({
   name,
@@ -51,7 +52,7 @@ export function YourNameSetting({
   }
 
   return (
-    <form aria-label="Your name" className="rr-g-form" onSubmit={event => void submit(event)}>
+    <form className="rr-g-form" onSubmit={event => void submit(event)}>
       <Field help="Shown in your account menu, to the people here, and on invitations you send." id={YOUR_NAME_FIELD_ID} label="Your name">
         <IcInput
           autoComplete="name"
