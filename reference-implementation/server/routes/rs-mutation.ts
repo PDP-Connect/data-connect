@@ -568,9 +568,9 @@ function insertHostedRejectionReceipt(
   if (!ctx.insertOrReplayRecordRejection) {
     throw new Error("hosted rejection receipt persistence is not configured");
   }
-  const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
+  const ownerSubjectId = req.tokenInfo?.subject_id;
   if (!ownerSubjectId) {
-    throw new Error("owner-token subject is not available for rejection receipt persistence");
+    throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
   }
   if (!namespace.connectorInstanceId) {
     throw new Error("connector instance is required for rejection receipt persistence");
@@ -1191,6 +1191,10 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
       submittedRecordCount: lineCount,
     });
     try {
+      const ownerSubjectId = req.tokenInfo?.subject_id;
+      if (!ownerSubjectId) {
+        throw Object.assign(new Error("Authentication required"), { code: "authentication_error" });
+      }
       let storageNamespace: ConnectorNamespaceLike | null = null;
       let acquisitionBatchPromise: Promise<AcquisitionBatchLike | null> | null = null;
       // Explicit owner ingest addresses a concrete storage namespace. Paused
@@ -1242,8 +1246,7 @@ export function mountRsRecordsIngest(app: AppLike, ctx: MountRsMutationContext):
           return insertHostedRejectionReceipt(ctx, req, input, namespace, runId, mutationContext.traceId);
         },
         markAcceptedRecordRejectionsStale: async (input) => {
-          const ownerSubjectId = ctx.getOwnerTokenSubjectId?.(req) ?? req.tokenInfo?.subject_id;
-          if (!(ctx.markAcceptedRecordRejectionsStale && ownerSubjectId)) {
+          if (!ctx.markAcceptedRecordRejectionsStale) {
             return;
           }
           await ctx.markAcceptedRecordRejectionsStale({

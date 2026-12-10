@@ -181,9 +181,7 @@
 			"<top level> | getOwnerSubjectId": 1
 		},
 		"server/routes/rs-mutation.ts": {
-			"<top level> | getOwnerTokenSubjectId": 1,
-			"fn insertHostedRejectionReceipt | ownerSubjectId = ctx . getOwnerTokenSubjectId ?. ( req ) ?? req . tokenInfo ?. subject_id": 1,
-			"fn mountRsRecordsIngest > app.post(\"/v1/ingest/:stream\") > fn <arg 3 of app.post> > fn markAcceptedRecordRejectionsStale | ownerSubjectId = ctx . getOwnerTokenSubjectId ?. ( req ) ?? req . tokenInfo ?. subject_id": 1
+			"<top level> | getOwnerTokenSubjectId": 1
 		},
 		"server/routes/rs-read.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,
