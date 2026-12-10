@@ -24,6 +24,7 @@
  *        cursor (direction is pinned in the cursor, not re-decided per page).
  */
 
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExploreTimelineDependencies, ExploreTimelineRecord } from "../operations/rs-explore-timeline/index.ts";
@@ -38,7 +39,7 @@ import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
 __setFirstCopyClockForTest((emittedAt) => emittedAt);
 
 // The install's one owner: what the explore reads see on an install with one person.
-const INSTALL_OWNER = personScopeFromOwnerToken({});
+const INSTALL_OWNER = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
 
 function ts(day: number) {
   return `2026-01-${String(day).padStart(2, "0")}T12:00:00.000Z`;

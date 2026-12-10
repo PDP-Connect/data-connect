@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -12,7 +13,7 @@ import Database from "./helpers/sqlite-driver.ts";
 
 test("browse badge batches declarations and counts once across many partitions", async () => {
   initDb(":memory:");
-  const person = personScopeFromOwnerToken({});
+  const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
   const stamp = "2026-12-07T10:00:00.000Z";
   const prepare = Database.prototype.prepare;
   try {
@@ -82,7 +83,7 @@ const POSTGRES_URL = configuredPostgresTestUrl;
 test("Postgres: listing partitions returns the declarations in one statement and the count ignores a connection listed later", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   initDb(":memory:");
   await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL as string });
-  const person = personScopeFromOwnerToken({});
+  const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
   const stamp = "2026-12-07T10:00:00.000Z";
   const amount = { schema: { properties: { total: { x_pdpp_role: "amount" } } } };
   const manifest = JSON.stringify({ streams: [{ name: "bucket", ...amount }, { name: "undeclared" }] });

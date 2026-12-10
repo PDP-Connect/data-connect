@@ -48,7 +48,7 @@ const manifest = withFixtureSourceDeclaration({
   }],
   version: "1.0.0",
 }, { sourceId: `https://sources.example/${connectorId}` });
-const scope = personScopeFromOwnerToken({});
+const scope = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
 const input = { connectionIds: [connectorInstanceId], streams: [stream] };
 // The stream declares no event, cursor or consent time, like YNAB budget categories.
 const undatedStream = { attemptContext: { streams: { [stream]: { consentTimeField: null, cursorField: null, primaryKey: ["id"] } } } };

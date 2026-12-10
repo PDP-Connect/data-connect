@@ -33,6 +33,7 @@
  *                applied as a filter atop the index range; still no Sort node)
  */
 
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -56,7 +57,7 @@ import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
 __setFirstCopyClockForTest((emittedAt) => emittedAt);
 
 // The install's one owner: what the explore reads see on an install with one person.
-const INSTALL_OWNER = personScopeFromOwnerToken({});
+const INSTALL_OWNER = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 

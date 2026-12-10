@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -395,7 +396,7 @@ test("SQLite: a record at 23:30 on Dec 4 in Los Angeles is in the Dec 4 bucket, 
       // biome-ignore lint/performance/noAwaitInLoops: ordered setup is intentionally sequential.
       await ingestRecord(partition, { data: { id: record.key }, emitted_at: record.emitted_at, key: record.key, stream: "alpha" });
     }
-    const deps = buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({}));
+    const deps = buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } }));
     const result = await executeExploreRecordBuckets(
       { granularity: "day", now: "2026-12-06T00:00:00.000Z", timeZone: LOS_ANGELES },
       deps
@@ -445,7 +446,7 @@ test("SQLite: a record with an unreadable time is counted as a gap, and the othe
     }
     const result = await executeExploreRecordBuckets(
       { granularity: "day", now: "2026-12-06T00:00:00.000Z" },
-      buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({}))
+      buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } }))
     );
     // The response is the one it always was: count 3 includes the garbled record, the buckets hold the other 2.
     assert.equal(result.extent.count, 3);
@@ -538,7 +539,7 @@ async function wideVectorsOnSqlite() {
   const partition = { connectorId: "zone_connector", connectorInstanceId: "zone_instance" };
   initDb(":memory:");
   try {
-    return await readWideVectors(() => buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({})), partition, async () => {
+    return await readWideVectors(() => buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } })), partition, async () => {
       closeDb();
       initDb(":memory:");
     });
@@ -557,7 +558,7 @@ test("SQLite buckets match the zone's calendar for day, week, month and a half-h
   initDb(":memory:");
   try {
     await seedParity({ connectorId: "zone_connector", connectorInstanceId: "zone_instance" });
-    const results = await bucketsFor(buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({})));
+    const results = await bucketsFor(buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } })));
     const [day] = results as [unknown[][]];
     // 01:30 and 01:30 on Nov 1 are two records in one 25-hour day.
     const nov1 = day.find((row) => row[0] === "2026-11-01T07:00:00.000Z");
@@ -590,7 +591,7 @@ if (configuredPostgresTestUrl) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: String(configuredPostgresTestUrl) });
     try {
       const postgres = await readWideVectors(
-        () => buildPostgresExploreRecordBucketsDeps(personScopeFromOwnerToken({})),
+        () => buildPostgresExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } })),
         partition,
         async () => {
           await postgresQuery("DELETE FROM records WHERE connector_instance_id = $1", [partition.connectorInstanceId]);
@@ -617,7 +618,7 @@ if (configuredPostgresTestUrl) {
     let sqlite: unknown[];
     try {
       await seedParity(partition);
-      sqlite = await bucketsFor(buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({})));
+      sqlite = await bucketsFor(buildSqliteExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } })));
     } finally {
       closeDb();
     }
@@ -625,7 +626,7 @@ if (configuredPostgresTestUrl) {
     await initPostgresStorage({ backend: "postgres", databaseUrl: String(configuredPostgresTestUrl) });
     try {
       await seedParity(partition);
-      const postgres = await bucketsFor(buildPostgresExploreRecordBucketsDeps(personScopeFromOwnerToken({})));
+      const postgres = await bucketsFor(buildPostgresExploreRecordBucketsDeps(personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } })));
       assert.deepEqual(postgres, sqlite);
     } finally {
       await postgresQuery("DELETE FROM records WHERE connector_instance_id = $1", [partition.connectorInstanceId]).catch(
