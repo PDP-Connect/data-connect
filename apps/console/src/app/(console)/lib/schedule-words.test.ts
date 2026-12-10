@@ -43,7 +43,7 @@ test("an overdue schedule falls back to the page's own last-synced time when the
   assert.equal(overdueScheduleSentence("Steam", schedule, now, "2026-11-30T12:00:00Z", PERSON), "It should check about every hour, but the last successful sync was Nov\u00a030.");
   assert.equal(overdueScheduleSentence("Steam", schedule, now, null, PERSON), null);
   // A sync started by hand an hour ago counts, though the scheduler last succeeded on Nov 30.
-  assert.equal(overdueScheduleSentence("Steam", { ...schedule, last_successful_at: "2026-11-30T12:00:00Z" }, now, "2026-12-10T11:30:00Z", PERSON), null);
+  assert.equal(overdueScheduleSentence("Steam", { ...(schedule as object), last_successful_at: "2026-11-30T12:00:00Z" } as never, now, "2026-12-10T11:30:00Z", PERSON), null);
 });
 
 // Risk: the last successful sync was worded in UTC and en-US whatever the viewer's zone and language.
