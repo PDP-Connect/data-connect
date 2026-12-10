@@ -462,7 +462,7 @@ test("CSRF: matching token from /consent GET allows /consent/approve form POST",
     );
     assert.ok(csrf.csrfField, "consent GET SHALL embed a CSRF token");
     const reviewResp = await fetch(`${asUrl}/consent/review`, {
-      body: new URLSearchParams({ _csrf: csrf.csrfField, request_uri: requestUri }).toString(),
+      body: new URLSearchParams({ _csrf: csrf.csrfField, confirm_reviewed_decision: "1", request_uri: requestUri }).toString(),
       headers: {
         Accept: "text/html",
         "Content-Type": "application/x-www-form-urlencoded",

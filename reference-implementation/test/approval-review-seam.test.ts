@@ -726,7 +726,8 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
     assert.equal(claimed.request_uri, null, "the waiting projection never echoes the consent link");
 
     const finalReview = await fetch(`${asUrl}/consent/review`, {
-      body: JSON.stringify({ approved_source_indexes: [1], request_uri: requestUri, subject_id: "owner_local" }),
+      // The page's own Allow, as a person sends it: the tick goes with it.
+      body: JSON.stringify({ approved_source_indexes: [1], confirm_reviewed_decision: "1", request_uri: requestUri, subject_id: "owner_local" }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
     });

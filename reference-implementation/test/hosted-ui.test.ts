@@ -20,6 +20,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { initiateOwnerDeviceAuthorization } from "../server/auth.ts";
+import { approvalNotConfirmed } from "../server/approval-confirmation.ts";
 import { canonicalConnectorKey } from "../server/connector-key.ts";
 import { HOSTED_UI_CSS_PATH } from "../server/hosted-ui.ts";
 import { startServer } from "../server/index.ts";
@@ -468,5 +469,55 @@ test("hosted-ui: consent technical facts open one step away from visible record 
     assert.match(technical, /Protocol facts/);
     assert.match(technical, /Back to approval/);
     assert.match(technical, /action="\/consent\/review"/);
+  });
+});
+
+/** The facts every server-drawn approval page states beside Allow, in the words of the shared approval list. */
+function approvalPageFacts(html: string) {
+  const buttons = [...html.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)].map(([, label]) => label);
+  return {
+    actions: buttons.filter(label => label === "Allow" || label === "Don’t allow" || /^Allow /.test(label ?? "")),
+    heldData: html.includes("What happens to data it has read"),
+    passingOn: html.includes("is not allowed to pass your data to anyone else"),
+    tick: /<input form="[^"]+" type="checkbox" name="confirm_reviewed_decision" value="1" required \/> This is what I want to share\./.test(html),
+    tickIsHidden: /type="hidden"[^>]*name="confirm_reviewed_decision"|name="confirm_reviewed_decision"[^>]*type="hidden"/.test(html),
+  };
+}
+
+test("hosted-ui: the request page and the reviewed page state the same facts, with the person's tick and two actions", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const requestUri = await startPendingConsent(asUrl);
+    const path = `/consent?request_uri=${encodeURIComponent(requestUri)}`;
+    const request = await (await fetch(`${asUrl}${path}`)).text();
+    await fetch(`${asUrl}/consent/review`, {
+      body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    const reviewed = await (await fetch(`${asUrl}${path}`)).text();
+    const expected = { actions: ["Allow", "Don’t allow"], heldData: true, passingOn: true, tick: true, tickIsHidden: false };
+    assert.deepEqual(approvalPageFacts(request), expected, "the page drawn before the review");
+    assert.deepEqual(approvalPageFacts(reviewed), expected, "the page drawn after the review");
+    assert.doesNotMatch(request + reviewed, /Allow every data source/);
+  });
+});
+
+test("hosted-ui: Allow on the request page is refused without the tick and approves nothing", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const requestUri = await startPendingConsent(asUrl);
+    const post = (extra: Record<string, string>) => fetch(`${asUrl}/consent/review`, {
+      body: new URLSearchParams({ request_uri: requestUri, ...extra }).toString(),
+      headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+    const refused = await post({});
+    assert.equal(refused.status, 400);
+    const body = (await refused.json()) as { error?: { code?: string; message?: string } };
+    assert.deepEqual([body.error?.code, body.error?.message], [approvalNotConfirmed.code, approvalNotConfirmed.message]);
+    const page = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`)).text();
+    assert.doesNotMatch(page, /name="approval_review_revision"/, "a refused Allow staged no review");
+    const ticked = await post({ confirm_reviewed_decision: "1" });
+    assert.equal(ticked.status, 200);
+    assert.match(await ticked.text(), /name="approval_review_revision"/);
   });
 });

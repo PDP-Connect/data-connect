@@ -16,6 +16,7 @@
 //   test/security-consent-token-handoff.test.js
 
 import { isThisDeviceHost } from "../this-device-host.ts";
+import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
 import { APPROVAL_SOURCE_STAND_IN } from "../../vendor/brand-react/src/approval-marks.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
 import { countOfWords, formatCount, joinList } from "@pdpp/display/plain-words";
@@ -1629,19 +1630,27 @@ function batchSummaryLine(cards: PendingConsentCard[], expiresAt: string | null)
   return approvalSummaryLine(cards.length, durations.size === 1 && only ? only : approvalDurationWords.unknown);
 }
 
+/** The form whose Allow the person's tick belongs to, on a page that has already been reviewed as asked. */
+const REVIEWED_ALLOW_FORM_ID = "hosted-ui-final-review";
+/** The same, on the page drawn before the review (a request, one or several data sources). */
+const REQUEST_ALLOW_FORM_ID = "hosted-ui-request-allow";
+
 /**
- * The tick that confirms a reviewed decision, then the reason a greyed Allow gives while it is not ticked,
- * in plain words directly above the two buttons. The script greys Allow on the same fact the form's `required`
- * already enforces; without scripts the browser's check stands, and the server still refuses an unconfirmed post.
+ * The tick that confirms a decision, then the reason a greyed Allow gives while it is not ticked, in plain words
+ * directly above the two buttons. Every server-drawn page with an Allow carries it, the request page and the reviewed
+ * page alike. The script greys Allow on the same fact the form's `required` already enforces; without scripts the
+ * browser's check stands, and the server still refuses an unconfirmed post.
+ * `formId` is the form Allow submits: the tick is a field of that form, and the script finds Allow through it.
  */
-function renderReviewedConfirmation(): string {
-  return `<label class="hosted-ui-source-toggle"><input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required /> ${approvalConfirmation}</label>
+function renderReviewedConfirmation(formId = REVIEWED_ALLOW_FORM_ID): string {
+  return `<label class="hosted-ui-source-toggle"><input form="${formId}" type="checkbox" name="${APPROVAL_CONFIRMATION_FIELD}" value="1" required /> ${approvalConfirmation}</label>
 <script>
 (() => {
   // The buttons come after this line in the page, so wire up once it has been read.
   const wire = () => {
-    const box = document.querySelector('input[name="confirm_reviewed_decision"]');
-    const allow = document.querySelector('#hosted-ui-final-review button[type="submit"]');
+    const formId = ${JSON.stringify(formId)};
+    const box = document.querySelector('input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="' + formId + '"]');
+    const allow = document.querySelector('button[type="submit"][form="' + formId + '"]') || document.querySelector("#" + formId + ' button[type="submit"]');
     const reason = document.querySelector("[data-approval-confirm-reason]");
     if (!box || !allow) return;
     const sync = () => {
@@ -2555,25 +2564,6 @@ function buildPerSourceConfirmForm(
 </form>`;
 }
 
-function buildApproveAllForm(
-  cards: PendingConsentCard[],
-  requestUri: string,
-  csrfToken: string | null,
-  csrfFieldName: string,
-  ui: ConsentUiRenderer,
-  sourceNames?: ConsentSourceName[]
-): string {
-  const csrfInput = csrfToken
-    ? `<input type="hidden" name="${ui.escapeHtml(csrfFieldName)}" value="${ui.escapeHtml(csrfToken)}" />`
-    : "";
-  const sourceList = cards.map((_, index) => sourceNameOrFallback(sourceNames, index, `data source ${index + 1}`)).join(", ");
-  return `<form class="hosted-ui-form" method="POST" action="/consent/review" aria-label="Allow every data source">
-  ${csrfInput}<input type="hidden" name="request_uri" value="${ui.escapeHtml(requestUri)}" />
-<label class="hosted-ui-source-toggle"><input type="checkbox" name="confirm_approve_all" value="1" required /> I confirm allowing all ${cards.length} data sources: ${sourceList}</label>
-<button type="submit" class="hosted-ui-button" data-variant="default">Allow every data source</button>
-</form>`;
-}
-
 function buildBatchConsentSummaryScript(): string {
   // The caption's words come from the shared function, so the page and its live count never drift apart.
   const sourceWords = JSON.stringify({ one: approvalSourceCount(1).replace(/^1 /u, ""), other: approvalSourceCount(2).replace(/^2 /u, "") });
@@ -2715,7 +2705,7 @@ function buildFinalBatchReviewForm(
   const sourceList = cards
     .map((card, index) => `<li><bdi>${ui.escapeHtml(batchAccountNames(cards, sourceNames)[index])}</bdi> <code><bdi>${ui.escapeHtml(card.source?.id || `source ${index + 1}`)}</bdi></code></li>`)
     .join("");
-  return `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/consent/approve" aria-label="Confirm reviewed batch decision">
+  return `<form id="${REVIEWED_ALLOW_FORM_ID}" class="hosted-ui-form" method="POST" action="/consent/approve" aria-label="Confirm reviewed batch decision">
   ${csrfInput}<input type="hidden" name="request_uri" value="${ui.escapeHtml(requestUri)}" />
   <input type="hidden" name="approval_review_revision" value="${ui.escapeHtml(reviewRevision)}" />
 <div class="hosted-ui-source-toggles"><span class="pdpp-title">Reviewed data sources</span><details class="hosted-ui-details"><summary>Details</summary><ul>${sourceList}</ul></details></div>
@@ -2896,7 +2886,7 @@ function renderBatchConsentHtml(
         renderReviewedConfirmation(),
         batchSummaryLine(cards, null),
       )
-    : renderConsentActionPair([allowButton, denyForm].filter(Boolean).join("\n"));
+    : renderConsentActionPair([allowButton, denyForm].filter(Boolean).join("\n"), renderReviewedConfirmation(sourceFormId ?? REQUEST_ALLOW_FORM_ID));
 
   const sources = batchSummarySources(cards, sourceNames);
   const title = approvalHeadline(headlineName(clientDisplay), sources.map(source => source.service || source.name));
@@ -2943,13 +2933,10 @@ function renderBatchConsentHtml(
     ...approvalSections({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration,
-      after: renderAfterYouAllow(copies),
+      after: renderAfterYouAllow(copies, renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: [sourceSelection, renderConsentKinds(sources, ui, Boolean(sourceFormId))].join("\n"),
     }),
     actions,
-    sourceFormId && !approveAllSuppressed
-      ? `<details class="hosted-ui-details"><summary>Allow every data source</summary>${renderBatchDuration(cards, null, sources, ui)}${renderBatchCopies(consentSentenceName(clientDisplay), cards, sources, ui)}${renderConsentKinds(sourcesWithoutIndex(sources), ui)}${buildApproveAllForm(cards, requestUri, csrfToken, csrfFieldName, ui, sourceNames)}</details>`
-      : "",
     renderConsentDetails(batchDetails),
     renderConsentPolicyLinks(clientDisplay, ui),
     sourceFormId ? buildBatchConsentSummaryScript() : "",
@@ -2962,14 +2949,6 @@ function renderBatchConsentHtml(
     consoleStyle: true,
     providerName,
     title,
-  });
-}
-
-function sourcesWithoutIndex(sources: ConsentSummarySource[]): ConsentSummarySource[] {
-  return sources.map(source => {
-    const copy = { ...source };
-    delete copy.index;
-    return copy;
   });
 }
 
@@ -3000,11 +2979,11 @@ function buildSingleConsentActions({
     ? [{ name: "approval_review_revision", value: pending.reviewRevision }]
     : [];
   const allowAction = pending.reviewRevision
-    ? `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/consent/approve" aria-label="Confirm reviewed decision">
+    ? `<form id="${REVIEWED_ALLOW_FORM_ID}" class="hosted-ui-form" method="POST" action="/consent/approve" aria-label="Confirm reviewed decision">
 ${hiddenInputs([...csrfHidden, ...reviewHidden, { name: "request_uri", value: requestUri }], ui)}
 <button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
 </form>`
-    : `<form class="hosted-ui-form" method="POST" action="/consent/review" aria-label="Finalize consent review">
+    : `<form id="${REQUEST_ALLOW_FORM_ID}" class="hosted-ui-form" method="POST" action="/consent/review" aria-label="Finalize consent review">
 ${hiddenInputs(csrfHidden, ui)}<input type="hidden" name="request_uri" value="${ui.escapeHtml(requestUri)}" />
 
 <button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
@@ -3018,7 +2997,7 @@ ${hiddenInputs(csrfHidden, ui)}<input type="hidden" name="request_uri" value="${
       variant: "ghost",
     },
   ]);
-  return renderConsentActionPair([allowAction, denyAction].join("\n"), pending.reviewRevision ? renderReviewedConfirmation() : "", summary);
+  return renderConsentActionPair([allowAction, denyAction].join("\n"), renderReviewedConfirmation(pending.reviewRevision ? REVIEWED_ALLOW_FORM_ID : REQUEST_ALLOW_FORM_ID), summary);
 }
 
 function renderApprovalCopies(app: string, ui: ConsentUiRenderer, retention: string[] = [], keep = approvalCopies(app)): string {
@@ -3041,7 +3020,7 @@ export function renderHostedMcpDecisionReview(
   const { client, duration, hidden, keep, returnTo, sources } = input;
   const title = approvalHeadline(headlineName(client), sources.map(source => source.service || source.name));
   // Allow is the final review form, so the person's tick goes with it and greys it until ticked (as on /consent).
-  const allow = `<form id="hosted-ui-final-review" class="hosted-ui-form" method="POST" action="/oauth/authorize/mcp-package/confirm" aria-label="Confirm reviewed decision">
+  const allow = `<form id="${REVIEWED_ALLOW_FORM_ID}" class="hosted-ui-form" method="POST" action="/oauth/authorize/mcp-package/confirm" aria-label="Confirm reviewed decision">
 ${hiddenInputs(hidden, ui)}
 <button type="submit" class="hosted-ui-button" data-variant="primary">${approvalLabels.allow}</button>
 </form>`;
@@ -3319,7 +3298,7 @@ export function renderPendingGrantConsentHtml(
     ...approvalSections({
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, [{ ...selection, declared: true }], ui) + clientClaimsBlock, pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration: renderApprovalDuration(duration, ui),
-      after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)])),
+      after: renderAfterYouAllow(renderApprovalCopies(consentSentenceName(clientDisplay), ui, [approvalRetention(consentSentenceName(clientDisplay), selection.retention)]), renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
       read: renderConsentKinds(groups, ui),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
