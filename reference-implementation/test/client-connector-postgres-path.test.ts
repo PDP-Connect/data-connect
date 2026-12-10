@@ -228,7 +228,7 @@ if (POSTGRES_URL) {
     );
 
     // deleteByClientId via the Postgres DELETE; subsequent read returns null.
-    await deleteRegisteredClient(clientId, { actingSubjectId: ownerSubject });
+    await deleteRegisteredClient(clientId, { actingSubjectId: ownerSubject, scope: scopeFor(ownerSubject) });
     const afterDelete = await getRegisteredClient(clientId);
     assert.equal(afterDelete, null, "deleted dynamic client is no longer readable");
   });

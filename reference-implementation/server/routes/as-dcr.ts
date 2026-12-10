@@ -82,7 +82,7 @@ export interface MountAsDcrContext {
   deleteRegisteredClient: (
     clientId: string,
     context: { actingSubjectId: string; requestId: string; scope: PersonScope; traceId: string }
-  ) => Promise<unknown> | unknown;
+  ) => Promise<void> | void;
   /** Emits a spine event (fire-and-forget; caller awaits). */
   emitSpineEvent: (event: Record<string, unknown>) => Promise<void>;
   /** Writes an OAuth error envelope (`error` / `error_description`). */
