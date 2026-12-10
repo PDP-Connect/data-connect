@@ -12,6 +12,7 @@ import {
 } from "../lib/source-setup-development.ts"
 import { DEVELOPER_MODE_ANCHOR } from "./developer-mode-target.ts"
 import { Row } from "../components/row.tsx"
+import { Switch } from "../components/switch.tsx"
 
 export function DeveloperModeSetting() {
   const enabled = useSyncExternalStore(
@@ -23,14 +24,11 @@ export function DeveloperModeSetting() {
   return (
     <Row
       control={
-        <button
-          aria-checked={enabled}
-          aria-label="Experimental data sources"
-          className="rr-g-switch"
+        <Switch
+          checked={enabled}
           id="developer-mode-switch"
-          onClick={() => setDeveloperMode(!enabled)}
-          role="switch"
-          type="button"
+          label="Experimental data sources"
+          onChange={setDeveloperMode}
         />
       }
       htmlFor="developer-mode-switch"

@@ -16,10 +16,12 @@ import "./components.css";
 
 export interface IcInputProps extends InputHTMLAttributes<HTMLInputElement> {
   className?: string;
+  /** Keep the enclosing field's native input styling without adding brand classes. */
+  unstyled?: boolean;
 }
 
-const IcInput = forwardRef<HTMLInputElement, IcInputProps>(({ className, ...props }, ref) => (
-  <input className={["pdpp-input", className].filter(Boolean).join(" ")} ref={ref} {...props} />
+const IcInput = forwardRef<HTMLInputElement, IcInputProps>(({ className, unstyled, ...props }, ref) => (
+  <input className={unstyled ? className : ["pdpp-input", className].filter(Boolean).join(" ")} ref={ref} {...props} />
 ));
 IcInput.displayName = "IcInput";
 

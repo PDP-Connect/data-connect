@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react"
 import { NEW_PASSWORD_MIN_LENGTH, NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password"
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useRouter } from "next/navigation"
@@ -177,12 +178,13 @@ export function OwnerPasswordSetting({
         </p>
       ) : null}
       <Field id="owner-current-password" label="Current password">
-        <input
+        <IcInput
           autoComplete="current-password"
           id="owner-current-password"
           onChange={event => setCurrentPassword(event.target.value)}
           required
           type="password"
+          unstyled
           value={currentPassword}
         />
       </Field>
