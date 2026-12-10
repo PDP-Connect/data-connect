@@ -18,7 +18,7 @@ export const redesignScenes = [
     pages: [{
       path: "/connect-an-app?app=chatgpt",
       expect: "Get an address ChatGPT can reach",
-      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
+      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "DataConnect isn’t running on this computer", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
     }],
   }),
   defineScene({
@@ -29,7 +29,7 @@ export const redesignScenes = [
       path: assistantPath,
       expect: "check how this server is reached",
       failRead: "^/_ref/server-address$",
-      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The desktop practice host has no background service." }],
+      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "DataConnect isn’t running on this computer", why: "The desktop practice host has no background service." }],
     }],
   }),
   defineScene({
@@ -87,7 +87,7 @@ export const redesignScenes = [
     id: "app-request-refused-on-apps",
     title: "Apps confirms a request was refused",
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "Practice Notebook", source: "steam", streams: ["owned_games"] } }],
-    pages: [{ path: "/apps/approvals/{approval:r}", press: "Don’t allow", expect: "You didn't allow Practice Notebook." }],
+    pages: [{ path: "/apps/approvals/{approval:r}", press: "Don’t allow", expect: "You didn’t allow Practice Notebook." }],
   }),
   defineScene({
     id: "assistant-existing-grant",

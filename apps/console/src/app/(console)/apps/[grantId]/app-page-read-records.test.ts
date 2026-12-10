@@ -72,7 +72,7 @@ for (const [sourceId, expectedName] of [
   ["https://registry.pdpp.dev/sources/field_notes", "Field journal"],
   ["unknown-source", "A data source"],
 ] as const) {
-  test(`the app's day row shows ${expectedName} for a read`, async () => {
+  test(`the app’s day row shows ${expectedName} for a read`, async () => {
     const app = buildAppPractice("several").apps.find((item) => item.state === "reading");
     assert.ok(app);
     const [clientId] = app.clientIds;
@@ -125,7 +125,7 @@ test("app detail keeps day counts and links to Activity when record lookups fail
   });
   assert.ok(html.includes("What it has read lately"));
   assert.ok(!html.includes("Latest records it read"));
-  assert.match(html, /read your data 1\.234 times.*role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/activity\?app=[^"]+">All activity</);
+  assert.match(html, /read your data 1\.234 times.*role="status"[^>]*>These records can’t be shown right now\..*href="\/activity\?app=[^"]+">All activity</);
 });
 
 test("the sentence about what removing access does is in the confirm step, not standing above the button", async () => {
@@ -144,7 +144,7 @@ test("an unverified app says so once in plain text, with no warning mark", async
   assert.ok(app);
   const html = await renderApp({ app: { ...app, verified: false, verifiedHost: null } });
   assert.equal(html.match(/This app gave its own name\./g)?.length, 1);
-  assert.match(html, /It is registered to return to [^<]+\./);
+  assert.match(html, /After you approve, it goes back to [^<]+\./);
   assert.doesNotMatch(html, /not confirmed|not verified|Returns to|couldn’t confirm|access goes/);
   assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/);
 });
@@ -205,14 +205,14 @@ test("when the sources end at different times, each source row says its own end,
     };
     const html = (await renderApp({ app: differing, recent: { language: "en-US", offset: 540, now, rows: [], sources: [], timeZone: "Asia/Tokyo" } })).replace(/\s/gu, " ");
     assert.doesNotMatch(html, /Can read your data until/, "no single end to say at the top");
-    assert.ok(html.includes("Ends Dec 10 at 8:59 AM"), "the first source's end, on the reader's calendar");
-    assert.ok(html.includes("Ends Jun 1, 2027 at 9:00 PM"), "the second source's end, with its year");
+    assert.ok(html.includes("Ends Dec 10 at 8:59 AM"), "the first source’s end, on the reader’s calendar");
+    assert.ok(html.includes("Ends Jun 1, 2027 at 9:00 PM"), "the second source’s end, with its year");
   } finally {
     mock.timers.reset();
   }
 });
 
-test("the app's page says when access ends with its time, in the reader's zone and language: fixed end, no end, under two days", async () => {
+test("the app’s page says when access ends with its time, in the reader’s zone and language: fixed end, no end, under two days", async () => {
   const app = buildAppPractice("several").apps.find((item) => item.state === "reading");
   assert.ok(app);
   const now = Date.parse("2026-12-03T12:00:00Z");
@@ -234,7 +234,7 @@ test("the app's page says when access ends with its time, in the reader's zone a
     assert.ok(auckland.includes("Can read your data until Mar 4, 2027, 9:00 AM."));
     // A day picked on the page without scripts ends at the end of that day in UTC: 9 Dec ends on 10 Dec in Tokyo.
     const tokyo = plain(await renderApp({ app: withEnd("2026-12-09T23:59:59.999Z"), recent: { language: "en-US", offset: 540, now, rows: [], sources: [], timeZone: "Asia/Tokyo" } }));
-    assert.ok(tokyo.includes("Can read your data until Dec 10, 2026, 8:59 AM."), "the stored moment on the reader's calendar");
+    assert.ok(tokyo.includes("Can read your data until Dec 10, 2026, 8:59 AM."), "the stored moment on the reader’s calendar");
   } finally {
     mock.timers.reset();
   }

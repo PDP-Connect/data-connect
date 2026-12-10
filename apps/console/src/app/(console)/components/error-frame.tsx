@@ -42,7 +42,7 @@ export function ErrorPage({
   // A sign-in failure is recognised by its code: the way forward is signing in, and Try again would loop.
   const signedOut = isAuthFailure(error);
   return (
-    <CheckPage title={`${pageName} couldn't load.`} verdict={signedOut ? SIGNED_OUT_VERDICT : description}>
+    <CheckPage title={`${pageName} couldn’t load.`} verdict={signedOut ? SIGNED_OUT_VERDICT : description}>
       <div className="rr-g-buttons">
         {signedOut ? (
           <SignInAgainLink className={buttonClass({ tone: "filled" })} />

@@ -242,7 +242,7 @@ test("an assistant on the internet sees only internet ways", async () => {
 
 test("a computer that cannot run remote access says so and lists no ways", async () => {
   await withScreen({ "/state": stateOf(null), "/host-capabilities": ok({ "host.platform": { known: true, value: "win32" } }) }, async ({ text }) => {
-    assert.match(text(), /Remote access isn't available on Windows yet\./u);
+    assert.match(text(), /Remote access isn’t available on Windows yet\./u);
     assert.doesNotMatch(text(), /Choose a way/u);
   });
 });
@@ -279,8 +279,52 @@ test("an approval shows what it covers, and only Allow answers approve true", as
     await press("Allow");
   });
   assert.deepEqual(answers.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: true }]);
-  const declined = await answered(route, async ({ press }) => press("Don't allow"));
+  const declined = await answered(route, async ({ press }) => press("Don’t allow"));
   assert.deepEqual(declined.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: false }]);
+});
+
+const changedDisclosures = (over: Record<string, unknown> = {}) =>
+  ({
+    reach: "internet",
+    transport: "https",
+    tlsEndsAt: "provider",
+    readers: { provider: true, others: [], metadata: [] },
+    cost: { kind: "paid", summary: "$8 a month", amount: 8, currency: "USD", period: "month" },
+    address: { canChange: true, stability: "session", scope: "account", conditions: [], ports: null },
+    ...over,
+  }) as never;
+
+test("an approval asked again because the way changed says what it now states in plain words, and does not list the local address", async () => {
+  const route = needsYou({
+    kind: "approve",
+    reason: "changed",
+    words: { title: "This way changed", body: null, help: null, support: "Sends to: 127.0.0.1:37807\nTransport: https" },
+    disclosures: changedDisclosures(),
+    facts: [{ id: "transport", label: "Transport", value: "https", group: "g", affectsConsent: true, source: "s", asOf: null, known: true }],
+    target: "127.0.0.1:37807",
+    reach: "internet",
+    check: { vantage: "public" },
+  });
+  await answered(route, async ({ text, count, has }) => {
+    assert.match(text(), /It now costs \$8 a month\./u);
+    assert.match(text(), /Who can read what passes through: the service that gives you the address\./u);
+    assert.match(text(), /Its address can change\./u);
+    assert.doesNotMatch(text(), /The way this address is set up has changed/u, "the fallback is for a change with nothing to say in plain words");
+    const dom = document.querySelector("[data-testid=way-changes]");
+    assert.ok(dom, "the plain list is drawn");
+    assert.doesNotMatch(text(), /127\.0\.0\.1|Sends to|Transport/u, "no value without meaning to a person is on the page");
+    assert.equal(document.querySelector("details"), null, "nothing is folded");
+    assert.ok(has("Copy details for support"), "the technical text stays behind Copy details for support");
+    assert.equal(count("/answer"), 0);
+  });
+});
+
+test("an approval asked again because the way changed, with nothing the page can say in plain words, says so in the one sentence", async () => {
+  const route = needsYou({ kind: "approve", reason: "changed", words: { title: "This way changed", body: null, help: null }, disclosures: null, target: "127.0.0.1:37807" });
+  await answered(route, async ({ text }) => {
+    assert.match(text(), /The way this address is set up has changed\. What it costs and who can read it have not\./u);
+    assert.doesNotMatch(text(), /127\.0\.0\.1|Sends to/u);
+  });
 });
 
 test("a first turn-on asks its own question, and Turn on or Cancel answers it", async () => {
@@ -314,7 +358,7 @@ test("a value step asks for its field, checks its format and answers value", asy
     assert.ok(document.querySelector('a[href="https://example.test/get"]'));
     assert.equal(has("Continue") && [...document.querySelectorAll("button")].find((node) => node.textContent === "Continue")?.hasAttribute("disabled"), true);
     await type(/Domain/u, "not a domain");
-    assert.match(text(), /Something you entered isn't valid/u);
+    assert.match(text(), /Something you entered isn’t valid/u);
     await type(/Domain/u, "my.example.test");
     await press("Continue");
   });
@@ -404,7 +448,7 @@ test("Turn off from the address this page was opened through asks first, and Can
   const route = onAt("https://maple.example.test");
   await withScreen({ "/state": stateOf(route), "/stop": ok(snapshot()) }, async ({ press, text, count }) => {
     await press("Turn off");
-    assert.match(text(), /You're using this address now\. Turning it off will close this page\./u);
+    assert.match(text(), /You’re using this address now\. Turning it off will close this page\./u);
     assert.equal(count("/stop"), 0);
     await press("Cancel");
     assert.equal(count("/stop"), 0);
@@ -425,7 +469,7 @@ test("two fast clicks on Turn off send one stop", async () => {
   });
 });
 
-test("down shows the library's words and keeps Turn off", async () => {
+test("down shows the library’s words and keeps Turn off", async () => {
   const route = snapshot({ intent: "on", status: "down", down: { since: null, cause: "sleep", retrying: true, words: "The computer slept. DataConnect is turning the address back on." } });
   await withScreen({ "/state": stateOf(route) }, async ({ text, has }) => {
     assert.match(text(), /The computer slept\. DataConnect is turning the address back on\./u);
@@ -454,7 +498,7 @@ test("when retries stop, Turn on again uses the current choice without turning i
 test("an unconfirmed cleanup keeps Turn off, says so once, and a refused stop keeps it", async () => {
   const route = snapshot({ status: "cleanup-unconfirmed", exposure: "unknown", cleanup: { state: "unconfirmed", next: null } });
   await withScreen({ "/state": stateOf(route), "/stop": fail("cleanup_debt") }, async ({ text, press, has }) => {
-    assert.equal(text().split("We couldn't confirm your address closed.").length - 1, 1);
+    assert.equal(text().split("We couldn’t confirm your address closed.").length - 1, 1);
     assert.ok(has("Turn off"));
     await press("Turn off");
     assert.ok(has("Turn off"), "the retry is still there after a refusal");
@@ -484,10 +528,10 @@ test("a server that is still settling after start-up is a wait, not an error car
 
 test("a service that does not answer pauses the page without an error card; one that answers an error shows its words", async () => {
   await withScreen({ "/state": fail("service_unreachable") }, async ({ text }) => {
-    assert.match(text(), /Can't reach DataConnect's background service\. Changes are paused\./u);
+    assert.match(text(), /DataConnect isn’t running on this computer\. Quit DataConnect and open it again\. Changes are paused\./u);
   });
   await withScreen({ "/state": fail("host_policy_denied") }, async ({ text }) => {
-    assert.match(text(), /This computer's settings don't allow remote access\./u);
+    assert.match(text(), /This computer’s settings don’t allow remote access\./u);
   });
 });
 

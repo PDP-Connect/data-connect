@@ -131,7 +131,7 @@ test("a switch the server could not change stays where it was and says so", asyn
   await mounted(createElement(AutoUpdateSwitch, { enabled: true }), async (container) => {
     await act(async () => container.querySelector<HTMLButtonElement>('[role="switch"]')?.click());
     assert.equal(container.querySelector('[role="switch"]')?.getAttribute("aria-checked"), "true");
-    assert.match(container.textContent ?? "", /Couldn't change this setting\. Try again\./);
+    assert.match(container.textContent ?? "", /Couldn’t change this setting\. Try again\./);
   });
 });
 
@@ -164,7 +164,7 @@ test("undated update warnings survive the decoder and both package models", asyn
     object: "connector_auto_update",
   });
   const failed = read({ install_failed: { at: null, digest: NEW_DIGEST, version: "1.3.0" } });
-  assert.equal(rowsFor(failed).rows[0]?.failedLine, "Couldn't install the update.");
+  assert.equal(rowsFor(failed).rows[0]?.failedLine, "Couldn’t install the update.");
   const details = { connectorId: "amazon", formatDate: date, installed: [], sourceName: "Amazon" };
   const cause = read({ may_be_cause: { affects_you: true, at: null } });
   assert.equal(buildPackageDetails({ ...details, autoUpdate: cause }).sentence, "An update to Amazon may be the cause.");
@@ -203,7 +203,7 @@ test("unreadable held and blocked times do not erase the reason an update waits"
   }
 });
 
-test("the server's switch answer: unset reads on, and anything unreadable reads as not known", () => {
+test("the server’s switch answer: unset reads on, and anything unreadable reads as not known", () => {
   const read = parseConnectorAutoUpdate({ data: { connectors: {}, enabled: true }, object: "connector_auto_update" });
   assert.equal(read?.enabled, true);
   assert.equal(parseConnectorAutoUpdate({ data: {}, object: "connector_auto_update" }), null);
@@ -390,15 +390,15 @@ test("held sentence for different access and for a change DataConnect cannot pla
 test("Settings: a failed automatic install says so beside Update, and the line is gone once the server clears it", async () => {
   const { PackageTable } = await components;
   const failed = rowsFor(view(true, { amazon: { installFailed: { at: "2026-12-06T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0" } } }));
-  assert.equal(failed.rows.find((row) => row.connectorKey === "amazon")?.failedLine, "Couldn't install the update from 6 Dec.");
-  assert.equal(couldntInstallUpdate("6 Dec"), "Couldn't install the update from 6 Dec.");
+  assert.equal(failed.rows.find((row) => row.connectorKey === "amazon")?.failedLine, "Couldn’t install the update from 6 Dec.");
+  assert.equal(couldntInstallUpdate("6 Dec"), "Couldn’t install the update from 6 Dec.");
   const shown = renderToStaticMarkup(createElement(PackageTable, { rows: failed.rows }));
-  assert.ok(shown.includes("Couldn&#x27;t install the update from 6 Dec."), shown);
+  assert.ok(shown.includes("Couldn’t install the update from 6 Dec."), shown);
   assert.match(shown, /aria-label="Update Amazon"[^>]*>Update<\/button>/);
   // The server drops install_failed once that version or a newer one installs; the row then has no line.
   const cleared = rowsFor(view(true, { amazon: { updatedAt: "2026-12-07T09:00:00Z" } }));
   assert.equal(cleared.rows.find((row) => row.connectorKey === "amazon")?.failedLine, null);
-  assert.doesNotMatch(renderToStaticMarkup(createElement(PackageTable, { rows: cleared.rows })), /Couldn&#x27;t install/);
+  assert.doesNotMatch(renderToStaticMarkup(createElement(PackageTable, { rows: cleared.rows })), /Couldn’t install/);
   const parsed = parseConnectorAutoUpdate({
     data: { connectors: { amazon: { install_failed: { at: "2026-12-06T09:00:00Z", digest: NEW_DIGEST, version: "1.3.0" } } }, enabled: true },
     object: "connector_auto_update",
@@ -471,7 +471,7 @@ test("on a shared server a person whose sync did not stop is not told that a syn
   }
 });
 
-test("the server's answer carries only whether the stopped sync was the caller's own", () => {
+test("the server’s answer carries only whether the stopped sync was the caller’s own", () => {
   const parse = (affects: unknown) => parseConnectorAutoUpdate({
     object: "connector_auto_update",
     data: { enabled: true, connectors: { amazon: {

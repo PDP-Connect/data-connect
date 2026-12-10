@@ -280,7 +280,7 @@ test("a person who is not an admin reads the package facts without touching the 
   }
 });
 
-test("the local sources listing is read with the admin's session and CSRF pair, never a bearer token; the other reads keep the bearer", async () => {
+test("the local sources listing is read with the admin’s session and CSRF pair, never a bearer token; the other reads keep the bearer", async () => {
   const { getConnectorInstallSnapshot } = await client;
   catalogPayload = connectorInstallCatalogFixture;
   statusPayload = connectorInstallStatusFixture;
@@ -342,7 +342,7 @@ test("a busy catalog without saved results keeps known services and shows a fail
     assert.match(html, /data-testid="add-source-row-claude-code"/);
     assert.match(html, /data-testid="add-source-row-apple-health"/);
     assert.match(html, /data-testid="add-source-load-failed"/);
-    assert.match(html, /Couldn&#x27;t check whether Apple Health can be added/);
+    assert.match(html, /Couldn’t check whether Apple Health can be added/);
     assert.doesNotMatch(html, /Showing the last available list/);
   } finally {
     failingRoutes = {};
@@ -532,7 +532,7 @@ test("Add data renders the catalog while package status is pending without repor
     assert.match(html, /Checking what can be installed/);
     assert.match(html, /data-testid="add-source-row-published-browser"/);
     assert.match(html, /href="\/data-sources\/add\/known-files"/);
-    assert.doesNotMatch(html, /Couldn&#x27;t check whether Published Browser|Check again|Not installed|href="\/data-sources\/add\/published-browser"/);
+    assert.doesNotMatch(html, /Couldn’t check whether Published Browser|Check again|Not installed|href="\/data-sources\/add\/published-browser"/);
   } finally {
     held.resolve(new Response("unavailable", { status: 503 }));
     await Promise.allSettled([page]);
@@ -558,10 +558,10 @@ test("Add data keeps independent sources when install status fails and never off
     assert.match(html, /data-testid="add-source-row-known-files"/);
     assert.match(html, /href="\/data-sources\/add\/known-files"/);
     assert.match(html, /data-testid="add-source-row-published-browser"/);
-    assert.match(html, /Couldn&#x27;t check whether Published Browser can be added/);
+    assert.match(html, /Couldn’t check whether Published Browser can be added/);
     assert.doesNotMatch(html, /add-source-load-failed|Not installed|href="\/data-sources\/add\/published-browser"/);
     const direct = render(await ConnectPage({ params: Promise.resolve({ connector: "published-browser" }) }));
-    assert.match(direct, /Couldn&#x27;t check whether Published Browser can be added/);
+    assert.match(direct, /Couldn’t check whether Published Browser can be added/);
     assert.match(direct, /Check again/);
     assert.doesNotMatch(direct, /Not installed|Get Published Browser ready/);
     assert.ok(sentHeaders.some(({ path }) => path.endsWith("/status")), "the real status read was attempted");

@@ -21,13 +21,14 @@ export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 export const EXPLORE_RESTARTED_MESSAGE = "Explore restarted from the top because it was updated.";
 
 export function presentRecordRowDate({
-  displayAt, placement, legacyEventAt, fallbackLabel, language, zone, showInstant,
+  displayAt, placement, legacyEventAt, fallbackLabel, language, now, zone, showInstant,
 }: {
   displayAt: string;
   placement: RecordPlacement | null | undefined;
   legacyEventAt: string | undefined;
   fallbackLabel: string | null;
   language: string;
+  now: number;
   zone: ViewerTimeZone;
   showInstant: boolean;
 }) {
@@ -35,7 +36,7 @@ export function presentRecordRowDate({
   const eventAt = placement === undefined
     ? legacyEventAt
     : placement?.kind === "event" && !writtenRecordDay(sortValue) ? sortValue : undefined;
-  const instant = showInstant ? declaredRecordDateTime(eventAt, zone, language) : null;
+  const instant = showInstant ? declaredRecordDateTime(eventAt, zone, language, now) : null;
   if (instant) return { sortValue, dateTime: instant.dateTime, label: instant.label };
   const label = fallbackLabel && (placement?.kind === "added" || placement?.kind === "saved")
     ? `${placement.kind} ${fallbackLabel}`

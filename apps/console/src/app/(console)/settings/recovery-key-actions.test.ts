@@ -41,8 +41,8 @@ test("passes the password through and returns the code", async () => {
 })
 
 for (const [code, status, reason, sentence] of [
-  ["owner_password_invalid", 401, "wrong", "That password isn't right."],
-  ["owner_password_required", 401, "wrong", "That password isn't right."],
+  ["owner_password_invalid", 401, "wrong", "That password isn’t right."],
+  ["owner_password_required", 401, "wrong", "That password isn’t right."],
   ["owner_password_not_set", 409, "not-set", "Choose a password first."],
   ["owner_login_rate_limited", 429, "too-many", "Too many tries. Wait a little, then try again."],
 ] as const) {

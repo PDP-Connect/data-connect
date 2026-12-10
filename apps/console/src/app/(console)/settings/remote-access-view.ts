@@ -20,7 +20,7 @@ import type { LocalTimeOptions } from "./plain-text.ts";
 import { ERROR_MESSAGES, publicError } from "./reachability-errors.ts";
 import { CLEANUP_UNCONFIRMED_SENTENCE } from "./route-display.ts";
 import { CHECKING_WHAT_WAS_LEFT_ON, NEW_ADDRESS_LEAD, stayOnForDisplay, type StayOnState, TURN_ON_AGAIN } from "./stay-on-status.ts";
-import { newAddressNote, stableAddressNeeded } from "./way-words.ts";
+import { changedWaySentences, newAddressNote, stableAddressNeeded, WAY_SETUP_CHANGED } from "./way-words.ts";
 
 export type NeedReach = "internet" | "tailnet" | "lan";
 export type ListedWay = RouteWay & { need: NeedReach };
@@ -37,7 +37,7 @@ export type WaysAnswer = { ways: ListedWay[]; absent: { way: string | null; need
 export const TURN_ON = "Turn on";
 export const TURN_OFF = "Turn off";
 export const ALLOW = "Allow";
-export const DONT_ALLOW = "Don't allow";
+export const DONT_ALLOW = "Don’t allow";
 export const CANCEL = "Cancel";
 export const COPY_DETAILS = "Copy details for support";
 export const OPEN_STEP_DONE = "Done";
@@ -125,6 +125,8 @@ export type StepView = {
   target: string | null;
   reach: string | null;
   checkedFrom: string | null;
+  /** An approval asked again because the way changed: what it now says, in plain sentences. Null for every other step. */
+  changes: string[] | null;
 };
 
 export type RemoteAccessView =
@@ -171,10 +173,12 @@ function factValue(fact: RouteStep["facts"][number]): string {
 /** One step, as the page draws it. Operational detail reaches the page only through a setup approval. */
 export function stepView(step: RouteStep): StepView {
   // The route's own approval is the only step that carries what it discloses (`disclosures`); a setup approval never does.
-  // It is a plain confirmation, except when what the way states has changed since the owner approved it: then it shows
-  // the facts, so the owner can see what changed.
+  // It is a plain confirmation, except when what the way states has changed since the owner approved it: then it lists what the way now
+  // states, in plain sentences (`changes`).
   const confirm = step.kind === "approve" && step.disclosures !== undefined && step.reason !== "changed";
   const approval = step.kind === "approve" && !confirm;
+  const changed = approval && step.reason === "changed";
+  const sentences = changed ? changedWaySentences(step.disclosures) : [];
   return {
     kind: step.kind,
     confirm,
@@ -187,10 +191,13 @@ export function stepView(step: RouteStep): StepView {
     options: step.kind === "choice" ? (step.options ?? []).map(({ value, label }) => ({ value, label })) : [],
     link: safeLink(step.link),
     blockedNote: step.kind === "secret" && step.blocked ? ERROR_MESSAGES.secret_backend_unavailable! : null,
-    facts: approval ? step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
-    target: approval ? text(step.target) : null,
-    reach: approval ? place(step.reach) : null,
-    checkedFrom: approval ? place(step.check?.vantage) : null,
+    // A changed approval lists no raw value: its facts, the local address and how it was checked stay in `support`
+    // ("Copy details for support"), where every other technical text of a step is.
+    facts: approval && !changed ? step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
+    target: approval && !changed ? text(step.target) : null,
+    reach: approval && !changed ? place(step.reach) : null,
+    checkedFrom: approval && !changed ? place(step.check?.vantage) : null,
+    changes: changed ? (sentences.length > 0 ? sentences : [WAY_SETUP_CHANGED]) : null,
   };
 }
 
@@ -278,7 +285,7 @@ export function remoteAccessView(input: ViewInput): RemoteAccessView {
     case "on": {
       const address = provenAddress(state, input.now);
       if (!address) {
-        return { screen: "down", headline: HEADLINE_DOWN, words: "DataConnect couldn't confirm the address still works.", retrying: true };
+        return { screen: "down", headline: HEADLINE_DOWN, words: "DataConnect couldn’t confirm the address still works.", retrying: true };
       }
       const changed = state.stayOn?.state === "on" && state.stayOn.changedFrom ? NEW_ADDRESS_LEAD : null;
       return {

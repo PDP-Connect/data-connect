@@ -207,7 +207,7 @@ test("self-hosted unreachable copy keeps the URL behind Technical details and li
 test("same-launch reload remains in the first desktop state", async () => {
   const { dom, root, text } = await mount({ desktop: true, launchId: "launch-a", marker: "launch-a" });
   assert.match(text(), /DataConnect needs to restart/);
-  assert.doesNotMatch(text(), /DataConnect still can't start/);
+  assert.doesNotMatch(text(), /DataConnect still can’t start/);
   await act(async () => root.unmount());
   dom.window.close();
 });
@@ -215,7 +215,7 @@ test("same-launch reload remains in the first desktop state", async () => {
 test("a new launch that is still unreachable shows the report action", async () => {
   const copied: string[] = [];
   const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b", marker: "launch-a", onCopy: (report) => copied.push(report) });
-  assert.match(text(), /DataConnect still can't start/);
+  assert.match(text(), /DataConnect still can’t start/);
   assert.match(text(), /Copy report/);
   assert.match(text(), /Part of DataConnect isn.t responding\./);
   assert.doesNotMatch(text(), /<details|Details/);
@@ -236,7 +236,7 @@ test("the second desktop state shows Restart and Copy report together", async ()
     restartViaNavigation: true,
     clipboardError: true,
   });
-  assert.match(text(), /DataConnect still can't start/);
+  assert.match(text(), /DataConnect still can’t start/);
   assert.match(text(), /Restart DataConnect/);
   assert.match(text(), /Copy report/);
   const restart = [...dom.window.document.querySelectorAll("button")].find((button) => button.textContent === "Restart DataConnect");
@@ -252,7 +252,7 @@ test("the second desktop state shows Restart and Copy report together", async ()
 
 test("recovery clears the stored desktop launch marker", async () => {
   const { dom, root, text } = await mount({ desktop: true, launchId: "launch-b", marker: "launch-a" });
-  assert.match(text(), /DataConnect still can't start/);
+  assert.match(text(), /DataConnect still can’t start/);
   const { clearUnreachableMarker } = await import("./server-unreachable-state.ts");
   await act(async () => clearUnreachableMarker());
   assert.equal(dom.window.document.cookie, "");

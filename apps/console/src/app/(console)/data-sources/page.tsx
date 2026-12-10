@@ -47,7 +47,6 @@ import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { isActiveConnectorRunSummaryStatus } from "../lib/connector-run-summary-status.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
 import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import { connectorDefinitionKey, connectorDefinitionsByKey } from "../lib/connection-catalog.ts";
 import * as rsClient from "../lib/rs-client.ts";
 import {
   purgeBrowserProfileAction,
@@ -151,10 +150,6 @@ export default async function RecordsIndexPage({
   let manifests: Awaited<ReturnType<typeof rsClient.listConnectorManifests>>;
   let connectorIcons: Awaited<ReturnType<typeof buildConnectorIconMap>>;
   let page: Awaited<ReturnType<typeof fetchSourcesPage>>;
-  const definitionRead = Promise.resolve().then(() => rsClient.listOwnerConnectorTemplates()).catch((err: unknown) => {
-    unstable_rethrow(err);
-    return [];
-  });
   try {
     const [pageResult, connectorManifests] = await Promise.all([
       fetchSourcesPage(pageState),
@@ -192,9 +187,7 @@ export default async function RecordsIndexPage({
   // Updating a data source changes it for everyone on the install: only a person who may do that is offered it, here and in each row.
   const viewerCanUpdateConnectors = await personMayChangeInstall();
   const updateReadyFor = await readUpdateReadyFor(summaries, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }));
-  const definitions = connectorDefinitionsByKey(await definitionRead ?? []);
-  const instances = toSourcesView(summaries, { connectorIcons, manifests, inventoryComplete: !isPagedRequest(pageState) && !page.hasMore,language:await readPersonLanguage(),offset:await readPersonOffset(), zone: await readPersonZone(), updateReadyFor, viewerCanUpdateConnectors })
-    .map((instance) => ({ ...instance, definitionOrigin: definitions.get(connectorDefinitionKey(instance.connectorId))?.origin }));
+  const instances = toSourcesView(summaries, { connectorIcons, manifests, inventoryComplete: !isPagedRequest(pageState) && !page.hasMore,language:await readPersonLanguage(),offset:await readPersonOffset(), zone: await readPersonZone(), updateReadyFor, viewerCanUpdateConnectors });
   const updatesReady = !viewerCanUpdateConnectors ? undefined : readUpdatesReadySafely(() => withinDeadline(readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true }), UPDATES_READ_DEADLINE_MS));
   // The poller is mounted unconditionally; `running` (derived from any active
   // run) only selects the fast vs. idle cadence. Named `runningCount` to match

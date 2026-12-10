@@ -88,6 +88,6 @@ test("a request whose client could not be read says what the app says it is and 
   reviewName = "Notes";
   const { html } = await connectHtml();
   assert.match(html, /Says it is Notes\./);
-  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /DataConnect can’t tell where you go after you approve\./);
   assert.doesNotMatch(html, /Could not check who is asking|verified at|No address given|go back to/);
 });

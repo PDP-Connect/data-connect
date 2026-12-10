@@ -119,6 +119,8 @@ import { findManifestForConnectorId } from "../lib/relationships.ts";
 import { readConnectorUpdates } from "../connector-updates-read.ts";
 import { readAddSourceCatalog } from "../add/add-source-catalog-read.ts";
 import { readUpdateReadyFor } from "../update-ready-for.ts";
+import { readSourceDefinition } from "./source-definition.ts";
+import { definitionOriginNote } from "../../lib/connector-definition.ts";
 import {
   pauseConnectionAction,
   resumeConnectionAction,
@@ -536,6 +538,8 @@ export default async function ConnectorPage({
     practiceModel ? 0 : readPersonZone(),
     readPersonLanguage(),
   ]);
+  // Said on this page, where the choice to keep the data source is made, and not on every row of a list.
+  const originNote = definitionOriginNote(practiceModel ? undefined : await readSourceDefinition(model.connectorId));
   const appsConnectionId = model.connectorInstanceId ?? model.connectionId;
   const archived = isArchivedSource(model.source);
   const practiceApps = practiceModel ? practiceSourceApps(sp.demo, model) : null;
@@ -566,6 +570,7 @@ export default async function ConnectorPage({
       updates={updates}
       updateReady={updateReady}
       viewerCanUpdateConnectors={viewerCanUpdateConnectors}
+      originNote={originNote}
       practiceState={practiceModel ? sp.demo : undefined}
     />
   );
@@ -813,6 +818,7 @@ export function ConnectorPageView({
   updates,
   updateReady,
   viewerCanUpdateConnectors = false,
+  originNote = null,
   practiceState,
   offset=0,
   zone=0,
@@ -835,6 +841,8 @@ export function ConnectorPageView({
   updateReady?: boolean;
   /** Whether the person reading may update connectors for everyone (`personMayChangeInstall`). Absent means no. */
   viewerCanUpdateConnectors?: boolean;
+  /** What is told of a definition DataConnect did not check (`definitionOriginNote`); said here once, never per list row. */
+  originNote?: string | null;
   practiceState?: string;
   offset?:number;
   /** The person's own zone (named when the browser reported one); dates on this page are on that day. */
@@ -1012,6 +1020,7 @@ export function ConnectorPageView({
         title={header.title}
         trail={navTrail("/data-sources", { label: header.title })}
       >
+      {originNote ? <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p> : null}
       {!neverConnected ? otherAccounts : null}
 
       <div className="min-w-0 max-w-full" id="source-device-steps" />

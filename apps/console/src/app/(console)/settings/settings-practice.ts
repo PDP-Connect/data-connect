@@ -103,7 +103,7 @@ export function buildSettingsPractice(
 		error: null,
 		...over,
 	});
-	const failed = (code: string): RouteSnapshot => snapshot({ intent: "off", error: { code: code as never, message: "The server's own words" } });
+	const failed = (code: string): RouteSnapshot => snapshot({ intent: "off", error: { code: code as never, message: "The server’s own words" } });
 	const route: RouteSnapshot | null =
 		name === "turning-on"
 			? snapshot({ status: "starting", progress: { stage: "opening", words: "Opening the address" } })
@@ -202,7 +202,7 @@ export function buildSettingsPractice(
 						: name === "ways"
 							? /Temporary address/
 								: name === "windows"
-									? /isn't available on Windows yet/
+									? /isn’t available on Windows yet/
 									: name === "failed-service"
 										? /Couldn.t reach the service/
 										: name === "failed-configuration"
