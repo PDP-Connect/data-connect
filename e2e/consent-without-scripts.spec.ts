@@ -157,9 +157,14 @@ async function watchCallback(context: BrowserContext) {
   return reached
 }
 
+/** One source's own row: the innermost section that holds its box, not the list of every source. */
+function sourceRow(page: Page, source: string) {
+  return page.locator("section").filter({ has: page.getByRole("checkbox", { name: source, exact: true }) }).filter({ hasNot: page.locator("section") })
+}
+
 /** The boxes of one source's types of data: each is a choice of its own. */
 function kindBoxes(page: Page, source: string) {
-  return page.locator("section", { has: page.getByRole("checkbox", { name: source, exact: true }) }).locator('input[type="checkbox"][name="stream"]')
+  return sourceRow(page, source).locator('input[type="checkbox"][name="stream"]')
 }
 
 /** Tick the types of data of a source one by one, as a page without scripts needs: the source's own box chooses none. */
@@ -169,14 +174,17 @@ async function tickKinds(page: Page, source: string, leave: readonly string[] = 
   }
 }
 
-/** The types of data the app was granted, read from the instance's own store. */
+/** The types of data the app was granted (a grant per source), read from the instance's own store, as `source/type`. */
 function grantedKinds(clientId: string): string[] {
   const store = new DatabaseSync(join(process.env.E2E_DATA_DIR!, "e2e.sqlite"), { readOnly: true })
   try {
     const rows = store.prepare("SELECT grant_json FROM grants WHERE client_id = ?").all(clientId) as { grant_json: string }[]
-    expect(rows, "one grant for the app").toHaveLength(1)
-    const grant = JSON.parse(rows[0]!.grant_json) as { streams?: { name: string }[] }
-    return (grant.streams ?? []).map(stream => stream.name).sort()
+    return rows
+      .flatMap(row => {
+        const grant = JSON.parse(row.grant_json) as { source?: { id: string }; streams?: { name: string }[] }
+        return (grant.streams ?? []).map(stream => `${grant.source?.id.split("/").pop()}/${stream.name}`)
+      })
+      .sort()
   } finally {
     store.close()
   }
@@ -221,7 +229,7 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       const request = await pendingRequest(session, `app with several types, ${mode}`)
       const reached = await watchCallback(context)
       await page.goto(`${BASE}${request.path}`)
-      const fitbit = page.locator("section", { has: page.getByRole("checkbox", { name: "Fitbit", exact: true }) })
+      const fitbit = sourceRow(page, "Fitbit")
       // The lists cannot be opened without the page's scripts, so every type shows before Allow is pressed.
       const kinds = kindBoxes(page, "Fitbit")
       await expect.poll(() => kinds.count(), { message: "the source offers several types of data" }).toBeGreaterThan(1)
@@ -236,10 +244,11 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       await page.getByRole("button", ALLOW).click()
       await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
       expect(Boolean(new URL(reached[0]!).searchParams.get("code")), "a code was issued").toBe(true)
-      const stream = (id: string) => id.slice(id.lastIndexOf(":") + 1)
+      // A kind's id ends in its name; the grant names it by source and name.
       const granted = grantedKinds(request.clientId)
-      expect(granted, "the type left unticked was not granted").not.toContain(stream(left))
-      expect(granted, "every type left ticked was granted").toEqual(names.filter(id => id !== left).map(stream).sort())
+      const asGranted = (id: string) => `fitbit/${id.slice(id.lastIndexOf(":") + 1)}`
+      expect(granted, "the type left unticked was not granted").not.toContain(asGranted(left))
+      expect(granted, "every type left ticked, and nothing else, was granted").toEqual(names.filter(id => id !== left).map(asGranted).sort())
     })
 
     test("pressing Allow with nothing ticked comes back to the page with the reason", async ({ context, page }) => {
