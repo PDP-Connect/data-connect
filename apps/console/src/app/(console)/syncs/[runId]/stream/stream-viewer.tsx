@@ -1001,7 +1001,9 @@ function readSurfaceDebugSnapshot(
 }
 
 function keyDebugName(key: string): string {
-  return key.length === 1 ? "character" : key;
+  // Keep typed characters out of the debug payload; this is not a count label.
+  if (key.length === 1) return "character";
+  return key;
 }
 
 function keyboardDebugPayload(event: KeyboardEvent, action: string): StreamDebugPayload {

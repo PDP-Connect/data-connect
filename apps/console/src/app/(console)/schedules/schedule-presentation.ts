@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { countsAsConnectedSource } from "@pdpp/display";
+import { countForm } from "@pdpp/display/plain-words";
 import { AUTOMATIC_SYNC_OFF } from "../lib/source-status-words.ts";
 import type { RefConnectorSummary } from "../lib/ref-client.ts";
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
@@ -19,7 +20,7 @@ export function scheduleSentence(source: RefConnectorSummary, now = Date.now(), 
   let sentence = formatIntervalWords(schedule.interval_seconds);
   if (schedule.next_due_at) {
     const hours = Math.round((Date.parse(schedule.next_due_at) - now) / 3_600_000);
-    sentence += hours > 0 ? ` · next sync in about ${hours} ${hours === 1 ? "hour" : "hours"}` : " · next sync due soon";
+    sentence += hours > 0 ? ` · next sync in about ${hours} ${countForm(hours, { one: "hour", other: "hours" })}` : " · next sync due soon";
   } else sentence = sentence.replace(/^Every /, "About every ");
   return sentence;
 }
@@ -60,7 +61,7 @@ export function scheduledSources(summaries: readonly RefConnectorSummary[]): Ref
   return summaries.filter((source) => countsAsConnectedSource(source));
 }
 
-const dataSources = (count: number) => `${count} data ${count === 1 ? "source" : "sources"}`;
+const dataSources = (count: number) => `${count} data ${countForm(count, { one: "source", other: "sources" })}`;
 export function scheduleSummaryLine(total: number, scheduled: number, partial: boolean): string {
   return `${dataSources(total)} · ${scheduled} syncing on a schedule${partial ? " on this page" : ""}.`;
 }
