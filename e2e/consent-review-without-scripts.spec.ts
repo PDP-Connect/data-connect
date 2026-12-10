@@ -143,7 +143,7 @@ async function pendingReview(session: string, appName: string) {
       },
     ]),
   )
-  const authorize = await api(`/oauth/authorize?${query}`)
+  const authorize = await api(`/oauth/authorize?${query}`, { headers: { Accept: "application/json", Cookie: session } })
   expect(authorize.response.status, `open ${appName} request`).toBe(302)
   const requestUri = new URL(authorize.response.headers.get("location") ?? "", AS).searchParams.get("request_uri")
   expect(requestUri, `request for ${appName}`).toBeTruthy()
@@ -223,7 +223,7 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       const reached = await watchCallback(context)
       await page.goto(`${BASE}${request.path}`)
       await page.getByRole("button", ALLOW).click()
-      await expect(page.getByRole("alert")).toContainText("This is what I want to share.")
+      await expect(page.getByRole("alert")).toContainText("Confirm that this is what you want to share")
       expect(new URL(page.url()).pathname).toBe(request.path)
       expect(reached, "no code was issued").toEqual([])
 
@@ -235,6 +235,52 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
     })
   })
 }
+
+// Allow is enabled before the scripts run, so a person on a slow link may press it twice. The browser sends both posts
+// and drops the first answer's redirect, so the app gets its code only if the second post gets the same answer. These
+// tests send the review form's own fields again, as the browser does, and read the answers themselves.
+test.describe("pressing Allow twice on the review, scripts off", () => {
+  test.use({ javaScriptEnabled: false })
+
+  async function readyToPost(context: BrowserContext, page: Page, appName: string) {
+    const request = await pendingReview(session, appName)
+    await signIn(page)
+    await page.goto(`${BASE}${request.path}`)
+    await page.getByRole("checkbox", SHARE).check()
+    const fields = await page.evaluate(() => {
+      const form = document.getElementById("console-approval-review") as HTMLFormElement
+      return [...new FormData(form).entries()].map(([name, value]) => [name, String(value)] as const)
+    })
+    const post = () => {
+      const body = new FormData()
+      for (const [name, value] of fields) body.append(name, value)
+      return context.request.post(`${BASE}${request.path}`, { headers: { origin: BASE }, maxRedirects: 0, multipart: body })
+    }
+    return { post, request }
+  }
+
+  test("a second press after the first was answered gets the same redirect, with the same code", async ({ context, page }) => {
+    const { post, request } = await readyToPost(context, page, "review pressed twice in a row")
+    const first = await post()
+    expect(first.status(), "the first press is answered with a redirect").toBe(303)
+    const location = new URL(first.headers().location!)
+    expect(location.searchParams.get("state")).toBe(request.state)
+    expect(Boolean(location.searchParams.get("code")), "a code was issued").toBe(true)
+    const second = await post()
+    expect(second.status()).toBe(303)
+    expect(second.headers().location, "the second press gets the first press's redirect").toBe(first.headers().location)
+  })
+
+  test("two presses that arrive together get one code", async ({ context, page }) => {
+    const { post, request } = await readyToPost(context, page, "review pressed twice at once")
+    const [a, b] = await Promise.all([post(), post()])
+    expect([a.status(), b.status()]).toEqual([303, 303])
+    expect(a.headers().location, "both presses get the same redirect").toBe(b.headers().location)
+    const location = new URL(a.headers().location!)
+    expect(location.searchParams.get("state")).toBe(request.state)
+    expect(Boolean(location.searchParams.get("code")), "a code was issued").toBe(true)
+  })
+})
 
 test("a confirmation ticked on the review before the scripts arrive is still there once they do", async ({ context, page }) => {
   await signIn(page)
@@ -265,9 +311,9 @@ test("the permission page's HTML does not carry the request's technical text; th
   const response = await page.request.get(`${BASE}${request.path}`)
   expect(response.status()).toBe(200)
   const html = await response.text()
+  console.log(`permission page HTML: ${Buffer.byteLength(html)} bytes, ${gzipSync(html).length} gzipped`)
   // The request as sent was a pretty-printed copy of the page's model in the HTML; its mark is a key on its own line.
   expect(html).not.toContain("&quot;reviewDigest&quot;: &quot;")
-  console.log(`permission page HTML: ${Buffer.byteLength(html)} bytes, ${gzipSync(html).length} gzipped`)
 
   await page.goto(`${BASE}${request.path}`)
   const link = page.getByRole("link", { name: "Technical details", exact: true })

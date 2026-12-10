@@ -4,7 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { redirect } from "next/navigation";
+import { createReplayMemo, formTicks, pressKey } from "@/app/consent/replay-memo.ts";
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
+import { getOwnerSessionCookieHeader } from "../lib/owner-token.ts";
 import { approvePendingApproval, denyPendingApproval } from "../lib/operator-approvals.ts";
 import { refusedRequestHref } from "./refused-request-href.ts";
 
@@ -22,6 +24,24 @@ function baseHref(message?: string): string {
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : "Unexpected approval action failure";
+}
+
+interface Approved {
+  error?: string;
+  returnTo?: string;
+}
+
+/** What one press of Allow came to; see `replay-memo.ts`. Only an approval is remembered. */
+const approvals = createReplayMemo<Approved>({ max: 64, ttlMs: 2 * 60_000 });
+
+async function approveOnce(input: Parameters<typeof approvePendingApproval>[0]): Promise<Approved> {
+  try {
+    const outcome = await approvePendingApproval(input);
+    // An app's request goes back to the app with its code, as the server's own approval page does.
+    return outcome && typeof outcome === "object" && "returnTo" in outcome && typeof outcome.returnTo === "string" ? { returnTo: outcome.returnTo } : {};
+  } catch (err) {
+    return { error: errorMessage(err) };
+  }
 }
 
 export async function approveReviewedPendingApprovalAction(formData: FormData) {
@@ -44,25 +64,13 @@ export async function approveReviewedPendingApprovalAction(formData: FormData) {
   if (kind === "consent" && !confirmed) {
     redirect(`/apps/approvals/${encodeURIComponent(approvalId)}?problem=unconfirmed`);
   }
-  let error: string | undefined;
-  let returnTo: string | undefined;
-
-  try {
-    const outcome = await approvePendingApproval({
-      approvalId,
-      approvalReviewRevision,
-      confirmed,
-      kind,
-      requestUri,
-      userCode,
-    });
-    // An app's request goes back to the app with its code, as the server's own approval page does.
-    if (outcome && typeof outcome === "object" && "returnTo" in outcome && typeof outcome.returnTo === "string") {
-      returnTo = outcome.returnTo;
-    }
-  } catch (err) {
-    error = errorMessage(err);
-  }
+  const approve = (): Promise<Approved> => approveOnce({ approvalId, approvalReviewRevision, confirmed, kind, requestUri, userCode });
+  // Allow is enabled before the page's scripts load, so a person on a slow link may press it twice. The first press
+  // approves and makes the app's code; the browser drops its redirect when the second starts. The second press gets
+  // the first's answer, so the app still gets its code.
+  const { error, returnTo } = kind === "consent"
+    ? await approvals.run(pressKey(await getOwnerSessionCookieHeader(), approvalId, formTicks(formData)), approve, answer => answer.error === undefined)
+    : await approve();
 
   redirect(
     error

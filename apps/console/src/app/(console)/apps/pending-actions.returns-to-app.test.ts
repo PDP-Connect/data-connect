@@ -218,11 +218,30 @@ test("an app's request allowed in the console sends the browser back to the app 
 test("Allow pressed without the tick shares nothing; the tick alone lets the same request through", async () => {
   const { approvalId } = await requestAppAccess();
   const refused = new URL(await allowInConsole(approvalId, false), "http://console.test");
-  assert.match(refused.searchParams.get("approval_error") ?? "", /Nothing was shared/);
+  // The page's own words say why (the Allow button is enabled before the page's scripts load).
+  assert.equal(refused.pathname, `/apps/approvals/${approvalId}`);
+  assert.equal(refused.searchParams.get("problem"), "unconfirmed");
   const pending = await json(`${reference.asUrl}/_ref/approvals/${approvalId}/outcome`);
   assert.equal(pending.state, "waiting", "no grant is created by Allow alone");
   const allowed = new URL(await allowInConsole(approvalId));
   assert.ok(allowed.searchParams.get("code"), "the same request is allowed once the person ticks");
+});
+
+test("Allow pressed twice sends the browser to the same address both times, and the one code works once", async () => {
+  const { approvalId, clientId, redirectUri, verifier } = await requestAppAccess();
+  const first = await allowInConsole(approvalId);
+  const second = await allowInConsole(approvalId);
+  assert.equal(second, first, "the second press gets the first press's redirect, with the same code");
+  const code = new URL(first).searchParams.get("code");
+  assert.ok(code);
+  const redeem = () =>
+    fetch(`${reference.asUrl}/oauth/token`, {
+      body: new URLSearchParams({ client_id: clientId, code, code_verifier: verifier, grant_type: "authorization_code", redirect_uri: redirectUri }).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+  assert.equal((await redeem()).status, 200, "the app can redeem the code it was sent");
+  assert.notEqual((await redeem()).status, 200, "a code is still single use");
 });
 
 test("denying a request from review redirects to Apps with its refusal confirmation", async () => {
