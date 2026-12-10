@@ -34,6 +34,7 @@
   "AS POST /_ref/connectors/:connectorId/manual-upload-set": "test/people-source-setup-isolation-c.test.ts",
   "AS POST /_ref/connectors/:connectorId/manual-upload-staged-artifact": "test/people-source-setup-isolation-c.test.ts",
   "AS POST /_ref/connectors/:connectorId/manual-upload-validation-preview": "test/people-source-setup-isolation-c.test.ts",
+  "AS POST /_ref/connectors/:connectorId/provider-auth-claim": "test/people-provider-auth-callback.test.ts",
   "AS POST /_ref/connectors/:connectorId/provider-auth-initiate": "test/people-provider-auth-callback.test.ts",
   "AS POST /_ref/connectors/:connectorId/run": "test/people-source-setup-isolation-d.test.ts",
   "AS POST /_ref/dev/playground/session": "test/people-misc-controls-b.test.ts",

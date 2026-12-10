@@ -572,8 +572,11 @@ test("callback via a trusted proxy without a forwarded-host header still matches
     // particular connection did not carry x-forwarded-host (e.g. the proxy's
     // callback route omits it, or the browser's redirect bypasses the proxy
     // hop that adds it). The peer is still trusted; nothing forged the
-    // request. The redirect_uri binding recorded at initiate must still hold.
-    const { status, body } = await fetchJson(`${asUrl}/_ref/provider-auth/callback?code=somecode&state=${stateToken}`);
+    // request. The redirect_uri binding recorded at initiate must still hold. The browser that signed in sends its
+    // session cookie on the provider's redirect, and the callback needs it: the sign-in is bound to that session.
+    const { status, body } = await fetchJson(`${asUrl}/_ref/provider-auth/callback?code=somecode&state=${stateToken}`, {
+      headers: { Cookie: session },
+    });
 
     assert.equal(
       status,
@@ -800,6 +803,30 @@ test("callback with valid code + successful inventory activates exactly one conn
     assert.equal((event.data as { account_count?: number } | undefined)?.account_count, 1);
     // Audit must not carry access_token.
     assert.doesNotMatch(JSON.stringify(event), REGEXP_3);
+  });
+});
+
+test("with owner sign-in off, a provider sign-in finishes with no session at all and leaves nothing to claim", async () => {
+  const exchanger = buildTestExchanger({
+    onInventory: () => [{ accountId: "account_open", displayLabel: "open@example.com" }],
+  });
+  await withServer(exchanger, {}, async ({ asUrl }) => {
+    await initiateProviderAuth(asUrl, OPEN_SESSION_COOKIE, "test-provider");
+    const stateToken = requiredStateToken(exchanger.calls.initiate[0]?.state);
+
+    // No cookie on either side: the install has no sign-in, so the return is the starter's own and finishes at once.
+    const returned = await fetchJson(
+      `${asUrl}/_ref/provider-auth/callback?state=${encodeURIComponent(stateToken)}&code=valid_code`
+    );
+    assert.equal(returned.status, 201, JSON.stringify(returned.body));
+    assert.equal(returned.body.connections.length, 1);
+    assert.equal(exchanger.calls.store.length, 1);
+
+    // Nothing was held, so a claim has nothing to add.
+    const claim = await fetchJson(`${asUrl}/_ref/connectors/test-provider/provider-auth-claim`, { method: "POST" });
+    assert.equal(claim.status, 200, JSON.stringify(claim.body));
+    assert.equal(claim.body.claimed, false);
+    assert.equal(exchanger.calls.store.length, 1);
   });
 });
 

@@ -611,8 +611,10 @@ import {
   type ProviderIdentityGroupDescriptor,
 } from "./routes/ref-provider-app-config.ts";
 import {
+  addressIsOutsideThisDevice,
   createInProcessPendingAuthStore,
   mountRefProviderAuthCallback,
+  mountRefProviderAuthClaim,
   mountRefProviderAuthInitiate,
   type ProviderAuthExchanger,
   type ProviderSignInRelease,
@@ -993,6 +995,18 @@ interface ServerOpts {
    * reachability service's answer.
    */
   reachableFromOutside?: () => boolean;
+  /**
+   * Whether the owner's own remote-access setting is on in any form (a relay, a tunnel, a public URL or the
+   * my-devices-only bind), read fresh. Only words depend on it, such as a provider sign-in refusal that tells the
+   * owner to turn remote access off; it proves nothing about a request. `startServer` supplies it from the saved
+   * setting; `buildAsApp` alone defaults to `reachableFromOutside`.
+   */
+  remoteAccessIsOn?: () => boolean | Promise<boolean>;
+  /**
+   * The address this server is reached at from outside, read fresh, when a test must change it between requests.
+   * Defaults to `asPublicUrl` or `AS_PUBLIC_URL`. A loopback address is not remote access.
+   */
+  configuredPublicAddress?: () => string | null;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
   acceptedCollectorProtocolVersions?: readonly string[];
@@ -7117,6 +7131,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // The in-process pending-auth store is scoped to this RS process instance and
   // survives only for the PENDING_AUTH_TTL_SECONDS window (10 minutes).
   const pendingAuthStore = createInProcessPendingAuthStore();
+  // The desktop configures a loopback address for its own console: that is not a public address.
+  const publicAddressConfigured = () =>
+    addressIsOutsideThisDevice(
+      opts.configuredPublicAddress
+        ? opts.configuredPublicAddress()
+        : opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL)
+    );
   const providerAuthExchanger =
     opts.providerAuthExchanger ?? buildGenericProviderAuthExchanger(createRequestConnectorInstanceCredentialStore);
   const providerAuthCtx = {
@@ -7149,6 +7170,8 @@ export function buildAsApp(opts: ServerOpts = {}) {
     exchanger: providerAuthExchanger,
     generateReferenceSecret,
     generateSpineId,
+    getOwnerSessionIdHash: async (req: unknown) =>
+      ownerAuth.readOwnerSessionIdHash(req as Parameters<typeof ownerAuth.readOwnerSessionIdHash>[0]),
     getOwnerSubjectId,
     handleError,
     // A trusted proxy is not guaranteed to attach x-forwarded-host to every
@@ -7159,6 +7182,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
       forwardedPublicOrigin(req as Parameters<typeof forwardedPublicOrigin>[0]) !== null,
     pdppError,
     pendingAuthStore,
+    publicAddressConfigured,
+    remoteAccessIsOn: async () =>
+      // A configured public address is remote access too, whatever the saved setting says.
+      publicAddressConfigured() || (await (opts.remoteAccessIsOn ?? reachableFromOutside)()),
+    requestIsFromThisDevice,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     // The callback URL lives on the AS app (/_ref/provider-auth/callback).
     resolveCallbackBaseUrl: (req: unknown) => {
@@ -7172,6 +7200,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   if (providerAuthCtx.exchanger) {
     mountRefProviderAuthInitiate(app, providerAuthCtx as unknown as Parameters<typeof mountRefProviderAuthInitiate>[1]);
     mountRefProviderAuthCallback(app, providerAuthCtx as unknown as Parameters<typeof mountRefProviderAuthCallback>[1]);
+    mountRefProviderAuthClaim(app, providerAuthCtx as unknown as Parameters<typeof mountRefProviderAuthClaim>[1]);
   }
 
   // Deployment-level provider-app registration config (e.g. a shared OAuth
@@ -10146,6 +10175,9 @@ async function startServerOwned(
     instanceIdentity,
     publishedOrigins,
     reachableFromOutside,
+    configuredPublicAddress: opts.configuredPublicAddress,
+    // The saved setting, read the way every locality decision reads it: unreadable or still loading counts as on.
+    remoteAccessIsOn: () => remoteAccessPosture.isOn(),
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,
