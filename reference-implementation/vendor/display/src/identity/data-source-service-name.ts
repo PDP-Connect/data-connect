@@ -29,6 +29,8 @@ export function archivedSourceName(manifest: ServiceManifestName | null | undefi
 export function dataSourceServiceName(manifest: ServiceManifestName | null | undefined, key: string | null | undefined): string {
   const authored = authoredServiceName(manifest);
   if (authored) return authored;
-  const words = nameText(key).split(/[-_]+/u).filter(Boolean).map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase());
+  const words = nameText(key).split(/[-_]+/u).filter(Boolean).map((word) =>
+    word === word.toLowerCase() ? word.charAt(0).toUpperCase() + word.slice(1) : word,
+  );
   return words.join(" ") || "unknown connector";
 }

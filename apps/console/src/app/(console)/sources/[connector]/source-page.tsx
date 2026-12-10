@@ -47,7 +47,7 @@ import { DataList, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { buildBreakdownLabel } from "@pdpp/operator-ui/lib/source-storage";
-import { formatTotalRecordsLabel } from "../../lib/total-records-label.ts";
+import { formatTotalRecordsLabel, isTotalRecordsAuthoritative } from "../../lib/total-records-label.ts";
 import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -348,6 +348,7 @@ function connectionRecentRuns(summary: RefConnectorSummary): RunSummary[] {
 }
 
 function toConnectorOverview(summary: RefConnectorSummary, streams: StreamSummary[]): ConnectorOverview {
+  const recordsState = sourceRecordCount(summary).state;
   const lastRun = toConnectorRunRef(summary.last_run);
   const lastSuccessfulRun = toConnectorRunRef(summary.last_successful_run);
   return {
@@ -374,7 +375,7 @@ function toConnectorOverview(summary: RefConnectorSummary, streams: StreamSummar
     streamCount: summary.stream_count,
     streams,
     totalRecords: summary.total_records,
-    totalRecordsState: summary.total_records_state,
+    totalRecordsState: isTotalRecordsAuthoritative(recordsState) ? summary.total_records_state : recordsState,
     totalRetainedBytes: summary.total_retained_bytes,
   };
 }
@@ -656,7 +657,7 @@ export async function loadConnectorPageModel(
   const overview = toConnectorOverview(summary, streams);
   const recentRuns = connectionRecentRuns(summary);
   const latestKnownGaps = summary.last_run?.known_gaps;
-  const { total_records: totalRecords, total_records_state: totalRecordsState } = summary;
+  const { totalRecords, totalRecordsState } = overview;
   // Per-stream collection facts from the reference's derived `collection_report`
   // (absent on references predating the field → empty map → Streams section
   // renders unchanged). Indexed by stream name to join with the resource-server
@@ -954,10 +955,10 @@ export function ConnectorPageView({
   const hasDeviceLocalRemediation = !archived && sourceStatus.action?.label === DEVICE_STEPS_LABEL;
   const deviceStepsAvailable = hasDeviceLocalRemediation;
   const recordTotal = sourceRecordCount(source);
-  const hasBrowseableRecords = (recordTotal.count ?? 0) > 0 || Boolean(model.newestRecords?.length);
+  const hasBrowseableRecords = (recordTotal.count ?? recordTotal.countHint ?? 0) > 0 || Boolean(model.newestRecords?.length);
   const browseRecords = hasBrowseableRecords ? <Link className="text-primary hover:underline" href="/explore">Browse records</Link> : undefined;
   // A count waiting for its recount keeps its last number and is worded by the same writer the lists use.
-  const visibleTotal = recordTotal.count !== null
+  const visibleTotal = recordTotal.count !== null && isTotalRecordsAuthoritative(recordTotal.state)
     ? countWords(recordTotal.count, { one: "record", other: "records" }, language)
     : sourceStaleRecordCountLabel(source);
 

@@ -4,7 +4,7 @@ import { needKind, sourceActionSurface } from "../lib/need-groups.ts";
 import { REMOVE_KEEP_LABEL } from "./sources-copy.ts";
 import type { NeedKind } from "../lib/need-groups.ts";
 import type { ConnectorDefinitionOrigin } from "../lib/connector-definition.ts";
-import { sourceRecordCount } from "../lib/source-record-count.ts";
+import { sourceApiTotal, sourceRecordCount } from "../lib/source-record-count.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -568,8 +568,9 @@ function streamNamesForSource(
  */
 function formatSourceListFacts(summary: RefConnectorSummary, language: string, streamCountOverride: number | null = null): string {
   const projected = sourceRecordCount(summary);
-  const recordsLabel = projected.count === null
-    ? formatTotalRecordsLabel(summary.total_records, summary.total_records_state, countForm(summary.total_records, { one: "record", other: "records" }))
+  const apiTotal = sourceApiTotal(summary);
+  const recordsLabel = projected.count === null || !isTotalRecordsAuthoritative(projected.state)
+    ? formatTotalRecordsLabel(apiTotal.total_records, apiTotal.total_records_state, countForm(apiTotal.total_records, { one: "record", other: "records" }))
     : countWords(projected.count, { one: "record", other: "records" }, language);
   const streamCountRaw = streamCountOverride ?? summary.stream_count ?? summary.streams.length;
   const streamCount = Number.isFinite(streamCountRaw) ? Math.max(0, Math.floor(streamCountRaw)) : 0;
@@ -664,6 +665,8 @@ export function toSourceInstanceView(
   const connectorId = summary.connector_id;
   const language = options.language ?? "en-US";
   const recordTotal = sourceRecordCount(summary);
+  const recordsAmount = recordTotal.count ?? recordTotal.countHint ?? 0;
+  const apiTotal = sourceApiTotal(summary);
   const connectionId = summary.connection_id;
   const connectorInstanceId = summary.connector_instance_id ?? null;
   const actionability = projectSourceActionability(summary);
@@ -768,7 +771,7 @@ export function toSourceInstanceView(
 
   const passportFields: SourcePassportField[] = [
     ...(listKind ? [{ k: "type", mono: false, value: kind } satisfies SourcePassportField] : []),
-    { k: "config", mono: true, value: `${sourceStreamNames.length} streams` },
+    { k: "config", mono: true, value: `${sourceStreamNames.length} ${countForm(sourceStreamNames.length, { one: "stream", other: "streams" })}` },
     { k: "auth", value: deriveAuthLine(primaryVerdictAction, isLocalDevicePush, manualUploadHref) },
     { k: "schedule", mono: true, value: formatSchedule(summary.schedule) },
     { k: "last run", mono: true, value: formatLastRun(summary.last_run) },
@@ -779,9 +782,9 @@ export function toSourceInstanceView(
       // raw number, bypassing `total_records_state` entirely — the second
       // of the two concrete authoritative-zero-rendering sites the verdict
       // named on this surface (the list account line above is the first).
-      value: isTotalRecordsAuthoritative(summary.total_records_state)
-        ? formatCount(summary.total_records, language)
-        : formatTotalRecordsLabel(summary.total_records, summary.total_records_state, "records"),
+      value: isTotalRecordsAuthoritative(apiTotal.total_records_state)
+        ? formatCount(apiTotal.total_records, language)
+        : formatTotalRecordsLabel(apiTotal.total_records, apiTotal.total_records_state, "records"),
     },
     { k: "added", mono: true, value: summary.last_successful_run?.first_at ?? null },
   ];
@@ -830,9 +833,9 @@ export function toSourceInstanceView(
     status,
     statusWords: statusWordsNow,
     scheduleLabel: formatSourceRowSchedule(summary.schedule),
-    recordsLabel: formatSourceRowRecords(recordTotal.count ?? 0, recordTotal.state, language),
+    recordsLabel: formatSourceRowRecords(recordsAmount, recordTotal.state, language),
     streams,
-    totalRecords: recordTotal.count ?? 0,
+    totalRecords: recordsAmount,
     totalRecordsState: recordTotal.state,
   };
 }
