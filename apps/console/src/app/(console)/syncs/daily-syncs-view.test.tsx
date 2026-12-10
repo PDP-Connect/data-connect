@@ -85,3 +85,20 @@ test("history still shows when running syncs could not be read, with one line sa
   const read=renderToStaticMarkup(createElement(DailySyncsView,{ language: "en-US",rows:[base],sources:model.sources,offset:0}));
   assert.doesNotMatch(read,/Couldn’t check for running syncs/);
 });
+
+// Sweep 1210 row 19: a running sync was listed under "Now" and again under "Today".
+test("a running sync is listed once, under Now, and not again in its day", async () => {
+  const { DailySyncsView } = await import("./daily-syncs-view.tsx");
+  const { syncDayPractice } = await import("../history/practice.ts");
+  const { base, model } = fixture();
+  const daily = syncDayPractice("three", 0);
+  if (daily.mode !== "syncs") throw new Error("mode");
+  const live = { ...daily.data[0]!, id: "live-run", outcome: "syncing" as const, completed_at: null, connection_id: base.connection_id };
+  const runs = [live, ...daily.data.slice(1)];
+  const html = renderToStaticMarkup(createElement(DailySyncsView, { current: [{ id: "live-run", name: "Northwind", needs: false, at: live.at }], language: "en-US", offset: 0, rows: [base], runs, sources: model.sources }));
+  assert.equal(html.match(/href="\/sync-history\/live-run"/g)?.length, 1, "the run has one row on the page");
+  assert.match(html, /Syncing now · started/, "and it is the one under Now");
+  assert.equal(html.match(/Syncing now/g)?.length, 1, "no second line says it is syncing");
+  const unread = renderToStaticMarkup(createElement(DailySyncsView, { language: "en-US", nowUnread: true, offset: 0, rows: [base], runs, sources: model.sources }));
+  assert.equal(unread.match(/href="\/sync-history\/live-run"/g)?.length, 1, "when the running list could not be read, the day's row is the only place it shows");
+});
