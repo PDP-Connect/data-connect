@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { adminName } from "pdpp-reference-implementation/forgot-password-words";
 import type { ReactNode } from "react";
 
 /**
@@ -36,8 +37,8 @@ export function HouseholdPrivacy({ admin, children }: { admin?: string; children
             what it stores.
           </p>
           <p>
-            The people who manage this server can see your name, how you sign in and how much space you use. They can see your
-            role and access status, and can pause or remove access.
+            {adminName(null, true)} can see your name, how you sign in and how much space you use. They can see your role and
+            access status, and can pause or remove access.
           </p>
         </>
       )}

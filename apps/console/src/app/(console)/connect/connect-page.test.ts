@@ -108,7 +108,7 @@ test("a member whose server has no usable address is told to ask the person who 
     // The chooser has nothing to ask about an address that works on this computer; each assistant page does.
     for (const appId of serverAddress.kind === "unknown" ? [undefined, "chatgpt"] : ["chatgpt"]) {
       const html = render({ apps: [], appId, origin: "http://127.0.0.1:18700", serverAddress });
-      assert.match(html, /Ask the person who runs this server/);
+      assert.match(html, /Ask an admin to give it an address your assistant can reach/);
       assert.doesNotMatch(html, /Check the server address|Get an address|could not check how this server is reached|Server setup guide|give this server an address|Other ways/);
     }
   }
@@ -146,7 +146,7 @@ test("a member whose server has a public address connects exactly as an admin do
   });
   assert.match(html, /Add DataConnect in ChatGPT/);
   assert.match(html, /https:\/\/data\.example\/mcp/);
-  assert.doesNotMatch(html, /Ask the person who runs this server|Check the server address/);
+  assert.doesNotMatch(html, /Ask an admin|Check the server address/);
 });
 
 const localOrigin = "http://127.0.0.1:17842";

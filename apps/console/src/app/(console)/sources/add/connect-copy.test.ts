@@ -61,12 +61,12 @@ test("missing storage gives the person who runs the server the setup link and ev
       const other = addSourceBlockCopy("Example", kind, ["SETTING"], viewer);
       assert.deepEqual(other.links, []);
       assert.equal(other.settings, undefined);
-      assert.match(other.message, /^This server is not set up to store sign-in (keys|details) yet\. Ask the person who runs this server\.$/);
+      assert.match(other.message, /^This server is not set up to store sign-in (keys|details) yet\. Ask an admin\.$/);
     }
   }
   assert.equal(
     addSourceBlockCopy("Example", "sign-in-storage", [], false).message,
-    "This server is not set up to store sign-in details yet. Ask the person who runs this server.",
+    "This server is not set up to store sign-in details yet. Ask an admin.",
   );
 });
 

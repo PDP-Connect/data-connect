@@ -63,7 +63,7 @@ test("Privacy distinguishes future access, copies already read, and retained his
   assert.ok(document.querySelector("#collecting-records")?.textContent?.includes("can also contact other services"));
   assert.ok(text.includes("It does not delete copies an app already has"));
   assert.ok(text.includes("keeps its activity and sync history"));
-  assert.ok(text.includes("The server downloads models only when the operator enables model downloads."));
+  assert.ok(text.includes("The server downloads models only when an admin enables model downloads."));
   assert.ok(text.includes("An app with full access can read your records without asking for separate approval. Keep its sign-in details private."));
   assert.ok(text.includes("Wait for an active sync to finish before deleting."));
   assert.ok(text.includes("After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain."));
@@ -80,6 +80,9 @@ test("Privacy explains the limits of a server admin’s access in a shared house
   const copy = section.textContent ?? "";
   assert.ok(copy.includes("your name, how you sign in and how much space you use"));
   assert.ok(copy.includes("your role and access status"));
+  // One name for the role: the page does not know a name, so it says "an admin", as the badge does (sweep row 8).
+  assert.ok(copy.includes("An admin can see your name"));
+  assert.doesNotMatch(document.body.textContent ?? "", /people who manage this server|the operator/i);
   const details = section.querySelector("details");
   assert.equal(details?.querySelector("summary")?.textContent, "What that means");
   assert.equal(details?.open, false);

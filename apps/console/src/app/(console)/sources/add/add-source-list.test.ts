@@ -457,11 +457,11 @@ test("missing sign-in storage tells the person who runs the server how, and ever
     React.createElement(AddSourceList, { model: withStorage(admin), query: "YNAB" }),
   ));
   const member = render(false);
-  assert.match(member, /store sign-in details yet\. Ask the person who runs this server\./);
+  assert.match(member, /store sign-in details yet\. Ask an admin\./);
   assert.doesNotMatch(member, /Open setup guide/);
   const admin = render(true);
   assert.match(admin, /Open setup guide/);
-  assert.doesNotMatch(admin, /Ask the person who runs this server/);
+  assert.doesNotMatch(admin, /Ask an admin/);
 });
 
 test("flat same-name rows expose different way descriptions and accessible link names", () => {

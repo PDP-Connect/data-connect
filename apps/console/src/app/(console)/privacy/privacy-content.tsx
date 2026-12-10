@@ -29,7 +29,7 @@ const sections = [
       "DataConnect can fetch an app's description and approved logo from the app's website when it asks for access. Those requests do not send your synced records.",
       "Webhooks notify other apps about events by sending information to the app's address. Browser notifications send encrypted notices through your browser's notification service. A notice can include a source name and a link to a sync.",
       "Downloading software to sync a data source contacts GitHub's package service. Downloading a browser to sync records contacts the browser download service.",
-      "The server downloads models only when the operator enables model downloads.",
+      "The server downloads models only when an admin enables model downloads.",
     ],
   },
 ] as const;
