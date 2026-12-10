@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { buildOwnerConnectorCatalog } from "../../../lib/connection-catalog.ts";
 import { findManifestForConnectorId } from "../../../sources/lib/relationships.ts";
+import { claimProviderAuthorization } from "../../../lib/ref-client.ts";
 import { listConnectorManifests, listOwnerConnectorTemplates } from "../../../lib/rs-client.ts";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { finishHeldSignIn } from "./finish-held-sign-in.ts";
@@ -46,7 +47,7 @@ export default async function ProviderAuthPage({
     notFound();
   }
   // The provider's return may have reached the server through the system browser: claim it for this session.
-  const held = await finishHeldSignIn(connectorId);
+  const held = await finishHeldSignIn(connectorId, claimProviderAuthorization);
   if (held.kind === "connected") {
     redirect("/sources");
   }

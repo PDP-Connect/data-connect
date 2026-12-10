@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { finishHeldSignIn } from "./[connectorId]/finish-held-sign-in.ts";
 
 const PAGE_FILE = fileURLToPath(new URL("./[connectorId]/page.tsx", import.meta.url));
-const CLAIM_BEFORE_LOAD_RE = /finishHeldSignIn\(connectorId\)[\s\S]*loadServiceContext\(connectorId\)/;
+const CLAIM_BEFORE_LOAD_RE = /finishHeldSignIn\(connectorId, claimProviderAuthorization\)[\s\S]*loadServiceContext\(connectorId\)/;
 const CONNECTED_REDIRECT_RE = /held\.kind === "connected"\) \{\s*redirect\("\/sources"\)/;
 const FAILED_REDIRECT_RE = /held\.kind === "failed"\) \{[\s\S]*?\?error=|held\.kind === "failed"\) \{[\s\S]*?error: held\.message/;
 

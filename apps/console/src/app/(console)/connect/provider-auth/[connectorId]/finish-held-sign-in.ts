@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { rethrowControlFlow } from "../../../lib/control-flow.ts";
-import { claimProviderAuthorization } from "../../../lib/ref-client.ts";
+import type { ProviderAuthClaimResponse } from "../../../lib/ref-client.ts";
 
 export type HeldSignInOutcome =
   | { kind: "connected" }
@@ -17,7 +17,7 @@ export type HeldSignInOutcome =
  */
 export async function finishHeldSignIn(
   connectorId: string,
-  claim: typeof claimProviderAuthorization = claimProviderAuthorization
+  claim: (connectorId: string) => Promise<ProviderAuthClaimResponse>
 ): Promise<HeldSignInOutcome> {
   try {
     const answer = await claim(connectorId);
