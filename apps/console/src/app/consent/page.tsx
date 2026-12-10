@@ -18,7 +18,6 @@
  */
 
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
 import { getReferencePublicOrigin } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
 import { ConsentScreen, ConsentUnavailable, ConsentFinished } from "@/components/consent-screen/consent-screen-client.tsx";
@@ -109,13 +108,11 @@ export default async function ConsentPage({
   // that preserves the challenge across the login round trip.
   await verifyDashboardSession(challenge ? `/consent?challenge=${encodeURIComponent(challenge)}` : "/consent");
 
-  if (!challenge) {
-    notFound();
-  }
+  if (!challenge) return <ConsentUnavailable kind="unavailable" />;
   const model = await loadChallenge(challenge);
-  if (!model) {
-    notFound();
-  }
+  // The AS collapses an unknown, expired and already-answered challenge into one 404, so this page cannot tell them
+  // apart. It says one plain thing for all three, and offers no link back: nothing here has verified one.
+  if (!model) return <ConsentUnavailable kind="unavailable" />;
 
   // Bound here so the challenge id and client identity travel with the action
   // itself and are never re-read from a form field the browser could alter.

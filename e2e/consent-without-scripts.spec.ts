@@ -8,7 +8,8 @@
  * Oracle: with scripts off, or with the page's script files blocked, ticking a source and pressing Allow reaches the
  * app's callback with a code; pressing Allow with nothing ticked comes back to this page with the reason and no code;
  * pressing Allow twice before anything answers still gives the app the one code; Don’t allow sends the app a refusal,
- * and a copy of the page left open cannot allow the request afterwards.
+ * and a copy of the page left open cannot allow the request afterwards. A link whose request has expired, was already
+ * answered, was never issued, or is missing from the address shows a heading and the next step as text, not an empty page.
  * Existing unit tests render the page in one process; they cannot show what a browser does when the scripts never arrive.
  * Runs against the E2E harness's disposable SQLite instance and loopback services. It runs before the household spec
  * (which names the first person and turns the password-only sign-in into a named one).
@@ -394,6 +395,71 @@ test.describe("pressing Allow twice, scripts off", () => {
     // The same page and request, but the confirmation is not ticked: not the press that was answered.
     const other = await post(sent => sent.filter(([name]) => name !== "confirm_reviewed_decision"))
     expect(other.headers().location ?? "", "no code for a different press").not.toContain("code=")
+  })
+})
+
+/** Age a parked request past its end, as time does. The page's AS then answers for it as for any request that is gone. */
+function letRequestRunOut(path: string) {
+  const challenge = new URL(path, BASE).searchParams.get("challenge")!
+  const store = new DatabaseSync(join(process.env.E2E_DATA_DIR!, "e2e.sqlite"))
+  try {
+    store.exec("PRAGMA busy_timeout = 5000")
+    const changed = store
+      .prepare("UPDATE consent_challenges SET expires_at = ? WHERE id = ? AND status = 'pending'")
+      .run(new Date(Date.now() - 60_000).toISOString(), challenge).changes
+    expect(changed, "the pending request was aged").toBe(1)
+  } finally {
+    store.close()
+  }
+}
+
+// An approval link that is expired, already answered, or unknown reaches the person with scripts off: they must be told, in text.
+// The AS answers all three the same way, so the page says one plain thing for all three and does not guess which it was.
+test.describe("a request that is gone, scripts off", () => {
+  test.use({ javaScriptEnabled: false })
+
+  const GONE = "This request couldn’t be loaded."
+  const NEXT_STEP = "Go back to the app and connect again."
+
+  /** The page says what happened and what to do, in text, and is not the framework's empty error page. */
+  async function expectToldInText(page: Page) {
+    await expect(page.getByRole("heading", { name: GONE, exact: true })).toBeVisible()
+    await expect(page.locator("main")).toContainText(NEXT_STEP)
+    await expect(page.locator("#__next_error__")).toHaveCount(0)
+    await expect(page.getByRole("button", ALLOW)).toHaveCount(0)
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await signIn(page)
+  })
+
+  test("a request that has expired says it could not be loaded and what to do next", async ({ page }) => {
+    const request = await pendingRequest(session, "app that expired, scripts off")
+    letRequestRunOut(request.path)
+    await page.goto(`${BASE}${request.path}`)
+    await expectToldInText(page)
+  })
+
+  test("a request that was already answered says it could not be loaded and what to do next", async ({ context, page }) => {
+    const request = await pendingRequest(session, "app already answered, scripts off")
+    const reached = await watchCallback(context)
+    await page.goto(`${BASE}${request.path}`)
+    await page.getByRole("button", DENY).click()
+    await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
+    // The first page is on its way to the app's address, which this offline lane cannot reach: open the link again in a page of its own.
+    const again = await context.newPage()
+    await again.goto(`${BASE}${request.path}`)
+    await expectToldInText(again)
+  })
+
+  test("a request the instance never issued says it could not be loaded and what to do next", async ({ page }) => {
+    await page.goto(`${BASE}/consent?challenge=${randomBytes(16).toString("base64url")}`)
+    await expectToldInText(page)
+  })
+
+  test("a link with no request in it says it could not be loaded and what to do next", async ({ page }) => {
+    await page.goto(`${BASE}/consent`)
+    await expectToldInText(page)
   })
 })
 
