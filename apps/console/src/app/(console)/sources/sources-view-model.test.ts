@@ -888,8 +888,9 @@ test("toSourceInstanceView keeps collection-report-only streams visible", () => 
   assert.match(view.streams[0]?.exploreHref, MESSAGES_STREAM_HREF_RE);
 });
 
-test("toSourceInstanceView drops blank stream names", () => {
+test("toSourceInstanceView drops blank stream names and uses a singular config count", () => {
   const view = toSourceInstanceView(summary({ stream_count: 1, streams: ["", "  ", "messages"] }));
+  assert.equal(passportField(view, "config"), "1 stream");
   assert.deepEqual(
     view.streams.map((stream) => stream.name),
     ["messages"]
@@ -1952,20 +1953,20 @@ test("toSourceInstanceView: Google Maps timeline_points displays human label, no
   assert.notEqual(view.streams[0]?.displayLabel, "timeline_points");
 });
 
-test("toSourceInstanceView: stream without manifest display.label falls back to name", () => {
+test("toSourceInstanceView: stream without manifest display.label shows its name in words", () => {
   const manifest = {
     connector_id: "gmail",
     streams: [{ name: "messages" }],
   };
   const sum = summary({ connector_id: "gmail", streams: ["messages"] });
   const view = toSourceInstanceView(sum, { manifests: [manifest] });
-  assert.equal(view.streams[0]?.displayLabel, "messages");
+  assert.equal(view.streams[0]?.displayLabel, "Messages");
 });
 
-test("toSourceInstanceView: stream with no manifest available falls back to name", () => {
+test("toSourceInstanceView: stream with no manifest available shows its name in words", () => {
   const sum = summary({ streams: ["messages"] });
   const view = toSourceInstanceView(sum, { manifests: undefined });
-  assert.equal(view.streams[0]?.displayLabel, "messages");
+  assert.equal(view.streams[0]?.displayLabel, "Messages");
 });
 
 // Closing judge, round 6 (F6): the notice goes away once the accounts can be told apart.

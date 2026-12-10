@@ -182,6 +182,8 @@ export function exploreKindLabel(stream: string, declared?: string | undefined):
 export function declaredKindLabels(streams: readonly Pick<StreamManifestEntry, "display" | "name">[] | undefined): Record<string, string> {
   const labels: Record<string, string> = {};
   for (const stream of streams ?? []) {
+    // Only a label the manifest wrote: an absent one is left out, even though the shared reader now words it from the name.
+    if (!stream.display?.label?.trim()) continue;
     const label = streamDisplayLabel(stream.name, stream as StreamManifestEntry).trim();
     if (label && label !== stream.name) labels[stream.name] = label;
   }

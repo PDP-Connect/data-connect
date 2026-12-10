@@ -9,7 +9,9 @@ import { sourceRecordCount } from "./source-record-count.ts";
 export function setupAttemptVisibility(source: RefConnectorSummary, observedAt?: number): "ordinary" | "hide" | "show" {
   if (isSetupFailedSource(source)) return "hide";
   if (!isSetupInProgressSource(source)) return "ordinary";
-  const hasRecords = (sourceRecordCount(source).count ?? 0) > 0;
+  // A stream that has not reported leaves the total unconfirmed, not empty: any amount held still shows data exists.
+  const total = sourceRecordCount(source);
+  const hasRecords = (total.count ?? total.countHint ?? 0) > 0;
   const signedIn = source.connection_health.conditions?.some((condition) =>
     condition.type === "CredentialsValid" && condition.status === "true" && condition.current !== false &&
     (!condition.expires_at || Date.parse(condition.expires_at) > (observedAt ?? Date.now()))
