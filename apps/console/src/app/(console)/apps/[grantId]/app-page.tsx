@@ -256,13 +256,14 @@ export function AppPage({
             const name = connection.since
               ? `Allowed ${date(connection.since)}`
               : "Approval";
+            const removeApprovalLabel = `Remove ${app.name}`;
             return (
               <Row
                 action={
                   <Menu.Root>
                     <Menu.Trigger aria-label={`More actions for ${name}`} className="rr-s-menu-trigger" type="button">…</Menu.Trigger>
                     <Menu.Portal><Menu.Positioner className="rr-s-menu-positioner" sideOffset={6}><Menu.Popup className="rr-s-menu">
-                      <Menu.Item aria-label={`Remove ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>Remove this connection</Menu.Item>
+                      <Menu.Item aria-label={`${removeApprovalLabel}: ${name}`} className="rr-s-menu__item" onClick={() => removal.setQuestion(key)}>{removeApprovalLabel}</Menu.Item>
                     </Menu.Popup></Menu.Positioner></Menu.Portal>
                   </Menu.Root>
                 }
@@ -275,7 +276,7 @@ export function AppPage({
                   removeConnectionQuestion(app.name, name),
                   "That connection will no longer be able to read your data. It keeps anything it already read.",
                   () => void removal.remove(key, undefined, [connection.clientId]),
-                  "Remove connection"
+                  removeApprovalLabel
                 )}
                 {failure(key, () => void removal.remove(key, undefined, [connection.clientId]))}
               </Row>
