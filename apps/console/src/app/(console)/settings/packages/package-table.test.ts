@@ -12,6 +12,7 @@ import { ALL_ENTRIES, installed, notInstalled } from "../../sources/add/add-flow
 import { bannedCopyProblems } from "../../sources/add/banned-copy.ts";
 import { parseConnectorUpdateBatch } from "../../lib/connector-install-contract.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
+import { updatedOn } from "../../lib/connector-auto-update-words.ts";
 import { buildPackageRows, canUpdateInBulk } from "./package-rows-model.ts";
 
 Object.assign(globalThis, { React });
@@ -36,6 +37,10 @@ const rows = buildPackageRows(packageInput);
 // Design "Data source packages": a plain table; Update when there is one, Uninstall when nothing uses it.
 test("rows are the services with a package on this computer, A to Z", () => {
   assert.deepEqual(rows.map((row) => row.displayName), ["Amazon", "Chase"]);
+});
+
+test("the updates line says when it was last updated, beside the Update button", () => {
+  assert.equal(updatedOn("Dec 10"), "Last updated Dec 10");
 });
 
 test("Update shows only when a newer version exists; Uninstall only when no data source uses the package", () => {

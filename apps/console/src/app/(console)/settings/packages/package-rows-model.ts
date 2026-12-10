@@ -34,7 +34,7 @@ export interface PackageRow {
   readonly failedLine: string | null;
   /** "Skipped an update from <date>: it stopped the sync." */
   readonly skippedLine: string | null;
-  /** "Updated <date>" for the last update this computer installed. */
+  /** "Last updated <date>" for the last update this computer installed. */
   readonly updatedLine: string | null;
   readonly updateBlock: string | null;
   /** The reported version of an available update, including one blocked here. */
