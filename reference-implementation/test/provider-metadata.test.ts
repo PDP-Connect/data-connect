@@ -12,6 +12,7 @@ import { createCimdDocument } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
 import { resolvePublicUrl, resolveSiblingPublicUrl } from "../server/metadata.ts";
 import { PDPP_REFERENCE_REVISION_HEADER, resolveReferenceRevision } from "../server/reference-revision.ts";
+import { RESOURCE_UNCONFIGURED_CODE } from "../server/trusted-resource.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { scopeFor } from "./helpers/scope-for.ts";
 
@@ -969,7 +970,7 @@ test("operator-supplied DCR token remains advertised for public metadata", async
   }
 });
 
-test("provider metadata permits unconfigured local and private-LAN issuer discovery but pins the resource", async () => {
+test("RS discovery refuses an unconfigured LAN issuer without changing AS metadata", async () => {
   const server = await startServer({
     asPort: 0,
     dbPath: ":memory:",
@@ -992,10 +993,33 @@ test("provider metadata permits unconfigured local and private-LAN issuer discov
     const protectedResource = await httpRequestJson(`${rsUrl}/.well-known/oauth-protected-resource`, {
       headers: { host: lanRsHost },
     });
-    assert.equal(protectedResource.status, 200);
-    // The resource is the bound loopback address; only the issuer follows the LAN Host.
-    assert.equal(protectedResource.body.resource, rsUrl);
-    assert.deepEqual(protectedResource.body.authorization_servers, [`http://192.168.50.10:${server.asPort}`]);
+    assert.equal(protectedResource.status, 503);
+    assert.equal(protectedResource.body.error.code, RESOURCE_UNCONFIGURED_CODE);
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("a direct request with a forged public Host gets 503 from RS discovery, never an issuer built from its Host", async () => {
+  // The Host is on the trusted-host list, so the host guard lets it through. It still arrives straight at the
+  // listener (no trusted proxy, no configured issuer, no held route), so nothing proves it is this install's address.
+  const server = await startServer({
+    asPort: 0,
+    dbPath: ":memory:",
+    quiet: true,
+    rsPort: 0,
+    trustedMetadataHosts: "pdpp.example.com",
+  });
+  const rsUrl = `http://localhost:${server.rsPort}`;
+  const forgedHost = `pdpp.example.com:${server.rsPort}`;
+
+  try {
+    for (const path of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]) {
+      const response = await httpRequestJson(`${rsUrl}${path}`, { headers: { host: forgedHost } });
+      assert.equal(response.status, 503, `${path} answers 503`);
+      assert.equal(response.body.error.code, RESOURCE_UNCONFIGURED_CODE);
+      assert.ok(!JSON.stringify(response.body).includes("pdpp.example.com"), `${path} publishes nothing built from the forged Host`);
+    }
   } finally {
     await closeServer(server);
   }
@@ -1062,13 +1086,13 @@ test("PDPP_TRUSTED_HOSTS permits explicit public host-derived issuer allowlistin
 
     const protectedResource = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource`, {
       headers: {
-        "x-forwarded-host": "pdpp.example.com",
+        "x-forwarded-host": "pdpp.example.com:8443",
         "x-forwarded-proto": "https",
       },
     });
     assert.equal(protectedResource.status, 200);
     assert.equal(protectedResource.body.resource, rsUrl);
-    assert.deepEqual(protectedResource.body.authorization_servers, ["https://pdpp.example.com"]);
+    assert.deepEqual(protectedResource.body.authorization_servers, ["https://pdpp.example.com:8443"]);
   } finally {
     if (server) {
       await closeServer(server);

@@ -120,12 +120,15 @@ test("with no configured URL the published resource is the bound loopback addres
     const plain = await fetchJson(`${rsUrl}/.well-known/oauth-protected-resource`);
     assert.equal(plain.body.resource, expected);
 
-    // A private-LAN Host passes the host-allowlist guard; it must still not become the resource.
+    // A private-LAN Host passes the host-allowlist guard. With no configured public address there is no
+    // authorization server address to publish for it, so discovery answers 503 and the Host never becomes the resource.
     const lanHost = `192.168.1.50:${server.rsPort}`;
     const lan = await getWithHost(`${rsUrl}/.well-known/oauth-protected-resource`, lanHost);
-    assert.equal(lan.body.resource, expected);
+    assert.equal(lan.status, 503);
+    assert.equal(lan.body.resource, undefined);
     const lanMcp = await getWithHost(`${rsUrl}/.well-known/oauth-protected-resource/mcp`, lanHost);
-    assert.equal(lanMcp.body.resource, `${expected}/mcp`);
+    assert.equal(lanMcp.status, 503);
+    assert.equal(lanMcp.body.resource, undefined);
   } finally {
     await closeTestServer(server);
   }

@@ -263,6 +263,54 @@ export function resolvePublicUrl(req: ResolvePublicUrlRequest, explicitUrl?: str
   return resolveRequestPublicUrl(req);
 }
 
+/**
+ * Resolve the RS discovery issuer after the metadata-host guard checked this
+ * same request. A direct request's public-looking Host is not an AS address.
+ */
+export function resolveGuardedRsDiscoveryIssuer(
+  req: { get?: ResolvePublicUrlRequest["get"]; protocol: string },
+  explicitIssuer: string | null,
+  asPort: number,
+  usesDirectRequestOrigin: boolean
+): string | null {
+  const reachability = getReachabilityRequestContext(req);
+  if (reachability?.hosted && reachability.referenceOrigin) {
+    return reachability.referenceOrigin;
+  }
+  const heldOrigin = heldOriginOverConfigured(reachability?.publishedOrigin ?? null, explicitIssuer);
+  if (heldOrigin) return heldOrigin;
+
+  if (explicitIssuer) {
+    const explicit = parseUrl(explicitIssuer);
+    if (!explicit || (explicit.protocol !== "http:" && explicit.protocol !== "https:")) return null;
+    if (!isLoopbackHost(explicit.hostname)) return stripTrailingSlash(explicitIssuer);
+  }
+
+  const headers = typeof req.get === "function" ? { get: req.get.bind(req), protocol: req.protocol } : null;
+  if (reachability?.trustedForwardedOrigin && headers) {
+    // Match the effective forwarded origin the metadata-host guard saw to
+    // the reachability gate's verified peer snapshot. A public host passes
+    // that guard only when it is on the metadata trusted list.
+    const forwarded = forwardedPublicOrigin(headers);
+    const publicOrigin = forwarded ? parseUrl(forwarded) : null;
+    if (publicOrigin && publicOrigin.origin === reachability.trustedForwardedOrigin && !isPrivateNetworkHost(publicOrigin.hostname)) {
+      return publicOrigin.origin;
+    }
+  }
+
+  if (explicitIssuer && !usesDirectRequestOrigin) return stripTrailingSlash(explicitIssuer);
+  if (reachability?.referenceOrigin) return reachability.referenceOrigin;
+
+  // Split AS/RS listener ports only exist in the direct local case. Never add
+  // the AS listener port to a public or LAN address supplied by the request.
+  if (!reachability?.provenLocal || !headers || headers.get("x-forwarded-host") || headers.get("x-forwarded-proto")) return null;
+  const local = parseUrl(resolveRequestPublicUrl(headers));
+  if (!local || !isThisDeviceHost(normalizeHostname(local.hostname)) || !(local.protocol === "http:" || local.protocol === "https:")) return null;
+  if (!Number.isInteger(asPort) || asPort < 1 || asPort > 65535) return null;
+  local.port = String(asPort);
+  return local.origin;
+}
+
 export function protectedResourceMetadataUrlForResource(resource: string): string {
   const parsed = new URL(resource);
   const resourcePath = parsed.pathname === "/" ? "" : parsed.pathname;
