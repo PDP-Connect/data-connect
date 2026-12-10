@@ -112,6 +112,8 @@ interface StreamingController {
 interface OwnerAuth {
   enabled?: boolean;
   onSessionLogout?: (req: unknown, listener: () => void) => () => void;
+  /** Whether the stored session is still live (not revoked, not expired). Does not extend the session. */
+  ownerSessionIsLive?: (idHash: string) => Promise<boolean>;
   readOwnerAuthorizationFence?: (req: unknown) => Promise<{ sessionIdHash?: string } | null>;
   requireOwnerSession: RouteHandler;
 }
@@ -301,6 +303,8 @@ interface RegisterStreamingRoutesOptions {
   onViewportDispatchQueued?: (input: { interactionId: string; runId: string }) => void;
   ownerAuth: OwnerAuth;
   presentationAttachmentCookieName?: string;
+  /** How often an open stream re-checks that its owner session is still live. Default 3000 ms. */
+  ownerSessionRecheckMs?: number;
   setTimeoutImpl?: (handler: () => void, delayMs: number) => Timer;
   streamingSessions: StreamingSessions;
 }
@@ -891,6 +895,7 @@ export function registerStreamingRoutes({
   onViewportDispatchQueued,
   setTimeoutImpl = setTimeout,
   clearTimeoutImpl = clearTimeout,
+  ownerSessionRecheckMs = 3000,
   logger = null,
 }: RegisterStreamingRoutesOptions): {
   _internal: {
@@ -1151,25 +1156,69 @@ export function registerStreamingRoutes({
   }
 
   /**
-   * Watch for the owner session signing out. Start it BEFORE the awaited owner
-   * check: a sign-out that lands while the request is still authorizing is
-   * remembered, and `arm` closes the connection the moment it exists. Call
-   * `stop` when the request is refused or the connection ends.
+   * Watch for the owner session ending. Two signals close the connection, both
+   * through the same `close` callback, which runs once:
+   *  - the sign-out listener, which fires at once on this server's own sign-out;
+   *  - a recheck of the stored session by its id, which catches every other
+   *    way a session ends: "sign out this device / other devices / everywhere",
+   *    password change and recovery, and expiry. It reads the store without
+   *    extending the session, so an open stream never keeps a session alive.
+   *
+   * Start it BEFORE the awaited owner check: a sign-out that lands while the
+   * request is still authorizing is remembered, and `arm` closes the connection
+   * the moment it exists. Call `stop` when the request is refused or the
+   * connection ends.
    */
   function watchOwnerSignOut(req: Pick<StreamingRequest, "headers">): {
-    arm: (close: () => void) => void;
+    arm: (close: () => void, ownerSessionHash?: string | null) => void;
     stop: () => void;
   } {
-    let signedOut = false;
+    let ended = false;
+    let stopped = false;
     let closeConnection: (() => void) | null = null;
-    const stop = ownerAuth.onSessionLogout?.(req, () => {
-      signedOut = true;
-      closeConnection?.();
-    }) ?? (() => undefined);
+    let recheckTimer: ReturnType<typeof setInterval> | null = null;
+    let rechecking = false;
+    function end(): void {
+      ended = true;
+      if (recheckTimer) clearInterval(recheckTimer);
+      recheckTimer = null;
+      const close = closeConnection;
+      closeConnection = null;
+      close?.();
+    }
+    const stopListening = ownerAuth.onSessionLogout?.(req, end) ?? (() => undefined);
+    function stop(): void {
+      stopped = true;
+      stopListening();
+      if (recheckTimer) clearInterval(recheckTimer);
+      recheckTimer = null;
+      closeConnection = null;
+    }
     return {
-      arm(close) {
+      arm(close, ownerSessionHash) {
+        // The connection ended while the owner check was still running: nothing is left to close or watch.
+        if (stopped) return;
+        if (ended) {
+          close();
+          return;
+        }
         closeConnection = close;
-        if (signedOut) close();
+        const isLive = ownerAuth.ownerSessionIsLive;
+        if (!isLive || !ownerSessionHash || ownerSessionHash === "open-session") return;
+        const recheck = async (): Promise<void> => {
+          if (rechecking || ended || closeConnection === null) return;
+          rechecking = true;
+          try {
+            if (!(await isLive(ownerSessionHash))) end();
+          } catch {
+            // A failed read says nothing about the session. The next tick asks again.
+          } finally {
+            rechecking = false;
+          }
+        };
+        recheckTimer = setInterval(() => void recheck(), ownerSessionRecheckMs);
+        recheckTimer.unref?.();
+        void recheck();
       },
       stop,
     };
@@ -2226,7 +2275,7 @@ body>p{display:none!important}
     signOut.arm(() => {
       upstream.destroy();
       raw.destroy();
-    });
+    }, authorized.session.owner_session_hash);
     upstream.once("error", (err) => {
       observeStreamTransport("stream_neko_proxy_upstream_failed", authorized.session, {
         error_code: safeNetworkErrorCode(err),
@@ -2342,7 +2391,7 @@ body>p{display:none!important}
       signOut.arm(() => {
         closeProxy();
         if (nekoCredentials) endNekoSession(authorized, nekoCredentials);
-      });
+      }, authorized.session.owner_session_hash);
     } catch (err) {
       signOut.stop();
       const status = proxySessionErrorStatus(err);
@@ -2473,6 +2522,11 @@ body>p{display:none!important}
     res.raw.once("close", signOut.stop);
     const authorized = await authorizeStreamAttachment(req, res);
     if (!authorized) {
+      signOut.stop();
+      return;
+    }
+    // The browser hung up while the owner check was running: no close event is left to clean up after this attach.
+    if (res.raw.destroyed) {
       signOut.stop();
       return;
     }
@@ -2638,7 +2692,7 @@ body>p{display:none!important}
       } catch {
         /* socket may already be gone */
       }
-    });
+    }, session.owner_session_hash);
 
     function closeLocalAttachment(): void {
       closePerConnection();

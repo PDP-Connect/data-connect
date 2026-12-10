@@ -287,6 +287,8 @@ export interface OwnerAuthPlaceholder {
   ensureCsrfToken: (req: AuthRequest, res: AuthResponse) => string;
   /** Watch a successful logout for this session; callers remove the listener on disconnect. */
   onSessionLogout: (req: AuthRequest, listener: () => void) => () => void;
+  /** Whether the stored session (by id hash) is still live: not revoked, not expired. Does not extend it. */
+  ownerSessionIsLive: (idHash: string) => Promise<boolean>;
   /**
    * Soft session reader — returns the validated owner session payload when
    * the request carries one, or null when it doesn't. Unlike
@@ -2353,6 +2355,7 @@ export function createOwnerAuthPlaceholder({
     },
     ensureCsrfToken,
     onSessionLogout,
+    ownerSessionIsLive: async (idHash) => (await session.liveSessionSubject(idHash)) !== null,
     readOwnerSession: async (req) => await session.readSession(req),
     verifyCurrentPassword,
     readOwnerSessionIdHash: async (req) => (await session.readSessionRecord(req))?.idHash ?? null,
