@@ -7183,6 +7183,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     pdppError,
     pendingAuthStore,
     publicAddressConfigured,
+    desktopAppRunsServer: () => process.env.PDPP_MANAGED_DESKTOP_HOST === "1",
     remoteAccessIsOn: async () =>
       // A configured public address is remote access too, whatever the saved setting says.
       publicAddressConfigured() || (await (opts.remoteAccessIsOn ?? reachableFromOutside)()),

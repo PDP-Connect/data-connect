@@ -1653,9 +1653,12 @@ export interface ProviderAuthClaimResponse {
  * browser a desktop app opens): the server kept the provider's code, and only the session that started the
  * sign-in can claim it. Safe to repeat: with nothing waiting it answers `claimed: false`.
  */
-export async function claimProviderAuthorization(connectorId: string): Promise<ProviderAuthClaimResponse> {
+export async function claimProviderAuthorization(
+  connectorId: string,
+  secret?: string
+): Promise<ProviderAuthClaimResponse> {
   return (await refFetch(`/_ref/connectors/${encodeURIComponent(connectorId)}/provider-auth-claim`, undefined, {
-    body: "{}",
+    body: JSON.stringify(secret ? { secret } : {}),
     headers: { "content-type": "application/json" },
     method: "POST",
   })) as ProviderAuthClaimResponse;

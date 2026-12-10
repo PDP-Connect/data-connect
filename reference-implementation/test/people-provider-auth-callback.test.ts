@@ -17,7 +17,7 @@ import test, { after, before } from "node:test";
 
 import { registerConnector } from "../server/auth.ts";
 import { createRemoteAccessConfigStore, remoteAccessConfigPath } from "../server/remote-access-store.ts";
-import { createInProcessPendingAuthStore } from "../server/routes/ref-provider-auth.ts";
+import { createInProcessPendingAuthStore, hashClaimSecret } from "../server/routes/ref-provider-auth.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
@@ -554,4 +554,83 @@ test("a sign-in a claim already took is not found again by a late remote-access 
   store.markRefusedForRemoteAccess("waiting");
   assert.equal(store.takeRefusedForRemoteAccess(match), true);
   assert.equal(store.takeRefusedForRemoteAccess(match), false);
+});
+
+const DEEP_LINK_RE = /dataconnect:\/\/provider-auth\/claim\?connector=test-provider&secret=(pcs_[A-Za-z0-9_-]+)/;
+
+test("the desktop app takes a provider return through its deep link, with a one-time secret, even with remote access on", async () => {
+  accountFor.tok_codeDeepLink = "acct_deep_link_for_A";
+  const state = await authorizationFor("A");
+  const aBefore = await connectionsOf("A");
+  const bBefore = await connectionsOf("B");
+  const exchangedBefore = exchangedCodes.length;
+  const claim = (who: "A" | "B", secret?: string) =>
+    json("/_ref/connectors/test-provider/provider-auth-claim", {
+      body: JSON.stringify(secret === undefined ? {} : { secret }),
+      headers: { "Content-Type": "application/json", Cookie: world.people[who].sessionCookie },
+      method: "POST",
+    });
+
+  process.env.PDPP_MANAGED_DESKTOP_HOST = "1";
+  await setSavedRemoteAccess(true);
+  try {
+    // A cancel from a browser with no session does not cancel A's sign-in.
+    const cancelled = await json(`/_ref/provider-auth/callback?error=access_denied&state=${state}`);
+    assert.equal(cancelled.status, 400);
+
+    // The system browser returns with no session. Remote access is on, so it is not proven to be this computer's,
+    // and it does not need to be: the page opens the app's deep link by itself, with a one-time secret.
+    const returned = await json(`/_ref/provider-auth/callback?code=codeDeepLink&state=${state}`, {
+      headers: { "X-Forwarded-For": "203.0.113.7" },
+    });
+    assert.equal(returned.status, 200, JSON.stringify(returned.body));
+    const page = String(returned.body);
+    const secret = page.match(DEEP_LINK_RE)?.[1];
+    assert.ok(secret, "the page carries the deep link to the app");
+    assert.match(page, /window\.location\.replace\(/, "the page opens the link by itself");
+    const visible = page.replace(/<script>[\s\S]*?<\/script>/g, "");
+    assert.ok(!visible.includes("dataconnect://") && !visible.includes(secret), "no address or secret is shown on the page");
+    assert.ok(!/<a\s/i.test(page), "no link to copy");
+    assert.equal(exchangedCodes.length, exchangedBefore, "a return with no session exchanges nothing");
+
+    // The starting session alone is not enough, nor is a wrong secret, nor is the secret in another person's session.
+    assert.equal((await claim("A")).body?.claimed, false, "no secret");
+    assert.equal((await claim("A", "pcs_wrong")).body?.claimed, false, "wrong secret");
+    assert.equal((await claim("B", secret)).body?.claimed, false, "another person's session");
+    assert.equal(exchangedCodes.length, exchangedBefore);
+    assert.deepEqual(await connectionsOf("B"), bBefore);
+
+    // The starting session with the secret finishes it, once.
+    const done = await claim("A", secret);
+    assert.equal(done.status, 201, JSON.stringify(done.body));
+    assert.deepEqual(exchangedCodes.slice(exchangedBefore), ["codeDeepLink"]);
+    const aAfter = await connectionsOf("A");
+    assert.equal(aAfter.length, aBefore.length + 1);
+    assert.ok(aAfter.some((connection) => connection.includes("acct_deep_link_for_A")));
+    assert.equal((await claim("A", secret)).body?.claimed, false, "the secret is single-use");
+    assert.deepEqual(await connectionsOf("B"), bBefore);
+  } finally {
+    delete process.env.PDPP_MANAGED_DESKTOP_HOST;
+    await setSavedRemoteAccess(false);
+  }
+});
+
+test("a held sign-in and its secret expire together", () => {
+  const store = createInProcessPendingAuthStore();
+  const entry = {
+    claimSecretHash: hashClaimSecret("pcs_secret"),
+    connectorId: "test-provider",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    expiresAt: "2026-01-01T00:10:00.000Z",
+    heldCode: "code",
+    ownerSessionIdHash: "hash-A",
+    ownerSubjectId: "sub-A",
+    redirectUri: "https://example.test/cb",
+    releaseFence: "fence",
+  };
+  store.put("state", entry);
+  const match = { claimSecret: "pcs_secret", connectorId: "test-provider", ownerSessionIdHash: "hash-A" };
+  assert.equal(store.takeHeld({ ...match, now: "2026-01-01T00:10:01.000Z" }), null, "expired");
+  assert.equal(store.takeHeld({ ...match, claimSecret: "pcs_other", now: "2026-01-01T00:05:00.000Z" }), null);
+  assert.ok(store.takeHeld({ ...match, now: "2026-01-01T00:05:00.000Z" }), "in time, with the secret");
 });
