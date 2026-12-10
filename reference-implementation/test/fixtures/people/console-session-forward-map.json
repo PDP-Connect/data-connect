@@ -1789,6 +1789,10 @@
 			"AS POST /owner/login",
 			"RS GET /v1/owner/connector-install/readiness"
 		],
+		"console route POST /connect/provider-auth/:connectorId/claim": [
+			"AS GET /owner/session",
+			"AS POST /_ref/connectors/:connectorId/provider-auth-claim"
+		],
 		"console route POST /connect/provider-auth/:connectorId/start": [
 			"AS GET /owner/session",
 			"AS POST /_ref/connectors/:connectorId/provider-auth-initiate"
@@ -2532,6 +2536,9 @@
 		"console route POST /connect/browser-session/:connectorId/start": [
 			"/sources/add",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
+		],
+		"console route POST /connect/provider-auth/:connectorId/claim": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console route POST /connect/provider-auth/:connectorId/start": [
@@ -3503,6 +3510,10 @@
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1"
+		],
+		"console route POST /connect/provider-auth/:connectorId/claim": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1"
 		],
 		"console route POST /connect/provider-auth/:connectorId/start": [
