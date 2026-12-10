@@ -260,26 +260,41 @@ async function answered(route: unknown, drive: (screen: Parameters<Parameters<ty
   return answers;
 }
 
+const SSH_PROSE = "Allow this computer to connect to the relay on outbound TCP port 22. OpenSSH uses accept-new with a private session known-hosts file.";
+
 test("an approval shows what it covers, and only Allow answers approve true", async () => {
   const route = needsYou({
     kind: "approve",
     reason: "first-time",
-    words: { title: "Publish dataconnect at a public HTTPS address", body: "A relay.", help: null },
+    words: { title: "Publish dataconnect at a public HTTPS address", body: SSH_PROSE, help: null },
     facts: [{ id: "cost", label: "Cost", value: "Free", group: "g", affectsConsent: true, source: "s", asOf: null, known: true }],
     target: "127.0.0.1:37807",
     reach: "internet",
     check: { vantage: "public" },
   });
-  const answers = await answered(route, async ({ text, press, count, container }) => {
+  const answers = await answered(route, async ({ text, press, count, container, has }) => {
+    const closed = (content: string) => {
+      const fold = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "Connection details");
+      assert.ok(fold, "the technical details are behind a Connection details control");
+      assert.equal(fold.getAttribute("aria-expanded"), "false");
+      const folded = container.querySelector(`[id="${fold.getAttribute("aria-controls")}"]`);
+      assert.ok(folded, "the control names what it opens");
+      assert.equal((folded as HTMLElement).hidden, true);
+      assert.ok(folded.textContent?.includes(content), `${content} is inside the closed control`);
+      return folded;
+    };
     assert.match(text(), /Publish dataconnect at a public HTTPS address/u);
     assert.match(text(), /Cost: Free/u);
-    const details = [...container.querySelectorAll("details")].find((candidate) => candidate.querySelector("summary")?.textContent === "Connection details");
-    assert.ok(details, "the technical destination is behind a details control");
-    assert.equal(details.open, false);
-    assert.match(details.textContent ?? "", /Sends to: 127\.0\.0\.1:37807/u);
+    const folded = closed("Sends to: 127.0.0.1:37807");
+    closed("outbound TCP port 22");
+    for (const word of [/port 22/u, /known-hosts/u, /accept-new/u]) {
+      const visible = [...container.querySelectorAll("p, dd, dt, h3")].filter((node) => !folded.contains(node)).map((node) => node.textContent).join(" ");
+      assert.doesNotMatch(visible, word, "the relay's connection prose is not above the buttons");
+    }
     const reach = [...container.querySelectorAll("dt")].find((label) => label.textContent?.includes("Reachable from"));
-    assert.ok(reach && !reach.closest("details"), "the address’s audience is visible before approval");
+    assert.ok(reach && !folded.contains(reach), "the address’s audience is visible before approval");
     assert.match(text(), /Reachable from: The internet/u);
+    assert.ok(has("Allow") && has("Don’t allow"));
     assert.equal(count("/answer"), 0, "nothing is approved without a click");
     await press("Allow");
   });
