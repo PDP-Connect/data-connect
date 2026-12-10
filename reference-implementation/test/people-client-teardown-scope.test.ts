@@ -136,3 +136,35 @@ test("a registration only its owner has approved is deleted as before", async ()
 	assert.equal(await statusOf(grantA), "revoked");
 	assert.equal(await registrationExists(clientId), false);
 });
+
+test("deleting a hosted client document leaves another person's approval of that app standing", async () => {
+	const { A, B } = world.people;
+	const created = await fetch(`${world.asUrl}/_ref/cimd-client-documents`, {
+		body: JSON.stringify({ client_name: "Hosted app of A", redirect_uris: ["http://localhost:1455/cb"] }),
+		headers: { "Content-Type": "application/json", Cookie: A.sessionCookie },
+		method: "POST",
+	});
+	assert.equal(created.status, 201);
+	const documentId = ((await created.json()) as { document_id: string }).document_id;
+	const clientId = `${world.asUrl}/oauth/client-metadata/${encodeURIComponent(documentId)}`;
+	const grantA = await approveAppFor("A", clientId);
+	const grantB = await approveAppFor("B", clientId);
+
+	const remove = () =>
+		fetch(`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, {
+			headers: { Cookie: A.sessionCookie },
+			method: "DELETE",
+		});
+	const refused = await remove();
+	const refusedBody = (await refused.json()) as { error: { code: string } };
+	assert.equal(refused.status, 409, JSON.stringify(refusedBody));
+	assert.equal(refusedBody.error.code, "client_in_use");
+	assert.equal(await statusOf(grantB), "active", "B's approval survives A's delete");
+	assert.equal(await statusOf(grantA), "active", "a refused delete ends none of A's approvals either");
+
+	assert.equal(await revokeAsOwner(grantB, B.ownerToken), 200);
+	const removed = await remove();
+	await removed.arrayBuffer();
+	assert.equal(removed.status, 200);
+	assert.equal(await statusOf(grantA), "revoked", "A's own approval ended with the document");
+});
