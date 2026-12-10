@@ -26,13 +26,12 @@
 
 import { COUNT_LANGUAGE, countWords } from "@pdpp/display/plain-words";
 import { runRowLabel } from "@pdpp/display";
+import { isOperatorRunDangerStatus } from "@pdpp/display/run-status";
 import Link from "next/link";
 import type { RunSummary } from "../lib/ref-client.ts";
 import { Timestamp } from "../ui/timestamp.tsx";
 import { StatusBadge } from "./primitives.tsx";
 import { browserSurfaceStatusCopy, isAwaitingInteraction } from "./run-row-helpers.ts";
-
-const DANGER_STATUSES = new Set(["failed", "rejected", "cancelled"]);
 
 /** Format elapsed seconds as a compact duration string, e.g. "1m 4s", "32s". */
 function formatRunDuration(startIso: string, endIso: string): string | null {
@@ -65,7 +64,7 @@ export function RunRow({
 }) {
   const awaitingInput = chips && isAwaitingInteraction(run);
   const browserSurfaceCopy = chips ? browserSurfaceStatusCopy(run) : null;
-  const isDanger = DANGER_STATUSES.has(run.status);
+  const isDanger = isOperatorRunDangerStatus(run.status);
   const duration = formatRunDuration(run.first_at, run.last_at);
 
   // Danger tint: left border + low-alpha fill. When peeked, bg-muted wins to

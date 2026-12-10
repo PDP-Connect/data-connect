@@ -14,6 +14,12 @@
 
 import { isRecoveredFragmentBinding } from "./recovered-fragment.ts";
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
+import {
+  classifyCoverageRunStatus as mapRunStatus,
+  isActiveRunStatus,
+  isCoverageFailureRunStatus,
+  isCoverageSuccessRunStatus,
+} from "@pdpp/display/run-status";
 import { archivesForConnectionBindings, labelsForConnectionBindings } from "./account-labels.ts";
 import type { ArchivedEntryFacts } from "@pdpp/display";
 import { isPermanentTerminalRow, mergeReasonBuckets, type OpenGapStreamCounts, openGapCountsByStream, pendingGapDetailsByStream, permanentReasonBuckets, type PermanentReasonBucket, type WaitingItem } from "./collection-report-gap-details.ts";
@@ -1603,7 +1609,7 @@ function readIngestWaitSince(facts: Record<string, unknown> | null): string | nu
 }
 
 function isActiveRunSummaryStatus(status: string): boolean {
-  return status === "pending" || status === "started" || status === "in_progress";
+  return isActiveRunStatus(status);
 }
 
 function finiteNumberOrNull(value: unknown): number | null {
@@ -3386,7 +3392,7 @@ function mapCoverageAxis(
   if (!lastRun) {
     return "unknown";
   }
-  if (lastRun.status === "succeeded" || lastRun.status === "success") {
+  if (isCoverageSuccessRunStatus(lastRun.status)) {
     // Promote an accepted-coverage label only when the success path is
     // otherwise clean; this surfaces the most-precise honest claim
     // ("we accept that `messages` is unsupported on this connector")
@@ -3394,7 +3400,7 @@ function mapCoverageAxis(
     const accepted = pickAcceptedCoverage(manifestStreams);
     return accepted ?? "complete";
   }
-  if (lastRun.status === "failed" || lastRun.status === "cancelled" || lastRun.status === "abandoned") {
+  if (isCoverageFailureRunStatus(lastRun.status)) {
     return "partial";
   }
   return "unknown";
@@ -5136,19 +5142,6 @@ function stateStreamParent(stream: ManifestStream | undefined): string | null {
   }
   const parent = stream.state_stream;
   return typeof parent === "string" && parent ? parent : null;
-}
-
-function mapRunStatus(status: string | null | undefined): "failed" | "succeeded" | null {
-  if (!status) {
-    return null;
-  }
-  if (status === "succeeded" || status === "success") {
-    return "succeeded";
-  }
-  if (status === "failed" || status === "cancelled" || status === "abandoned") {
-    return "failed";
-  }
-  return null;
 }
 
 /**

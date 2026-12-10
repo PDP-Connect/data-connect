@@ -23,6 +23,7 @@
 // It never accepts or returns a provider secret, owner/browser cookie, or
 // grant-scoped bearer.
 
+import { isSetupHistoryFailureRunStatus } from "@pdpp/display/run-status";
 import { type PersonScope, ownPersonScope } from "../person-scope.ts";
 import { ownDataOwner, type ReadAuthority } from "../read-authority.ts";
 import {
@@ -409,16 +410,6 @@ function importReceiptFromBatch(batch: AcquisitionBatch | null): SetupStatusImpo
   };
 }
 
-const TERMINAL_FAILURE = new Set([
-  "failed",
-  "cancelled",
-  "canceled",
-  "abandoned",
-  "errored",
-  "error",
-  "surface_failed",
-]);
-
 function historyYieldCountsPresent(facts: Record<string, unknown> | null | undefined): boolean {
   if (facts === null || facts === undefined) {
     return true;
@@ -472,7 +463,7 @@ function historyFailureReason(history: ProductRunHistoryRecord): string {
 }
 
 function setupStatusRunFromHistory(history: ProductRunHistoryRecord, requestedRunId: string | null): SetupStatusRun {
-  const failed = TERMINAL_FAILURE.has(history.status);
+  const failed = isSetupHistoryFailureRunStatus(history.status);
   const yieldCounts = runYieldFromHistory(history);
   return {
     collectionFacts: readCollectionFactsFromTerminalData(history.factsJson ?? null),

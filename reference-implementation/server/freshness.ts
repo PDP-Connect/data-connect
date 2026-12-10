@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { isFailedOrCancelledPersistedRunStatus } from "@pdpp/display/run-status";
+
 export interface ReferenceFreshness {
   captured_at?: string;
   last_attempted_at?: string;
@@ -33,10 +35,6 @@ function timeOrNull(value: Date | number | string | null | undefined): number | 
   return Number.isFinite(time) ? time : null;
 }
 
-function isFailureStatus(status: string | null | undefined): boolean {
-  return status === "failed" || status === "cancelled";
-}
-
 export function deriveReferenceFreshness(input: DeriveReferenceFreshnessInput): ReferenceFreshness {
   const nowTime = timeOrNull(input.now ?? new Date()) ?? Date.now();
   const usableTime = (value: string | null | undefined): number | null => {
@@ -54,7 +52,7 @@ export function deriveReferenceFreshness(input: DeriveReferenceFreshnessInput): 
 
   let status: ReferenceFreshness["status"] = "unknown";
   const latestAttemptFailedAfterSuccess =
-    isFailureStatus(input.lastAttemptStatus) &&
+    isFailedOrCancelledPersistedRunStatus(input.lastAttemptStatus) &&
     lastAttemptedTime !== null &&
     (lastSuccessfulTime === null || lastAttemptedTime >= lastSuccessfulTime);
 
