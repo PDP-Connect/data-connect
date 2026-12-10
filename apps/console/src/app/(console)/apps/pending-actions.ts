@@ -72,14 +72,12 @@ export async function denyPendingApprovalAction(formData: FormData) {
     redirect(kind === "consent" ? `/apps/approvals/${encodeURIComponent(approvalId)}` : "/apps#pending-approvals");
   }
   await requireDashboardAccess("/apps#pending-approvals");
-  const subjectId = asString(formData.get("subject_id")) || undefined;
   let error: string | undefined;
 
   try {
     await denyPendingApproval({
       approvalId,
       kind,
-      subjectId,
     });
   } catch (err) {
     error = errorMessage(err);
