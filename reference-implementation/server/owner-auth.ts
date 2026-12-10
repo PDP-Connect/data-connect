@@ -76,7 +76,7 @@ import { requestArrivedWhileReachableFromOutside } from "./request-locality.ts";
 import { attachOwnerProviderRoutes } from "./owner-provider-routes.ts";
 import { continueWithService } from "./sign-in-service-words.ts";
 import { providerPasswordFence, readOidcConfig } from "./stores/people-oidc-store.ts";
-import { FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
+import { adminName, FORGOT_PASSWORD_WORDS } from "./forgot-password-words.ts";
 import { attachPeopleRoutes, passwordKeptByDataConnect, type PeopleRouteApp } from "./owner-people-routes.ts";
 import { signInHelpDeviceCookie } from "./people-sign-in-help.ts";
 import { openInstanceSession, readOpenPersonRole as readOpenPersonRoleOf, type ReadAuthority } from "./read-authority.ts";
@@ -364,7 +364,7 @@ function renderLoginPage({
     return renderHostedDocument({
       body: [
         renderPageIntro({
-          lede: "Ask whoever manages this server for an invite.",
+          lede: `Ask ${adminName()} for an invite.`,
           title: "You don’t have a DataConnect here yet.",
         }),
         `<form class="hosted-ui-surface" method="POST" action="/owner/provider/login">

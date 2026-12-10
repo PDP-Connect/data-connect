@@ -6,6 +6,17 @@
  * sentences for a password kept elsewhere) and My sign-in (what a reset does). Written once, here; this module
  * has no imports so the console can read it in the browser.
  */
+/**
+ * What a page calls the person who can help, in one place. The name where the page knows it (the person who invited
+ * you, or the other person on a help link); otherwise "an admin", the word on the badge in People. `start` is for
+ * the beginning of a sentence.
+ */
+export function adminName(name?: string | null, start = false): string {
+	const known = name?.trim();
+	if (known) return known;
+	return start ? "An admin" : "an admin";
+}
+
 export const FORGOT_PASSWORD_WORDS = {
 	title: "Forgot password?",
 	stillSignedIn: "A device that is still signed in keeps working. It can’t set a new password without the old one.",
@@ -21,12 +32,13 @@ export const FORGOT_PASSWORD_WORDS = {
 	serviceIfOffered: (service: string) =>
 		`If you also sign in with ${service}, sign in with it, then open Settings, then My sign-in. Choose Set a new password if it is there.`,
 	desktop: "Open DataConnect on this computer, then go to Settings and choose My sign-in.",
-	environment: "Forgot it? Ask whoever installed DataConnect to set a new one.",
+	/** With one person, whose password is set outside DataConnect (in the install's own settings). */
+	environment: "Forgot it? The password is set where DataConnect was installed. Change it there.",
 	/** On the sign-in page for one person whose password DataConnect keeps: the link to this page's ways back in. */
 	forgotIt: "Forgot it?",
 	seeWaysBackIn: "See the ways back in",
 	/** On the sign-in page for several people: who to ask for an invitation. */
-	needInvite: "Need an invite? Ask the person who manages this DataConnect.",
+	needInvite: `Need an invite? Ask ${adminName()}.`,
 	cantGetBackIn: "If you can’t get back in",
 	whatIsLost:
 		"Your records, connections and app approvals here can’t be reached again. Sources you connect again will bring back what those services still keep. Files you uploaded and history a service no longer keeps are gone.",
