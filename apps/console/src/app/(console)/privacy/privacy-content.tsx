@@ -14,7 +14,7 @@ const sections = [
     id: "storage",
     title: "Storage and deletion",
     paragraphs: [
-      "DataConnect stores synced records, source connections, app approvals, and sign-in and access history.",
+      "DataConnect stores your synced records, the data sources you connected, the apps you approved, and a history of sign-ins and of what apps read.",
       "The desktop server uses your computer’s protected storage for the key that unlocks your records when it can. Otherwise it saves the key in its app folder. Saved browser sign-ins and logs are stored separately.",
       "A separate server can use a database file or a database service.",
       "DataConnect encrypts some saved sign-in details. Your server can unlock them when it needs them.",
@@ -26,10 +26,10 @@ const sections = [
     id: "network",
     title: "Other services DataConnect contacts",
     paragraphs: [
-      "DataConnect can fetch an app's description and approved logo from the app's website when it asks for access. Those requests do not send your synced records.",
-      "Webhooks notify other apps about events by sending information to the app's address. Browser notifications send encrypted notices through your browser's notification service. A notice can include a source name and a link to a sync.",
-      "Downloading software to sync a data source contacts GitHub's package service. Downloading a browser to sync records contacts the browser download service.",
-      "The server downloads models only when an admin enables model downloads.",
+      "DataConnect can fetch an app’s description and approved logo from the app’s website when it asks for access. Those requests do not send your synced records.",
+      "Webhooks notify other apps about events by sending information to the app’s address. Browser notifications send encrypted notices through your browser’s notification service. A notice can include a source name and a link to a sync.",
+      "Downloading software to sync a data source contacts GitHub’s package service. Downloading a browser to sync records contacts the browser download service.",
+      "DataConnect downloads a search model only if the person who runs this server allows it.",
     ],
   },
 ] as const;

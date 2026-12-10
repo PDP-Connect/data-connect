@@ -260,7 +260,7 @@ export const largeAccount = defineScene({
     { path: "/", name: "home", heading: "Today", expect: "Shelves are ready for pickup", also: [{ in: "Apps that can read your data", text: "Notebook Assistant" }, { in: "Apps that can read your data", text: "All 44 apps" }], absent: ["Set up DataConnect"] },
     {
       path: "/data-sources", name: "sources", heading: "Data sources",
-      expect: "GitHub can't sync in this version of DataConnect yet.",
+      expect: "GitHub can’t sync in this version of DataConnect yet.",
       // The two scheduled retries don't need a person to act.
       also: [
         "Needs you · 8",
@@ -270,8 +270,8 @@ export const largeAccount = defineScene({
     },
     { path: "/apps", name: "apps", heading: "Apps", expect: "Notebook Assistant", also: ["Can read your data · 44"] },
     { path: "/activity", name: "activity", heading: "Activity", expect: "Notebook Assistant read", also: ["Notebook Assistant read Gmail · long-inbox@example.com · 1 time"] },
-    { path: "/sync-history", name: "sync-history", heading: "Sync history", expect: "Amazon asked for a new sign-in.", also: ["Open source to sign in again"] },
-    { path: "/apps/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant" },
+    { path: "/sync-history", name: "sync-history", heading: "Sync history", expect: "Amazon asked for a new sign-in.", also: ["Open Amazon to sign in again"] },
+    { path: "/apps/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant", also: [" data sources · last used "], absent: ["1 connection", "Never used"] },
     { path: "/explore", name: "explore", heading: "Explore", expect: "Explore", also: ["Library book drop hours"] },
   ],
 })

@@ -30,7 +30,7 @@ test("chooser puts assistant selection in the URL and does not offer an address"
   assert.doesNotMatch(render({ origin: "bad", apps: [], appId: "invalid" }), /Server address/);
 });
 
-test("the chooser renders each named assistant's owned SVG and keeps the generic row", () => {
+test("the chooser renders each named assistant’s owned SVG and keeps the generic row", () => {
   const html = render({ apps: [], origin: "https://data.example" });
   const owned = assistants.filter((assistant) => assistant.icon !== null);
   assert.equal(owned.length, 3);
@@ -95,7 +95,7 @@ test("an unknown server address leaves setup help with no address or local avail
     });
     assert.match(html, /DataConnect could not check how this server is reached\./);
     assert.match(html, /Server setup guide/);
-    assert.doesNotMatch(html, /127\.0\.0\.1|Works with this address|works only on this computer|aria-label="(?:Server address|Command)"/);
+    assert.doesNotMatch(html, /127\.0\.0\.1|Runs on this computer, so it needs no remote access.|works only on this computer|aria-label="(?:Server address|Command)"/);
   }
 });
 
@@ -113,7 +113,7 @@ test("a member whose server has no usable address is told to ask the person who 
     }
   }
   const admin = render({ apps: [], appId: "chatgpt", origin: "http://127.0.0.1:18700", serverAddress: { kind: "unknown" } });
-  assert.match(admin, /Check the server address/, "the person who runs the server still gets the admin's steps");
+  assert.match(admin, /Check the server address/, "the person who runs the server still gets the admin’s steps");
 });
 
 // The read that says whether this person runs the server failed: it is a member's page or an admin's, nobody knows.
@@ -155,11 +155,11 @@ const loopbackDesktop = classifyServerAddress({ mcp_resource: "http://127.0.0.1:
 
 test("the same-computer chooser identifies the assistant that can use the address", () => {
   const html = render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackDesktop });
-  assert.ok(render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackServer }).includes("Works with this address"));
+  assert.ok(render({ origin: "http://localhost:18700", apps: [], serverAddress: loopbackServer }).includes("Runs on this computer, so it needs no remote access."));
   for (const assistant of assistants) {
     const row = html.match(new RegExp(`<a[^>]+href="/connect-an-app\\?app=${assistant.id}"[^>]*>[\\s\\S]+?</a>`))?.[0];
     assert.ok(row);
-    assert.equal(row.includes("Works with this address"), !assistantNeedsAddress(assistant.id, "http://localhost:18700"));
+    assert.equal(row.includes("Runs on this computer, so it needs no remote access."), !assistantNeedsAddress(assistant.id, "http://localhost:18700"));
   }
 });
 
@@ -228,7 +228,7 @@ test("Claude Code shows only the command with adjacent transport dashes", () => 
 });
 const NO_QUESTION = /What’s new in my orders|>Copy</;
 const NO_APPROVAL = /What’s new in my orders|can read your data now/;
-test("connected questions need eligible suggestions and an approval from this page's wait", () => {
+test("connected questions need eligible suggestions and an approval from this page’s wait", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const app = { ...base, name: "ChatGPT", clientIds: ["client-1"] };
   assert.match(
@@ -289,7 +289,7 @@ test("a verified pending request shows the verified address and offers setup ste
 test("a pending request whose own details could not be read says what the app says it is, and that DataConnect cannot tell where you go", () => {
   const html = render({ origin: "https://data.example", apps: [waiting({ name: "Notes", nameGiven: true, identityChecked: false, place: "notes.example" })], appId: "chatgpt" });
   assert.match(html, /Says it is Notes\./);
-  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /DataConnect can’t tell where you go after you approve\./);
   assert.match(html, /Approve only if you started this yourself a moment ago\./);
   assert.doesNotMatch(html.replace(/Says it is Notes\./g, ""), /Notes/, "the claimed name appears only in 'Says it is'");
   assert.doesNotMatch(html, /Could not check who is asking|verified at|notes\.example|go back to/);
@@ -309,7 +309,7 @@ test("a request is shown as it describes itself, not matched to the chosen assis
   assert.match(html, /href="\/apps\/approvals\/request-1"/);
 });
 
-test("a request approved from this page's wait finishes the setup", () => {
+test("a request approved from this page’s wait finishes the setup", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const granted = { ...base, name: "ChatGPT", clientIds: ["client-1"], verified: false };
   const html = render({ origin: "https://data.example", apps: [granted], appId: "chatgpt", waited: ["client-1"] });
@@ -317,7 +317,7 @@ test("a request approved from this page's wait finishes the setup", () => {
   assert.ok(!html.includes('aria-label="Server address"'));
 });
 
-test("a request approved from this page's wait names an app only when it is verified: one rule for the headline, steps and read title", () => {
+test("a request approved from this page’s wait names an app only when it is verified: one rule for the headline, steps and read title", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading")!;
   const named = (verified: boolean) => ({ ...base, name: "ChatGPT", nameGiven: true, clientIds: ["client-1"], verified, verifiedHost: verified ? "chatgpt.com" : null });
   const unverified = render({ origin: "https://data.example", apps: [named(false)], appId: "chatgpt", waited: ["client-1"] });
@@ -517,7 +517,7 @@ test("Connect keeps the first-read count and links to Activity when record looku
   assert.ok(html.includes("Test Assistant just read your data"));
   assert.ok(html.includes("It read 3 records from Field journal."));
   assert.ok(!html.includes("rr-g-record-name"));
-  assert.match(html, /role="status"[^>]*>These records can(?:&#x27;|')t be shown right now\..*href="\/activity">Activity</);
+  assert.match(html, /role="status"[^>]*>These records can’t be shown right now\..*href="\/activity">Activity</);
 });
 
 test("Connect keeps previously loaded rows and reports a failed refresh", () => {
@@ -528,10 +528,10 @@ test("Connect keeps previously loaded rows and reports a failed refresh", () => 
   });
   assert.ok(html.includes("It read 1 record from Field journal."));
   assert.ok(html.includes("/note-1"));
-  assert.match(html, /These records can(?:&#x27;|')t be shown right now\..*href="\/activity">Activity</);
+  assert.match(html, /These records can’t be shown right now\..*href="\/activity">Activity</);
 });
 
-test("an app verified at the assistant's address names the assistant and the sources it can read", () => {
+test("an app verified at the assistant’s address names the assistant and the sources it can read", () => {
   const assistant = assistants.find((entry) => entry.id === "claude");
   const readingApp = buildAppPractice("several").apps.find((candidate) => candidate.state === "reading");
   assert.ok(assistant?.url && readingApp);
@@ -692,7 +692,7 @@ test("the password step tells the command-copy assistant what it will paste", ()
   assert.doesNotMatch(html, /The address to paste|aria-label="Command"/);
 });
 
-test("ChatGPT shows the four steps ChatGPT's pages use, the plan note, and the Plugins link", () => {
+test("ChatGPT shows the four steps ChatGPT’s pages use, the plan note, and the Plugins link", () => {
   const html = render({
     apps: [],
     appId: "chatgpt",
@@ -713,7 +713,7 @@ test("ChatGPT shows the four steps ChatGPT's pages use, the plan note, and the P
   assert.ok(doc.querySelector('a[href^="https://help.openai.com/"]'));
 });
 
-test("the button word in ChatGPT's step 3 is the approval page's button word", () => {
+test("the button word in ChatGPT’s step 3 is the approval page’s button word", () => {
   const html = render({
     apps: [],
     appId: "chatgpt",

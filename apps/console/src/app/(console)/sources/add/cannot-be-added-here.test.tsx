@@ -14,7 +14,7 @@ Object.assign(globalThis, { React });
 test("a service with a blocked browser shows one reason and a way back to the picker", () => {
   const html = renderToStaticMarkup(<CannotBeAddedHere block={browserSetupBlock("Example", "host_requirement_unmet")} connectorKey="example" name="Example" />);
   assert.match(html, /<h1[^>]*>.*Example/);
-  assert.match(html, /This server can&#x27;t open the browser Example needs\./);
+  assert.match(html, /This server can’t open the browser Example needs\./);
   assert.match(html, /href="\/data-sources\/add"[^>]*>Choose another data source/);
   assert.doesNotMatch(html, />Check again</);
 });
@@ -25,7 +25,7 @@ test("an unchecked service gives one verdict with a real check action", () => {
       <CannotBeAddedHere block={addSourceBlockCopy("Example", "unchecked")} connectorKey="example" name="Example" />
     </AppRouterContext.Provider>,
   );
-  assert.match(html, /Couldn&#x27;t check whether Example can be added\./);
+  assert.match(html, /Couldn’t check whether Example can be added\./);
   assert.doesNotMatch(html, /browser session/);
   assert.match(html, /<button[^>]*>Check again<\/button>/);
 });
@@ -37,7 +37,7 @@ test("a browser setup waiting for the catalog shows progress and starts without 
     </AppRouterContext.Provider>,
   );
   assert.match(html, /role="status">Checking whether Example can be added…/);
-  assert.doesNotMatch(html, /Couldn&#x27;t check|>Check again</);
+  assert.doesNotMatch(html, /Couldn’t check|>Check again</);
 });
 
 test("the trail of a Connect page ends with the page itself", () => {

@@ -98,10 +98,10 @@ test("empty, unmatched, stale and failed service reads each have their own next 
   const stale = render(<AddSourceList model={model} notFresh={{ fetchedAt: null }} query="" />);
   const failed = render(<AddSourceLoadFailed />);
   assert.match(empty, /No data sources can be added yet\..*Open Data source updates/);
-  assert.match(empty, /Couldn&#x27;t check your existing accounts\./);
+  assert.match(empty, /Couldn’t check your existing accounts\./);
   assert.match(noMatch, /No data sources match .*unlisted.*Clear search/);
   assert.match(stale, /Showing the last available list\..*Check again/);
-  assert.match(failed, /Couldn&#x27;t load the list of data sources\..*Try again/);
+  assert.match(failed, /Couldn’t load the list of data sources\..*Try again/);
   assert.doesNotMatch(failed, /Server settings/);
 });
 
@@ -111,7 +111,7 @@ test("a failed service read cannot rule out an unmatched search", () => {
     existingConnectionIds: {}, lifecycleFor: () => null,
   });
   const html = render(<AddSourceList model={model} query="unlisted" />);
-  assert.match(html, /Couldn&#x27;t load the list of data sources/);
+  assert.match(html, /Couldn’t load the list of data sources/);
   assert.doesNotMatch(html, /No data sources match/);
   assert.match(html, /Clear search/);
 });
@@ -125,5 +125,5 @@ test("the failed list explains when DataConnect cannot reach the service list", 
   const html = render(<AddSourceList model={model} query="" />);
   assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
   assert.ok(html.includes("Try again"));
-  assert.ok(!html.includes("Couldn&#x27;t reach the DataConnect service list"));
+  assert.ok(!html.includes("Couldn’t reach the DataConnect service list"));
 });

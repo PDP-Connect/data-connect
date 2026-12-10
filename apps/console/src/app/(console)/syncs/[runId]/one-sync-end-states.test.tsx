@@ -104,6 +104,29 @@ test("failed with a known reason: the reason is in the one sentence, said once",
   assertQuiet(page, "failed known");
 });
 
+// Sweep 1210 row 16: the sentence says why the sync could not finish; the "Not copied this time" row names what was not
+// copied and never gives a reason again, least of all "doesn't recognise" and "the last sync" on a page about one sync.
+test("failed with the run's own gap: the reason is said once, and the not-copied row says no reason", async () => {
+  const page = await render({
+    outcome: "failed", trigger: "manual", kinds: [{ kind: "orders", count: 3 }], total: 3, missing: [], retryHref: "/data-sources/northwind", currentSource: undefined,
+    evidence: { reason: "connector_reported_failed", error: null, connector_error: { code: "upstream_unavailable", message: "Northwind answered 503" } },
+    knownGaps: [{ kind: "run_failed", reason: "connector_reported_failed", message: "Northwind answered 503", severity: "error" }],
+  });
+  assert.equal(page.sentence, "You started this sync. It could not finish: Northwind was not available.");
+  assert.match(page.body, /Not copied this timeSome records/, "the row still names what was not copied");
+  assert.doesNotMatch(page.body, /recognis|the last sync|doesn.t know why/i, page.body);
+  assert.equal(page.body.split("Northwind was not available").length - 1, 1, "the cause is said once");
+});
+
+test("failed with a gap whose reason no one recognises: no row on a page about one sync says the last sync stopped", async () => {
+  const page = await render({
+    outcome: "failed", trigger: "manual", kinds: null, total: null, missing: [], retryHref: "/data-sources/northwind", currentSource: undefined,
+    evidence: { reason: null, error: null, connector_error: null },
+    knownGaps: [{ kind: "run_failed", reason: "connector_reported_failed", severity: "error", connector_error: { code: "some_new_source_code" } }],
+  });
+  assert.doesNotMatch(page.body, /recognis|the last sync/i, page.body);
+});
+
 test("failed with an unknown reason: it says so, and the one step follows", async () => {
   const page = await render({ outcome: "failed", trigger: "manual", evidence: { reason: null, error: null, connector_error: null }, kinds: null, total: null, missing: [], retryHref: "/data-sources/northwind", currentSource: { currentState: "Now: The last sync stopped and DataConnect doesn’t know why. Your records are kept.", currentAnswer: { action: { kind: "link", label: "Try again" }, words: "The last sync stopped.", row: 16, tone: "plain", needsYou: false, problem: true, sentence: { slot: null, text: "The last sync stopped." } } } });
   assert.equal(page.sentence, "You started this sync. It could not finish. DataConnect doesn’t know why.");

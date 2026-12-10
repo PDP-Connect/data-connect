@@ -12,21 +12,26 @@ export interface ConnectorDefinition {
 }
 
 export const connectorDefinitionWords = {
-  addedOnServer: "Added on this server. Not checked by DataConnect.",
-  unknown: "Not checked by DataConnect.",
-  changed: "This definition changed. Open this page again to see the current definition.",
-  remove: "Remove definition",
+  addedByYou: "You added this data source yourself. DataConnect has not checked it.",
+  addedByAdmin: "An admin added this data source. DataConnect has not checked it.",
+  unknown: "DataConnect has not checked this data source.",
+  changed: "This data source changed. Open this page again to see what it is now.",
+  remove: "Remove from this list",
   removing: "Removing…",
-  removed: "Definition removed.",
+  removed: "Removed from this list.",
   inUse: "A data source uses this. Remove that data source first.",
-  unavailable: "This definition couldn’t be removed. Check which definitions are available and try again.",
+  unavailable: "This data source couldn’t be removed from the list. Check the list, then try again.",
 } as const;
 
 export function isUncheckedDefinition(origin: ConnectorDefinitionOrigin | undefined): boolean {
   return origin === "added_on_server" || origin === "unknown";
 }
 
-export function definitionOriginNote(origin: ConnectorDefinitionOrigin | undefined): string | null {
-  if (origin === "added_on_server") return connectorDefinitionWords.addedOnServer;
-  return origin === "unknown" ? connectorDefinitionWords.unknown : null;
+/**
+ * What the person is told about a data source nobody at DataConnect checked. The server offers removal only to an admin,
+ * so a definition that carries it is being read by an admin; the server does not record which admin added it.
+ */
+export function definitionOriginNote(definition: Pick<ConnectorDefinition, "origin" | "removal"> | undefined): string | null {
+  if (definition?.origin === "added_on_server") return definition.removal ? connectorDefinitionWords.addedByYou : connectorDefinitionWords.addedByAdmin;
+  return definition?.origin === "unknown" ? connectorDefinitionWords.unknown : null;
 }

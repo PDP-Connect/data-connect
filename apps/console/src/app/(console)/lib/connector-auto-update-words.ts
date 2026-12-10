@@ -11,7 +11,7 @@ import { midSentenceKind } from "./source-record-label.ts";
 import type { HeldUpdateView } from "./connector-auto-update-contract.ts";
 
 export const AUTO_UPDATE_SWITCH_LABEL = "Install updates on their own";
-export const AUTO_UPDATE_SWITCH_FAILED = "Couldn't change this setting. Try again.";
+export const AUTO_UPDATE_SWITCH_FAILED = "Couldn’t change this setting. Try again.";
 
 /** The button under a held update. */
 export const HELD_UPDATE_BUTTON = "Update";
@@ -28,7 +28,7 @@ export const skippedUpdateRow = (date: string | null, cause: "stopped_sync" | "t
   cause === "two_tries" ? SKIPPED_TWO_TRIES(date) : SKIPPED_STOPPED_SYNC(date);
 
 /** Settings row: the automatic install of that release failed. It stays until an install of that version or a newer one works. */
-export const couldntInstallUpdate = (date: string | null): string => `Couldn't install the update${date === null ? "" : ` from ${date}`}.`;
+export const couldntInstallUpdate = (date: string | null): string => `Couldn’t install the update${date === null ? "" : ` from ${date}`}.`;
 
 /** Technical details: the update stopped the sync, DataConnect went back, and the older version syncs. */
 export const rolledBackDetails = (source: string, date: string | null): string =>

@@ -46,7 +46,7 @@ test('a known error code returns its plain message and keeps the server sentence
         ok: false,
         code: 'host_home_unusable',
         // RAISE rule 4: mapped failure copy ends with the next step.
-        message: "DataConnect can't use the folder it keeps remote access files in. The rest of DataConnect works. Copy the details for support to see which folder and what to do.",
+        message: "DataConnect can’t use the folder it keeps remote access files in. The rest of DataConnect works. Copy the details for support to see which folder and what to do.",
         serverMessage: 'The reachability operation could not complete.',
       },
     });
@@ -63,13 +63,13 @@ test('an unknown code gets the generic message; a dead service gets the backgrou
   try {
     const unknown = (await forwardReachability('/state')).result;
     assert.equal(unknown.ok, false);
-    assert.equal(!unknown.ok && unknown.message, "Remote access couldn't turn on. Try again, or copy the details for support.");
+    assert.equal(!unknown.ok && unknown.message, "Remote access couldn’t turn on. Try again, or copy the details for support.");
     assert.equal(!unknown.ok && unknown.code, 'brand_new_code');
     mode = 'down';
     const down = await forwardReachability('/state');
     assert.equal(down.status, 502);
     assert.equal(!down.result.ok && down.result.code, 'service_unreachable');
-    assert.match(!down.result.ok ? down.result.message : '', /background service isn't running/);
+    assert.match(!down.result.ok ? down.result.message : '', /DataConnect isn’t running on this computer/);
   } finally { fetchMock.mock.restore(); }
 });
 

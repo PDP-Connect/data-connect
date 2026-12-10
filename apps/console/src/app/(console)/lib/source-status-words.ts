@@ -11,7 +11,7 @@ import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
 import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
-import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
+import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, overdueScheduleSentence, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatRelative } from "@pdpp/display";
@@ -96,6 +96,8 @@ export interface SourceAnswer extends SourceStatusWords { sentence: SourceStateS
 export interface SourceStateSentence {
   text: string;
   slot: "what_is_kept_and_what_set_up_again_does" | "what_you_can_do" | null;
+  /** The text is the overdue schedule sentence ("It should check about every hour, but the last successful sync was …"): the Schedule row does not say it again. */
+  overdueScheduleStated?: true;
 }
 
 export interface SourceStatusOptions {
@@ -278,14 +280,14 @@ function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
     actions.length === 1 &&
     item?.audience === "maintainer" && item.kind === "code_fix" && !item.terminal &&
     item.satisfied_when.kind === "none" && item.surface?.kind === "maintainer" &&
-    (item.cta === "Some data from this source isn't being measured yet" ||
+    (item.cta === "Some data from this source isn’t being measured yet" ||
       item.cta === "Some data from this source ended before it could be measured, and this one-time import will not run again");
 }
 
 /** The one sentence for a copy DataConnect cannot yet check. The list row says "Synced {when}" only. */
 /** The cause of a failure is unknown. */
 export const UNKNOWN_CAUSE = "DataConnect doesn’t know why.";
-export const UNMEASURED_CAVEAT = "DataConnect can't yet tell whether it got everything. Nothing for you to do.";
+export const UNMEASURED_CAVEAT = "DataConnect can’t yet tell whether it got everything. Nothing for you to do.";
 
 /** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
 function refreshRow(source: RefConnectorSummary, name: string, when: string | null, options: SourceStatusOptions): MatchedStatus {
@@ -302,6 +304,9 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
     const next = `Next sync ${formatRelative(source.schedule?.next_due_at, now.getTime(), personOf(options))}`;
     return { row: 17, words: when ? `${next} · last synced ${when}` : next, tone: "plain", action: syncAction(source), sentence: { text: `${next}.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
   }
+  // A source that is more than two intervals behind says so in the one overdue sentence, which is also the Schedule row's.
+  const overdue = overdueScheduleSentence(name, source.schedule, now, lastSuccessfulSync(source), personOf(options));
+  if (overdue !== null) return { row: 17, words: lastSynced ?? "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: overdue, slot: null, overdueScheduleStated: true }, problem: false };
   const cadence = formatSourceRowSchedule(source.schedule ?? null);
   const cadenceClause = cadence === "—" ? "" : `It should sync ${cadence.charAt(0).toLowerCase()}${cadence.slice(1)}.`;
   return { row: 17, words: lastSynced ?? "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
@@ -361,7 +366,7 @@ function lifecycleRow(
   const {signInRepairAvailable} = options;
   const name = serviceNameOf(source, options);
   const when = formatWhen(lastSuccessfulSync(source), options);
-  if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: ARCHIVED_SENTENCE, slot: null }, problem: false };
+  if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Removed", tone: "faint", action: null , sentence: { text: ARCHIVED_SENTENCE, slot: null }, problem: false };
   if (projection.renderedStatus.kind === "setup_failed") {
     const text = sourceNeverConnected(source) ? `${name} was never connected.` : "Setup was never completed.";
     return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};
@@ -375,9 +380,9 @@ function lifecycleRow(
     }
     let text = connectorReinstallWords(name);
     if (state === "not_published") {
-      text = `${name} can't sync in this version of DataConnect yet. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`;
+      text = `${name} can’t sync in this version of DataConnect yet. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`;
     } else if (state === "catalog_unavailable") {
-      text = `${name} can't sync while DataConnect can't check the connector catalog. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`;
+      text = `${name} can’t sync while DataConnect can’t check the connector catalog. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`;
     }
     const installAction = state === "not_installed" ? action("install", REINSTALL_SOURCE, true) : null;
     return { row: 4, words: text, tone: state === "not_published" ? "plain" : "attention", action: installAction, sentence: { text, slot: null }, problem: true };
@@ -1160,8 +1165,8 @@ export const firstSyncWords = {
   unverifiedZero: "The sync finished with no records. DataConnect can’t tell whether there was nothing to copy or something went wrong.",
   unverifiedNoCount: "The sync finished without saying how many records arrived, so DataConnect can’t tell whether anything did.",
   noneConfirmed: (name: string | null) => name ? `DataConnect couldn’t confirm that any ${name} records were saved.` : "DataConnect couldn’t confirm that any records were saved.",
-  rejectedKey: (name: string | null) => name ? `${name} didn't accept the key.` : "The service didn't accept the key.",
-  rejectedSignIn: (name: string | null) => name ? `${name} didn't accept the sign-in.` : "The service didn't accept the sign-in.",
+  rejectedKey: (name: string | null) => name ? `${name} didn’t accept the key.` : "The service didn’t accept the key.",
+  rejectedSignIn: (name: string | null) => name ? `${name} didn’t accept the sign-in.` : "The service didn’t accept the sign-in.",
   checkKey: "Check that all of the key was copied and that it has not expired.",
   checkSignIn: "Check the username and password.",
   pausedNote: `Nothing syncs until you resume it. ${recordsKept(DEFAULT_LANGUAGE)}`,

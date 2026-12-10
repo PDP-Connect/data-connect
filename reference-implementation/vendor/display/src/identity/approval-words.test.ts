@@ -29,7 +29,7 @@ test("the headline names the app only when the app gave a name, and the sources 
 test("a request that was not checked says only what the app says it is, and that it cannot tell where you go", () => {
   const unchecked = approvalIdentity({ name: "Concert Finder", checked: false, returnHost: "evil.example", verifiedHost: "evil.example" });
   assert.equal(unchecked.title, "Says it is Concert Finder.");
-  assert.equal(unchecked.address, "DataConnect can't tell where you go after you approve.");
+  assert.equal(unchecked.address, "DataConnect can’t tell where you go after you approve.");
   assert.equal(unchecked.warning, unverifiedAppWarning);
   assert.ok(!unchecked.summary.includes("evil.example"));
   assert.equal(approvalIdentity({ name: null, checked: false }).title, "An app that gave no name.");

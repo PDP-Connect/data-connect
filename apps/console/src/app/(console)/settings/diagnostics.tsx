@@ -166,7 +166,7 @@ function StatePathsFix({ recover }: { recover: Recover }) {
       {unfixable.length > 0 ? (
         <div className="grid gap-2">
           <Caption as="p">
-            DataConnect can't change who can write to {unfixable.length === 1 ? "this folder" : "these folders"}. Remove write access for other accounts from {unfixable.length === 1 ? "it" : "each one"}, then try again.
+            DataConnect can’t change who can write to {unfixable.length === 1 ? "this folder" : "these folders"}. Remove write access for other accounts from {unfixable.length === 1 ? "it" : "each one"}, then try again.
           </Caption>
           <ul className="grid gap-1">
             {unfixable.map((item) => (
@@ -177,8 +177,8 @@ function StatePathsFix({ recover }: { recover: Recover }) {
           </ul>
         </div>
       ) : null}
-      {report === "unavailable" ? <Caption as="p">DataConnect couldn't tell which folder needs repair. Check the DataConnect data folder and the folders above it, then try again.</Caption> : null}
-      {failed ? <Caption as="p">Couldn't change the permissions.</Caption> : null}
+      {report === "unavailable" ? <Caption as="p">DataConnect couldn’t tell which folder needs repair. Check the DataConnect data folder and the folders above it, then try again.</Caption> : null}
+      {failed ? <Caption as="p">Couldn’t change the permissions.</Caption> : null}
       {(unfixable.length > 0 && !fixable) || report === "unavailable" || failed ? (
         <div>
           <Button tone="outlined" onClick={() => void (failed && fixable ? repair() : onRefresh())} type="button">
@@ -212,12 +212,12 @@ export function RemoteAccessFiles({ request }: { request: typeof requestReachabi
   return (
     <>
       <p className="break-words">
-        Remote access files: <code>{files.home}</code>. Removing or resetting DataConnect&apos;s data removes this folder too.
+        Remote access files: <code>{files.home}</code>. Removing or resetting DataConnect’s data removes this folder too.
       </p>
       {files.other ? (
         <p className="break-words">
           A second set of remote access files is at <code>{files.other}</code>. DataConnect kept using the first, which holds this
-          installation&apos;s identity, and did not move it. Remove or rename the second folder, then restart DataConnect.
+          installation’s identity, and did not move it. Remove or rename the second folder, then restart DataConnect.
         </p>
       ) : null}
     </>

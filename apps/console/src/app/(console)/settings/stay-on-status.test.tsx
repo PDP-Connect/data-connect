@@ -53,7 +53,7 @@ test("a stopped address reads Off since <time> and the old address, with no Copy
     assert.doesNotMatch(html, /Copy|rr-g-copy|<code/u, `${surface}: no Copy control for the old address`);
   }
   assert.equal(view(status).match(/<a /gu)?.length, 1, "one button");
-  assert.doesNotMatch(view(status, undefined, false), /<a /u, "the card's own Turn on is its one button");
+  assert.doesNotMatch(view(status, undefined, false), /<a /u, "the card’s own Turn on is its one button");
   // The Settings row: the same status, shortest form.
   assert.match(remoteAccessWords(answer(status), Date.now(), { language: "en-US", zone: 0 }), /^Off since [^.]+$/u);
   assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: answer(status) }), true);
@@ -84,7 +84,7 @@ test("while what may be reachable is unknown, no surface says Off since", () => 
   assert.equal(stayOnForDisplay({ ...unknown, exposure: "none" })?.state, "off-since");
 });
 
-test("Off since names the time in the person's own zone and the day when it was not today", () => {
+test("Off since names the time in the person’s own zone and the day when it was not today", () => {
   const status: StayOnState = { state: "off-since", since: "2026-12-08T23:30:00.000Z", cause: "address_stopped", oldAddress: null, routeId: "r1" };
   // 23:30 UTC is already the 9th at 00:30 one hour east: the day is named.
   const east = stayOnWords(status, { language: "en-US", zone: 60, now: Date.parse("2026-12-09T08:00:00.000Z") });
@@ -112,7 +112,7 @@ test("coming back reads Turning on again… on every surface, with no button", (
 test("on at a new address gives the new address to copy; on at the same address says nothing more", () => {
   const moved: StayOnState = { state: "on", address: "https://new.example", changedFrom: "https://old.example", routeId: "r1" };
   const html = view(moved);
-  assert.match(html, /Apps that use the old address can&#x27;t reach this server\. Give them the new one:/u);
+  assert.match(html, /Apps that use the old address can’t reach this server\. Give them the new one:/u);
   assert.match(html, /https:\/\/new\.example/u);
   assert.equal(view({ state: "on", address: "https://same.example", changedFrom: null, routeId: "r1" }), "");
 });
@@ -125,7 +125,7 @@ test("a changed approval asks the owner to review it, with one button", () => {
   assert.equal(html.match(/<a /gu)?.length, 1);
 });
 
-test("off with no cause shows nothing beyond the page's own Off", () => {
+test("off with no cause shows nothing beyond the page’s own Off", () => {
   assert.equal(view({ state: "off", routeId: null }), "");
   assert.equal(remoteAccessWords(answer({ state: "off", routeId: null })), "Off");
 });

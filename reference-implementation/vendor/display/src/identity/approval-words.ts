@@ -282,7 +282,7 @@ export function approvalAllowed(app: string, source = "your data"): string {
 }
 
 export function approvalRefused(app: string, byOwner = true): string {
-  return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
+  return byOwner ? `You didn’t allow ${app}.` : `${app} was not given access.`;
 }
 
 /** The port a recorded host names, if any: "notes.example:80" → "80", "[2001:db8::1]:8443" → "8443". */
@@ -319,9 +319,9 @@ export const noAppAddress = "No address given";
 /** Beside the address an approved app sends the person back to, in technical details. */
 export const approvalReturnsTo = "Returns to";
 /** Where the person goes after approving, when this request's app details could not be read. */
-export const returnAddressUnreadable = "DataConnect can't tell where you go after you approve.";
+export const returnAddressUnreadable = "DataConnect can’t tell where you go after you approve.";
 /** Why who is asking was not checked, for technical details. A failed check and an impossible one read the same. */
-export const couldNotCheckWhy = "This request's app details could not be read, so who is asking was not checked.";
+export const couldNotCheckWhy = "This request’s app details could not be read, so who is asking was not checked.";
 /** The place a request names, as sent, when no sentence can say where it leads; null when a sentence can. */
 export function unreadableReturnPlace(returnHost: string | null | undefined): string | null {
   return returnHost && returnHost !== "this computer" && !approvalPlace(returnHost) ? returnHost : null;
@@ -395,7 +395,9 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
 }
 
 function registeredAppReturn(host: string): string {
-  return `It is registered to return to ${host}.`;
+  return host === "this computer"
+    ? "After you approve, it goes back to an address on this computer."
+    : `After you approve, it goes back to ${host}.`;
 }
 
 /**
@@ -416,10 +418,10 @@ export function appIdentityDescription({ verifiedHost, place, registeredReturnHo
     const checked = `DataConnect checked this app’s details at ${verifiedHost}.`;
     return registeredReturnHost ? `${checked} ${registeredAppReturn(registeredReturnHost)}` : checked;
   }
-  const remove = "If you don't recognize it, remove its access.";
+  const remove = "If you don’t recognize it, remove its access.";
   const named = nameGiven ? "This app gave its own name." : "This app gave no name.";
   if (place === "this computer") {
-    const localRemove = grouped ? "If you don't recognize a connection, remove it below." : remove;
+    const localRemove = grouped ? "If you don’t recognize a connection, remove it below." : remove;
     return `${named} ${registeredAppReturn("this computer")} ${localRemove}`;
   }
   if (!place) return `${named.replace(/\.$/u, "")} and no address. ${remove}`;

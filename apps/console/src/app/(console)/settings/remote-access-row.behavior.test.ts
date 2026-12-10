@@ -29,7 +29,7 @@ async function row(read: unknown) {
 test("a stopped background service is marked on the row and the row says what to do", async () => {
   const shown = await row({ ok: false, ...publicError("host_supervisor_unavailable") });
   assert.equal(shown.attention, true);
-  assert.match(shown.text, /DataConnect's background service isn't running\. On the computer that hosts DataConnect, quit and reopen the desktop app\./);
+  assert.match(shown.text, /DataConnect isn’t running on this computer\. Quit DataConnect and open it again\./);
 });
 
 test("a read the card cannot name is plain words with no mark", async () => {

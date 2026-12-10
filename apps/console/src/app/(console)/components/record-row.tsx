@@ -43,7 +43,7 @@ export function RecordRow({ entry, language, now, zone, underDayHeading = false,
   const date = presentRecordRowDate({
     displayAt, placement: entry.placement, legacyEventAt: entry.preview?.eventAt,
     fallbackLabel: timeLabel === undefined ? time : timeLabel,
-    language, zone, showInstant: !underDayHeading && timeLabel === undefined,
+    language, now, zone, showInstant: !underDayHeading && timeLabel === undefined,
   });
   const subtitle = sourceList ? row.subtitle : undefined;
   const second = detail ?? subtitle ?? exploreRecordSecond(entry, { account: hideSource ? undefined : account === undefined ? entry.sourceName ?? entry.connectionDisplayName ?? "Data source" : account ?? undefined, hideKind });

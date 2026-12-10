@@ -83,7 +83,7 @@ test("an unchecked setup plan offers a button that retries this source check", a
   assert.doesNotMatch(html, /href="\/data-sources\/add\/ynab"/);
 });
 
-test("a ready setup plan opens the source's sign-in route", async () => {
+test("a ready setup plan opens the source’s sign-in route", async () => {
   read = transientRead({
     catalog: [{ ...ynab, deploymentReadiness: { blockers: [], guidance: null, state: "ready" } }],
     catalogTransientlyUnavailable: false,
@@ -152,6 +152,6 @@ test("when the server cannot store keys, the direct setup page keeps the service
 test("a malformed source address shows the unavailable recovery", async () => {
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "%broken" }) }));
-  assert.match(html, /This version of DataConnect can&#x27;t add this data source/);
+  assert.match(html, /This version of DataConnect can’t add this data source/);
   assert.match(html, /Choose another/);
 });

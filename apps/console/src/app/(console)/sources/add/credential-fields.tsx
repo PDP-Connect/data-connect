@@ -3,7 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { fieldLabelWords, helpLinkLabel, splitHelpText } from "./credential-help.ts";
+import { fieldLabelWords, helpAddressLabel, splitHelpText } from "./credential-help.ts";
 import { IcInput } from "@pdpp/brand-react";
 import { type ReactNode, useState } from "react";
 import { signInCopy } from "./connect-copy.ts";
@@ -18,7 +18,8 @@ function helpWithLinks(text: string): ReactNode {
   let end = 0;
   for (const match of text.matchAll(HELP_URL)) {
     const href = match[0].replace(/[.,;:!?]+$/, "");
-    const label = helpLinkLabel(href);
+    // Inside a setup sentence a web address is drawn as the address alone; "Open" is for a button that stands by itself.
+    const label = helpAddressLabel(href);
     parts.push(text.slice(end, match.index));
     parts.push(label ? (
       <OpenExternalLink className="rr-g-inline underline" href={href} key={match.index} rel="noopener noreferrer" target="_blank">

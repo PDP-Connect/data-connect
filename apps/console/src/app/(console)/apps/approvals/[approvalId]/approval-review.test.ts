@@ -266,7 +266,7 @@ const OWNER_DEVICE_REQUEST: ApprovalReview = {
   kind: "owner_device",
   object: "approval_review",
 };
-const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 const named = (name: string | null, verified: string | null = null): PendingApprovalClient => ({ display_name: name, registered_at: null, return_host: verified, verified_domain: verified });
 
 // Risk: a device-control request always said "This app", so the owner allowed control of their device without
@@ -291,7 +291,7 @@ test("two owner-device requests render distinguishably, naming the app and its i
   assert.match(unread, /client_dev/);
 });
 
-test("an app's own name is not shown as proof of who is asking; only a verified domain is", () => {
+test("an app’s own name is not shown as proof of who is asking; only a verified domain is", () => {
   assert.match(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), /Says it is Desk Helper\./);
   const verified = text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper", "desk.example")));
   assert.match(verified, /Desk Helper · verified at desk\.example/);
@@ -314,7 +314,7 @@ test("allowing an owner-device request asks for the code the device shows, and s
 test("an owner-device request the page cannot tie to the one asked for cannot be allowed", () => {
   for (const html of [render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"), false, false, false), render(OWNER_DEVICE_REQUEST, true, named("Desk Helper"), false, false, false)]) {
     assert.ok(!(/>Allow</.test(html) || /confirm=1/.test(html) || /name="typed_code"/.test(html)), "no way to allow");
-    assert.match(text(html), /can't confirm which request this is/);
+    assert.match(text(html), /can’t confirm which request this is/);
     assert.match(text(html), new RegExp(approvalLabels.deny.replace("'", "['’]")));
   }
 });
@@ -381,15 +381,15 @@ test("when who is asking cannot be read, the review page says so instead of gues
   const nameless = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
   });
-  assert.match(visibleMarkup(render(nameless, false, null, true)), /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
-  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /can(?:&#x27;|')t tell where you go/);
+  assert.match(visibleMarkup(render(nameless, false, null, true)), /DataConnect can’t tell where you go after you approve\./);
+  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /can’t tell where you go/);
 });
 
 test("a single-source review whose client could not be read states the name only as what the app says it is", () => {
   // The saved review still holds the name the request gave; it is not a successful read of who is asking now.
   const html = visibleMarkup(render(consent(), false, null, true));
   assert.match(html, /Says it is Concert Finder\./);
-  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /DataConnect can’t tell where you go after you approve\./);
   assert.match(html, /Approve only if you started this yourself a moment ago\./);
   assert.doesNotMatch(html, /Could not check who is asking|No address given|go back to|verified at/);
   // Nothing else on the page presents the request's own name as if it had been checked: headline, purpose, copies, retention.
@@ -442,7 +442,7 @@ test("the review page does not label the app website as a return destination", (
   assert.equal(visible.includes("After you approve, you go back to website.example.test"), false);
 });
 
-test("a verified domain the server sends is not shown when the request's own client id is not an https address", () => {
+test("a verified domain the server sends is not shown when the request’s own client id is not an https address", () => {
   const dynamic = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
   });
@@ -535,7 +535,7 @@ test("a request for one named account shows that account under the source name",
 });
 
 // Risk: the registered time on the technical page was worded in UTC and en-US whatever the viewer's clock said.
-test("the registered time on the technical page is worded in the viewer's own day and language", () => {
+test("the registered time on the technical page is worded in the viewer’s own day and language", () => {
   const technicalFor = (person: { language: string; zone: string | number }, registered_at: string) =>
     visibleMarkup(renderToStaticMarkup(React.createElement(ApprovalReviewView, {
       approveAction: noAction,
@@ -555,8 +555,8 @@ test("the registered time on the technical page is worded in the viewer's own da
 test("a return place that cannot be read is said in words on the review and shown as sent only under Technical details", () => {
   const client: PendingApprovalClient = { display_name: "Notes", registered_at: null, return_host: "exa mple.com", verified_domain: null };
   const review = render(consent(), false, client);
-  assert.ok(review.includes("DataConnect can&#x27;t tell where you go after you approve.") || review.includes("DataConnect can&#39;t tell where you go after you approve."));
-  assert.doesNotMatch(review, /exa mple|No address given/, "the review's words never show the text as sent");
+  assert.ok(review.includes("DataConnect can’t tell where you go after you approve.") || review.includes("DataConnect can&#39;t tell where you go after you approve."));
+  assert.doesNotMatch(review, /exa mple|No address given/, "the review’s words never show the text as sent");
   const technical = render(consent(), false, client, false, true);
   assert.match(technical, /<p>Return host as sent: <bdi>exa mple\.com<\/bdi><\/p>/, "under Technical details, as plain text");
   assert.doesNotMatch(technical, /href="[^"]*exa mple/, "never a link");

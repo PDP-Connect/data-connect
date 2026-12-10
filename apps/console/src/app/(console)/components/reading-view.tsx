@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { countWords } from "@pdpp/display/plain-words";
 import { declaredRecordDateTime } from "../explore/record-calendar-day.ts";
+import { DEFAULT_LANGUAGE } from "../history/day-cut.ts";
 import type { PersonZone } from "../history/day-cut.ts";
 import { type ReadingItem, readingAuthorLabel } from "../sources/lib/reading-view.ts";
 import { TechnicalDisclosure } from "./page-kinds.tsx";
@@ -16,7 +17,7 @@ import { Row, RowGroup } from "./row.tsx";
  * and later pages are links, so a long conversation is never one page. `kind` is the plural the links
  * name ("messages").
  */
-export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kindSingular, fromStartHref, language, parentKind, sourceName, zone = 0 }: {
+export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kindSingular, fromStartHref, language, now, parentKind, sourceName, zone = 0 }: {
   items: readonly ReadingItem[];
   focusId?: string | undefined;
   earlierHref?: string | undefined;
@@ -25,6 +26,8 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kind
   kindSingular: string;
   /** The person's language; the app default when omitted. */
   language?: string | undefined;
+  /** The page's one clock, so every date on it drops the year by the same rule. */
+  now: number;
   /** Set when the opened message is past what the page could reach: it is shown alone, and this reads from the start. */
   fromStartHref?: string | undefined;
   /** What the record read in order is called, in the singular ("conversation"). */
@@ -39,7 +42,7 @@ export function ReadingView({ items, focusId, earlierHref, laterHref, kind, kind
       {earlierHref ? <RowGroup><Row href={earlierHref} name={`Earlier ${kind}`} /></RowGroup> : null}
       <ol className="rr-g-reading__list">
         {items.map((item) => {
-          const date = item.kind === "message" ? declaredRecordDateTime(item.eventAt, zone, language) : null;
+          const date = item.kind === "message" ? declaredRecordDateTime(item.eventAt, zone, language ?? DEFAULT_LANGUAGE, now) : null;
           return item.kind === "steps" ? (
             <li key={item.id} className="rr-g-reading__steps">
               <TechnicalDisclosure label={`${countWords(item.steps.length, { one: "step", other: "steps" }, "en-US")} not shown`} open={item.steps.some((step) => step.id === focusId)}>

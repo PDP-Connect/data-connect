@@ -14,6 +14,8 @@ export const SAME_COMPUTER_ADDRESS_NOTE = "This address works only on this compu
 export const MEMBER_ADDRESS_ASK = `Ask ${adminName()} to give it an address your assistant can reach.`;
 export const SERVER_ADDRESS_UNCHECKED = "DataConnect could not check how this server is reached.";
 export const LOCAL_APP_GUIDANCE = "Apps on this computer can connect now.";
+/** Under an app that runs on this computer when this server has no address from outside. */
+export const RUNS_ON_THIS_COMPUTER = "Runs on this computer, so it needs no remote access.";
 export const awaitingCopyValue = (kind: "address" | "command", step: number) => `The ${kind} to paste appears here once step ${step} is done.`;
 
 export type AddressKind = "this-computer" | "private-network" | "public" | "unusable";

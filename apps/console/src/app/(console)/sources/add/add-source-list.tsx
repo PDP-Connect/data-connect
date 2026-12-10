@@ -69,7 +69,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
             </>}
             {extraLabel ? <span className="block">{extraLabel}</span> : null}
             {accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(accountCount)}</span> : null}
-            <DefinitionOriginNote origin={row.definition?.origin} />
+            <DefinitionOriginNote definition={row.definition} />
           </>
         ) : undefined}
       >
@@ -199,7 +199,7 @@ export function AddSourceList({
         </div>
       ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed reason={model.catalogUnavailableReason} /> : null}
       {model.existingAccountsUnavailable ? <p role="status">{ADD_SOURCE_COPY.accountsUnavailable}</p> : null}
-      {model.accountsNotInCatalog && !model.catalogLoading ? <p role="status">Some connected sources aren't in this catalog. <Link href="/data-sources">View Sources</Link></p> : null}
+      {model.accountsNotInCatalog && !model.catalogLoading ? <p role="status">Some connected sources aren’t in this catalog. <Link href="/data-sources">View Sources</Link></p> : null}
       {nothingToSearch ? null : (
         <>
           <label className="sr-only" htmlFor="source_q">

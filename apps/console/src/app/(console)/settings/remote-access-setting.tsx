@@ -40,7 +40,7 @@ import { useOtherSignIns, usePasswordWindow } from "./password-gate.ts";
 import { showPasswordEffect } from "./other-sign-ins.ts";
 import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "./password-prompt.ts";
 import { isOpenThroughRoute } from "./remote-origin.ts";
-import { ERROR_MESSAGES, publicError } from "./reachability-errors.ts";
+import { DATACONNECT_NOT_RUNNING, publicError } from "./reachability-errors.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { type GivenAnswer, StepCard } from "./remote-access-step-card.tsx";
 import {
@@ -79,8 +79,8 @@ function PlatformNotice({ platform }: { platform: string | null }) {
     <div className="rr-g-stack" role="status">
       <p className="rr-g-verdict">
         {platform === null
-          ? "DataConnect can't tell what kind of computer this is, so remote access can't be turned on here."
-          : `Remote access isn't available on ${platform === "win32" ? "Windows" : "this computer's system"} yet.`}
+          ? "DataConnect can’t tell what kind of computer this is, so remote access can’t be turned on here."
+          : `Remote access isn’t available on ${platform === "win32" ? "Windows" : "this computer’s system"} yet.`}
       </p>
       <p className="rr-g-second">Assistants that run on this computer can still connect to DataConnect here.</p>
     </div>
@@ -603,7 +603,7 @@ export function RemoteAccessSetting({
           <>
             {confirmStop ? (
               <div aria-label="Turn off remote access" aria-modal="true" className="grid gap-3 rounded-xl border p-4" role="alertdialog">
-                <p className="rr-g-text-body font-medium">You're using this address now. Turning it off will close this page.</p>
+                <p className="rr-g-text-body font-medium">You’re using this address now. Turning it off will close this page.</p>
                 <div className="flex flex-wrap gap-3">
                   <Button
                     onClick={() => {
@@ -629,12 +629,12 @@ export function RemoteAccessSetting({
             ) : null}
             {noAnswer && !error ? (
               <p className="rr-g-text-body text-muted-foreground" role="status">
-                Can't reach DataConnect's background service. Changes are paused.
+                {DATACONNECT_NOT_RUNNING} Changes are paused.
               </p>
             ) : null}
             {hostReasonShown && !error ? (
               <p className="rr-g-text-body text-muted-foreground" role="status">
-                {ERROR_MESSAGES.host_supervisor_unavailable}
+                {DATACONNECT_NOT_RUNNING}
               </p>
             ) : null}
             {stayOn && stayOn.state !== "checking" && view.screen !== "on" && view.screen !== "closing" ? (
