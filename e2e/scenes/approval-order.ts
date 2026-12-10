@@ -2,12 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Page } from "playwright"
-import { APPROVAL_SECTION_ORDER, approvalCopies, approvalDurationChoiceLabels, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
+import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER, approvalCopies, approvalDurationChoiceLabels, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
 import { approvalSourceCount, approvalSourceWords } from "../../reference-implementation/vendor/display/src/identity/approval-sources.ts"
 import type { ScenePage } from "./scene-types.ts"
 
-/** The tallest the pinned decision region may be (summary line, both buttons and what sits under them), in px. */
-export const PINNED_REGION_MAX = 132
+/**
+ * The tallest the pinned decision region may be (summary line, the tick, the reason, both buttons and what sits under
+ * them), in px: a third of the shortest window the bar must stay pinned in (390x420).
+ */
+export const PINNED_REGION_MAX = 140
 
 export async function approvalOrderProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
   const problems = await approvalOrderLayoutProblems(page, expected)
@@ -64,7 +67,7 @@ async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<Sce
   const appMarker = "\0"
   const keepTemplate = approvalCopies(appMarker)
   const appPosition = keepTemplate.indexOf(appMarker)
-  return page.evaluate(({ expected, labels, lengths, order, keepPrefix, keepSuffix, pinnedMax }) => {
+  return page.evaluate(({ expected, foot, labels, lengths, order, keepPrefix, keepSuffix, pinnedMax }) => {
     const visible = (element: Element) => element.getClientRects().length > 0
     const read = (element: Element) => element.textContent?.trim() ?? ""
     const sources = [...document.querySelectorAll(
@@ -129,6 +132,37 @@ async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<Sce
       const previous = index > 0 ? section(order[index - 1]!) : undefined
       if (previous && heading && !before(previous, heading)) problems.push(`Put "${labels[name]}" after "${read(previous)}"`)
     }
+    // The foot reads in one order on every approval page: what is shown of it, top to bottom.
+    const footPart = (name: (typeof foot)[number]) => name === "actions" ? allow
+      : name === "technical" ? document.querySelector('[data-approval-foot="technical"], footer.rr-g-page__foot')
+      : document.querySelector(`[data-approval-foot="${name}"]`)
+    const shown = foot.flatMap(name => {
+      const element = footPart(name)
+      return element && visible(element) ? [{ element, name }] : []
+    })
+    for (const [index, { element, name }] of shown.entries()) {
+      const previous = shown[index - 1]
+      if (previous && !(previous.element.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)) {
+        problems.push(`Put the foot's ${name} after its ${previous.name}`)
+      }
+    }
+    // And on the screen, not only in the markup: the bar's parts are stacked in that order, none beginning above the end of
+    // the one before it, and Allow and Don't allow are one pair on one row. (Technical details end the scrolling page,
+    // so they sit wherever the page is scrolled to.)
+    const stacked = shown.filter(({ name }) => name !== "technical")
+    for (const [index, { element, name }] of stacked.entries()) {
+      const previous = stacked[index - 1]
+      if (previous && element.getBoundingClientRect().top < previous.element.getBoundingClientRect().bottom - 1) {
+        problems.push(`The foot's ${name} starts above the end of its ${previous.name}`)
+      }
+    }
+    // A window narrower than 18rem stacks the two buttons on purpose.
+    if (innerWidth >= 288) {
+      const allowBox = allow.getBoundingClientRect()
+      const denyBox = deny.getBoundingClientRect()
+      if (Math.abs(allowBox.top - denyBox.top) > 1) problems.push("Put Allow and Don't allow on one row")
+      else if (allowBox.right > denyBox.left + 1) problems.push("Put Allow before Don't allow")
+    }
     if (expected.mode === "picker" || expected.mode === "pinned-review") {
       if (!before(keep, sources[0])) problems.push("Put the duration and keep sentence above the first source")
       // The pin is measured where it really is: the nearest ancestor Allow and Don't allow share that is fixed,
@@ -184,6 +218,7 @@ async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<Sce
     return problems
   }, {
     expected,
+    foot: APPROVAL_FOOT_ORDER,
     pinnedMax: PINNED_REGION_MAX,
     keepPrefix: keepTemplate.slice(0, appPosition),
     keepSuffix: keepTemplate.slice(appPosition + appMarker.length),

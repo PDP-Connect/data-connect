@@ -942,7 +942,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // and makes client_id the fallback for when it is not. ChatGPT's metadata
   // document carries `"client_name": "ChatGPT"`, so headlining
   // `https://chatgpt.com` was showing the fallback while holding the answer.
-  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read data from 2 data sources<\/h1>/, "H1 is the name plus the verb");
+  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read data from 4 data sources<\/h1>/, "H1 is the name plus the verb");
   assert.equal(
     /<h1[^>]*>[^<]*https:\/\//.test(html),
     false,
@@ -985,7 +985,7 @@ test("H1 names no app for a client with no distinct origin identity", async () =
   // their registered display name — `titleName` IS the client-authored name.
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
   // A name the client gave about itself, with nothing verified, is not the headline: it is under Who is asking.
-  assert.match(html, /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "H1 names no unverified app");
+  assert.match(html, /<h1[^>]*>An app wants to read data from 4 data sources<\/h1>/, "H1 names no unverified app");
   assert.match(html, /Says it is Demo App\./);
 });
 
@@ -1000,7 +1000,7 @@ test("the approval surface follows the console wording and order", async () => {
       },
     },
   });
-  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 2 data sources</h1>");
+  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 4 data sources</h1>");
   const trustIndex = html.indexOf('ChatGPT · verified at chatgpt.com');
   const sourceIndex = html.indexOf(`>${approvalLabels.read}</h2>`);
   const allowIndex = html.indexOf('name="decision" value="allow"');
@@ -1171,7 +1171,7 @@ test("picker states the resolved field/time-range scope once, on the approval ar
   // server-consent.md item 2: this technical explanation stays in Details.
   assert.match(
     html,
-    /<details class="hosted-ui-details"><summary>Technical details<\/summary>[\s\S]*Each type of data you check is shared in full unless you narrow it\./,
+    /<details class="hosted-ui-details" data-approval-foot="technical"><summary>Technical details<\/summary>[\s\S]*Each type of data you check is shared in full unless you narrow it\./,
     "picker states the resolved field/time-range scope in Details"
   );
   assert.match(html, /data-hosted-mcp-review[\s\S]*Types of data/);
@@ -1619,7 +1619,7 @@ test("N7 HTML isolates connector and account names",async()=>{
 });
 test("isolating an app named like a CSS class never changes attributes",async()=>{
  const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...CIMD_CLIENT_SELF_DESCRIBED,client_display:{name:"pdpp"}}});
- assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read data from 2 data sources<\/h1>/);
+ assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read data from 4 data sources<\/h1>/);
 });
 
 

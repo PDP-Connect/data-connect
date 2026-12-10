@@ -106,6 +106,39 @@ test("approval order finds the keep sentence with the real app name in the middl
   }
 })
 
+test("approval order finds a foot whose reason sits beside Allow, and a pair of buttons split over two rows", async () => {
+  const page = await browser.newPage({ viewport: { height: 900, width: 390 } })
+  const foot = (reasonStyle: string) => `
+    <style>.bar{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}</style>
+    <main>
+      <h2>Who is asking</h2>
+      <h2>For how long</h2>
+      <h2>After you allow</h2>
+      <p>Removing access stops new reads. Notebook Assistant may keep what it has already read.</p>
+      <h2>What it can read</h2>
+      <div data-account-head>Steam</div>
+      <div class="bar">
+        <p data-approval-foot="summary" style="grid-column:1/-1">1 data source · until you remove it</p>
+        <label data-approval-foot="confirmation" style="grid-column:1/-1"><input type="checkbox" name="confirm_reviewed_decision"> This is what I want to share.</label>
+        <p data-approval-foot="reason" style="${reasonStyle}">Tick “This is what I want to share.” first.</p>
+        <button>Allow</button><button>Don’t allow</button>
+      </div>
+    </main>`
+  const expected = { mode: "review", sources: 1 } as const
+  try {
+    await page.setContent(foot("grid-column:1/-1"))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    assert.deepEqual(await approvalOrderProblems(page, expected), [], "the reason spans the row, so the buttons are one pair beneath it")
+    await page.setContent(foot(""))
+    await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
+    const problems = await approvalOrderProblems(page, expected)
+    assert.ok(problems.some(problem => /The foot's actions starts above the end of its reason/.test(problem)), problems.join("\n"))
+    assert.ok(problems.some(problem => /Put Allow and Don't allow on one row/.test(problem)), problems.join("\n"))
+  } finally {
+    await page.close()
+  }
+})
+
 test("approval order needs the same five lengths, in order, on a picker", async () => {
   const page = await browser.newPage({ viewport: { height: 900, width: 390 } })
   const radio = (label: string, checked = false) => `<label><input type="radio" name="grant_duration"${checked ? " checked" : ""}> ${label}</label>`
@@ -131,7 +164,7 @@ test("approval order needs the same five lengths, in order, on a picker", async 
   }
 })
 
-test("approval order measures the whole pinned region against 132px", async () => {
+test("approval order measures the whole pinned region against 140px", async () => {
   const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
   const html = (below: number) => `
     <style>body{margin:0}.rr-g-page{display:grid;grid-template-rows:minmax(0,1fr) auto;height:600px}.rr-g-page__scroll{overflow-y:auto}</style>
@@ -149,9 +182,9 @@ test("approval order measures the whole pinned region against 132px", async () =
     await page.setContent(html(20))
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     assert.ok(!(await approvalOrderProblems(page, expected)).some(problem => problem.includes("pinned region")))
-    await page.setContent(html(80))
+    await page.setContent(html(100))
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
-    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is \d+px/.test(problem)))
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 140px; it is \d+px/.test(problem)))
   } finally {
     await page.close()
   }
@@ -172,7 +205,7 @@ test("approval order measures a pin that does not use the grammar's class", asyn
     assert.deepEqual((await approvalOrderProblems(page, expected)).filter(problem => /pinned/i.test(problem)), [])
     await page.setContent(html(300))
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
-    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is 300px/.test(problem)))
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 140px; it is 300px/.test(problem)))
     // Allow outside the pin it shares with nothing: not pinned at all.
     await page.setContent(html(100).replace("<button>Allow</button>", "").replace("</div>", "</div><button>Allow</button>"))
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
@@ -186,7 +219,7 @@ test("approval order does not subtract ordinary container padding from the pinne
   const page = await browser.newPage({ viewport: { height: 600, width: 390 } })
   try {
     await page.setContent(`
-      <style>body{margin:0}.wrapper{padding-bottom:60px}#pin{position:fixed;left:0;right:0;bottom:0;height:140px;background:#fff}</style>
+      <style>body{margin:0}.wrapper{padding-bottom:60px}#pin{position:fixed;left:0;right:0;bottom:0;height:150px;background:#fff}</style>
       <div class="wrapper">
         <div data-account-head>Steam</div>
         <h2>For how long</h2>
@@ -195,7 +228,7 @@ test("approval order does not subtract ordinary container padding from the pinne
       <div id="pin"><p>1 data source</p><button>Allow</button><button>Don’t allow</button></div>`)
     await page.evaluate("globalThis.__name = globalThis.__name || ((f) => f)")
     const expected = { mode: "pinned-review", sources: 1 } as const
-    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 132px; it is 140px/.test(problem)))
+    assert.ok((await approvalOrderProblems(page, expected)).some(problem => /pinned region to 140px; it is 150px/.test(problem)))
   } finally {
     await page.close()
   }
@@ -210,6 +243,8 @@ type BarOptions = {
   barStyle?: string
   cover?: boolean
   allowDisabled?: boolean
+  /** The person's tick, between the summary and the buttons, as the foot's order puts it. */
+  tick?: boolean
   noSummary?: boolean
   /** Where an error sits: in the page's state line, or inside the bar. */
   alert?: "page" | "body" | "bar"
@@ -246,6 +281,7 @@ const decisionPage = (options: BarOptions = {}) => {
       ${options.alert === "bar" ? `<p role="alert">${alertText}</p>` : ""}
       ${options.noSummary ? "" : `<p style="${options.summaryStyle ?? ""}">${options.summary ?? "34 data sources \u00b7 until you remove it"}</p>`}
       ${options.cover ? '<div style="position:absolute;top:12px;left:0;right:0;height:24px;background:#fff"></div>' : ""}
+      ${options.tick ? '<label data-approval-foot="confirmation" style="display:block;min-height:44px"><input type="checkbox"> This is what I want to share.</label>' : ""}
       <div class="buttons"><button${options.allowDisabled ? " disabled" : ""}>Allow</button><button>Don’t allow</button></div>
     </div>
   </div></div>
@@ -367,6 +403,12 @@ test("decision bar finds a bar in the page flow with a button that cannot be scr
 
 test("decision bar finds a bar in the page flow whose summary is far from Allow", async () => {
   const problems = await decisionProblemsFor({ rule: "never", summaryStyle: "margin-bottom:80px" })
+  assert.ok(problems.some(problem => /The summary is \d+px above Allow; keep the term beside the button/.test(problem)), problems.join("\n"))
+})
+
+test("decision bar does not count the tick between the summary and Allow as distance, and still finds real distance", async () => {
+  assert.deepEqual(await decisionProblemsFor({ rule: "never", tick: true }), [], "the tick is the bar's own part")
+  const problems = await decisionProblemsFor({ rule: "never", tick: true, summaryStyle: "margin-bottom:80px" })
   assert.ok(problems.some(problem => /The summary is \d+px above Allow; keep the term beside the button/.test(problem)), problems.join("\n"))
 })
 

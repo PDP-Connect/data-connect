@@ -35,6 +35,25 @@ export function approvalSections<T>(sections: Record<ApprovalSection, T>): T[] {
   return APPROVAL_SECTION_ORDER.map(section => sections[section]);
 }
 
+/**
+ * The foot of every approval page, top to bottom: Technical details, the summary line, the person's tick, the reason
+ * Allow is off (only while it is), then the two actions. One list orders the foot of the page the app's request opens,
+ * the page that shows the reviewed decision, the picker and the console's review.
+ */
+export const APPROVAL_FOOT_ORDER = ["technical", "summary", "confirmation", "reason", "actions"] as const;
+
+export type ApprovalFootPart = (typeof APPROVAL_FOOT_ORDER)[number];
+
+/** The first part that belongs to the Allow bar; the parts above it end the scrolling page. */
+const APPROVAL_FOOT_BAR_STARTS_AT: ApprovalFootPart = "summary";
+
+/** Assemble the foot in its one order: `page` is read above the Allow bar, `bar` is the Allow bar itself. */
+export function approvalFoot<T>(parts: Record<ApprovalFootPart, T>): { page: T[]; bar: T[] } {
+  const ordered = APPROVAL_FOOT_ORDER.map(part => parts[part]);
+  const split = APPROVAL_FOOT_ORDER.indexOf(APPROVAL_FOOT_BAR_STARTS_AT);
+  return { bar: ordered.slice(split), page: ordered.slice(0, split) };
+}
+
 export const unverifiedAppWarning =
   "Approve only if you started this yourself a moment ago.";
 

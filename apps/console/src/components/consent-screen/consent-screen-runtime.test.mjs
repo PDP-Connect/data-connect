@@ -1925,11 +1925,14 @@ test("one service with two data sources says '2 data sources' once", () => {
     reviewModel.sources.push(second);
     return reviewModel;
   });
-  const matches = (view.container.textContent ?? "").match(/2 data sources/g) ?? [];
-  // The service head names the count; the bar's summary is the only other place.
+  // The heading says what the app wants in one phrase, the same as every approval page: two data sources of one
+  // service are "data from 2 data sources", never one of them named alone.
+  assert.match(within(view.container).getByRole("heading", { level: 1 }).textContent ?? "", /wants to read data from 2 data sources$/);
+  // Under the heading the service head names the count; the bar's summary is the only other place.
   const outsideBar = view.container.cloneNode(true);
   outsideBar.querySelector(".rr-g-page__submit")?.remove();
-  assert.equal((outsideBar.textContent.match(/2 data sources/g) ?? []).length, 1, `${matches.length} in all`);
+  outsideBar.querySelector("h1")?.remove();
+  assert.equal((outsideBar.textContent.match(/2 data sources/g) ?? []).length, 1);
 });
 
 test("the editable and the fixed request draw the same who-is-asking block, with no 'not verified' line", () => {
@@ -2313,6 +2316,34 @@ test("the rendered consent picker uses the shared order before its decision cont
   const headings = [...view.container.querySelectorAll("h2")].filter(element => expected.includes(element.textContent?.trim()));
   assert.deepEqual(headings.map(element => element.textContent?.trim()), expected);
   assert.ok(headings.at(-1).compareDocumentPosition(view.getByRole("button", { name: "Allow" })) & Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+/** The parts of the foot's bar the page shows now (the order they sit in is measured in a real browser by the scene checks). */
+function footPartsShown(container) {
+  return ["summary", "confirmation", "reason"].filter(part => container.querySelector(`[data-approval-foot="${part}"]`));
+}
+
+test("the bar says why Allow is off only while it is off, and says its summary once a choice can be stated", async () => {
+  const reviewModel = structuredClone(buildConsentDemoModel("review"));
+  const form = async () => {};
+  const review = render(createElement(ConsentScreen, {
+    model: reviewModel,
+    review: { approveAction: form, denyAction: form, facts: buildConsentDemoReviewFacts(reviewModel), technical: null, technicalHref: "/apps/approvals/demo?technical=1" },
+  }));
+  assert.deepEqual(footPartsShown(review.container), ["summary", "confirmation", "reason"], "a review with an unticked box shows every part");
+  assert.equal(within(review.container).getByRole("button", { name: "Allow" }).disabled, true, "and Allow is off");
+  const picker = render(createElement(ConsentScreen, {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    model: buildConsentDemoModel("some"),
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  }));
+  const unticked = footPartsShown(picker.container);
+  assert.ok(["confirmation", "reason"].every(part => unticked.includes(part)), "a picker with the box unticked shows the tick and the reason");
+  assert.equal(within(picker.container).getByRole("button", { name: "Allow" }).disabled, true);
+  confirmShare(picker);
+  await act(async () => {});
+  assert.deepEqual(footPartsShown(picker.container), ["summary", "confirmation"], "ticked: no reason, the summary line is said");
+  assert.equal(within(picker.container).getByRole("button", { name: "Allow" }).disabled, false, "and Allow is on");
 });
 
 test("approval has one last counted technical fold; Select all leaves it out until its own box is ticked", async () => {
