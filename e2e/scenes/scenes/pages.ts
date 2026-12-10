@@ -337,7 +337,7 @@ export const pageScenes = [
   defineScene({
     id: "add-signin-form-submitted",
     journey: "add-source",
-    pages: [{ expect: "Venmo", name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
+    pages: [{ expect: "Venmo", heardOnce: ["Step 1 of 2: sign in", "Sign in to Venmo in the browser"], name: "helper", path: "/sync-history/{run:a}/stream?auto_open=1" }],
     step: 8,
     steps: [
       { register: ["venmo"] },
@@ -378,7 +378,7 @@ export const pageScenes = [
     id: "settings-sections",
     journey: "settings",
     pages: [
-      { expect: "Password", name: "sign-in", path: "/settings/password-and-sign-in" },
+      { expect: "My sign-in", name: "sign-in", path: "/settings/password-and-sign-in" },
       { expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" },
       { expect: "For developers", name: "for-developers", path: "/settings/for-developers" },
       { expect: "Experimental data sources", name: "legacy-developer-mode", path: "/settings#developer-mode" },

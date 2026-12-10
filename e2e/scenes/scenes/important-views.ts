@@ -76,7 +76,7 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/sync-history/{run:a}", expect: "You stopped this sync." },
+      { path: "/sync-history/{run:a}", expect: "You started this sync and stopped it before it finished." },
       { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
@@ -185,7 +185,9 @@ export const importantViewScenes = [
       path: "/explore",
       failRead: "^/_ref/connector-manifests(?:[?]|$)",
       captureFault: "error",
-      expect: "Couldn’t load records.",
+      // A manifest read that fails takes the whole view to the page's error screen; "Couldn’t load records." is the feed's own message.
+      expect: "Try again",
+      also: ["Back to Home"],
     }],
   }),
   defineScene({
@@ -251,8 +253,8 @@ export const importantViewScenes = [
     steps: [],
     pages: [{
       path: "/invite",
-      heading: "This invite can’t be used any more.",
-      expect: "Ask the person who invited you for a new one if it still doesn’t work.",
+      heading: "This invite can’t be used any more",
+      expect: "Ask the person who invited you for a new one.",
     }],
   }),
   defineScene({

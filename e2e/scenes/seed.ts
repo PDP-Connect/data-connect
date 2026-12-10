@@ -23,6 +23,7 @@ import { isPeopleStep, runPeopleStep } from "./people-steps.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { verifiedSceneClient } from "./verified-client.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
+import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
 import { artifactDigest, type Manifest, type ManifestFieldSchema, publish, readShippedManifests, registryKey } from "./world/registry.ts"
 
 export interface Seeded {
@@ -145,13 +146,32 @@ function sample(schema: ManifestFieldSchema | undefined, seed: string): unknown 
   return `${seed}`
 }
 
+/** What a person would call a record, for a field that names it. Practice titles read like real ones, so a stand-in word cannot hide behind them. */
+const PRACTICE_TITLES = [
+  "Evening reading list", "Weekend market run", "Harbor ferry timetable", "Studio invoice for November",
+  "Winter garden plan", "Library book drop hours", "Saturday trail map", "Family recipe notes",
+] as const
+const TITLE_FIELDS: ReadonlySet<string> = new Set(["display_name", "headline", "label", "name", "subject", "title"])
+
+/** A practice title for the record of `stream` in the data source `as`; the n-th stream of one source gets a different title. */
+function practiceTitle(as: string, stream: number): string {
+  let hash = 0
+  for (const char of as) hash = (hash * 31 + (char.codePointAt(0) ?? 0)) >>> 0
+  return PRACTICE_TITLES[(hash + stream) % PRACTICE_TITLES.length]!
+}
+
 /** One schema-valid record for each of the manifest's first two streams. */
 export function autoScript(manifest: ScriptManifest, as: string): Script {
   const messages: Script["messages"][number][] = []
-  for (const stream of (manifest.streams ?? []).slice(0, 2)) {
+  for (const [streamIndex, stream] of (manifest.streams ?? []).slice(0, 2).entries()) {
     const props = stream.schema?.properties ?? {}
     const data: Record<string, unknown> = {}
-    for (const name of stream.schema?.required ?? []) data[name] = sample(props[name], `${as}-${name}`)
+    for (const name of stream.schema?.required ?? []) {
+      const schema = props[name]
+      const type = Array.isArray(schema?.type) ? schema.type.find((t: string) => t !== "null") : schema?.type
+      const isTitle = TITLE_FIELDS.has(name) && type === "string" && !schema?.enum && !schema?.format
+      data[name] = isTitle ? practiceTitle(as, streamIndex) : sample(schema, `${as}-${name}`)
+    }
     const keyFields: string[] = stream.primary_key ?? ["id"]
     for (const name of keyFields) data[name] ??= sample(props[name], `${as}-${name}`)
     const key = keyFields.map(name => String(data[name]))
@@ -175,6 +195,8 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   const db = () => new DatabaseSync(stack.dbPath)
   // A checkout with world seams runs the real install service against the world's registry.
   const worldSeams = (existsSync(join(stack.codeRoot, "reference-implementation/test/helpers/world-seams.ts")) || existsSync(join(stack.codeRoot, "reference-implementation/server/world-seams.ts")))
+  let api: OwnerApi | null = null
+  const owner = async () => (api ??= ownerApi(stack.rsUrl, await mintOwnerToken(request, stack.asUrl)))
   // Live dials describe the world when it is looked at. Its past (the steps) ran with every
   // dependency answering, unless a `dial` step says otherwise; boot dials hold from the start.
   const liveDialsAtEnd = readDials(stack.worldDir)
@@ -409,10 +431,10 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     const path = `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(key)}`
     const readQuery = new URLSearchParams({ connector_id: connectorId, instance_id: connectionId })
     const deleteQuery = new URLSearchParams({ connector_id: connectorId, connector_instance_id: connectionId })
-    const api = await owner()
+    const ownerCalls = await owner()
     // The DELETE can succeed for an already-absent record; require a real read of this exact seeded record first.
-    await api.get(`${path}?${readQuery}`)
-    const result = await api.send("DELETE", `${path}?${deleteQuery}`)
+    await ownerCalls.get(`${path}?${readQuery}`)
+    const result = await ownerCalls.send("DELETE", `${path}?${deleteQuery}`)
     if (result.status !== 204) throw new SceneError("scene", `Deleting the seeded record returned ${result.status}`, "")
   }
 

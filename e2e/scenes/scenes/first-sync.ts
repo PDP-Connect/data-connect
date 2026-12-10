@@ -102,11 +102,11 @@ export const firstSyncScenes = [
       },
     },
   ], "Older and newer exports both work.", 3),
-  firstSync("first-sync-unverified", "Steam: the run reported zero without proving the account is empty", [steam("a", { messages: [done(0)] })], "No Steam records were confirmed", 3),
+  firstSync("first-sync-unverified", "Steam: the run reported zero without proving the account is empty", [steam("a", { messages: [done(0)] })], "couldn’t confirm that any Steam records were saved", 3),
   defineScene({
     id: "first-sync-result-read-failed",
     journey: "first-sync",
-    pages: [{ expect: "We couldn’t show the Steam result right now.", failRead: "^/_ref/runs/[^/]+$", path: "/connect/status/{conn:a}" }],
+    pages: [{ expect: "We couldn’t show the Steam result right now", failRead: "^/_ref/runs/[^/]+$", path: "/connect/status/{conn:a}" }],
     steps: [steam("a", steamRun(3))],
     title: "Steam: the sync result read failed after records were copied",
   }),
@@ -130,7 +130,7 @@ export const firstSyncScenes = [
     "first-sync-failed",
     "Steam: first sync failed",
     [steam("a", { messages: [failedDone("auth_failed", "Steam rejected the key")] })],
-    "Nothing was copied from Steam",
+    "accept the key",
     6
   ),
   firstSync("first-sync-stopped", "Steam: the owner stopped the sync", [
