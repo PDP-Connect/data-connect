@@ -150,11 +150,16 @@ test("batch review: a source with its last type unticked is left out of the revi
     assert.equal(shown(), 2, "the page counts two sources once the first has no type left");
     assert.equal(document.querySelector("[data-approval-source-count]")?.textContent, "2 data sources");
 
-    const posted = new URLSearchParams();
-    for (const [key, value] of new page.window.FormData(page.form)) posted.append(key, String(value));
+    // This assertion reads the JSON review API, not the hosted page's affirmative form action.
+    const posted: Record<string, string | string[]> = {};
+    for (const [key, value] of new page.window.FormData(page.form)) {
+      const text = String(value);
+      const prior = posted[key];
+      posted[key] = prior === undefined ? text : Array.isArray(prior) ? [...prior, text] : [prior, text];
+    }
     const response = await fetch(`${page.asUrl}/consent/review`, {
-      body: posted,
-      headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      body: JSON.stringify(posted),
+      headers: { "Content-Type": "application/json" },
       method: "POST",
     });
     assert.equal(response.status, 200, await response.clone().text());
