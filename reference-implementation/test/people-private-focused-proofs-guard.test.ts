@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { focusedProofFaults } from "./helpers/people/focused-proofs.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // The sharded guard (people-server-isolation.test.ts) cannot start a proof that needs the loopback sign-in service. This file is
 // in PRIVATE_NETWORK_TEST_FILES, so it runs in the runner's private-network step, where it can: it runs each registered private
@@ -15,7 +16,7 @@ const manifest = read("access-manifest.json") as { entries: Record<string, unkno
 const unproven = read("server-unproven-controls.json") as Record<"both" | "sqlite" | "postgres", Record<string, string>>;
 
 test("every registered proof that needs the private network runs here, and its route's leaf passed", () => {
-  const postgresConfigured = Boolean(process.env.PDPP_TEST_POSTGRES_URL);
+  const postgresConfigured = Boolean(configuredPostgresTestUrl);
   if (process.env.PDPP_TEST_PROFILE === "postgres") {
     assert.ok(postgresConfigured, "the PostgreSQL private-network run needs its disposable database");
   }
