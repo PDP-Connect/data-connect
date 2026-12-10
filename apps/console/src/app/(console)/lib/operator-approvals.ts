@@ -118,6 +118,15 @@ export async function approveConsentRequest(requestUri: string, confirmed: boole
   return readStagedConsentBody(response, "Consent approval");
 }
 
+/**
+ * A refusal ends in the authorization server's redirect to the app's return address, carrying
+ * `access_denied`. That redirect belongs to the person's browser, and the refusal is already recorded when
+ * it is sent: following it here would contact the app from this process and report the app's page as ours.
+ */
+function isRefusalRedirect(response: Response): boolean {
+  return response.status === 302 || response.status === 303;
+}
+
 export async function denyConsentRequest(requestUri: string) {
   const response = await fetchAs("/consent/deny", {
     body: JSON.stringify({
@@ -125,7 +134,11 @@ export async function denyConsentRequest(requestUri: string) {
     }),
     headers: { "Content-Type": "application/json" },
     method: "POST",
+    redirect: "manual",
   });
+  if (isRefusalRedirect(response)) {
+    return { denied: true };
+  }
   if (!response.ok) {
     throw new Error(`Consent denial failed (${response.status}).`);
   }
@@ -233,7 +246,11 @@ export async function denyPendingApproval(input: {
       }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
+      redirect: "manual",
     });
+    if (isRefusalRedirect(response)) {
+      return { denied: true };
+    }
     const body = await readBody(response);
     if (!response.ok) {
       throw new Error(describeError(body, `consent denial failed (${response.status})`));
