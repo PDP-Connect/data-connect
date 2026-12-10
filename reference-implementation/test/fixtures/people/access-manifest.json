@@ -4305,6 +4305,13 @@
 			"reason": "Keep-alive for the live channel; carries host-settings topics only (live-topics.ts).",
 			"kind": "live_stream"
 		},
+		"job interval server/streaming/routes.ts#recheckTimer": {
+			"class": "public",
+			"evidence": "read",
+			"result": "not_applicable",
+			"reason": "Closes an open browser stream once the sign-in that opened it has ended; it reads that one session without extending it and returns no data.",
+			"kind": "live_stream"
+		},
 		"job interval server/streaming/routes.ts#keepAliveInterval": {
 			"class": "public",
 			"evidence": "read",

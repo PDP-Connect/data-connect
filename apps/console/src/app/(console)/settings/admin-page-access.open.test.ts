@@ -47,10 +47,16 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     databaseUrl: configuredPostgresTestUrl,
     startClientEventDeliveryWorker: false,
   };
+  // The server records its identity in this database and keeps the matching file in its data folder. The test
+  // restarts the server on the same database, so the data folder must outlive each start, as it does on a real install.
+  const previousDataDir = process.env.PDPP_DATA_DIR;
+  process.env.PDPP_DATA_DIR = join(scratch, "data");
   let reference = await startReference({ ...referenceOptions, ownerAuthPassword: "" });
   let referenceIsOpen = true;
   t.after(async () => {
     if (referenceIsOpen) await reference.stop();
+    if (previousDataDir === undefined) delete process.env.PDPP_DATA_DIR;
+    else process.env.PDPP_DATA_DIR = previousDataDir;
     await rm(scratch, { recursive: true, force: true });
     if (configuredPostgresTestUrl) {
       const { closePostgresStorage } = await import(`${referenceDir}/server/postgres-storage.ts`) as {

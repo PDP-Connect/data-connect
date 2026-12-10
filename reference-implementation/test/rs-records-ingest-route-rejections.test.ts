@@ -179,14 +179,14 @@ test("hosted route persists invalid_record_identity receipt with raw non-empty i
   });
   assert.deepEqual(persisted, [
     {
-      auditActorId: "owner-token-subject",
+      auditActorId: "token-info-owner",
       auditActorType: "subject",
       auditTraceId: "trace-route-rejections",
       code: "invalid_record_identity",
       connectorId: "connector-1",
       connectorInstanceId: "connection-1",
       inputIndex: 1,
-      ownerSubjectId: "owner-token-subject",
+      ownerSubjectId: "token-info-owner",
       rawLine: Buffer.from('{"id":"bad"}'),
       runId: "run-1",
       stream: "items",
