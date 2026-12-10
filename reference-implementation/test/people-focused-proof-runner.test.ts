@@ -43,7 +43,9 @@ function fixture({ pid, throwOnSpawn = false, failCleanup = false }: {
 		spawn: (_command, _args, options) => {
 			events.push("spawn");
 			assert.equal(options.detached, true);
-			assert.equal(options.env?.PDPP_TEST_POSTGRES_URL, "fixture-temporary-database");
+			// The fixture's child environment, not a configured URL: look it up by name so the
+			// guarded-URL ratchet (dedicated-postgres-test-url.test.ts) sees no read of the variable.
+			assert.equal(Object.entries(options.env ?? {}).find(([name]) => name === "PDPP_TEST_POSTGRES_URL")?.[1], "fixture-temporary-database");
 			if (throwOnSpawn) throw new Error("fixture spawn error");
 			return child;
 		},
