@@ -5709,14 +5709,23 @@ export function buildAsApp(opts: ServerOpts = {}) {
       const explicitBaseUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);
       return resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], explicitBaseUrl);
     },
-    resolveTokenEndpoint: (req: unknown) => {
+    // A client signs its assertion for the address discovery gave it. That is this server's configured
+    // issuer, or the address of a route the server holds now (a desktop install configures only its
+    // loopback address). Both come from the server's own state; with neither, the request's own address
+    // is the answer, as it was before.
+    resolveClientAssertionAudiences: (req: unknown) => {
       const explicitIssuer =
         opts.asIssuer ||
         opts.asPublicUrl ||
         (opts.ignoreAmbientPublicUrls ? null : process.env.AS_ISSUER || process.env.AS_PUBLIC_URL);
-      const issuer = explicitIssuer || resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], null);
-      return `${issuer.replace(/\/+$/, "")}/oauth/token`;
+      const origins = [explicitIssuer || resolvePublicUrl(req as Parameters<typeof resolvePublicUrl>[0], null), ...publishedOrigins()];
+      return [...new Set(origins.flatMap((origin) => [origin.replace(/\/+$/, ""), `${origin.replace(/\/+$/, "")}/oauth/token`]))];
     },
+    logClientAuthenticationFailure: ({ clientId, code, reason }: { clientId: unknown; code: string; reason: string }) =>
+      opts.logger?.warn?.(
+        { clientId: typeof clientId === "string" ? clientId.slice(0, 200) : null, code, reason },
+        "token endpoint rejected client authentication"
+      ),
     setReferenceTraceId,
   };
   mountAsToken(app, asTokenContext as unknown as Parameters<typeof mountAsToken>[1]);
