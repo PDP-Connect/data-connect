@@ -7,20 +7,29 @@ import { steam, steamRun } from "./kit.ts"
 
 // This is a reverse proxy address forwarded by the browser, not a running tunnel.
 const publicOrigin = "https://data.scene.example"
-// The practice desktop has no background service, so the connect page says one cause once in place of its steps.
 const serviceNotRunning = "DataConnect isn’t running on this computer."
 const assistantPath = "/connect-an-app?app=chatgpt"
-const assistantPage = (expect: string) => [{ path: assistantPath, expect }]
+const loopbackExplanation = "ChatGPT runs on the internet. It cannot reach an address that works only on this computer."
+const healthyAssistantPage = (expect: string) => ({
+  path: assistantPath,
+  expect,
+  healthyReachability: true,
+  absent: [serviceNotRunning],
+} as const)
 
 export const redesignScenes = [
   defineScene({
     id: "assistant-address-unreachable",
-    title: "Connect ChatGPT: the practice desktop's service is not running, so the page says that and shows no address steps",
+    title: "Connect ChatGPT: the server address works only on this computer",
     steps: [],
     pages: [{
-      path: "/connect-an-app?app=chatgpt",
-      expect: serviceNotRunning,
-      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "DataConnect isn’t running on this computer", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
+      ...healthyAssistantPage("Get an address ChatGPT can reach"),
+      also: [loopbackExplanation],
+      expectedConsole: [{
+        match: "status of 409.*\\[/api/reachability/(?:catalog|host-settings|host-capabilities)(?:\\?[^\\]]*)?\\]$",
+        requireText: loopbackExplanation,
+        why: "Only the healthy host-state read is supplied; address setup providers are not installed in this scene.",
+      }],
     }],
   }),
   defineScene({
@@ -37,18 +46,18 @@ export const redesignScenes = [
   defineScene({
     id: "assistant-waiting",
     advertisedOrigin: publicOrigin,
-    title: "Connect ChatGPT: a public address forwarded, and the practice desktop's service is not running",
+    title: "Connect ChatGPT: a public address is ready and no app has asked yet",
     publicOrigin,
     steps: [],
-    pages: assistantPage(serviceNotRunning),
+    pages: [healthyAssistantPage("Waiting for ChatGPT to ask to read your data.")],
   }),
   defineScene({
     id: "assistant-forwarded-address",
-    title: "Connect ChatGPT: the owner opens localhost but the server advertises a public address",
+    title: "Connect ChatGPT: the owner opens localhost but copies the server's advertised address",
     advertisedOrigin: publicOrigin,
     steps: [],
     pages: [
-      { path: assistantPath, expect: serviceNotRunning },
+      { ...healthyAssistantPage(`${publicOrigin}/mcp`), also: ["Server address"] },
       { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp` },
     ],
   }),

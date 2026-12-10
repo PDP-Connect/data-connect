@@ -201,6 +201,8 @@ export interface ScenePage {
   readonly also?: readonly (string | { readonly in: string; readonly text: string })[]
   /** Text the page must not show, at any moment from its first paint: it would be false for this scene's facts. */
   readonly absent?: readonly string[]
+  /** Supply a healthy desktop host-status reply without installing a tunnel provider. */
+  readonly healthyReachability?: true
   /**
    * Sentences a screen reader must hear exactly once. Read from the page's accessibility tree, which leaves out
    * what is behind an open dialog, so a copy of a sentence kept in the page under a dialog does not count.

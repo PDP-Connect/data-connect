@@ -593,6 +593,14 @@ async function capture(
         }
         for (const loading of options.loading && !scenePage.captureFault && !scenePage.holdHomeSummary ? [true, false] : [prolongedLoading]) {
           const page = await context.newPage()
+          let observedHealthyReachability = false
+          if (scenePage.healthyReachability) {
+            await page.route(url => url.origin === stack.baseUrl && url.pathname === "/api/reachability/state", async route => {
+              if (route.request().method() !== "GET") return route.fallback()
+              await route.fulfill({ json: { ok: true, data: { passwordSet: true } } })
+              observedHealthyReachability = true
+            })
+          }
           // Sample forbidden text during rendering as well as checking the settled page.
           if (scenePage.absent?.length) await page.addInitScript(watchForbiddenText, scenePage.absent)
           const errors: string[] = []
@@ -668,6 +676,14 @@ async function capture(
             }
             const waitUntil = scenePage.holdFirstAction ? "domcontentloaded" : "networkidle"
             const response = await page.goto(`${stack.baseUrl}${path}`, { timeout: 60_000, waitUntil }).catch(() => null)
+            if (response?.ok() && scenePage.healthyReachability && !observedHealthyReachability) {
+              failures.push({
+                code: "expectation", hint: "Connect must read the modeled desktop host state before capturing setup",
+                message: `${shownPath} did not read /api/reachability/state`, scene: scene.id,
+              })
+              await page.close().catch(() => null)
+              continue
+            }
             for (const action of scenePage.actions ?? []) {
               if ("text" in action) {
                 await page.getByLabel(action.fill, { exact: true }).first().fill(action.text.replace(/\{password\}/g, stack.password), { timeout: 8_000 })
