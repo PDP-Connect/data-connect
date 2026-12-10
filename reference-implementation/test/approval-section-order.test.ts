@@ -2,9 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import test from "node:test";
-import { renderHostedMcpDecisionReview, type ConsentUiRenderer } from "../server/routes/as-consent-ui-helpers.ts";
-import { APPROVAL_SECTION_ORDER, approvalCopies, approvalLabels } from "../vendor/display/src/identity/approval-words.ts";
+import { runInNewContext } from "node:vm";
+import { isClientCall } from "../server/routes/as-consent.ts";
+import {
+  hostedMcpPickerSummaryShown,
+  renderHostedMcpDecisionReview,
+  renderHostedMcpPickerReason,
+  type ConsentUiRenderer,
+} from "../server/routes/as-consent-ui-helpers.ts";
+import { APPROVAL_SECTION_ORDER, approvalCopies, approvalLabels, approvalPickerNeedsSource, approvalSummaryLine } from "../vendor/display/src/identity/approval-words.ts";
 
 const escapeHtml = (input: unknown): string => String(input ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const ui: ConsentUiRenderer = {
@@ -51,4 +59,88 @@ test("the request page of an unreviewed batch shows the shared section order and
   const at = [approvalLabels.identity, approvalLabels.duration, approvalLabels.after, approvalLabels.read].map(text => html.indexOf(`>${text}</h2>`));
   assert.ok(at.every(index => index >= 0), `all four sections appear: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at);
+});
+
+test("a browser form uses the form branch without consulting response preferences", () => {
+  assert.equal(
+    isClientCall({
+      accepts: () => assert.fail("form classification must not depend on a response preference"),
+      is: type => type === "application/x-www-form-urlencoded",
+    }),
+    false,
+  );
+});
+
+test("an empty hosted batch disables Allow even after the confirmation is ticked", async () => {
+  const { renderPendingGrantConsentHtml } = await import("../server/routes/as-consent-ui-helpers.ts");
+  const pending = {
+    batch: true,
+    request: { client: { client_id: "fixture-client", client_display: { name: "Example App" } }, selection: {} },
+    cards: [{ index: 0, resolvedStreams: [{ name: "saved_tracks" }], source: { id: "source-a", kind: "connector" } }],
+  } as unknown as Parameters<typeof renderPendingGrantConsentHtml>[0];
+  const html = renderPendingGrantConsentHtml(pending, "fixture-request", null, "csrf", "Example", ui, ["Source A"]);
+  interface Control {
+    checked: boolean;
+    disabled: boolean;
+    hidden: boolean;
+    textContent: string | null;
+    dispatchEvent(event: unknown): void;
+  }
+  const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+    JSDOM: new (html: string, options: { runScripts: "dangerously" }) => {
+      window: {
+        Event: new (type: string, options: { bubbles: boolean }) => unknown;
+        close(): void;
+        document: { querySelector(selector: string): Control | null };
+      };
+    };
+  };
+  const { window } = new JSDOM(html, { runScripts: "dangerously" });
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    const get = (selector: string) => {
+      const element = window.document.querySelector(selector);
+      assert.ok(element, selector);
+      return element;
+    };
+    const tick = get('[data-approval-foot="confirmation"] input');
+    const source = get('input[name="approved_source_indexes"]');
+    const allow = get('button[form="hosted-ui-batch-per-source-form"]');
+    const reason = get('[data-approval-foot="reason"]');
+    const change = (element: Control, checked: boolean) => {
+      element.checked = checked;
+      element.dispatchEvent(new window.Event("change", { bubbles: true }));
+    };
+    change(tick, true);
+    assert.equal(allow.disabled, false);
+    change(source, false);
+    assert.equal(allow.disabled, true);
+    assert.equal(reason.hidden, false);
+    assert.equal(reason.textContent, approvalPickerNeedsSource);
+    change(source, true);
+    assert.equal(allow.disabled, false);
+    assert.equal(reason.hidden, true);
+  } finally {
+    window.close();
+  }
+});
+
+test("the hosted picker does not render a stale no-script reason", () => {
+  const html = renderHostedMcpPickerReason();
+  assert.match(html, /<p[^>]+hidden[^>]*><\/p>/u);
+  assert.ok(!html.includes(approvalPickerNeedsSource));
+});
+
+test("the hosted picker hides the summary for either kind of invalid date", () => {
+  const pick = "choose a day";
+  const range = "check the range";
+  assert.equal(hostedMcpPickerSummaryShown(true, pick, pick, range), false);
+  assert.equal(hostedMcpPickerSummaryShown(true, range, pick, range), false);
+  assert.equal(hostedMcpPickerSummaryShown(true, "confirmation is still needed", pick, range), true);
+});
+
+test("the hosted script can use server-rendered words with the shared summary function", () => {
+  const copy = { sources: "2 example sources", separator: " · ", pending: "pending", unknown: "unknown" };
+  const text = runInNewContext(`(${approvalSummaryLine.toString()})(2, "Until May 1.", copy)`, { copy });
+  assert.equal(text, "2 example sources · until May 1");
 });
