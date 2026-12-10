@@ -244,13 +244,14 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
 }
 
 // DIRECTION.md, “What must stay true” item 2: each count names what it counts. An archived data source
-// that was also revoked is counted once, under Archived, as the list did before the change.
-test("an archived and revoked data source appears only in the Archived group", () => {
+// that was also revoked is counted once, under Removed, as the list did before the change.
+test("an archived and revoked data source appears only in the Removed group", () => {
   const { instances } = seededViews("mixed");
   const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));
   assert.ok(base);
   const html = renderSourcesView([{ ...base, archived: true, id: "archived-revoked", revoked: true }]);
-  assert.match(html, /Archived · 1/);
+  assert.match(html, /Removed · 1/);
+  assert.doesNotMatch(html, /Archived/, "the group is named once, Removed, as the entry's own name says (removed)");
   assert.doesNotMatch(html, /Disconnected · /);
 });
 
@@ -270,8 +271,8 @@ test("the archived group is the last thing on the list", () => {
     assert.ok(index >= 0, `${label} is shown`);
     return index;
   };
-  assert.ok(at("Archived · 1") > at(">Disconnected<"), "Archived comes after Disconnected");
-  assert.ok(at("Archived · 1") > at("Setup unfinished · 1"), "Archived comes after Setup unfinished");
+  assert.ok(at("Removed · 1") > at(">Disconnected<"), "Removed comes after Disconnected");
+  assert.ok(at("Removed · 1") > at("Setup unfinished · 1"), "Removed comes after Setup unfinished");
 });
 
 // DIRECTION.md, “Data sources /sources” decision 6 (brief): the note counts the rows the filter acts on.

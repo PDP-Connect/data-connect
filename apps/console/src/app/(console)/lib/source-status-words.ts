@@ -11,7 +11,7 @@ import { recordCountLabel } from "./record-count-label.ts";
 import { substituteCommandTemplate } from "../../../lib/pdpp-cli-command.ts";
 import { keptSecretWord, savedSecretNoun, savedSecretUpdateLabel } from "./saved-secret-words.ts";
 import { EMPTY_FIRST_SYNC_CHECK, isUnknownStop, offersSyncAgain, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, savingStopStep, signInPageNeedsYou, startedBySchedule, stopSentence, SPENT_SAVING_CHAIN_STOP, syncAgainLabel, TRY_AGAIN_AT_NEXT_CHECK, tryAgainOnItsOwn, unknownSyncStop, type SyncCause, type WordedStop } from "./sync-cause.ts";
-import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, sourceHasSynced } from "./schedule-words.ts";
+import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, overdueScheduleSentence, sourceHasSynced } from "./schedule-words.ts";
 import { DEFAULT_LANGUAGE, type PersonZone } from "../history/day-cut.ts";
 import { formatLocalTime } from "../settings/plain-text.ts";
 import { formatRelative } from "@pdpp/display";
@@ -96,6 +96,8 @@ export interface SourceAnswer extends SourceStatusWords { sentence: SourceStateS
 export interface SourceStateSentence {
   text: string;
   slot: "what_is_kept_and_what_set_up_again_does" | "what_you_can_do" | null;
+  /** The text is the overdue schedule sentence ("It should check about every hour, but the last successful sync was …"): the Schedule row does not say it again. */
+  overdueScheduleStated?: true;
 }
 
 export interface SourceStatusOptions {
@@ -302,6 +304,9 @@ function refreshRow(source: RefConnectorSummary, name: string, when: string | nu
     const next = `Next sync ${formatRelative(source.schedule?.next_due_at, now.getTime(), personOf(options))}`;
     return { row: 17, words: when ? `${next} · last synced ${when}` : next, tone: "plain", action: syncAction(source), sentence: { text: `${next}.${when ? ` ${syncedClause}` : ""}`, slot: null }, problem: false };
   }
+  // A source that is more than two intervals behind says so in the one overdue sentence, which is also the Schedule row's.
+  const overdue = overdueScheduleSentence(name, source.schedule, now, lastSuccessfulSync(source), personOf(options));
+  if (overdue !== null) return { row: 17, words: lastSynced ?? "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: overdue, slot: null, overdueScheduleStated: true }, problem: false };
   const cadence = formatSourceRowSchedule(source.schedule ?? null);
   const cadenceClause = cadence === "—" ? "" : `It should sync ${cadence.charAt(0).toLowerCase()}${cadence.slice(1)}.`;
   return { row: 17, words: lastSynced ?? "Hasn’t synced yet", tone: "plain", action: syncAction(source), sentence: { text: `${when ? `${syncedClause} ` : ""}${cadenceClause}`.trim() || "Hasn’t synced yet.", slot: null }, problem: false };
@@ -361,7 +366,7 @@ function lifecycleRow(
   const {signInRepairAvailable} = options;
   const name = serviceNameOf(source, options);
   const when = formatWhen(lastSuccessfulSync(source), options);
-  if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Archived", tone: "faint", action: null , sentence: { text: ARCHIVED_SENTENCE, slot: null }, problem: false };
+  if (projection.renderedStatus.kind === "archived") return { row: 1, words: "Removed", tone: "faint", action: null , sentence: { text: ARCHIVED_SENTENCE, slot: null }, problem: false };
   if (projection.renderedStatus.kind === "setup_failed") {
     const text = sourceNeverConnected(source) ? `${name} was never connected.` : "Setup was never completed.";
     return {row:2,needsOwner:false,words:text,tone:"faint",action:action("continue_setup","Set up again",true),sentence:{text,slot:null},problem:true};

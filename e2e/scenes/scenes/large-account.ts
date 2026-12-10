@@ -271,7 +271,7 @@ export const largeAccount = defineScene({
     { path: "/apps", name: "apps", heading: "Apps", expect: "Notebook Assistant", also: ["Can read your data · 44"] },
     { path: "/activity", name: "activity", heading: "Activity", expect: "Notebook Assistant read", also: ["Notebook Assistant read Gmail · long-inbox@example.com · 1 time"] },
     { path: "/sync-history", name: "sync-history", heading: "Sync history", expect: "Amazon asked for a new sign-in.", also: ["Open Amazon to sign in again"] },
-    { path: "/apps/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant" },
+    { path: "/apps/{grant:app-0}", name: "app-many-sources", expect: "Notebook Assistant", also: [" data sources · last used "], absent: ["1 connection", "Never used"] },
     { path: "/explore", name: "explore", heading: "Explore", expect: "Explore", also: ["Library book drop hours"] },
   ],
 })

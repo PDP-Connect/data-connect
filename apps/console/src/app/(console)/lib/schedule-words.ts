@@ -89,7 +89,9 @@ export function overdueScheduleSentence(
   const state = scheduleState(schedule);
   if (state.kind !== "scheduled" || !schedule || schedule.active_run_id) return null;
   const seconds = scheduleIntervalSeconds(schedule.interval_seconds);
-  const lastAt = schedule.last_successful_at ?? lastSuccessfulAt;
+  // The newer of the two: a sync started by hand counts, even though the scheduler's own record misses it.
+  const times = [schedule.last_successful_at, lastSuccessfulAt].filter((at): at is string => typeof at === "string" && !Number.isNaN(Date.parse(at)));
+  const lastAt = times.sort((a, b) => Date.parse(b) - Date.parse(a))[0];
   const last = lastAt ? Date.parse(lastAt) : Number.NaN;
   if (seconds === null || Number.isNaN(last)) return null;
   if (now.getTime() - last <= seconds * 2000) return null;
