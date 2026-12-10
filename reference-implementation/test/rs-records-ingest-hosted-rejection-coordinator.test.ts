@@ -144,8 +144,9 @@ async function withHarness(
   fn: (harness: Harness) => Promise<void>
 ): Promise<void> {
   const { continuesInstall = false, ...opts } = harnessOpts ?? {};
-  if ((opts as { storageBackend?: string }).storageBackend === "postgres") {
-    await forgetInstallOwner(POSTGRES_URL as string, { keepData: continuesInstall });
+  // A start that continues the same install keeps who adopted it and its data; only a new case starts afresh.
+  if (!continuesInstall && (opts as { storageBackend?: string }).storageBackend === "postgres") {
+    await forgetInstallOwner(POSTGRES_URL as string);
   }
   const server = (await startServer({
     asPort: 0,
