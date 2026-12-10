@@ -23,6 +23,7 @@ import { isPeopleStep, runPeopleStep } from "./people-steps.ts"
 import { SceneError, type Stack } from "./stack.ts"
 import { verifiedSceneClient } from "./verified-client.ts"
 import { DIAL_APPLIES, parseDial, readDials, withDials, writeDials } from "./world/dials.ts"
+import { mintOwnerToken, type OwnerApi, ownerApi } from "./world/owner-api.ts"
 import { artifactDigest, type Manifest, type ManifestFieldSchema, publish, readShippedManifests, registryKey } from "./world/registry.ts"
 
 export interface Seeded {
@@ -194,6 +195,8 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
         }
       })()
       if (counts.records === 0 || (counts.meta > 0 && counts.pending === 0)) return
+  let api: OwnerApi | null = null
+  const owner = async () => (api ??= ownerApi(stack.rsUrl, await mintOwnerToken(request, stack.asUrl)))
       await delay(250)
     }
   }
@@ -409,10 +412,10 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     const path = `/v1/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(key)}`
     const readQuery = new URLSearchParams({ connector_id: connectorId, instance_id: connectionId })
     const deleteQuery = new URLSearchParams({ connector_id: connectorId, connector_instance_id: connectionId })
-    const api = await owner()
+    const ownerCalls = await owner()
     // The DELETE can succeed for an already-absent record; require a real read of this exact seeded record first.
-    await api.get(`${path}?${readQuery}`)
-    const result = await api.send("DELETE", `${path}?${deleteQuery}`)
+    await ownerCalls.get(`${path}?${readQuery}`)
+    const result = await ownerCalls.send("DELETE", `${path}?${deleteQuery}`)
     if (result.status !== 204) throw new SceneError("scene", `Deleting the seeded record returned ${result.status}`, "")
   }
 
