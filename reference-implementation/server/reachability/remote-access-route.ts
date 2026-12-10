@@ -29,6 +29,8 @@ export const REMOTE_ACCESS_RELEASE_DEADLINE_MS = 3000;
 
 /** The app name the library keeps this route under. One DataConnect install is one app. */
 export const REMOTE_ACCESS_APP = "dataconnect";
+/** The app's name in the words the relay library writes for a person, such as a way's confirmation. */
+export const REMOTE_ACCESS_APP_NAME = "DataConnect";
 
 /** Where a way can be reached from, in the order the owner is shown them. */
 export const WAY_REACHES = ["internet", "tailnet", "lan"] as const;
@@ -306,7 +308,7 @@ export class RemoteAccessRoute {
     const absent: WayList["absent"] = [];
     const seen = new Set<string>();
     for (const need of this.options.reaches ?? WAY_REACHES) {
-      const request = { app: REMOTE_ACCESS_APP, port, needs: { reach: need }, protection: "sign-in-required" as const, owner: this.options.owner };
+      const request = { app: REMOTE_ACCESS_APP, appName: REMOTE_ACCESS_APP_NAME, port, needs: { reach: need }, protection: "sign-in-required" as const, owner: this.options.owner };
       const [listed, missing] = await Promise.all([this.library.plan(request), this.library.plan.diagnostics(request)]);
       for (const way of listed) {
         if (seen.has(way.id)) continue;
@@ -369,6 +371,7 @@ export class RemoteAccessRoute {
     this.refuseOpening();
     const route = this.library.forward.start({
       app: REMOTE_ACCESS_APP,
+      appName: REMOTE_ACCESS_APP_NAME,
       port,
       owner: this.options.owner,
       way: chosen.way,

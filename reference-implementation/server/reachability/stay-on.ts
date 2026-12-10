@@ -9,7 +9,7 @@ import type { RouteSnapshot } from "@tnunamak/gozar";
 
 /**
  * "returning" is "Turning on again…"; "off-since" is "Off since <time>. <reason>" with one button;
- * "needs-you" is a step the owner must take. `routeId` is kept for the console's shape; the managed
+ * "needs-you" is a step the owner must take for an address that was on and stopped, or whose approval changed. `routeId` is kept for the console's shape; the managed
  * route has no id of its own to show, so it is null.
  */
 export type StayOnStatus =
@@ -78,6 +78,9 @@ function terminalOrLive(snapshot: RouteSnapshot | null, memory: AddressMemory, n
       const step = snapshot.step;
       // An approval asked again for a route the owner already approved: the library says why.
       const changed = step?.kind === "approve" && step.reason !== null && step.reason !== "first-time";
+      // "Needs you" is for an address that was on and stopped. A first turn-on that asks a step is the owner's own
+      // Turn on, still in progress: nothing is on yet, so nothing needs them again.
+      if (!changed && memory.lastOn === null) return { routeId, state: "off" };
       return { reason: changed ? "approval-changed" : "setup", routeId, state: "needs-you" };
     }
     case "down":

@@ -83,48 +83,51 @@ test("an unknown result and an address coming back are not the startup check", (
   assert.notEqual(remoteAccessWords(failed), "Checking what was left on…");
 });
 
-test("an approval names who can read the traffic, with the way's own name; no other step does", () => {
-  const disclosures = {
-    address: { canChange: true, conditions: [], ports: null, scope: "public", stability: "ephemeral" as const },
-    cost: { kind: "free" as const, summary: "Free" },
-    reach: "internet" as const,
-    tlsEndsAt: "unknown" as const,
-    transport: "https" as const,
-    readers: { provider: true, others: ["The relay operator"], metadata: ["The network"] },
-  } as unknown as NonNullable<Parameters<typeof step>[0]["disclosures"]>;
-  const route = { ...needsYou({ kind: "approve", reason: "first-time", disclosures }), way: { id: "maple:session", kind: "session", lifetime: "session", provider: "maple", words: { name: "Maple", reader: "Maple" } } } as unknown as ReturnType<typeof snapshot>;
+test("a first turn-on is the library's confirmation; a setup approval shows what it will do", () => {
+  const disclosures = { readers: { provider: true, others: [], metadata: [] } } as unknown as NonNullable<Parameters<typeof step>[0]["disclosures"]>;
+  const words = { title: "Turn on a temporary address?", body: "DataConnect will get a public web address.", help: null, support: "Sends to the local app" };
+  const facts = [{ id: "cost", label: "Cost", value: "Free", known: true }] as unknown as Parameters<typeof step>[0]["facts"];
+  const route = needsYou({ kind: "approve", reason: "first-time", disclosures, words, facts });
   const view = remoteAccessView(input({ state: stateOf(route) }));
   assert.ok(view.screen === "needs-you" && view.step);
   if (view.screen !== "needs-you" || !view.step) return;
-  assert.deepEqual(view.step.facts.at(-1), {
-    label: "Who can read your traffic",
-    value: "Maple; The relay operator. Connection details can be seen by: The network",
-  });
-  const unknown = stepView(step({ kind: "approve", reason: "first-time", disclosures: { ...disclosures, readers: { provider: null, others: [], metadata: [] } } }));
-  assert.deepEqual(unknown.facts.at(-1), { label: "Who can read your traffic", value: "Not known" });
-  const value = stepView(step({ kind: "value", disclosures }));
-  assert.equal(value.facts.some((fact) => fact.label === "Who can read your traffic"), false, "only an approval shows who can read");
+  assert.equal(view.headline, null, "the confirmation is headed by its own question");
+  assert.equal(view.step.confirm, true);
+  assert.equal(view.step.title, words.title);
+  assert.equal(view.step.body, words.body);
+  assert.equal(view.step.support, words.support);
+  assert.deepEqual(view.step.facts, [], "a confirmation shows no facts");
+  const changed = stepView(step({ kind: "approve", reason: "changed", disclosures, words, facts }));
+  assert.equal(changed.confirm, false, "an approval asked again because the way changed shows what changed");
+  assert.deepEqual(changed.facts, [{ label: "Cost", value: "Free" }]);
+  const setup = stepView(step({ kind: "approve", reason: "first-time", facts }));
+  assert.equal(setup.confirm, false);
+  assert.deepEqual(setup.facts, [{ label: "Cost", value: "Free" }]);
 });
 
-test("a way's row says who can read in the library's words for a person, and shows the name and description the library gives", () => {
-  const disclosures = {
-    address: { canChange: false, conditions: [], ports: null, scope: "the owner-managed origin", stability: "stable" as const },
-    cost: { kind: "free" as const, summary: "Free here." },
-    reach: "internet" as const,
-    tlsEndsAt: "unknown" as const,
-    transport: "https" as const,
-    readers: { provider: null, others: ["the owner-managed proxy"], metadata: [] },
-  } as unknown as NonNullable<ReturnType<typeof way>["disclosures"]>;
-  const own = way("own-address:session", "Your own address", {
-    disclosures,
-    words: { name: "Your own address", description: "Needs a web address you already use.", needs: null, reader: "The server behind your address" },
+test("a way's row says the library's four sentences in order, and keeps its technical text for support", () => {
+  const own = way("own-address:durable", "Your own address", {
+    words: {
+      name: "Your own address",
+      address: "You get an address that stays the same.",
+      cost: "It costs what your web host charges.",
+      needs: "Your web server must already be set up.",
+      readers: "Your web server can read it.",
+      confirm: null,
+      support: "Publishes through the owner-managed proxy",
+    },
   });
   const [row] = wayRows({ ways: [own], absent: [] }, undefined);
-  assert.equal(row!.readers, "the owner-managed proxy. The server behind your address may also be able to read it.");
-  assert.equal(row!.description?.includes(row!.name), false, "the name is said once");
-  const older = way("own-address:session", "Your own address", { disclosures, words: { name: "Your own address", description: null, needs: null, reader: null } });
-  assert.equal(wayRows({ ways: [older], absent: [] }, undefined)[0]!.readers,
-    "the owner-managed proxy. The service that carries your address may also be able to read it.", "a library without reader words");
+  assert.equal(row!.name, "Your own address");
+  assert.deepEqual(row!.sentences, [
+    "You get an address that stays the same.",
+    "It costs what your web host charges.",
+    "Your web server must already be set up.",
+    "Your web server can read it.",
+  ]);
+  assert.equal(row!.support, "Publishes through the owner-managed proxy");
+  const bare = way("lan:session", "This network", { words: { name: "This network", address: null, cost: null, needs: null, readers: null, confirm: null, support: null } as never });
+  assert.deepEqual(wayRows({ ways: [bare], absent: [] }, undefined)[0]!.sentences, [], "a missing sentence is left out");
 });
 
 test("an off route that carries an error says it in the owner's words and offers Turn on again", () => {

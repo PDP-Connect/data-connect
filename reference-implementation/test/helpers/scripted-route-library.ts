@@ -146,7 +146,7 @@ export function wayOf(id: string, patch: Partial<RouteWay> = {}): RouteWay {
     lifetime: "session",
     reach: "internet",
     steps: 1,
-    words: { description: null, name: id, needs: null, reader: null },
+    words: { name: id, address: null, cost: null, needs: null, readers: null, confirm: null, support: id },
     ...patch,
   };
 }

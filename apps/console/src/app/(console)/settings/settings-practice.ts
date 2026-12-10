@@ -34,17 +34,27 @@ export const settingsPracticeNames = [
 export type SettingsPracticeName = (typeof settingsPracticeNames)[number];
 
 // Inputs copy what the server answers: the relay library's status object (`route`) and its list of ways.
-type PracticeWay = { id: string; need: "internet" | "tailnet" | "lan"; name: string; description: string; needs: string | null; addressMayChange: boolean };
+type PracticeWay = {
+	id: string;
+	need: "internet" | "tailnet" | "lan";
+	name: string;
+	/** The library's four sentences for the way: what you get, cost, what must be on this computer, who can read. */
+	address: string;
+	cost: string;
+	needs: string;
+	readers: string;
+	addressMayChange: boolean;
+};
 const practiceWays: PracticeWay[] = [
-	{ id: "localhost-run:session", need: "internet", name: "Temporary address", description: "A free address on the internet that lasts until you turn it off or restart.", needs: null, addressMayChange: true },
-	{ id: "tailscale-funnel:attached", need: "internet", name: "Tailscale", description: "An address on the internet through your Tailscale account.", needs: "A free Tailscale account", addressMayChange: false },
-	{ id: "tailscale-private:attached", need: "tailnet", name: "Tailscale", description: "An address that works on your own devices.", needs: "A free Tailscale account", addressMayChange: false },
+	{ id: "localhost-run:session", need: "internet", name: "Temporary address", address: "You get a public web address for a quick test. It changes from time to time, and pages load slowly.", cost: "It is free and needs no account.", needs: "The ssh command must already be on this computer.", readers: "localhost.run carries everything that passes through and can read it.", addressMayChange: true },
+	{ id: "tailscale-funnel:attached", need: "internet", name: "Tailscale · public address", address: "You get a public web address that stays the same.", cost: "It is free and needs a Tailscale account.", needs: "Tailscale must already be installed and signed in on this computer, with Funnel allowed for your Tailscale network.", readers: "Tailscale carries everything that passes through but cannot read it. Only this computer can.", addressMayChange: false },
+	{ id: "tailscale-private:attached", need: "tailnet", name: "Tailscale · your Tailscale network", address: "You get an address that works only on devices in your Tailscale network, and it stays the same.", cost: "It needs a Tailscale account. Check your Tailscale plan for cost.", needs: "Tailscale must already be installed and signed in on this computer.", readers: "Only this computer can read what passes through. Anyone your Tailscale network allows can connect, and on a shared network that can include other people.", addressMayChange: false },
 ];
 const listedWay = (way: PracticeWay) => ({
 	id: way.id,
 	kind: "session" as const,
 	lifetime: "session" as const,
-	words: { name: way.name, description: way.description, needs: way.needs },
+	words: { name: way.name, address: way.address, cost: way.cost, needs: way.needs, readers: way.readers, confirm: null, support: null },
 	facts: [],
 	steps: 1,
 	asks: ["approve" as const],

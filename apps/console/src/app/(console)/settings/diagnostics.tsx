@@ -89,7 +89,7 @@ export function Diagnostics({ children, label = "Details", note, technicalOnly =
   return !technical && technicalOnly ? null : technical ? <div className="grid gap-2" data-diagnostics=""><h4>{label}</h4>{note ? <p>{note}</p> : null}{children}</div> : <div data-diagnostics=""><CopyButton label="Copy details for support" text={supportText(children)} /></div>;
 }
 
-function CopyButton({ label, text }: { label: string; text: string }) {
+export function CopyButton({ label, text }: { label: string; text: string }) {
   const [outcome, setOutcome] = useState<CopyOutcome | null>(null);
   const failure = outcome ? copyFailureLine(outcome) : null;
   return (

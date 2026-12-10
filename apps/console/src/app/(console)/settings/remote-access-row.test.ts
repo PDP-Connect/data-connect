@@ -25,8 +25,9 @@ test("an address that is on reads On with where it works", () => {
 test("a route being started reads Turning on", () => {
   assert.equal(remoteAccessWords(state(snapshot({ intent: "on", status: "starting" }))), "Turning on")
 })
-test("a route that waits for the owner reads Needs you, and one that is down reads Down", () => {
-  assert.equal(remoteAccessWords(state(needsYou({ kind: "approve" }))), "Needs you")
+test("a first turn-on that waits for the owner reads Turning on, and one that is down reads Down", () => {
+  assert.equal(remoteAccessWords(state(needsYou({ kind: "approve" }))), "Turning on")
+  assert.equal(remoteAccessWords(state(needsYou({ kind: "approve", reason: "first-time", disclosures: {} as never, words: { title: "Turn on a temporary address?", body: null, help: null, support: null } }))), "Turning on")
   assert.equal(remoteAccessWords(state(snapshot({ intent: "on", status: "down" }))), "Down")
 })
 test("a route being turned off reads Turning off; an unconfirmed close reads Needs you", () => {
