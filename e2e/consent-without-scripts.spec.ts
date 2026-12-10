@@ -169,6 +169,9 @@ function kindBoxes(page: Page, source: string) {
 
 /** Tick the types of data of a source one by one, as a page without scripts needs: the source's own box chooses none. */
 async function tickKinds(page: Page, source: string, leave: readonly string[] = []) {
+  // For its first second the page holds the lists of types out of sight, so a page whose scripts come at once never
+  // flashes them. A page with no script to run draws no frame for that second to pass, so let it pass here.
+  await page.waitForTimeout(1200)
   for (const box of await kindBoxes(page, source).all()) {
     if (!leave.includes((await box.getAttribute("value")) ?? "")) await box.check()
   }
