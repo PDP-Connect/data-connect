@@ -35,7 +35,8 @@ import {
 } from "./diagnostics.tsx";
 import { restartDataConnect } from "./failure-recovery.ts";
 import { canOpenOwnerPasswordWindowAction, requestOwnerPasswordWindowAction } from "./owner-password-first-setup-actions.ts";
-import { usePasswordWindow } from "./password-gate.ts";
+import { useOtherSignIns, usePasswordWindow } from "./password-gate.ts";
+import { showPasswordEffect } from "./other-sign-ins.ts";
 import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "./password-prompt.ts";
 import { isOpenThroughRoute } from "./remote-origin.ts";
 import { ERROR_MESSAGES, publicError } from "./reachability-errors.ts";
@@ -300,6 +301,8 @@ export function RemoteAccessSetting({
     };
   }, [passwordMissing, canOpenPasswordWindow]);
 
+  const otherSignIns = useOtherSignIns(passwordMissing && canSetPasswordHere === true);
+
   async function send<T>(path: string, body?: Record<string, unknown>): Promise<T> {
     const result = await request(path, body);
     if (!result.ok) throw new ReachabilityFailure(result);
@@ -537,7 +540,7 @@ export function RemoteAccessSetting({
               canSetPasswordHere === true ? (
                 <div className="grid gap-2 border-y border-border/70 py-3">
                   <p className="rr-g-text-body max-w-prose">{PASSWORD_PROMPT}</p>
-                  <p className="rr-g-text-body max-w-prose">{PASSWORD_EFFECT}</p>
+                  {showPasswordEffect(otherSignIns) ? <p className="rr-g-text-body max-w-prose">{PASSWORD_EFFECT}</p> : null}
                   <div className="flex flex-wrap gap-3">
                     <Button disabled={waiting} onClick={() => void setPassword()} tone="filled" type="button">
                       {CHOOSE_PASSWORD}

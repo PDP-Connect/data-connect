@@ -35,6 +35,11 @@ export interface OwnerPasswordWindowRequestState {
   purpose?: "initial_setup" | "change"
   revokeSessions?: boolean
   revokeReason?: "password_change" | "recovery"
+  /**
+   * What the console knew when it asked for the window: whether another browser or a command-line token is
+   * signed in. The window says that choosing a password signs those out only when this is not "no".
+   */
+  otherSignIns?: "yes" | "no" | "unknown"
 }
 
 const OWNER_REAUTH_TIMEOUT_MS = 120_000
@@ -271,6 +276,7 @@ export async function requestOwnerPasswordWindow(
     | {
         grantForRequestId?: number
         grantId?: string
+        otherSignIns?: "yes" | "no" | "unknown"
         purpose?: "initial_setup" | "change"
       }
     | number = {}
@@ -288,6 +294,7 @@ export async function requestOwnerPasswordWindow(
     if (typeof normalized.grantForRequestId === "number")
       state.grantForRequestId = normalized.grantForRequestId
     if (normalized.grantId) state.grantId = normalized.grantId
+    if (normalized.otherSignIns) state.otherSignIns = normalized.otherSignIns
     state.purpose =
       normalized.purpose ?? (normalized.grantId ? "change" : "initial_setup")
     await writeRequestState(

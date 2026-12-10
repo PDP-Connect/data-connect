@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict"
-import { mkdtemp, readdir, rm } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock, test } from "node:test"
@@ -22,6 +22,8 @@ let writerFailure: Error | null = null
 let reauthError: string | null = null
 // How the desktop answers an OS re-auth request.
 let reauthStatus = "skipped_linux_polkit_unverified"
+// What the owner's sign-ins are, as the console reads them; an Error is a read that fails.
+let signIns: Error | { enabled: boolean; sessions: { current: boolean }[]; bearers: unknown[] } = { enabled: true, sessions: [{ current: true }], bearers: [] }
 
 let loaded: Promise<{
   owner: OwnerPasswordActions
@@ -34,6 +36,15 @@ let loaded: Promise<{
 // test counts the request files they write.
 function loadActions() {
   loaded ??= (async () => {
+    mock.module("server-only", { namedExports: {} })
+    mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, {
+      namedExports: {
+        loadOwnerSessionInventory: async () => {
+          if (signIns instanceof Error) throw signIns
+          return signIns
+        },
+      },
+    })
     mock.module("next/cache", {
       namedExports: { revalidatePath: () => {} },
     })
@@ -207,6 +218,31 @@ test("the first-password window needs the verified local proof", async () => {
     `${window.files}`
   )
 })
+
+// The window is told whether another browser or token is signed in, so it says that choosing a password signs them out only then.
+for (const [label, inventory, told] of [
+  ["only this screen signed in", { enabled: true, sessions: [{ current: true }], bearers: [] }, "no"],
+  ["sign-in off", { enabled: false, sessions: [], bearers: [] }, "no"],
+  ["another browser signed in", { enabled: true, sessions: [{ current: true }, { current: false }], bearers: [] }, "yes"],
+  ["a command-line token signed in", { enabled: true, sessions: [{ current: true }], bearers: [{ id: "token" }] }, "yes"],
+  ["sign-ins that cannot be read", new Error("the server did not answer"), "unknown"],
+] as const) {
+  test(`the first-password window is asked for with "${told}" when ${label}`, async () => {
+    const { remote } = await loadActions()
+    signIns = inventory as typeof signIns
+    try {
+      const request = await onDesktop({ cookie: PROOF, platform: "darwin", proof: PROOF }, async () => {
+        const result = await remote.requestOwnerPasswordWindowAction()
+        const written = JSON.parse(await readFile(join(process.env.PDPP_DATA_DIR!, "owner-password-window-request.json"), "utf8"))
+        return { result, written }
+      })
+      assert.deepEqual(request.result.result, { ok: true })
+      assert.deepEqual(request.result.written, { otherSignIns: told, purpose: "initial_setup", requestId: 1 })
+    } finally {
+      signIns = { enabled: true, sessions: [{ current: true }], bearers: [] }
+    }
+  })
+}
 
 // A failed request writer throws an error with a file path and an operating-system code in it. The page must get
 // words for the person; the error goes to the server log.

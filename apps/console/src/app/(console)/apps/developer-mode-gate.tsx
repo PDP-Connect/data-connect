@@ -27,3 +27,10 @@ export function DeveloperModeRequestLink() {
   if (!enabled) return null;
   return <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/request">Developer request tool</Link>;
 }
+
+/** The way into the Grant packages page, which is for developers: nothing is drawn until Developer mode is on. */
+export function DeveloperModePackagesLink() {
+  const enabled = useDeveloperMode();
+  if (!enabled) return null;
+  return <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/grant-packages">Packages</Link>;
+}

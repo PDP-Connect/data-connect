@@ -28,13 +28,14 @@ import { resolveConsentDemoState } from "@/components/consent-screen/consent-scr
 import type {
   ConsentActionResult,
   ConsentDecision,
-  ConsentScreenModel,
 } from "@/components/consent-screen/consent-screen-model.ts";
 import { acceptConsentChallenge, rejectConsentChallenge } from "./actions.ts";
 import { acceptConsentForm, denyConsentForm } from "./form-actions.ts";
 import { pickerSources, pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
+import { navTrail } from "@/app/(console)/components/navigation-trail.ts";
 import { TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { loadChallenge } from "./load-challenge.ts";
+import { TechnicalRequest } from "./technical-request.tsx";
 
 // A consent decision is per-request and carries the requesting client's
 // identity; it must never be indexed, cached, or followed.
@@ -143,10 +144,8 @@ export default async function ConsentPage({
   const consentHref = `/consent?challenge=${encodeURIComponent(challenge)}`;
   if (params.technical === "1") {
     return (
-      <TechnicalPage title="Technical details" trail={[{ href: consentHref, label: "Permission request" }, { label: "Technical details" }]}>
-        <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-3 text-xs">
-          {JSON.stringify({ ...presentedModel, sources: pickerSources(presentedModel.sources) }, null, 2)}
-        </pre>
+      <TechnicalPage title="Technical details" trail={navTrail("/apps", { href: consentHref, label: "Permission request" }, { label: "Technical details" })}>
+        <TechnicalRequest value={{ ...presentedModel, sources: pickerSources(presentedModel.sources) }} />
       </TechnicalPage>
     );
   }

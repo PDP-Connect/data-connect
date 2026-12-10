@@ -50,7 +50,8 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="My sign-in" trail={settingsTrail("My sign-in")}>
         {yourName !== undefined ? (
-          <RowGroup id="your-name" label="Your name">
+          // The textbox's own label says "Your name"; a heading over it would print it twice.
+          <RowGroup id="your-name">
             <YourNameSetting name={yourName} save={saveYourName} />
           </RowGroup>
         ) : null}

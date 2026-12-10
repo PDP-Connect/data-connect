@@ -1,0 +1,12 @@
+/* Copyright The PDP-Connect Contributors
+   SPDX-License-Identifier: Apache-2.0 */
+
+.request {
+  margin: 0;
+  padding: var(--scale-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: var(--scale-1) solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--muted);
+}

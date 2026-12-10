@@ -169,9 +169,6 @@ function kindBoxes(page: Page, source: string) {
 
 /** Tick the types of data of a source one by one, as a page without scripts needs: the source's own box chooses none. */
 async function tickKinds(page: Page, source: string, leave: readonly string[] = []) {
-  // For its first second the page holds the lists of types out of sight, so a page whose scripts come at once never
-  // flashes them. A page with no script to run draws no frame for that second to pass, so let it pass here.
-  await page.waitForTimeout(1200)
   for (const box of await kindBoxes(page, source).all()) {
     if (!leave.includes((await box.getAttribute("value")) ?? "")) await box.check()
   }
@@ -226,6 +223,44 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       expect(callback.searchParams.get("state")).toBe(request.state)
       expect(Boolean(callback.searchParams.get("code")), "a code was issued").toBe(true)
       expect(callback.searchParams.has("error")).toBe(false)
+    })
+
+    test("on first paint the types of data and Allow are drawn, and Allow works only while they are", async ({ page }) => {
+      const request = await pendingRequest(session, `app first paint, ${mode}`)
+      // Read the page as soon as it is parsed, before anything has had a second to change it.
+      await page.goto(`${BASE}${request.path}`, { waitUntil: "domcontentloaded" })
+      const seen = await page.evaluate(() => {
+        // Not hidden by what a style can do to a page before its scripts run: visibility, opacity, or an animation of either.
+        const unhidden = (element: Element) => {
+          const style = getComputedStyle(element)
+          return style.visibility === "visible" && Number(style.opacity) === 1 && element.getAnimations().length === 0
+        }
+        // A box is drawn if it has size and neither it nor any row around it is hidden. A wrapper may have no box of its own.
+        const drawn = (element: Element) => {
+          const box = element.getBoundingClientRect()
+          if (box.width <= 0 || box.height <= 0) return false
+          for (let node: Element | null = element; node; node = node.parentElement) if (!unhidden(node)) return false
+          return true
+        }
+        const allow = [...document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Allow")
+        if (!allow) return null
+        // elementFromPoint reads only what is in view.
+        allow.scrollIntoView({ block: "center" })
+        const at = allow.getBoundingClientRect()
+        return {
+          kinds: [...document.querySelectorAll('input[type="checkbox"][name="stream"]')].map(drawn),
+          allowDrawn: drawn(allow),
+          allowOperable: !allow.disabled,
+          pointerReachesAllow: document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2) === allow,
+        }
+      })
+      expect(seen, "the page has an Allow button").not.toBeNull()
+      expect(seen!.kinds.length, "the source offers several types of data").toBeGreaterThan(1)
+      expect(seen!.kinds.every(Boolean), "every type of data is drawn as served").toBe(true)
+      expect(seen!.allowDrawn, "Allow is drawn as served").toBe(true)
+      expect(seen!.pointerReachesAllow, "the pointer reaches Allow").toBe(true)
+      // Allow may be pressed, or tabbed to, only while the types it sends are in view.
+      expect(!seen!.allowOperable || (seen!.allowDrawn && seen!.kinds.every(Boolean)), "Allow is operable only when the types are drawn").toBe(true)
     })
 
     test("what the app is granted is exactly the types of data the person left ticked", async ({ context, page }) => {

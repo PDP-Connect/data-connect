@@ -69,6 +69,67 @@ test("the desktop app can set the missing password before remote access is avail
   }
 })
 
+const SIGN_OUT_SENTENCE = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access."
+
+/** The password step with the console route's answer about other sign-ins replaced by `answer`. */
+async function passwordStepSaying(answer: (() => Promise<Response>) | "never") {
+  const realFetch = globalThis.fetch
+  const asked: string[] = []
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    asked.push(String(input))
+    return answer === "never" ? new Promise<Response>(() => undefined) : answer()
+  }) as typeof fetch
+  passwordWindowAvailable = true
+  const screen = await mount(false)
+  await act(async () => { await Promise.resolve(); await Promise.resolve() })
+  return { screen, asked, restore: () => { globalThis.fetch = realFetch } }
+}
+const said = (otherSignIns: unknown) => async () => Response.json({ otherSignIns })
+
+test("on a fresh install the password step says only what the password is for", async () => {
+  const { screen, asked, restore } = await passwordStepSaying(said("no"))
+  try {
+    const text = screen.container.textContent ?? ""
+    assert.deepEqual(asked, ["/api/other-sign-ins"])
+    assert.ok(text.includes("An app may ask for this password when you sign in."))
+    assert.ok(!text.includes(SIGN_OUT_SENTENCE), text)
+    assert.ok(!/command-line tokens/.test(text), text)
+    assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
+  } finally {
+    restore()
+    await screen.stop()
+  }
+})
+
+test("the password step says other sign-ins end when another browser or token is signed in, or when that cannot be read", async () => {
+  for (const [name, answer] of [
+    ["yes", said("yes")],
+    ["a read the server refused", async () => new Response("no", { status: 500 })],
+    ["an answer of another shape", said("maybe")],
+    ["a read that fails", async () => { throw new Error("offline") }],
+  ] as const) {
+    const { screen, restore } = await passwordStepSaying(answer)
+    try {
+      assert.ok((screen.container.textContent ?? "").includes(SIGN_OUT_SENTENCE), name)
+    } finally {
+      restore()
+      await screen.stop()
+    }
+  }
+})
+
+test("while the answer about other sign-ins is on its way the step shows no sentence about them", async () => {
+  const { screen, restore } = await passwordStepSaying("never")
+  try {
+    const text = screen.container.textContent ?? ""
+    assert.ok(text.includes("An app may ask for this password when you sign in."))
+    assert.ok(!text.includes(SIGN_OUT_SENTENCE))
+  } finally {
+    restore()
+    await screen.stop()
+  }
+})
+
 test("a browser gets directions to the desktop app instead of a dead-end password button", async () => {
   passwordWindowAvailable = false
   const screen = await mount(false)
