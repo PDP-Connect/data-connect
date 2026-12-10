@@ -86,6 +86,7 @@ const exchanger = {
 const ENV = { TEST_PROVIDER_CLIENT_ID: "test-provider-client-id", TEST_PROVIDER_CLIENT_SECRET: "test-provider-client-secret" };
 const previousEnv = new Map(Object.keys(ENV).map((key) => [key, process.env[key]]));
 let world: PeopleWorld;
+let remoteAccessOn = false;
 let uninstall: () => void = () => undefined;
 before(async () => {
   Object.assign(process.env, ENV);
@@ -93,6 +94,7 @@ before(async () => {
   uninstall = await installReleasesForServer([MANIFEST as Record<string, unknown>]);
   world = await startPeopleWorld({
     providerAuth: { configuredConnectorKeys: ["test-provider"], exchanger: exchanger as never },
+    reachableFromOutside: () => remoteAccessOn,
   });
   await registerConnector(MANIFEST);
 });
@@ -343,4 +345,55 @@ test("AS POST /_ref/connectors/:connectorId/provider-auth-claim", async () => {
   assert.equal(replay.status, 400);
   assert.equal(exchangedCodes.length, exchangedBefore + 1, "nothing was exchanged again");
   assert.deepEqual(await connectionsOf("A"), aAfter, "A's list did not change again");
+});
+
+test("a provider return with no session is refused with the remote-access reason while remote access is on", async () => {
+  accountFor.tok_codeAfterRemote = "acct_after_remote_for_A";
+  const state = await authorizationFor("A");
+  const aBefore = await connectionsOf("A");
+  const exchangedBefore = exchangedCodes.length;
+  const claim = () =>
+    json("/_ref/connectors/test-provider/provider-auth-claim", {
+      headers: { Cookie: world.people.A.sessionCookie },
+      method: "POST",
+    });
+
+  // The system browser on this computer returns with no session, but a relay may be carrying outside callers, so
+  // nothing can be proven. The page says why and what to do, nothing is held, and the sign-in stays alive.
+  remoteAccessOn = true;
+  try {
+    const refused = await json(`/_ref/provider-auth/callback?code=codeRemoteOn&state=${state}`);
+    assert.equal(refused.status, 403, JSON.stringify(refused.body));
+    assert.equal(refused.body?.error?.code, "provider_auth_remote_access_on");
+    assert.match(String(refused.body?.error?.message), /turn off remote access in DataConnect Settings/);
+    assert.match(String(refused.body?.error?.message), /turn remote access back on/);
+    assert.equal(exchangedCodes.length, exchangedBefore, "a refused return exchanges nothing");
+    assert.deepEqual(await connectionsOf("A"), aBefore, "nothing was saved");
+
+    // A return from elsewhere keeps the old words: remote access is not the reason it is refused.
+    const elsewhere = await json(`/_ref/provider-auth/callback?code=codeRemoteOn&state=${state}`, {
+      headers: { "X-Forwarded-For": "203.0.113.7" },
+    });
+    assert.equal(elsewhere.status, 403);
+    assert.equal(elsewhere.body?.error?.code, "provider_auth_session_mismatch");
+
+    // The window that started the sign-in is told the same, once, and nothing is held for it to claim.
+    const told = await claim();
+    assert.equal(told.status, 200, JSON.stringify(told.body));
+    assert.equal(told.body?.claimed, false);
+    assert.equal(told.body?.blocked, "remote_access_on");
+    assert.match(String(told.body?.message), /turn off remote access in DataConnect Settings/);
+    assert.equal((await claim()).body?.blocked, undefined, "the reason is shown once");
+  } finally {
+    remoteAccessOn = false;
+  }
+
+  // The state was kept: with remote access off, the same sign-in is held for A and then finishes under A.
+  const held = await json(`/_ref/provider-auth/callback?code=codeAfterRemote&state=${state}`);
+  assert.equal(held.status, 200, JSON.stringify(held.body));
+  assert.match(String(held.body), /Almost done/);
+  const finished = await claim();
+  assert.equal(finished.status, 201, JSON.stringify(finished.body));
+  assert.deepEqual(exchangedCodes.slice(exchangedBefore), ["codeAfterRemote"]);
+  assert.ok((await connectionsOf("A")).some((connection) => connection.includes("acct_after_remote_for_A")));
 });

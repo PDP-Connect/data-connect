@@ -1639,10 +1639,13 @@ export async function initiateProviderAuthorization(connectorId: string): Promis
 }
 
 export interface ProviderAuthClaimResponse {
+  /** Set with `message` when the provider's return was refused because remote access is on. */
+  blocked?: string;
   /** False when this session has no sign-in waiting; otherwise the sign-in finished and its connections exist. */
   claimed?: boolean;
   connections?: { connection_id: string }[];
   connector_id: string;
+  message?: string;
 }
 
 /**

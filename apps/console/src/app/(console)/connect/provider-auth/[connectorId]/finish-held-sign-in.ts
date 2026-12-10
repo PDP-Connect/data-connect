@@ -24,7 +24,12 @@ export async function finishHeldSignIn(
 ): Promise<HeldSignInOutcome> {
   try {
     const answer = await deps.claim(connectorId);
-    return answer.claimed === false ? { kind: "nothing_waiting" } : { kind: "connected" };
+    if (answer.claimed === false) {
+      return answer.blocked && answer.message
+        ? { kind: "failed", message: answer.message }
+        : { kind: "nothing_waiting" };
+    }
+    return { kind: "connected" };
   } catch (err) {
     deps.rethrowControlFlow(err);
     return { kind: "failed", message: err instanceof Error ? err.message : "The sign-in could not be finished." };

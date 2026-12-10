@@ -34,6 +34,15 @@ test("with no sign-in waiting, the page loads as it did and nothing is connected
   assert.deepEqual(outcome, { kind: "nothing_waiting" });
 });
 
+test("a return refused because remote access is on tells the person what to do", async () => {
+  const message = "Remote access is on. Turn off remote access in DataConnect Settings, connect the account, then turn it back on.";
+  const outcome = await finishHeldSignIn("test-provider", {
+    claim: (connectorId) => Promise.resolve({ blocked: "remote_access_on", claimed: false, connector_id: connectorId, message }),
+    rethrowControlFlow: noControlFlow,
+  });
+  assert.deepEqual(outcome, { kind: "failed", message });
+});
+
 test("a sign-in that could not be finished says why instead of loading the page as if nothing happened", async () => {
   const outcome = await finishHeldSignIn("test-provider", {
     claim: () => Promise.reject(new Error("The provider refused the code.")),

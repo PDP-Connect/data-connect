@@ -171,6 +171,11 @@ export interface PendingAuthEntry {
    */
   readonly heldCode?: string | null;
   /**
+   * Set when the provider's return was refused only because remote access is on (it came from this device, but
+   * with a relay or LAN-wide bind nothing can be proven to). The claim reports it, so the app can say why.
+   */
+  readonly refusedForRemoteAccess?: boolean;
+  /**
    * The exact `redirect_uri` sent to the provider's authorization endpoint
    * in `initiateAuthorization`. The callback recomputes a redirect_uri from
    * its own request (`buildCallbackRedirectUri`) and must match this stored
@@ -189,6 +194,15 @@ export interface PendingAuthStore {
   delete: (stateToken: string) => void;
   get: (stateToken: string) => PendingAuthEntry | null;
   put: (stateToken: string, entry: PendingAuthEntry) => void;
+  /**
+   * Whether this session has an unexpired sign-in of this connector whose return was refused because remote access
+   * is on. Answers once: the mark is cleared, so the reason is shown once and not on every later look.
+   */
+  takeRefusedForRemoteAccess: (match: {
+    connectorId: string;
+    now: string;
+    ownerSessionIdHash: string | null;
+  }) => boolean;
   /**
    * Removes and returns the unexpired sign-in of this connector, started by this session, whose return is waiting
    * to be claimed. The read and the removal are one step, so two claims never finish the same sign-in.
@@ -212,6 +226,21 @@ export function createInProcessPendingAuthStore(): PendingAuthStore {
     },
     put(stateToken, entry) {
       map.set(stateToken, entry);
+    },
+    takeRefusedForRemoteAccess({ connectorId, now, ownerSessionIdHash }) {
+      let taken = false;
+      for (const [stateToken, entry] of map) {
+        if (
+          entry.refusedForRemoteAccess &&
+          entry.connectorId === connectorId &&
+          entry.ownerSessionIdHash === ownerSessionIdHash &&
+          entry.expiresAt >= now
+        ) {
+          map.set(stateToken, { ...entry, refusedForRemoteAccess: false });
+          taken = true;
+        }
+      }
+      return taken;
     },
     takeHeld({ connectorId, now, ownerSessionIdHash }) {
       for (const [stateToken, entry] of map) {
@@ -339,6 +368,13 @@ export interface MountRefProviderAuthContext {
    * relay may be carrying remote callers in. The same answer every owner gate asks when the install has no password.
    */
   requestIsFromThisDevice: (req: unknown) => boolean;
+  /**
+   * True for a request from this device that is refused as one only because remote access is on: a loopback
+   * connection whose headers all say so, while a relay or LAN-wide bind may be carrying outside callers.
+   */
+  requestWouldBeFromThisDeviceWithoutRemoteAccess: (req: unknown) => boolean;
+  /** Whether remote access is on right now, from the server's own reachability state, never from a request. */
+  remoteAccessIsOn: () => boolean;
   requireOwnerSession: MiddlewareHandler;
   resolveCallbackBaseUrl: (req: unknown) => string;
   /**
@@ -771,15 +807,45 @@ async function rejectWithSessionMismatch(
   return "rejected";
 }
 
+const REMOTE_ACCESS_REFUSAL =
+  "Remote access is on, so DataConnect cannot tell that this sign-in came from your own computer, and nothing was saved. To connect this account, turn off remote access in DataConnect Settings, connect the account, then turn remote access back on.";
+
+/**
+ * The provider's return carries no session and looks like it came from this device, but remote access is on, so it
+ * cannot be told from someone else's. Nothing is held and the state is kept. The sign-in is marked, so the window
+ * that started it can say the same thing the page does.
+ */
+async function rejectForRemoteAccess(
+  ctx: MountRefProviderAuthContext,
+  res: RouteResponse,
+  stateToken: string,
+  pending: PendingAuthEntry
+): Promise<"rejected"> {
+  if (stateToken) {
+    ctx.pendingAuthStore.put(stateToken, { ...pending, refusedForRemoteAccess: true });
+  }
+  await emitCallbackAudit(ctx, res, {
+    connectorId: pending.connectorId,
+    error: errWithCode("provider_auth_remote_access_on"),
+    failureReason: "remote_access_on",
+    outcome: "failed",
+    ownerSubjectId: pending.ownerSubjectId,
+  });
+  ctx.pdppError(res, 403, "provider_auth_remote_access_on", REMOTE_ACCESS_REFUSAL);
+  return "rejected";
+}
+
 /**
  * How the request that carries the provider's return relates to the session that started the sign-in:
  * - `own`: it is that session (or the install has no sign-in at all);
  * - `absent`: it carries no session but comes from this device, as the system browser a desktop app opens does;
+ * - `remote_access`: it carries no session and looks like this device, but remote access is on, so nothing can be
+ *   proven. It finishes nothing, and its refusal says why and what to do;
  * - `other`: anything else, which finishes nothing. That is another person's session, and also a return with no
  *   session from anywhere but this device: a person elsewhere cannot reach this device, so a link passed to
  *   them (who completes it in a browser with no session) cannot be held for the sender to claim.
  */
-type SessionRelation = "absent" | "other" | "own";
+type SessionRelation = "absent" | "other" | "own" | "remote_access";
 
 async function relateSession(
   ctx: MountRefProviderAuthContext,
@@ -790,7 +856,13 @@ async function relateSession(
   if (!pending || hash === pending.ownerSessionIdHash) {
     return "own";
   }
-  return hash === null && ctx.requestIsFromThisDevice(req) ? "absent" : "other";
+  if (hash !== null) {
+    return "other";
+  }
+  if (ctx.requestIsFromThisDevice(req)) {
+    return "absent";
+  }
+  return ctx.requestWouldBeFromThisDeviceWithoutRemoteAccess(req) ? "remote_access" : "other";
 }
 
 async function rejectWithStateExpired(
@@ -885,6 +957,9 @@ async function validateCallbackStateAndCode(
   // Before anything reads or consumes the state: only the starting session, or a return with no session on this
   // same device, may touch this sign-in. The latter is checked like any other and then held (see `holdCode`).
   const relation = await relateSession(ctx, req, pending);
+  if (pending && relation === "remote_access") {
+    return rejectForRemoteAccess(ctx, res, params.stateToken ?? "", pending);
+  }
   if (pending && relation === "other") {
     return rejectWithSessionMismatch(ctx, res, pending);
   }
@@ -1273,13 +1348,17 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
       let started: PendingAuthEntry | null = null;
       try {
         const now = ctx.now ? ctx.now() : new Date().toISOString();
-        const held = ctx.pendingAuthStore.takeHeld({
-          connectorId,
-          now,
-          ownerSessionIdHash: await ctx.getOwnerSessionIdHash(req),
-        });
+        const ownerSessionIdHash = await ctx.getOwnerSessionIdHash(req);
+        const held = ctx.pendingAuthStore.takeHeld({ connectorId, now, ownerSessionIdHash });
         if (!held) {
-          res.status(200).json({ claimed: false, connector_id: connectorId, object: "provider_auth_claim" });
+          const marked = ctx.pendingAuthStore.takeRefusedForRemoteAccess({ connectorId, now, ownerSessionIdHash });
+          const blocked = marked && ctx.remoteAccessIsOn();
+          res.status(200).json({
+            claimed: false,
+            connector_id: connectorId,
+            ...(blocked ? { blocked: "remote_access_on", message: REMOTE_ACCESS_REFUSAL } : {}),
+            object: "provider_auth_claim",
+          });
           return;
         }
         const { entry, stateToken } = held;

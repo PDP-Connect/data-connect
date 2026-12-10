@@ -7161,7 +7161,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
       forwardedPublicOrigin(req as Parameters<typeof forwardedPublicOrigin>[0]) !== null,
     pdppError,
     pendingAuthStore,
+    remoteAccessIsOn: reachableFromOutside,
     requestIsFromThisDevice,
+    requestWouldBeFromThisDeviceWithoutRemoteAccess: (req: unknown) =>
+      getReachabilityRequestContext(req as Parameters<typeof getReachabilityRequestContext>[0])
+        ?.localButForRemoteAccess === true,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     // The callback URL lives on the AS app (/_ref/provider-auth/callback).
     resolveCallbackBaseUrl: (req: unknown) => {

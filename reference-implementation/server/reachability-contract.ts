@@ -83,6 +83,13 @@ export interface ReachabilityRequestContext {
    * Absent on a request that never passed through `evaluateReachabilityRequest`.
    */
   readonly reachableFromOutside?: boolean
+  /**
+   * Whether the request would have been proven to come from this device had the server not been reachable
+   * from outside: a loopback connection whose headers all say so, arriving while a relay or LAN-wide bind
+   * may be carrying outside callers. Lets a refusal say that remote access is the reason. Absent on a request
+   * that never passed through `evaluateReachabilityRequest`.
+   */
+  readonly localButForRemoteAccess?: boolean
 }
 
 export { REACHABILITY_REQUEST_CONTEXT }
@@ -777,6 +784,7 @@ export function evaluateReachabilityRequest(
 ): ReachabilityResponseDecision | null {
   const outside = reachableFromOutside()
   const provenLocal = isProvenLocalRequest(req, outside)
+  const localButForRemoteAccess = outside && isProvenLocalRequest(req, false)
   discardUntrustedForwardedHeaders(req, contract)
   const publishedOrigin = publishedOrigins ? publishedOriginForRequest(req, contract, publishedOrigins()) : null
   attachReachabilityRequestContext(req, {
@@ -785,6 +793,7 @@ export function evaluateReachabilityRequest(
     provenLocal,
     publishedOrigin,
     reachableFromOutside: outside,
+    localButForRemoteAccess,
   })
   if (hosted && !publishedOrigin && !isAllowedRequestHost(req, contract)) {
     return {

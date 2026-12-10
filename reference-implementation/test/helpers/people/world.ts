@@ -666,6 +666,8 @@ export interface PeopleWorldOptions {
 	readonly autostartStore?: NonNullable<Parameters<typeof startServer>[0]>["autostartStore"];
 	readonly appConfigStore?: NonNullable<Parameters<typeof startServer>[0]>["appConfigStore"];
 	readonly reachability?: NonNullable<Parameters<typeof startServer>[0]>["reachability"];
+	/** Whether the server may be reachable from outside right now; a test turns remote access on and off with it. */
+	readonly reachableFromOutside?: () => boolean;
 	readonly connectorInstallService?: NonNullable<Parameters<typeof startServer>[0]>["connectorInstallService"];
 	readonly credentialCaptureTest?: boolean;
 	/** Quiesce unrelated evidence writers before this world seeds data for byte-for-byte route replay. */
@@ -814,6 +816,7 @@ export async function startPeopleWorld(
 				}
 			: {}),
 		...(options.reachability ? { reachability: options.reachability } : {}),
+		...(options.reachableFromOutside ? { reachableFromOutside: options.reachableFromOutside } : {}),
 		...(options.connectorInstallService ? { connectorInstallService: options.connectorInstallService } : {}),
 		...(options.appConfigStore ? { appConfigStore: options.appConfigStore } : {}),
 		...(options.autostartStore ? { autostartStore: options.autostartStore } : {}),
