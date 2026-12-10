@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption } from "@pdpp/brand-react";
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { readPersonLanguage } from "../../../../history/server-day.ts";
 import { navTrail } from "../../../../components/navigation-trail.ts";
@@ -217,16 +218,16 @@ function StreamHealthUnavailable({
           </span>
         }>
       <div className="border-border/70 border-y py-4">
-        <p className="pdpp-caption text-foreground">
+        <Caption as="p" className="text-foreground">
           Couldn’t check what arrived for {kind}.
-        </p>
-        <p className="pdpp-caption mt-2 text-muted-foreground">
+        </Caption>
+        <Caption as="p" className="mt-2 text-muted-foreground">
           Open{" "}
           <Link className="underline underline-offset-2" href={`/data-sources/${encodeURIComponent(connectionId)}`}>
             this data source
           </Link>{" "}
           to see what it has now.
-        </p>
+        </Caption>
       </div>
       </TechnicalPage>
     </RecordroomShellWithPalette>

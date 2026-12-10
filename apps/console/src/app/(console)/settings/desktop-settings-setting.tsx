@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption } from "@pdpp/brand-react"
 import { useState } from "react"
 import { cn } from "@/lib/utils.ts"
 import { Button } from "../components/button.tsx"
@@ -158,9 +159,9 @@ export function DesktopSettingsSetting({
     <div className="grid gap-3">
       {loadState === "loading" ? (
         <BoundedLoading>
-          <p className="pdpp-caption text-muted-foreground" data-testid="desktop-settings-checking" role="status">
+          <Caption as="p" className="text-muted-foreground" data-testid="desktop-settings-checking" role="status">
             Checking…
-          </p>
+          </Caption>
         </BoundedLoading>
       ) : null}
       {loadState === "failed" ? (
@@ -186,7 +187,7 @@ export function DesktopSettingsSetting({
             type="checkbox"
           />
           <span className="grid gap-1">
-            <span className="pdpp-caption font-medium text-foreground">
+            <Caption className="font-medium text-foreground">
               Launch at login
               {autostartStateKnown && autostartApplying ? (
                 <span
@@ -196,11 +197,11 @@ export function DesktopSettingsSetting({
                   Applying…
                 </span>
               ) : null}
-            </span>
-            <span className="pdpp-caption text-muted-foreground">
+            </Caption>
+            <Caption className="text-muted-foreground">
               Start DataConnect automatically when you sign in to this computer.
               {autostartStateKnown ? " Off by default." : null}
-            </span>
+            </Caption>
           </span>
         </label>
         {autostartNotReported ? (
@@ -231,13 +232,13 @@ export function DesktopSettingsSetting({
             type="checkbox"
           />
           <span className="grid gap-1">
-            <span className="pdpp-caption font-medium text-foreground">
+            <Caption className="font-medium text-foreground">
               Start minimized
-            </span>
-            <span className="pdpp-caption text-muted-foreground">
+            </Caption>
+            <Caption className="text-muted-foreground">
               Start with the window hidden at startup. DataConnect keeps
               running in the tray; open it from there. Off by default.
-            </span>
+            </Caption>
           </span>
         </label>
       </div>
@@ -257,14 +258,14 @@ export function DesktopSettingsSetting({
             type="checkbox"
           />
           <span className="grid gap-1">
-            <span className="pdpp-caption font-medium text-foreground">
+            <Caption className="font-medium text-foreground">
               Keep running when the window is closed
-            </span>
-            <span className="pdpp-caption text-muted-foreground">
+            </Caption>
+            <Caption className="text-muted-foreground">
               Closing the window hides it to the tray instead of quitting.
               DataConnect and its data sources stay active; quit
               from the tray menu to stop them. On by default.
-            </span>
+            </Caption>
           </span>
         </label>
       </div>

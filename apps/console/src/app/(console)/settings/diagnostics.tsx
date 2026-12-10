@@ -4,6 +4,7 @@
 // Plain-words errors with the raw code one click away, and the collapsed
 // Details block that holds host internals. Everything inside `Diagnostics`
 // may show codes and flags; nothing outside it may.
+import { Caption } from "@pdpp/brand-react";
 import { createContext, isValidElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { type CopyOutcome, copyFailureLine, copyText } from "./copy-text.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -164,9 +165,9 @@ function StatePathsFix({ recover }: { recover: Recover }) {
       {report === null || (fixable && !failed) ? <p className="rr-g-text-body text-muted-foreground" role="status">Repairing folder permissions…</p> : null}
       {unfixable.length > 0 ? (
         <div className="grid gap-2">
-          <p className="pdpp-caption">
+          <Caption as="p">
             DataConnect can't change who can write to {unfixable.length === 1 ? "this folder" : "these folders"}. Remove write access for other accounts from {unfixable.length === 1 ? "it" : "each one"}, then try again.
-          </p>
+          </Caption>
           <ul className="grid gap-1">
             {unfixable.map((item) => (
               <li key={item.path}>
@@ -176,8 +177,8 @@ function StatePathsFix({ recover }: { recover: Recover }) {
           </ul>
         </div>
       ) : null}
-      {report === "unavailable" ? <p className="pdpp-caption">DataConnect couldn't tell which folder needs repair. Check the DataConnect data folder and the folders above it, then try again.</p> : null}
-      {failed ? <p className="pdpp-caption">Couldn't change the permissions.</p> : null}
+      {report === "unavailable" ? <Caption as="p">DataConnect couldn't tell which folder needs repair. Check the DataConnect data folder and the folders above it, then try again.</Caption> : null}
+      {failed ? <Caption as="p">Couldn't change the permissions.</Caption> : null}
       {(unfixable.length > 0 && !fixable) || report === "unavailable" || failed ? (
         <div>
           <Button tone="outlined" onClick={() => void (failed && fixable ? repair() : onRefresh())} type="button">

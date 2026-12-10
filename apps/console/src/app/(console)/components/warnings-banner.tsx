@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption, Eyebrow } from "@pdpp/brand-react";
 import { formatCount } from "@pdpp/display/plain-words";
 import type { CanonicalReadWarning } from "../lib/read-envelope.ts";
 
@@ -29,10 +30,10 @@ export function WarningsBanner({ warnings }: { warnings: CanonicalReadWarning[] 
       className="mb-4 rounded-md border border-warning/40 bg-warning-tint px-3 py-2"
       role="status"
     >
-      <p className="pdpp-eyebrow mb-1 text-warning">
+      <Eyebrow as="p" className="mb-1 text-warning">
         {hasMultipleWarnings ? `${formatCount(warnings.length, "en-US")} read warnings` : "Read warning"}
-      </p>
-      <ul className="pdpp-caption space-y-0.5">
+      </Eyebrow>
+      <Caption as="ul" className="space-y-0.5">
         {warnings.map((w) => (
           <li className="text-foreground" key={warningKey(w)}>
             <code className="font-mono text-warning">{w.code}</code>
@@ -46,7 +47,7 @@ export function WarningsBanner({ warnings }: { warnings: CanonicalReadWarning[] 
             {w.message ? <span className="text-muted-foreground"> — {w.message}</span> : null}
           </li>
         ))}
-      </ul>
+      </Caption>
     </div>
   );
 }
