@@ -7,8 +7,10 @@ import { test } from "node:test";
 import {
   classifyStreamReachFailure,
   STREAM_REACH_REASONS,
+  STREAM_SIGNED_OUT_MESSAGE,
   type StreamReachReason,
   sanitizeStreamReachReason,
+  streamEndedBySignOut,
 } from "./stream-reach-diagnostics.ts";
 
 const RECOVERY_WORDS_RE = /connected|recovered|success/i;
@@ -120,4 +122,15 @@ test("sanitizeStreamReachReason clamps unknown/hostile values to unknown", () =>
   for (const value of hostile) {
     assert.equal(sanitizeStreamReachReason(value), "unknown" satisfies StreamReachReason);
   }
+});
+
+test("an attached stream whose probe answers 401 has ended by sign-out; any other answer has not", () => {
+  assert.equal(streamEndedBySignOut({ probeStatus: 401 }), true);
+  for (const probeStatus of [200, 409, 410, 500, 503]) {
+    assert.equal(streamEndedBySignOut({ probeStatus }), false, `status ${probeStatus}`);
+  }
+  // An unreachable server is a network blip, not a sign-out.
+  assert.equal(streamEndedBySignOut({ probeError: true, probeStatus: null }), false);
+  assert.match(STREAM_SIGNED_OUT_MESSAGE, /signed out/);
+  assert.doesNotMatch(STREAM_SIGNED_OUT_MESSAGE, RECOVERY_WORDS_RE);
 });

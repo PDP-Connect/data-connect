@@ -136,7 +136,13 @@ import {
   retryPlan,
   type SurfaceErrorKind,
 } from "./browser-trouble-words.ts";
-import { classifyStreamReachFailure, STREAM_REACH_MESSAGE, type StreamReachProbeResult } from "./stream-reach-diagnostics.ts";
+import {
+  classifyStreamReachFailure,
+  STREAM_REACH_MESSAGE,
+  STREAM_SIGNED_OUT_MESSAGE,
+  type StreamReachProbeResult,
+  streamEndedBySignOut,
+} from "./stream-reach-diagnostics.ts";
 import { createStreamSurfaceMeasureCoordinator } from "./stream-surface-measure-gate.ts";
 import {
   cancelActiveViewerPresses,
@@ -2726,7 +2732,27 @@ function StreamStage({
             });
             // Live session, transient blip. EventSource handles its own
             // reconnect; the server keeps the session alive across the gap.
-            // Do not close, do not re-attach, do not re-mint.
+            // Do not close, do not re-attach, do not re-mint. The one exception
+            // is a 401: the owner session that opened this browser ended
+            // (sign-out), so stop the n.eko client now instead of letting it
+            // keep its picture while it retries.
+            probeStreamReach(viewerUrl)
+              .then((probe) => {
+                if (cancelled || !mountedRef.current || eventSourceRef.current !== source) {
+                  return;
+                }
+                if (!streamEndedBySignOut(probe)) {
+                  return;
+                }
+                logDebug("stream_owner_signed_out", { browserSessionId: browserSessionIdRef.current });
+                closeCurrentSource();
+                setNekoSession(null);
+                setReadyBackend("unknown");
+                onStatus({ cause: "network", display: "trouble", troubleMessage: STREAM_SIGNED_OUT_MESSAGE });
+              })
+              .catch(() => {
+                /* the probe reports its own failures as a result */
+              });
             return;
           }
           logDebug("stream_sse_transport_error", {

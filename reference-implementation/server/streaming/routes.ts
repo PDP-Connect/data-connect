@@ -32,8 +32,9 @@ import { createHash, randomBytes } from "node:crypto";
  *   GET  /_ref/run-interaction-streams/:token/neko/session
  *     sets the same cookie and returns direct n.eko client configuration
  *
- * The token is the only credential the viewer presents after mint. It is short
- * lived (default 5 min), reconnect-safe for repeated SSE attaches, scoped to
+ * After mint the viewer presents the token and the same owner sign-in that
+ * minted it; every transport refuses a different person or nobody signed in. The
+ * token is short lived (default 5 min), reconnect-safe for repeated SSE attaches, scoped to
  * one (run, interaction, browser session), and invalidated when the interaction
  * resolves or the run ends. The token never authorizes record reads, consent
  * approval, grant issuance, or unrelated browser access.
@@ -57,6 +58,7 @@ import {
 } from "./protocol-wire.ts";
 import { registerRemoteTelemetrySink } from "./remote-telemetry-registry.ts";
 import { runAsRequest } from "../person-scope.ts";
+import { OWNER_SESSION_COOKIE_NAME } from "../owner-session.ts";
 
 type JsonPrimitive = null | boolean | number | string;
 type JsonValue = JsonPrimitive | JsonValue[] | JsonObject;
@@ -628,6 +630,10 @@ function buildProxyHeaders(
     if (name === "host") {
       continue;
     }
+    // Rebuilt below without this server's own cookies; copying it here would forward them when nothing else is left.
+    if (name === "cookie") {
+      continue;
+    }
     if (name === "content-length") {
       continue;
     }
@@ -637,7 +643,11 @@ function buildProxyHeaders(
     headers[name] = Array.isArray(value) ? value.join(", ") : value;
   }
   if (sourceHeaders?.cookie) {
-    const cookie = stripCookie(sourceHeaders.cookie, cookieNames);
+    // The owner's sign-in cookie proves who the person is to this server; the n.eko upstream never needs it.
+    const cookie = stripCookie(sourceHeaders.cookie, [
+      ...(Array.isArray(cookieNames) ? cookieNames : [cookieNames]),
+      OWNER_SESSION_COOKIE_NAME,
+    ]);
     if (cookie) {
       headers.cookie = cookie;
     }
@@ -665,7 +675,7 @@ function proxyUpgradeRequest(
   targetUrl: URL,
   cookieNames: string | string[],
   observe: (event: string, fields: TransportObservationFields) => void = () => undefined
-): void {
+): () => void {
   const useTls = targetUrl.protocol === "https:";
   const port = Number(targetUrl.port || (useTls ? 443 : 80));
   const headers = buildProxyHeaders(rawReq.headers, targetUrl, cookieNames, { upgrade: true });
@@ -694,6 +704,12 @@ function proxyUpgradeRequest(
     writeUpgradeError(socket, 502, "Bad Gateway");
   });
   socket.once("error", () => upstream.destroy());
+  // Either side going away ends the other: a browser socket that closes must not leave the n.eko socket open.
+  socket.once("close", () => upstream.destroy());
+  return () => {
+    upstream.destroy();
+    socket.destroy();
+  };
 }
 
 function safeNetworkErrorCode(err: unknown): string {
@@ -1112,7 +1128,8 @@ export function registerStreamingRoutes({
   }
 
   async function hostOwnerAuthorized(req: Pick<StreamingRequest, "headers">, session: StreamingSession): Promise<boolean> {
-    if (!session.owner_session_hash) return true;
+    // A stream with no recorded owner session is only possible without sign-in; with sign-in on it is refused.
+    if (!session.owner_session_hash) return ownerAuth.enabled !== true;
     const ownerHash = await ownerSessionHashForRequest(req);
     return ownerHash !== null && ownerHash === session.owner_session_hash;
   }
@@ -1133,9 +1150,29 @@ export function registerStreamingRoutes({
     return false;
   }
 
-  /** Close this connection when the owner session that opened the stream signs out. */
-  function closeOnOwnerSignOut(req: Pick<StreamingRequest, "headers">, close: () => void): () => void {
-    return ownerAuth.onSessionLogout?.(req, close) ?? (() => undefined);
+  /**
+   * Watch for the owner session signing out. Start it BEFORE the awaited owner
+   * check: a sign-out that lands while the request is still authorizing is
+   * remembered, and `arm` closes the connection the moment it exists. Call
+   * `stop` when the request is refused or the connection ends.
+   */
+  function watchOwnerSignOut(req: Pick<StreamingRequest, "headers">): {
+    arm: (close: () => void) => void;
+    stop: () => void;
+  } {
+    let signedOut = false;
+    let closeConnection: (() => void) | null = null;
+    const stop = ownerAuth.onSessionLogout?.(req, () => {
+      signedOut = true;
+      closeConnection?.();
+    }) ?? (() => undefined);
+    return {
+      arm(close) {
+        closeConnection = close;
+        if (signedOut) close();
+      },
+      stop,
+    };
   }
 
   function hostLeaseIsCurrent(session: StreamingSession): boolean {
@@ -2128,7 +2165,12 @@ body>p{display:none!important}
       pdppError(res, status, errorCode(err, "invalid_token"), errorMessage(err, "invalid token"));
       return;
     }
-    if (!(await requireStreamOwnerSession(req, res, authorized.session))) return;
+    const signOut = watchOwnerSignOut(req);
+    res.raw.once("close", signOut.stop);
+    if (!(await requireStreamOwnerSession(req, res, authorized.session))) {
+      signOut.stop();
+      return;
+    }
 
     // Remote-surface Core §3.2 admission rule: n.eko's generic proxy is
     // another presentation mutation transport, not an observer bypass.
@@ -2181,11 +2223,10 @@ body>p{display:none!important}
         upstreamRes.pipe(raw);
       }
     );
-    const stopWatchingSignOut = closeOnOwnerSignOut(req, () => {
+    signOut.arm(() => {
       upstream.destroy();
       raw.destroy();
     });
-    raw.once("close", stopWatchingSignOut);
     upstream.once("error", (err) => {
       observeStreamTransport("stream_neko_proxy_upstream_failed", authorized.session, {
         error_code: safeNetworkErrorCode(err),
@@ -2202,6 +2243,55 @@ body>p{display:none!important}
       upstream.end(body);
     } else {
       upstream.end();
+    }
+  }
+
+  /** The n.eko session credential the browser presented on its websocket: bearer token query, else session cookie. */
+  function nekoSessionCredentials(rawReq: http.IncomingMessage): { bearer?: string; cookie?: string } | null {
+    const bearer = new URL(rawReq.url || "/", "http://localhost").searchParams.get("token");
+    if (bearer) return { bearer };
+    const cookie = parseCookieHeader(rawReq.headers.cookie).get("NEKO_SESSION");
+    return cookie ? { cookie } : null;
+  }
+
+  /**
+   * Log this person out of n.eko (POST /api/logout as them). Closing the
+   * websocket alone leaves n.eko's WebRTC video running for that member, so a
+   * tab left open would keep the live browser after sign-out. Best effort:
+   * the sockets are already closed, and a failure is recorded, not thrown.
+   */
+  function endNekoSession(
+    authorized: { origin: URL; session: StreamingSession },
+    credentials: { bearer?: string; cookie?: string }
+  ): void {
+    try {
+      const target = buildNekoTargetUrl(authorized.origin, `${nekoProxyBasePath() || "/neko"}/api/logout`);
+      const request = (target.protocol === "https:" ? https : http).request(
+        target,
+        {
+          headers: {
+            ...(credentials.bearer ? { authorization: `Bearer ${credentials.bearer}` } : {}),
+            ...(credentials.cookie ? { cookie: `NEKO_SESSION=${encodeURIComponent(credentials.cookie)}` } : {}),
+            "content-length": "0",
+          },
+          method: "POST",
+          timeout: 5_000,
+        },
+        (response) => {
+          response.resume();
+        }
+      );
+      const failed = (err: unknown): void => {
+        observeStreamTransport("stream_neko_proxy_upstream_failed", authorized.session, {
+          error_code: safeNetworkErrorCode(err),
+          stage: "neko_session_end",
+        });
+      };
+      request.once("timeout", () => request.destroy(new Error("timeout")));
+      request.once("error", failed);
+      request.end();
+    } catch {
+      /* best effort: sockets are already closed */
     }
   }
 
@@ -2222,17 +2312,18 @@ body>p{display:none!important}
     socket: import("node:net").Socket,
     head: Buffer
   ): Promise<void> {
+    const signOut = watchOwnerSignOut({ headers: rawReq.headers });
+    socket.once("close", signOut.stop);
     try {
       const authorized = getNekoCookieSession({ headers: rawReq.headers }, "neko_proxy_websocket_upgrade");
       if (!(await hostOwnerAuthorized({ headers: rawReq.headers }, authorized.session))) {
+        signOut.stop();
         writeUpgradeError(socket, 401, upgradeStatusMessage(401));
         return;
       }
       if (socket.destroyed) return;
       const targetUrl = buildNekoTargetUrl(authorized.origin, rawReq.url || nekoProxyPath);
-      const stopWatchingSignOut = closeOnOwnerSignOut({ headers: rawReq.headers }, () => socket.destroy());
-      socket.once("close", stopWatchingSignOut);
-      proxyUpgradeRequest(
+      const closeProxy = proxyUpgradeRequest(
         rawReq,
         socket,
         head,
@@ -2245,7 +2336,15 @@ body>p{display:none!important}
             ...(fields.transport === undefined ? {} : { transport: fields.transport }),
           })
       );
+      const nekoCredentials = nekoSessionCredentials(rawReq);
+      // Sign-out ends the person's n.eko session as well as both sockets: n.eko
+      // keeps a member's video flowing after their websocket closes.
+      signOut.arm(() => {
+        closeProxy();
+        if (nekoCredentials) endNekoSession(authorized, nekoCredentials);
+      });
     } catch (err) {
+      signOut.stop();
       const status = proxySessionErrorStatus(err);
       writeUpgradeError(socket, status, upgradeStatusMessage(status));
     }
@@ -2368,8 +2467,13 @@ body>p{display:none!important}
 
   // ── SSE attach (token-only) ───────────────────────────────────────────────
   app.get("/_ref/run-interaction-streams/:token/events", async (req, res) => {
+    // Watch for sign-out before the awaited owner check, so a sign-out that
+    // lands while this attach is still authorizing still closes it.
+    const signOut = watchOwnerSignOut(req);
+    res.raw.once("close", signOut.stop);
     const authorized = await authorizeStreamAttachment(req, res);
     if (!authorized) {
+      signOut.stop();
       return;
     }
     const { companion, controllingAttachment, session } = authorized;
@@ -2393,6 +2497,10 @@ body>p{display:none!important}
     raw.flushHeaders?.();
 
     function writeEvent(name: string, data: unknown): void {
+      // A sign-out can end this response while later events are still being produced.
+      if (raw.writableEnded || raw.destroyed) {
+        return;
+      }
       raw.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
     }
 
@@ -2508,7 +2616,7 @@ body>p{display:none!important}
         return;
       }
       perConnectionClosed = true;
-      stopWatchingSignOut();
+      signOut.stop();
       localAttachments?.close.delete(closeLocalAttachment);
       clearInterval(keepAliveInterval);
       try {
@@ -2523,7 +2631,7 @@ body>p{display:none!important}
       }
     }
 
-    const stopWatchingSignOut = closeOnOwnerSignOut(req, () => {
+    signOut.arm(() => {
       closePerConnection();
       try {
         raw.end();
