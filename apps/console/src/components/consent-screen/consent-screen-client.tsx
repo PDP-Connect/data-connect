@@ -487,6 +487,7 @@ function SourceRow({
   hidden,
   active,
   initiallyOpen = false,
+  showAllTypes = false,
   onToggleStream,
   onToggleField,
   onRemoveLimits,
@@ -511,6 +512,11 @@ function SourceRow({
   fieldSelection: FieldSelectionState;
   ranges: Record<string, { since: string; until: string }>;
   initiallyOpen?: boolean;
+  /**
+   * The lists of types of data cannot be opened (the page's scripts have not run), yet a tick on the source stands for
+   * every type in its list. So the lists show, and the person sees each type before pressing Allow.
+   */
+  showAllTypes?: boolean;
   selection: SelectionState;
   setRange: (sourceId: string, streamName: string, key: "since" | "until", value: string) => void;
   source: ConsentSourceModel;
@@ -579,7 +585,7 @@ function SourceRow({
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
         </Button> : null}
       </div>
-      <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded}>
+      <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded && !showAllTypes}>
         {source.streams.filter(stream => !stream.inventoryOnly).map((stream) => (
           <StreamRow
             formId={formId}
@@ -1198,7 +1204,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
             {allow}
           </form>
         ) : plainForm && model.sources.length > 0 ? (
-          <form action={allowFormAction} id={PICK_FORM_ID} ref={takeFormTicks} onSubmit={event => { event.preventDefault(); void submit("accept"); }}>
+          <form action={allowFormAction} className={styles.plainAllow} id={PICK_FORM_ID} ref={takeFormTicks} onSubmit={event => { event.preventDefault(); void submit("accept"); }}>
             <input name={PICK_FIELD.reviewDigest} type="hidden" value={model.reviewDigest} />
             <input name={PICK_FIELD.duration} type="hidden" value={durationChoice} />
             {allow}
@@ -1363,6 +1369,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
                   hidden={isHidden}
                   initiallyOpen={openKinds}
                   key={source.id}
+                  showAllTypes={plainForm && !hydrated}
                   onRemoveLimits={(streamId) => removeLimits(source.streams.filter(stream => stream.id === streamId))}
                   onSelectAll={(streamId) => selectFields(streamId, true)}
                   onSelectNone={(streamId) => selectFields(streamId, false)}

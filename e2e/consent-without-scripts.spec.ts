@@ -22,6 +22,7 @@ const AS = process.env.E2E_AS_URL!
 const PASSWORD = process.env.E2E_OWNER_PASSWORD!
 const CALLBACK = "https://client.example.test/cb"
 const CONNECTION = "cin_consent_without_scripts"
+const MULTI_CONNECTION = "cin_consent_without_scripts_multi"
 
 type Json = Record<string, unknown>
 
@@ -73,6 +74,21 @@ async function seedSource() {
     ownerSubjectId: "owner_local",
     sourceBinding: { kind: "test_account", label: "runner@example.invalid" },
     sourceBindingKey: "runner@example.invalid",
+    sourceKind: "account",
+    status: "active",
+    updatedAt: now,
+  })
+  // A source with several types of data, so a tick on the source stands for more than one.
+  const fitbit = readShippedManifests().find(entry => entry.file === "fitbit.json")!.manifest as Record<string, unknown>
+  await registerConnector(fitbit)
+  await createRequestConnectorInstanceStore().upsert({
+    connectorId: canonicalConnectorKey("fitbit") ?? "fitbit",
+    connectorInstanceId: MULTI_CONNECTION,
+    createdAt: now,
+    displayName: "Fitbit",
+    ownerSubjectId: "owner_local",
+    sourceBinding: { kind: "test_account", label: "walker@example.invalid" },
+    sourceBindingKey: "walker@example.invalid",
     sourceKind: "account",
     status: "active",
     updatedAt: now,
@@ -173,6 +189,23 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       expect(callback.searchParams.get("state")).toBe(request.state)
       expect(Boolean(callback.searchParams.get("code")), "a code was issued").toBe(true)
       expect(callback.searchParams.has("error")).toBe(false)
+    })
+
+    test("every type of data a ticked source sends is on the page before Allow is pressed", async ({ context, page }) => {
+      const request = await pendingRequest(session, `app with several types, ${mode}`)
+      const reached = await watchCallback(context)
+      await page.goto(`${BASE}${request.path}`)
+      const fitbit = page.locator("section", { has: page.getByRole("checkbox", { name: "Fitbit", exact: true }) })
+      // Ticking the source stands for every type of data listed under it. The lists cannot be opened without the
+      // page's scripts, so they show: the person sees each type before pressing Allow.
+      const kinds = fitbit.locator('input[type="checkbox"][name="stream"]')
+      await expect.poll(() => kinds.count(), { message: "the source offers several types of data" }).toBeGreaterThan(1)
+      for (const kind of await kinds.all()) await expect(kind).toBeVisible()
+      await fitbit.getByRole("checkbox", { name: "Fitbit", exact: true }).check()
+      await page.getByRole("checkbox", SHARE).check()
+      await page.getByRole("button", ALLOW).click()
+      await expect.poll(() => reached.length, { message: "the app's callback was reached" }).toBe(1)
+      expect(Boolean(new URL(reached[0]!).searchParams.get("code")), "a code was issued").toBe(true)
     })
 
     test("pressing Allow with nothing ticked comes back to the page with the reason", async ({ context, page }) => {
