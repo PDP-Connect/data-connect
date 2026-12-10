@@ -226,6 +226,8 @@ test("real ingest route redacts systemic storage diagnostics in the public 503 e
       body: '{"key":"r1","data":{"id":"r1"}}',
       headers: {},
       params: { stream: "items" },
+      // requireToken is stubbed out here; rejection receipts need the signed-in person.
+      tokenInfo: { subject_id: "sub_ingest_systemic_probe" },
       query: {
         connector_id: CONNECTOR_ID,
         connector_instance_id: CONNECTOR_INSTANCE_ID,
