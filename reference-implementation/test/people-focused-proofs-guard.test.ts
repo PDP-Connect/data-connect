@@ -95,3 +95,34 @@ test("the private-network guard runs a listed proof and requires its passed, uns
   const comment = proofFile("private-comment.test.ts", `// provider-world\neachBackend(${JSON.stringify(KEY)}, async () => {});`);
   assert.match(faults(comment, { scope: "private" }).join("\n"), /PRIVATE_NETWORK_TEST_FILES/);
 });
+
+test("each registered file's run is reported as it ends, so a long list never goes silent", () => {
+  const first = proofFile("progress-first.test.ts", `eachBackend(${JSON.stringify(KEY)}, async () => {});`);
+  const second = proofFile("progress-second.test.ts", `eachBackend("AS GET /second/route", async () => {});`);
+  const seen: string[] = [];
+  const result = focusedProofFaults({
+    registry: { [KEY]: first, "AS GET /second/route": second },
+    routeKeys: [KEY, "AS GET /second/route"],
+    unproven: [{}],
+    testDir: pathToFileURL(`${dir}/`),
+    postgresConfigured: false,
+    privateNetworkFiles: [],
+    progress: (message) => seen.push(message),
+  });
+  assert.deepEqual(result, []);
+  assert.deepEqual(seen, [`focused proof ran: ${first}\n`, `focused proof ran: ${second}\n`]);
+  // A file that fails to run is reported too: the wait for it is over either way.
+  const broken = proofFile("progress-broken.test.ts", `throw new Error("broken");`);
+  const failedSeen: string[] = [];
+  const failed = focusedProofFaults({
+    registry: { [KEY]: broken },
+    routeKeys: [KEY],
+    unproven: [{}],
+    testDir: pathToFileURL(`${dir}/`),
+    postgresConfigured: false,
+    privateNetworkFiles: [],
+    progress: (message) => failedSeen.push(message),
+  });
+  assert.match(failed.join("\n"), /must pass/);
+  assert.deepEqual(failedSeen, [`focused proof ran: ${broken}\n`]);
+});

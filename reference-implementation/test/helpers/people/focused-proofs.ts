@@ -38,6 +38,11 @@ export interface FocusedProofInput {
 	postgresConfigured: boolean;
 	/** Files that run only inside a private network namespace (the runner's own step runs them); the guard cannot start them here. */
 	privateNetworkFiles?: readonly string[];
+	/**
+	 * Called after each registered file has run. Each run blocks this process until the file ends, and the runner kills a test
+	 * file that writes nothing for 120 seconds; a line per file keeps the wait to one file's run, however many files are registered.
+	 */
+	progress?: (message: string) => void;
 }
 
 /**
@@ -142,6 +147,8 @@ export function focusedProofFaults(
 		} catch (error) {
 			faults.push(error instanceof Error ? error.message : String(error));
 			continue;
+		} finally {
+			input.progress?.(`focused proof ran: ${file}\n`);
 		}
 		for (const key of keys) {
 			// A test that starts a people world takes its store from the runner, and the file ran here under the same
