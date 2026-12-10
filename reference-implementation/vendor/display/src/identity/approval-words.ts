@@ -21,6 +21,9 @@ export const approvalLabels = {
   allow: "Allow",
   deny: "Don’t allow",
   technical: "Technical details",
+  /** The page for a request that is gone, or could not be read: the AS answers one way for all of them. */
+  requestUnavailable: "This request couldn’t be loaded.",
+  reconnectFromApp: "Go back to the app and connect again.",
 };
 
 export const APPROVAL_SECTION_ORDER = ["identity", "duration", "after", "read"] as const;

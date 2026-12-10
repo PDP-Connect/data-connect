@@ -692,7 +692,7 @@ export function ConsentUnavailable({
   onRetry,
   expiredReview,
 }: {
-  kind: "expired" | "error" | "answered";
+  kind: "expired" | "error" | "answered" | "unavailable";
   onRetry?: () => void;
   expiredReview?: { appName: string };
 }) {
@@ -701,7 +701,10 @@ export function ConsentUnavailable({
     <main className={styles.page} data-state={kind}>
       <DataConnectMark />
       <TaskPage
-        intro={expiredReview ? <span className="wrap-anywhere">Ask {expiredReview.appName} to try again.</span> : kind === "expired" ? "Go back to the app and connect again." : undefined}
+        intro={
+          expiredReview ? <span className="wrap-anywhere">Ask {expiredReview.appName} to try again.</span>
+            : kind === "expired" || kind === "unavailable" ? approvalLabels.reconnectFromApp : undefined
+        }
         submit={
           expiredReview ? <BackToApps /> : kind === "answered" ? (
             <a className={buttonClass({ tone: "outlined" })} href="/apps">See your apps</a>
@@ -716,7 +719,7 @@ export function ConsentUnavailable({
             ? "This request has run out."
             : kind === "answered"
               ? "You already answered this request."
-              : "This request couldn’t be loaded."
+              : approvalLabels.requestUnavailable
         }
       />
     </main>
