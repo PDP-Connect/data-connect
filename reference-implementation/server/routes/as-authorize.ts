@@ -1691,6 +1691,20 @@ function withIssuerOfRequest<T extends Pick<MountAsAuthorizeContext, "resolveIss
   return { ...ctx, resolveIssuer: () => ctx.resolveIssuer(originalReq) };
 }
 
+// A decision on a parked request answers with the issuer the client read from discovery, recorded when the request came
+// in (`renderModelInputs.issuer`), not the issuer of the request that carries the decision. The console makes that
+// call from loopback and passes no forwarded proto, so on a held address the call's own issuer is the loopback one, and
+// a client that checks `iss` (RFC 9207) refuses a successful approval. A challenge parked before it was recorded
+// falls back to the deciding request's issuer.
+function withIssuerOfChallenge<T extends Pick<MountAsAuthorizeContext, "resolveIssuer">>(
+  ctx: T,
+  originalReq: RouteRequest,
+  challenge: Pick<ConsentChallengeRecord, "issuer">
+): T {
+  const { issuer } = challenge;
+  return issuer === undefined ? withIssuerOfRequest(ctx, originalReq) : { ...ctx, resolveIssuer: () => issuer };
+}
+
 // ─── Route mount ─────────────────────────────────────────────────────────────
 
 export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext): void {
@@ -1815,6 +1829,8 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
           renderModelInputs: {
             authorizeParams,
             client,
+            // The issuer this client discovered: this request came in on the address it used.
+            issuer: ctx.resolveIssuer(req),
             clientDisplay: buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi),
             ownerSubjectId,
           },
@@ -1866,7 +1882,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         if (id) {
           const challenge = await consentChallengeStore.consume(consentScopeFromRequest(req), id, "rejected", null);
           if (!challenge) return ctx.oauthError(res, 404, "not_found", "Unknown or expired consent challenge");
-          return await handleHostedMcpCancel({ ...req, body: challenge.authorizeParams }, res, withIssuerOfRequest(ctx, req));
+          return await handleHostedMcpCancel({ ...req, body: challenge.authorizeParams }, res, withIssuerOfChallenge(ctx, req, challenge));
         }
         return await handleHostedMcpCancel(req, res, ctx);
       } catch (err) {
@@ -1922,7 +1938,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         body: { ...params, consent_challenge: id, decision_digest: decision.decisionDigest, review_digest: decision.reviewDigest },
       };
       if (await rejectIfHostedMcpReviewDigestStale(boundRequest, res, boundRequest.body, ownerSubjectId, client, ctx)) return;
-      return await issueHostedMcpDecision(req, res, withIssuerOfRequest(ctx, req), {
+      return await issueHostedMcpDecision(req, res, withIssuerOfChallenge(ctx, req, challenge), {
         clientId,
         redirectUri,
         codeChallenge: requireAuthorizeString(params, "code_challenge"),
@@ -1970,7 +1986,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         return await handleHostedMcpPackageApproval(
           boundRequest,
           res,
-          withIssuerOfRequest(ctx, req),
+          challenge ? withIssuerOfChallenge(ctx, req, challenge) : withIssuerOfRequest(ctx, req),
           {
             consumeChallenge: async () => {
               if (!challenge) {
@@ -2060,7 +2076,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         await handleHostedMcpPackageApproval(
           boundRequest,
           response,
-          withIssuerOfRequest(ctx, req),
+          withIssuerOfChallenge(ctx, req, challenge),
           {
             consumeChallenge: () => consumeApprovalChallenge(boundRequest, response, id),
             releaseChallenge: () => releaseApprovalChallenge(boundRequest, id),
@@ -2111,7 +2127,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
         await handleHostedMcpCancel(
           { ...req, body: { ...challenge.authorizeParams }, wantsJson: true },
           response,
-          withIssuerOfRequest(ctx, req)
+          withIssuerOfChallenge(ctx, req, challenge)
         );
         const url = redirectUrl();
         if (!url) {

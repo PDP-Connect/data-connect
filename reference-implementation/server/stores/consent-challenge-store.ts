@@ -23,6 +23,11 @@ export interface ConsentChallengeRecord {
   readonly id: string;
   readonly ownerSubjectId: string;
   readonly nativeReview?: NativeConsentReview;
+  /**
+   * The issuer the client read from discovery: what `resolveIssuer` gave when the authorize request came in,
+   * stored in `renderModelInputs`. A challenge parked before this was recorded has none.
+   */
+  readonly issuer?: string;
   /** Inputs used to resolve the fresh owner-facing model, including client trust. */
   readonly renderModelInputs: unknown;
 }
@@ -46,7 +51,7 @@ export interface ConsentChallengeStore {
     now?: number,
     confirmationNonce?: string | null
   ) => Promise<ConsentChallengeRecord | null>;
-  create: (scope: PersonScope, record: Omit<ConsentChallengeRecord, "ownerSubjectId">) => Promise<void>;
+  create: (scope: PersonScope, record: Omit<ConsentChallengeRecord, "issuer" | "ownerSubjectId">) => Promise<void>;
   /**
    * Marks up to `limit` pending challenges whose window has closed as
    * `expired`, and returns how many it marked. An owner who never came back to
@@ -90,7 +95,7 @@ function parseJson(value: unknown): unknown {
 
 function rowToRecord(row: ConsentChallengeRow): ConsentChallengeRecord {
   const renderModelInputs = parseJson(row.render_model_inputs_json);
-  const nativeReview = (renderModelInputs as { nativeReview?: NativeConsentReview } | null)?.nativeReview;
+  const { nativeReview, issuer } = (renderModelInputs ?? {}) as { nativeReview?: NativeConsentReview; issuer?: unknown };
   return {
     authorizeParams: parseJson(row.authorization_request_json) as Record<string, string | null>,
     client: parseJson(row.client_json),
@@ -100,6 +105,7 @@ function rowToRecord(row: ConsentChallengeRow): ConsentChallengeRecord {
     ownerSubjectId: row.owner_subject_id,
     renderModelInputs,
     ...(nativeReview ? { nativeReview } : {}),
+    ...(typeof issuer === "string" ? { issuer } : {}),
   };
 }
 
