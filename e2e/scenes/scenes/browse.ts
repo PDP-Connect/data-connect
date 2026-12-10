@@ -62,14 +62,7 @@ export const browseScenes = [
     // The scene's app has a return address, so its page removes its access as a whole (an app that signs in from
     // this computer removes one connection at a time, from each connection's menu).
     pages: [{
-<<<<<<< HEAD
-      actions: [
-        { exact: false, name: "More actions for Allowed", role: "button" },
-        { exact: false, name: "Remove Allowed", role: "menuitem" },
-      ],
-=======
       actions: [{ exact: true, name: "Remove access", role: "button" }],
->>>>>>> origin/integration
       expect: "will no longer be able to read your data",
       name: "app-remove",
       path: "/apps/{grant:g}",
