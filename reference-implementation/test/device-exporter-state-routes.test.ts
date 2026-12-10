@@ -393,10 +393,12 @@ test("startup migrates legacy local-device source namespaces to connector-instan
       assert.equal(instanceRow.connector_id, newConnectorId);
       assert.equal(instanceRow.owner_subject_id, OWNER_AUTH_DEFAULT_SUBJECT_ID);
       assert.equal(instanceRow.source_kind, "local_device");
-      assert.deepEqual(JSON.parse(instanceRow.source_binding_json), {
-        // Startup's schedule auto-enrollment now reaches this source, which belongs to the configured owner,
-        // and records why it was skipped: the seeded manifest declares no capabilities.
-        auto_enroll_skip_reason: "manifest declares no capabilities",
+      // Startup's schedule auto-enrollment also reaches this source now that it belongs to the configured owner,
+      // and may add why it was skipped; that runs in the background and is not what this test is about.
+      const { auto_enroll_skip_reason: _autoEnrollSkipReason, ...migratedBinding } = JSON.parse(
+        instanceRow.source_binding_json
+      ) as Record<string, unknown>;
+      assert.deepEqual(migratedBinding, {
         device_id: device.device_id,
         kind: "local_device",
         local_binding_name: device.local_binding_name,
