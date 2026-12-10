@@ -429,9 +429,16 @@ test("a page that posts a plain form shows every type of data of a source before
   // Without a plain form a tick is only ever made on a page that can open its lists, so they start folded as before.
   const scripted = lists({ ...plain, allowFormAction: undefined, denyFormAction: undefined });
   assert.ok(scripted.some((list) => list.hasAttribute("hidden")));
-  const view = render(createElement(ConsentScreen, plain));
-  await act(async () => {});
-  assert.ok([...view.container.querySelectorAll('[id^="types-"]')].some((list) => list.hasAttribute("hidden")), "folded once the scripts have run");
+  // The page reads its form as the scripts attach, which needs the browser's own FormData.
+  const nodeFormData = globalThis.FormData;
+  globalThis.FormData = dom.window.FormData;
+  try {
+    const view = render(createElement(ConsentScreen, plain));
+    await act(async () => {});
+    assert.ok([...view.container.querySelectorAll('[id^="types-"]')].some((list) => list.hasAttribute("hidden")), "folded once the scripts have run");
+  } finally {
+    globalThis.FormData = nodeFormData;
+  }
 });
 
 test("field titles label controls without exposing raw names", async () => {
