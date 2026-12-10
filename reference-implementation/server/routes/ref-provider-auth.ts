@@ -916,9 +916,10 @@ async function relateSession(
   if (!pending || hash === pending.ownerSessionIdHash) {
     return "own";
   }
-  if (hash !== null) {
-    return "other";
-  }
+  return hash === null ? await relateWithoutSession(ctx, req) : "other";
+}
+
+async function relateWithoutSession(ctx: MountRefProviderAuthContext, req: RouteRequest): Promise<SessionRelation> {
   if (ctx.desktopAppRunsServer()) {
     return "handoff";
   }
@@ -1435,6 +1436,12 @@ export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProvider
 // POST /_ref/connectors/:connectorId/provider-auth-claim
 // ---------------------------------------------------------------------------
 
+/** The one-time secret a claim presents (the desktop app's handoff), or null when it presents none. */
+function presentedClaimSecret(req: RouteRequest): string | null {
+  const presented = (req.body as { secret?: unknown } | null | undefined)?.secret;
+  return typeof presented === "string" && presented.length > 0 ? presented : null;
+}
+
 /**
  * The session that started a sign-in finishes it when the provider's return reached the server through a browser
  * with no session (see `holdCode`). Answers 200 `claimed: false` when this session has nothing waiting, and
@@ -1451,9 +1458,12 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
       try {
         const now = ctx.now ? ctx.now() : new Date().toISOString();
         const ownerSessionIdHash = await ctx.getOwnerSessionIdHash(req);
-        const presented = (req.body as { secret?: unknown } | null | undefined)?.secret;
-        const claimSecret = typeof presented === "string" && presented.length > 0 ? presented : null;
-        const held = ctx.pendingAuthStore.takeHeld({ claimSecret, connectorId, now, ownerSessionIdHash });
+        const held = ctx.pendingAuthStore.takeHeld({
+          claimSecret: presentedClaimSecret(req),
+          connectorId,
+          now,
+          ownerSessionIdHash,
+        });
         if (!held) {
           const marked = ctx.pendingAuthStore.takeRefusedForRemoteAccess({ connectorId, now, ownerSessionIdHash });
           const blocked = marked && (await ctx.remoteAccessIsOn());
