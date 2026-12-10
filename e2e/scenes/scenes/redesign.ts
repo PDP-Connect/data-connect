@@ -66,7 +66,7 @@ export const redesignScenes = [
     title: "Connect ChatGPT: a real request waits for review",
     publicOrigin,
     steps: [steam("a", steamRun(2)), { request: { as: "r", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
-    pages: assistantPage("See what it wants to read"),
+    pages: [healthyAssistantPage("See what it wants to read")],
   }),
   ...([
     ["approved", "approved", "This app can read your data now"],
@@ -105,7 +105,7 @@ export const redesignScenes = [
     title: "An earlier app grant is listed separately",
     publicOrigin,
     steps: [steam("a", steamRun(2)), { grant: { as: "g", client: "ChatGPT", source: "steam", streams: ["owned_games"] } }],
-    pages: assistantPage("Apps that say they are ChatGPT"),
+    pages: [healthyAssistantPage("Apps that say they are ChatGPT")],
   }),
   defineScene({
     id: "assistant-connected-questions",
