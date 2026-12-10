@@ -7,7 +7,6 @@ import {
 // SPDX-License-Identifier: Apache-2.0
 import { requireDashboardAccess } from "../lib/dashboard-access.ts";
 import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts";
-import { loadOtherSignIns } from "./other-sign-ins-data.ts";
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 
 export async function canOpenOwnerPasswordWindowAction(): Promise<boolean> {
@@ -38,11 +37,9 @@ export async function requestOwnerPasswordWindowAction(): Promise<{ ok: true } |
         message: "Use Settings to change the existing owner password.",
       };
     }
-    await requestOwnerPasswordWindow(process.env.PDPP_DATA_DIR || "data", {
-      purpose: "initial_setup",
-      // Said to the window, which leaves out the sentence about signing others out when nothing else is signed in.
-      otherSignIns: await loadOtherSignIns(),
-    });
+    // A first password never carries the sentence about signing other browsers and command-line tokens out, so
+    // nothing is read about them; the desktop opens the window without it for this purpose.
+    await requestOwnerPasswordWindow(process.env.PDPP_DATA_DIR || "data", { purpose: "initial_setup" });
     return { ok: true };
   } catch (err) {
     // The error can carry a file path or an operating-system code, so the page gets words and the server log gets the error.
