@@ -1183,7 +1183,8 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-console-page .hosted-ui-consent-pair > .hosted-ui-actions > form > .hosted-ui-button {
   flex: 1;
 }
-.hosted-ui-console-page .hosted-ui-consent-pair > [data-approval-confirm-reason] {
+/* The reason Allow is off spans the row on every page that has one, so the two buttons stay a pair beneath it. */
+.hosted-ui-console-page .hosted-ui-consent-pair > [data-approval-foot="reason"] {
   grid-column: 1 / -1;
   margin: 0;
 }
@@ -1309,6 +1310,17 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   margin: 0;
   color: var(--foreground);
 }
+/* The pinned bar holds the summary, the tick, the reason and both buttons, so it spends little on air between them: on a
+   phone it must fit inside a third of the window, and it must leave the terms above it in view on a first screen. */
+.hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair {
+  row-gap: 4px;
+  padding-block: 6px;
+}
+.hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair > :is([data-approval-foot="summary"], [data-approval-foot="reason"]) {
+  font-size: var(--approval-meta-size);
+  line-height: 1.3;
+}
+.hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair > .hosted-ui-source-toggle { min-height: 30px; }
 /* A decision bar too tall to pin (the script's call: see approvalBarPinned) follows the end of the page, with the
    same summary beside the same buttons. Nothing is fixed, so nothing covers a sentence, and the page scrolls
    whole, so both buttons are reachable at any size or zoom. */

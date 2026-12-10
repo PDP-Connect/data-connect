@@ -6,8 +6,11 @@ import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER, approvalCopies, approvalDu
 import { approvalSourceCount, approvalSourceWords } from "../../reference-implementation/vendor/display/src/identity/approval-sources.ts"
 import type { ScenePage } from "./scene-types.ts"
 
-/** The tallest the pinned decision region may be (summary line, the tick, the reason, both buttons and what sits under them), in px. */
-export const PINNED_REGION_MAX = 184
+/**
+ * The tallest the pinned decision region may be (summary line, the tick, the reason, both buttons and what sits under
+ * them), in px: a third of the shortest window the bar must stay pinned in (390x420).
+ */
+export const PINNED_REGION_MAX = 140
 
 export async function approvalOrderProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
   const problems = await approvalOrderLayoutProblems(page, expected)
@@ -142,6 +145,23 @@ async function approvalOrderLayoutProblems(page: Page, expected: NonNullable<Sce
       if (previous && !(previous.element.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)) {
         problems.push(`Put the foot's ${name} after its ${previous.name}`)
       }
+    }
+    // And on the screen, not only in the markup: the bar's parts are stacked in that order, none beginning above the end of
+    // the one before it, and Allow and Don't allow are one pair on one row. (Technical details end the scrolling page,
+    // so they sit wherever the page is scrolled to.)
+    const stacked = shown.filter(({ name }) => name !== "technical")
+    for (const [index, { element, name }] of stacked.entries()) {
+      const previous = stacked[index - 1]
+      if (previous && element.getBoundingClientRect().top < previous.element.getBoundingClientRect().bottom - 1) {
+        problems.push(`The foot's ${name} starts above the end of its ${previous.name}`)
+      }
+    }
+    // A window narrower than 18rem stacks the two buttons on purpose.
+    if (innerWidth >= 288) {
+      const allowBox = allow.getBoundingClientRect()
+      const denyBox = deny.getBoundingClientRect()
+      if (Math.abs(allowBox.top - denyBox.top) > 1) problems.push("Put Allow and Don't allow on one row")
+      else if (allowBox.right > denyBox.left + 1) problems.push("Put Allow before Don't allow")
     }
     if (expected.mode === "picker" || expected.mode === "pinned-review") {
       if (!before(keep, sources[0])) problems.push("Put the duration and keep sentence above the first source")
