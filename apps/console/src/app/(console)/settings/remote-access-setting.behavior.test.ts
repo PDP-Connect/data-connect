@@ -270,10 +270,15 @@ test("an approval shows what it covers, and only Allow answers approve true", as
     reach: "internet",
     check: { vantage: "public" },
   });
-  const answers = await answered(route, async ({ text, press, count }) => {
+  const answers = await answered(route, async ({ text, press, count, container }) => {
     assert.match(text(), /Publish dataconnect at a public HTTPS address/u);
     assert.match(text(), /Cost: Free/u);
-    assert.match(text(), /Sends to: 127\.0\.0\.1:37807/u);
+    const details = [...container.querySelectorAll("details")].find((candidate) => candidate.querySelector("summary")?.textContent === "Connection details");
+    assert.ok(details, "the technical destination is behind a details control");
+    assert.equal(details.open, false);
+    assert.match(details.textContent ?? "", /Sends to: 127\.0\.0\.1:37807/u);
+    const reach = [...container.querySelectorAll("dt")].find((label) => label.textContent?.includes("Reachable from"));
+    assert.ok(reach && !reach.closest("details"), "the address’s audience is visible before approval");
     assert.match(text(), /Reachable from: The internet/u);
     assert.equal(count("/answer"), 0, "nothing is approved without a click");
     await press("Allow");
