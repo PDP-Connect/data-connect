@@ -105,9 +105,9 @@ test("deleting an app registration leaves another person's approval of that app 
 		headers: { Cookie: A.sessionCookie },
 		method: "DELETE",
 	});
-	const body = (await response.json()) as { error: { code: string; message: string } };
-
-	assert.equal(response.status, 409, JSON.stringify(body));
+	const text = await response.text();
+	assert.equal(response.status, 409, text);
+	const body = JSON.parse(text) as { error: { code: string; message: string } };
 	assert.equal(body.error.code, "client_in_use");
 	assert.equal(JSON.stringify(body).includes(B.subject), false, "the refusal names no one");
 	assert.equal(await statusOf(grantB), "active", "B's approval survives A's delete");
@@ -138,9 +138,14 @@ test("a registration only its owner has approved is deleted as before", async ()
 	assert.equal(await registrationExists(clientId), false);
 });
 
-test("deleting a hosted client document leaves another person's approval of that app standing", async (t) => {
-	const { A, B } = world.people;
-	// The in-process grant calls resolve this server's own client documents by the install's public address.
+/**
+ * A hosted client document as the install's public address knows it. The in-process grant calls resolve this
+ * server's own client documents by that address, so it is set for the length of the test.
+ */
+async function createHostedApp(t: { after: (fn: () => void) => void }, creator: "A" | "B"): Promise<{
+	clientId: string;
+	documentId: string;
+}> {
 	const priorPublicUrl = process.env.AS_PUBLIC_URL;
 	process.env.AS_PUBLIC_URL = "https://issuer.example";
 	t.after(() => {
@@ -150,11 +155,14 @@ test("deleting a hosted client document leaves another person's approval of that
 			process.env.AS_PUBLIC_URL = priorPublicUrl;
 		}
 	});
-	// A client document's id is an https address, so the requests arrive as if through the install's public address.
-	const viaPublicAddress = { "X-Forwarded-Host": "issuer.example", "X-Forwarded-Proto": "https" };
 	const created = await fetch(`${world.asUrl}/_ref/cimd-client-documents`, {
-		body: JSON.stringify({ client_name: "Hosted app of A", redirect_uris: ["http://localhost:1455/cb"] }),
-		headers: { "Content-Type": "application/json", Cookie: A.sessionCookie, ...viaPublicAddress },
+		body: JSON.stringify({ client_name: `Hosted app of ${creator}`, redirect_uris: ["http://localhost:1455/cb"] }),
+		headers: {
+			"Content-Type": "application/json",
+			Cookie: world.people[creator].sessionCookie,
+			"X-Forwarded-Host": "issuer.example",
+			"X-Forwarded-Proto": "https",
+		},
 		method: "POST",
 	});
 	assert.equal(created.status, 201);
@@ -163,23 +171,66 @@ test("deleting a hosted client document leaves another person's approval of that
 		document_id: string;
 	};
 	assert.ok(clientId.startsWith("https://issuer.example/oauth/client-metadata/"), clientId);
+	return { clientId, documentId };
+}
+
+test("deleting a hosted client document leaves another person's approval of that app standing", async (t) => {
+	const { A, B } = world.people;
+	const { clientId, documentId } = await createHostedApp(t, "A");
 	const grantA = await approveAppFor("A", clientId);
 	const grantB = await approveAppFor("B", clientId);
 
-	const remove = () =>
+	// A client document's id is an https address, so the requests arrive as if through the install's public address.
+	const remove = (headers: Record<string, string> = { "X-Forwarded-Host": "issuer.example", "X-Forwarded-Proto": "https" }) =>
 		fetch(`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, {
-			headers: { Cookie: A.sessionCookie, ...viaPublicAddress },
+			headers: { Cookie: A.sessionCookie, ...headers },
 			method: "DELETE",
 		});
 	const refused = await remove();
-	const refusedBody = (await refused.json()) as { error: { code: string } };
-	assert.equal(refused.status, 409, JSON.stringify(refusedBody));
-	assert.equal(refusedBody.error.code, "client_in_use");
+	const refusedText = await refused.text();
+	assert.equal(refused.status, 409, refusedText);
+	assert.equal((JSON.parse(refusedText) as { error: { code: string } }).error.code, "client_in_use");
 	assert.equal(await statusOf(grantB), "active", "B's approval survives A's delete");
 	assert.equal(await statusOf(grantA), "active", "a refused delete ends none of A's approvals either");
 
 	assert.equal(await revokeAsOwner(grantB, B.ownerToken), 200);
 	const removed = await remove();
+	await removed.arrayBuffer();
+	assert.equal(removed.status, 200);
+	assert.equal(await statusOf(grantA), "revoked", "A's own approval ended with the document");
+});
+
+test("a hosted client document's delete is refused by what is stored, not by the address the request came through", async (t) => {
+	const { A, B } = world.people;
+	const { clientId, documentId } = await createHostedApp(t, "A");
+	const grantA = await approveAppFor("A", clientId);
+	const grantB = await approveAppFor("B", clientId);
+
+	// The install is now reached under another name (no public address is configured, as on a desktop), so the id the
+	// request's address implies is not the id B's approval was made under.
+	delete process.env.AS_PUBLIC_URL;
+	const viaAnotherName = await fetch(`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, {
+		headers: { Cookie: A.sessionCookie, "X-Forwarded-Host": "elsewhere.example", "X-Forwarded-Proto": "https" },
+		method: "DELETE",
+	});
+	const text = await viaAnotherName.text();
+
+	assert.equal(viaAnotherName.status, 409, text);
+	assert.equal((JSON.parse(text) as { error: { code: string } }).error.code, "client_in_use");
+	assert.equal(await statusOf(grantB), "active", "B's approval survives");
+	assert.equal(await statusOf(grantA), "active", "a refused delete ends none of A's approvals either");
+	assert.equal(
+		(await sqlAll("SELECT 1 FROM cimd_client_documents WHERE document_id = ?", [documentId])).length,
+		1,
+		"the document stays, so B's app still resolves"
+	);
+
+	// With nobody else holding access, the same request through another name ends A's own approval too.
+	assert.equal(await revokeAsOwner(grantB, B.ownerToken), 200);
+	const removed = await fetch(`${world.asUrl}/_ref/cimd-client-documents/${encodeURIComponent(documentId)}`, {
+		headers: { Cookie: A.sessionCookie, "X-Forwarded-Host": "elsewhere.example", "X-Forwarded-Proto": "https" },
+		method: "DELETE",
+	});
 	await removed.arrayBuffer();
 	assert.equal(removed.status, 200);
 	assert.equal(await statusOf(grantA), "revoked", "A's own approval ended with the document");
