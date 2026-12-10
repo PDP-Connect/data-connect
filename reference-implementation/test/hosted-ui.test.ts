@@ -220,7 +220,7 @@ test("hosted-ui: /consent uses the shared hosted-UI layer", async () => {
     assert.match(html, /What it can read[\s\S]*?Spotify[\s\S]*?Your most-listened artists/);
     assert.equal((html.match(/<span class="hosted-ui-reviewed-check" aria-hidden="true">✓<\/span>/g) ?? []).length, 1, "shows exactly one allowed kind");
     // RAISE-RULES 7: Allow and Don’t allow are the two equal cells of one pair, not one cell of a nested pair.
-    assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair">\s*<div class="hosted-ui-consent-pair">/);
+    assert.doesNotMatch(html, /<div class="hosted-ui-consent-pair"[^>]*>\s*<div class="hosted-ui-consent-pair"/);
     assert.doesNotMatch(
       visibleTextOutsideDetails(html),
       /\b(?:grant|client|scope|stream|token|oauth|pkce|par|request_uri|data types?)\b/i
@@ -368,11 +368,12 @@ test("hosted-ui: missing consent request uses one clear next step", async () => 
     const resp = await fetch(`${asUrl}/consent?request_uri=missing-request`);
     assert.equal(resp.status, 404);
     const html = await resp.text();
-    // server-consent-r3 P3: say the request is unavailable once and give one next step.
-    assert.match(html, /This request is no longer available/);
+    // server-consent-r3 P3: say the request is unavailable once and give one next step. The words are the console's.
+    assert.match(html, /This request couldn’t be loaded\./);
     assert.match(html, /Nothing was shared/);
-    assert.match(html, /Go back to the app and start again\./);
-    assert.equal((html.match(/no longer available/gi) ?? []).length, 1);
+    assert.match(html, /Go back to the app and connect again\./);
+    assert.equal((html.match(/couldn’t be loaded/gi) ?? []).length, 1);
+    assert.doesNotMatch(html, /no longer available|start again/);
     // A way on, as a control: the page is not a dead end.
     assert.match(html, /<a class="hosted-ui-button" data-variant="primary" href="\/">Go to Home<\/a>/);
   });
