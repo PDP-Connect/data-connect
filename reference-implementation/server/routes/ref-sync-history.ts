@@ -15,6 +15,7 @@ export function parseHistoryInput(query: Record<string, unknown>): HistoryInput 
     ...(query.day ? { day: String(query.day) } : {}),
     ...(query.limit ? { limit: Number(query.limit) } : {}),
     ...(query.cursor ? { cursor: String(query.cursor) } : {}),
+    ...(query.as_of ? { as_of: String(query.as_of) } : {}),
   };
   historyBounds(input); historyLimit(input);
   return input;

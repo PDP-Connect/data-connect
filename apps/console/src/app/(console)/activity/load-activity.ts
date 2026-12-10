@@ -39,12 +39,12 @@ export async function loadActivity(params: Record<string,string | undefined>) {
     ? null : connectorRemovalBefore(last, params.before, zone);
   const [registrations,sources,history,definitionRemovals] = await Promise.all([
     listAppAccess(),loadHistorySources(),
-    listAppHistory({ ...range,days,...(params.before?{before:params.before}:{}),...(params.date?{last:params.date}:{}), ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
+    listAppHistory({ ...range,as_of:new Date(now).toISOString(),days,...(params.before?{before:params.before}:{}),...(params.date?{last:params.date}:{}), ...(params.connection_id ? { connection_id: params.connection_id } : {}) }),
     removalBefore ? loadConnectorRemovalActivity(removalBefore) : { removals: [], truncated: false },
   ]);
   const page = history.mode === "days" ? connectorRemovalPage({
     removals: definitionRemovals.removals, truncated: definitionRemovals.truncated,
-    appDays: [...history.data.map(row => row.day), ...history.changes.map(row => row.day), ...history.looks.map(row => row.day)],
+    appDays: [...history.data.map(row => row.day), ...history.changes.map(row => row.day)],
     appBefore: history.before_day, appFirst: history.first_day, before: params.before, last, zone, days,
   }) : null;
   if (page && history.mode === "days") {

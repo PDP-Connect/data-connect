@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { readAppHistory, readAppLastReads } from "../lib/app-history.ts";
+import { HistoryInputError } from "../lib/history-query.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { CONSOLE_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
@@ -169,3 +170,104 @@ test(
     );
   }
 );
+
+/** Runs one scenario on SQLite and on PostgreSQL, each in its own empty database. */
+function onBothStores(title: string, seed: (write: Write) => Promise<void>, verify: (backend: Backend) => Promise<void>) {
+  test(`SQLite: ${title}`, async () => {
+    initDb();
+    try {
+      await seed(async (sql, values) => getDb().prepare(sql).run(...values));
+      await verify("sqlite");
+    } finally {
+      closeDb();
+    }
+  });
+  test(`Postgres: ${title}`, { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+    await withTemporaryPostgresDatabase(
+      {
+        connectionString: configuredPostgresTestUrl as string,
+        databaseName: `dc_looked_test_${randomUUID().replaceAll("-", "")}`,
+        closeConnections: closePostgresStorage,
+      },
+      async (databaseUrl) => {
+        await initPostgresStorage({ backend: "postgres", databaseUrl });
+        await seed(async (sql, values) => {
+          let n = 0;
+          return postgresQuery(sql.replaceAll("?", () => `$${++n}`), values);
+        });
+        await verify("postgres");
+      }
+    );
+  });
+}
+
+const look = (client: string, shape: string, at: string) => ({ shape, at, subject: "owner", client, grant: null });
+const allowed = (client: string, at: string) => ({ type: "consent.approved", shape: "", at, subject: "owner", client, grant: null, source: "mail" });
+
+// Friday 11-20 and Monday 11-23: an app is allowed. Saturday 11-21 and Tuesday 11-24: other apps only look.
+async function pagingFixture(write: Write) {
+  await event(write, allowed("app_a", "2026-11-20T10:00:00.000Z"));
+  await event(write, look("app_c", "schema", "2026-11-21T10:00:00.000Z"));
+  await event(write, allowed("app_a", "2026-11-23T10:00:00.000Z"));
+  await event(write, look("app_b", "stream_list", "2026-11-24T10:00:00.000Z"));
+}
+
+onBothStores(
+  "a day on which an app only looked never takes a page from an older access change, and no look is listed twice",
+  pagingFixture,
+  async (backend) => {
+    const range = { ...RANGE, days: 1 };
+    const first = await readAppHistory("owner", range, backend);
+    if (first.mode !== "days") throw new Error("wrong mode");
+    // Tuesday has only a look, so the one-day page is Monday's change; the look rides on it.
+    assert.deepEqual(first.changes.map((change) => [change.day, change.client_id]), [["2026-11-23", "app_a"]]);
+    assert.deepEqual(first.looks.map((entry) => [entry.day, entry.client_id]), [["2026-11-24", "app_b"]]);
+    assert.equal(first.has_more, true);
+    assert.equal(first.before_day, "2026-11-23");
+    const second = await readAppHistory("owner", { ...range, before: "2026-11-23" }, backend);
+    if (second.mode !== "days") throw new Error("wrong mode");
+    assert.deepEqual(second.changes.map((change) => [change.day, change.client_id]), [["2026-11-20", "app_a"]]);
+    // Saturday's look falls between the two days, so the last page lists it, once.
+    assert.deepEqual(second.looks.map((entry) => [entry.day, entry.client_id]), [["2026-11-21", "app_c"]]);
+    assert.equal(second.has_more, false);
+    // The page of one app is not taken by another app's looks.
+    const appA = await readAppHistory("owner", { ...range, client_ids: ["app_a"] }, backend);
+    if (appA.mode !== "days") throw new Error("wrong mode");
+    assert.deepEqual(appA.changes.map((change) => change.day), ["2026-11-23"]);
+    assert.deepEqual(appA.looks, []);
+    // Another person's page holds nothing of the owner's.
+    const other = await readAppHistory("other", range, backend);
+    if (other.mode !== "days") throw new Error("wrong mode");
+    assert.deepEqual([other.changes, other.looks], [[], []]);
+  }
+);
+
+// One approval looks twice on 11-25, at 09:00 and at 18:00, and another app reads records at 18:30.
+async function sameDayFixture(write: Write) {
+  await event(write, look("app_x", "schema", "2026-11-25T09:00:00.000Z"));
+  await event(write, look("app_x", "stream_list", "2026-11-25T18:00:00.000Z"));
+  await event(write, { shape: "record_list", at: "2026-11-25T18:30:00.000Z", subject: "owner", client: "app_y", grant: null, source: "mail" });
+}
+
+onBothStores("a call after the as-of instant on the same day is neither chosen nor allowed to hide an earlier one", sameDayFixture, async (backend) => {
+  const day = { first: "1970-01-01", last: "2026-11-25", offset: 0 };
+  const noon = { ...day, as_of: "2026-11-25T12:00:00.000Z" };
+  const byId = (rows: Awaited<ReturnType<typeof readAppLastReads>>) => new Map(rows.map((app) => [app.client_id, app]));
+  // Without an as-of instant the day runs to its end: the newest call of the day is read.
+  assert.equal(byId(await readAppLastReads("owner", day, backend)).get("app_x")?.looked_at, "2026-11-25T18:00:00.000Z");
+  // At noon the 18:00 call has not happened yet; the 09:00 call is the fact, and the 18:30 read is not a read.
+  const atNoon = byId(await readAppLastReads("owner", noon, backend));
+  assert.equal(atNoon.get("app_x")?.looked_at, "2026-11-25T09:00:00.000Z");
+  assert.equal(atNoon.has("app_y"), false);
+  // A call at exactly the instant counts; one millisecond before it does not.
+  assert.equal(byId(await readAppLastReads("owner", { ...day, as_of: "2026-11-25T09:00:00.000Z" }, backend)).get("app_x")?.looked_at, "2026-11-25T09:00:00.000Z");
+  assert.equal(byId(await readAppLastReads("owner", { ...day, as_of: "2026-11-25T08:59:59.999Z" }, backend)).has("app_x"), false);
+  // Activity reads the same instant.
+  const days = await readAppHistory("owner", { ...noon, days: 7 }, backend);
+  if (days.mode !== "days") throw new Error("wrong mode");
+  assert.deepEqual(days.looks.map((entry) => entry.at), ["2026-11-25T09:00:00.000Z"]);
+  assert.deepEqual(days.data, []);
+  // A bad instant is bad input, not a server failure.
+  await assert.rejects(readAppLastReads("owner", { ...day, as_of: "tomorrow" }, backend), HistoryInputError);
+  await assert.rejects(readAppLastReads("owner", { ...day, as_of: "2026-11-25T12:00:00+02:00" }, backend), HistoryInputError);
+});

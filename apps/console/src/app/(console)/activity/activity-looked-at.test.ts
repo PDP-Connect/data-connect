@@ -43,3 +43,36 @@ test("a day with only a look is not an empty Activity page", () => {
   assert.match(html, /looked at the list of what it can read\./);
   assert.doesNotMatch(html, /No app has read your data yet/);
 });
+
+const change = (day: string, at: string) => ({
+  id: `change-${day}`, trace_id: `trace-${day}`, day, at, client_id: app.clientIds[0]!, change: "allowed" as const,
+  source_id: null, source_kind: null, connection_id: null,
+});
+const onePage = (looks: AppLook[], params: Record<string, string | undefined> = {}) =>
+  activityDayGroups({ rows: [], changes: [change("2026-11-23", "2026-11-23T10:00:00.000Z")], looks, apps: [app], sources: [], offset: 0, language: "en-US", days: 1, now: Date.parse("2026-11-26T00:00:00Z"), params });
+
+test("a newer day with only a look does not take the one-day page from an older access change", () => {
+  const titles = (params?: Record<string, string | undefined>) =>
+    onePage([look({ day: "2026-11-24", at: "2026-11-24T10:00:00.000Z" })], params).map((group) => [group.id, group.rows.map((row) => row.title)]);
+  const withLook = titles();
+  assert.deepEqual(withLook.map(([day]) => day), ["2026-11-24", "2026-11-23"]);
+  assert.equal(withLook[0]?.[1]?.[0], `${app.name} looked at the list of what it can read.`);
+  assert.match(String(withLook[1]?.[1]?.[0]), /You allowed/);
+  // "Only changes to access" keeps the change and drops the look, instead of saying nothing matches.
+  assert.deepEqual(titles({ only_access: "true" }).map(([day]) => day), ["2026-11-23"]);
+  const html = renderToStaticMarkup(
+    React.createElement(ActivityView, {
+      rows: [], changes: [change("2026-11-23", "2026-11-23T10:00:00.000Z")], looks: [look({ day: "2026-11-24", at: "2026-11-24T10:00:00.000Z" })],
+      apps: [app], sources: [], offset: 0, language: "en-US", days: 1, params: { only_access: "true" }, now: Date.parse("2026-11-26T00:00:00Z"),
+    }),
+  );
+  assert.doesNotMatch(html, /Nothing matches/);
+});
+
+test("a look older than the page's oldest day waits for the page that holds that day", () => {
+  const groups = onePage([look({ day: "2026-11-21", at: "2026-11-21T10:00:00.000Z" })]);
+  assert.deepEqual(groups.map((group) => group.id), ["2026-11-23"]);
+  // When the page is not full, nothing is waiting: the look shows.
+  const sparse = activityDayGroups({ rows: [], changes: [], looks: [look({ day: "2026-11-21", at: "2026-11-21T10:00:00.000Z" })], apps: [app], sources: [], offset: 0, language: "en-US", days: 7, now: Date.parse("2026-11-26T00:00:00Z") });
+  assert.deepEqual(sparse.map((group) => group.id), ["2026-11-21"]);
+});

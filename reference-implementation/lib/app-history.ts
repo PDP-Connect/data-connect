@@ -140,8 +140,6 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     UNION ALL
     SELECT ${latestDay} AS day, client_id FROM relevant WHERE is_read=0 GROUP BY trace_id, client_id, decision`,
       values, backend, query);
-    // A day on which an approval last looked at what its app can read is a day with something to show.
-    for (const look of looksOf) occupied.push({ day: look.day, client_id: look.client_id });
     const dates = [...new Set(occupied.map(row=>row.day))].sort().reverse();
     const selected = dates.filter(value=>!input.before || value<input.before).slice(0,input.days);
     const bounds = appHistorySql({ ...input, first:selected.at(-1) ?? input.last, last:selected[0] ?? input.last }, backend, subjectId);
@@ -192,8 +190,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     else if (source && !existing.sources?.some(row=>JSON.stringify(row)===JSON.stringify(source))) existing.sources?.push(source);
   }
   const decisions = [...byDecision.values()];
-  const ids = page?.ids ?? [...new Set([...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id), looksOf.map(row=>row.client_id)))];
-  const looks = looksOf.filter(look => !page || page.selected.includes(look.day)).sort((a,b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+  const ids = [...new Set([...(page?.ids ?? [...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id))), ...looksOf.map(row=>row.client_id)])];
   const metadata = ids.length ? await historyRows<{client_id: string; metadata_json: unknown}>(`SELECT client_id, metadata_json FROM oauth_clients WHERE client_id IN (${ids.map(()=>"?").join(",")})`,ids,backend,query) : [];
   // The same evidence Apps uses: a trust signal the server stored on one of this person's grants for the client.
   const signals = ids.length ? await historyRows<{client_id: string; trust_signal_json: unknown}>(`SELECT client_id, trust_signal_json FROM grants WHERE subject_id = ? AND trust_signal_json IS NOT NULL AND client_id IN (${ids.map(()=>"?").join(",")})`,[subjectId,...ids],backend,query) : [];
@@ -205,12 +202,17 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     return { client_id: id, client_name: typeof data.client_name === "string" ? data.client_name : "", return_host: host, return_host_from: returnHostFrom(data.redirect_uris, null), returns_to_this_computer: host !== null && ["localhost","127.0.0.1","[::1]"].includes(host), domain_control_verified: hasDomainControlEvidence(id,null,recorded) || signals.some(row=>row.client_id===id && hasDomainControlEvidence(id,row.trust_signal_json)), sources: [], reads_last_7_days: 0 };
   });
   const allData=[...days.values()].sort((a,b)=>b.day.localeCompare(a.day) || (b.last_at ?? "").localeCompare(a.last_at ?? "") || a.client_id.localeCompare(b.client_id));
-  const dates=page?.dates ?? [...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day),...looksOf.map(row=>row.day)])].sort().reverse();
+  const dates=page?.dates ?? [...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day)])].sort().reverse();
   const eligible=dates.filter(day=>!input.before || day<input.before);
   if(input.days !== undefined && (!Number.isInteger(input.days) || input.days<1 || input.days>366)) throw new HistoryInputError("Invalid day page size");
   const selected=page?.selected ?? eligible;
   const hasMore=selected.length<eligible.length;
-  return { mode:"days", identities, data:allData.filter(row=>selected.includes(row.day)),changes:decisions.filter(row=>selected.includes(row.day)),looks:looks.filter(row=>selected.includes(row.day)),has_more:hasMore,next_cursor:null,
+  // A look never takes one of the page's days, so a newer day on which an app only looked cannot push an older read or
+  // access change onto the next page. A page lists the looks from its oldest day up to `before`; the last page also takes the older ones.
+  const lowest = page && hasMore ? selected.at(-1) ?? null : null;
+  const looks = looksOf.filter(look => (!input.before || look.day < input.before) && (lowest === null || look.day >= lowest))
+    .sort((a,b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+  return { mode:"days", identities, data:allData.filter(row=>selected.includes(row.day)),changes:decisions.filter(row=>selected.includes(row.day)),looks,has_more:hasMore,next_cursor:null,
     ...(input.days ? {first_day:dates.at(-1) ?? null,before_day:hasMore ? selected.at(-1) ?? null : null} : {}) };
 }
 

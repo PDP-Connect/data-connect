@@ -35,6 +35,8 @@ test("Activity uses the named viewer zone for both the list query and its date s
     assert.equal(result.now, Date.now());
     assert.equal(query.time_zone, viewerZone);
     assert.equal(query.last, "2026-11-01");
+    // The page reads up to the instant it calls now, so a later call the same day is not read.
+    assert.equal(query.as_of, "2026-11-01T07:30:00.000Z");
   } finally {
     viewerZone = 120;
   }
