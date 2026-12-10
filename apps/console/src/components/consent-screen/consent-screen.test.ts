@@ -37,6 +37,8 @@ const CSS_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen.module.css")
 const MODEL_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen-model.ts"), "utf8");
 const PAGE_SOURCE = readFileSync(join(APP_DIR, "consent", "page.tsx"), "utf8");
 const ACTIONS_SOURCE = readFileSync(join(APP_DIR, "consent", "actions.ts"), "utf8");
+const LOAD_CHALLENGE_SOURCE = readFileSync(join(APP_DIR, "consent", "load-challenge.ts"), "utf8");
+const FORM_ACTIONS_SOURCE = readFileSync(join(APP_DIR, "consent", "form-actions.ts"), "utf8");
 const NOT_FOUND_SOURCE = readFileSync(join(APP_DIR, "consent", "not-found.tsx"), "utf8");
 const ERROR_SOURCE = readFileSync(join(APP_DIR, "consent", "error.tsx"), "utf8");
 const DEMO_SOURCE = readFileSync(join(COMPONENT_DIR, "consent-screen-demo.ts"), "utf8");
@@ -101,13 +103,18 @@ test("both server actions re-verify the owner session themselves", () => {
   // A Server Action is independently reachable — it does not inherit the
   // page's gate. This is the CVE-2025-29927 class the DAL pattern exists for.
   assert.match(ACTIONS_SOURCE, /await verifyDashboardSession\(\)/, "the shared POST helper must verify the session");
+  // The plain-form actions are reachable on their own too, and ask for the same session before they read anything.
+  assert.equal((FORM_ACTIONS_SOURCE.match(/await verifyDashboardSession\(/g) ?? []).length, 2, "both form actions must verify the session");
 });
 
 test("the consent page and its actions are server-only, never cached", () => {
   assert.match(PAGE_SOURCE, /export const dynamic = "force-dynamic"/, "a single-use challenge must not be cached");
   assert.match(PAGE_SOURCE, /robots:\s*\{[^}]*index:\s*false/, "a consent decision must never be indexed");
   assert.match(ACTIONS_SOURCE, /^"use server";$/m, "actions module must be a Server Actions module");
-  for (const source of [PAGE_SOURCE, ACTIONS_SOURCE]) {
+  // The form helpers are not Server Actions of their own: only the page's bound closures are entry points, so the
+  // challenge always comes from the page and never from a caller.
+  assert.doesNotMatch(FORM_ACTIONS_SOURCE, /^"use server";$/m, "form helpers must not be addressable Server Actions");
+  for (const source of [LOAD_CHALLENGE_SOURCE, ACTIONS_SOURCE]) {
     assert.match(source, /cache:\s*"no-store"/, "every challenge fetch must bypass the cache");
   }
 });

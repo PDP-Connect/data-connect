@@ -413,6 +413,36 @@ test("the screen begins with the decision controls in flow before hydration", as
   assert.equal(view.container.querySelector("[data-hydrated]")?.getAttribute("data-hydrated"), "true");
 });
 
+test("a page that posts a plain form shows every type of data of a source before its scripts run, and folds them once they have", async () => {
+  const { renderToString } = await import("react-dom/server");
+  const plain = {
+    acceptAction: async () => ({ ok: true, redirectUrl: "" }),
+    allowFormAction: async () => {},
+    denyFormAction: async () => {},
+    model,
+    rejectAction: async () => ({ ok: true, redirectUrl: "" }),
+  };
+  const lists = (props) => [...JSDOM.fragment(renderToString(createElement(ConsentScreen, props))).querySelectorAll('[id^="types-"]')];
+  // A tick on the source stands for every type of data listed under it, and nothing can open the list without scripts.
+  assert.ok(lists(plain).length > 0);
+  for (const list of lists(plain)) assert.equal(list.hasAttribute("hidden"), false, "the types of data are in the page");
+  // Without a plain form a tick is only ever made on a page that can open its lists, so they start folded as before.
+  const scripted = lists({ ...plain, allowFormAction: undefined, denyFormAction: undefined });
+  assert.ok(scripted.some((list) => list.hasAttribute("hidden")));
+  // The page reads its form as the scripts attach, which needs the browser's own FormData and input class.
+  const node = { FormData: globalThis.FormData, HTMLInputElement: globalThis.HTMLInputElement };
+  globalThis.FormData = dom.window.FormData;
+  globalThis.HTMLInputElement = dom.window.HTMLInputElement;
+  try {
+    const view = render(createElement(ConsentScreen, plain));
+    await act(async () => {});
+    assert.ok([...view.container.querySelectorAll('[id^="types-"]')].some((list) => list.hasAttribute("hidden")), "folded once the scripts have run");
+  } finally {
+    globalThis.FormData = node.FormData;
+    globalThis.HTMLInputElement = node.HTMLInputElement;
+  }
+});
+
 test("field titles label controls without exposing raw names", async () => {
   const titledModel = structuredClone(model);
   titledModel.sources[0].streams[0].fields = [
