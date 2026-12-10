@@ -144,11 +144,11 @@ export interface MountAsConsentContext {
   issueOAuthAuthorizationCodeForDeviceCode: (
     deviceCode: string | null,
     opts: { grantId: string; token: string }
-  ) => Promise<{ redirect_uri: string; code: string; state?: string | null } | null>;
+  ) => Promise<{ redirect_uri: string; code: string; issuer?: string | null; state?: string | null } | null>;
   issueOAuthAuthorizationCodeForPackageDeviceCode: (
     deviceCode: string | null,
     opts: { packageId: string; token: string }
-  ) => Promise<{ redirect_uri: string; code: string; state?: string | null } | null>;
+  ) => Promise<{ redirect_uri: string; code: string; issuer?: string | null; state?: string | null } | null>;
   ownerAuth: OwnerAuth;
   pdppError: PdppErrorFn;
   providerName: string;
@@ -280,7 +280,8 @@ async function dispatchApproveResponse(
   if (oauthCode) {
     res.redirect(
       302,
-      buildAuthorizationResponseUrl(oauthCode.redirect_uri, ctx.resolveIssuer(req), {
+      // The issuer the app discovered when it asked, not this request's: the console answers from loopback.
+      buildAuthorizationResponseUrl(oauthCode.redirect_uri, oauthCode.issuer ?? ctx.resolveIssuer(req), {
         code: oauthCode.code,
         state: oauthCode.state,
       })

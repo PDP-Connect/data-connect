@@ -357,6 +357,7 @@ export interface MountAsAuthorizeContext {
     codeChallengeMethod: string;
     deviceCode: string;
     expiresInSeconds: number;
+    issuer?: string | null;
     redirectUri: string;
     state: string | null;
   }) => Promise<void>;
@@ -790,6 +791,8 @@ async function initiateGrantAndRedirect(
     codeChallengeMethod: pkce.codeChallengeMethod,
     deviceCode: deviceCode as string,
     expiresInSeconds: output.expires_in || 300,
+    // The approval may be answered by the console from loopback; the app must get back the issuer it discovered.
+    issuer: ctx.resolveIssuer(req),
     redirectUri: pkce.redirectUri,
     state: pkce.state,
   });
@@ -1078,6 +1081,12 @@ interface HostedMcpApprovalLifecycle {
   consumeChallenge: () => Promise<boolean>;
   releaseChallenge: () => Promise<void>;
   saveNativeReview?: (review: NativeConsentReview) => Promise<boolean>;
+  /**
+   * The verdict recorded when the request was parked (`ConsentChallengeRecord.localMcpResource`). The decision runs on
+   * the console's loopback call, where the client's resource and this server's own base differ for a public address, so
+   * it must not be worked out again there. Absent for a challenge parked before it was recorded.
+   */
+  localMcpResource?: boolean | undefined;
 }
 
 interface NativeMcpDecision {
@@ -1223,7 +1232,7 @@ async function buildPackageAndRedirect(
   // minted entries verbatim) and bound into every child grant's `grant.issued`
   // spine event, so "what was resolved" stays reconstructable.
   // Both picker submissions carry resource from the saved OAuth challenge.
-  const authorizationDetails = isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.(req))
+  const authorizationDetails = (approval.localMcpResource ?? isLocalMcpResource(body.resource, ctx.resolveTrustedResourceBase?.(req)))
     ? withHostedMcpGrantVersion(acc.authorizationDetails)
     : acc.authorizationDetails;
   const reviewDigest = computeHostedMcpPickerReviewDigest({
@@ -1823,14 +1832,15 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
           createdAt: now,
           expiresAt: now + CONSENT_CHALLENGE_TTL_MS,
           id,
+          // What this request saw: the decision that follows is made by the console from loopback, which sees other values.
+          issuer: ctx.resolveIssuer(req),
+          localMcpResource: isLocalMcpResource(req.query?.resource, ctx.resolveTrustedResourceBase?.(req)),
           // Source eligibility stays fresh at GET so the review digest can
           // reject drift. These are the request-bound render inputs,
           // including the resolved client identity and trust the owner saw.
           renderModelInputs: {
             authorizeParams,
             client,
-            // The issuer this client discovered: this request came in on the address it used.
-            issuer: ctx.resolveIssuer(req),
             clientDisplay: buildConsentClientDisplay(toPendingGrantRequestClient(client), ctx.consentUi),
             ownerSubjectId,
           },
@@ -1999,6 +2009,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
               if (id) await releaseApprovalChallenge(boundRequest, id);
             },
             ...(challenge ? {
+              localMcpResource: challenge.localMcpResource,
               saveNativeReview: review => consentChallengeStore.saveNativeReview(consentScopeFromRequest(req), id, review),
             } : {}),
           }
@@ -2079,6 +2090,7 @@ export function mountAsAuthorize(app: AppLike, rawCtx: MountAsAuthorizeContext):
           withIssuerOfChallenge(ctx, req, challenge),
           {
             consumeChallenge: () => consumeApprovalChallenge(boundRequest, response, id),
+            localMcpResource: challenge.localMcpResource,
             releaseChallenge: () => releaseApprovalChallenge(boundRequest, id),
           }
         );
