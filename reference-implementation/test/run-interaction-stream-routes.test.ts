@@ -1843,6 +1843,7 @@ function holdNextOwnerSessionRead() {
   const store = getOwnerSessionStore();
   const original = store.readSession;
   let armed = false;
+  let finishedAfterGate = false;
   let reached: () => void = () => undefined;
   let letGo: () => void = () => undefined;
   const hasRead = new Promise<void>((resolve) => {
@@ -1857,6 +1858,7 @@ function holdNextOwnerSessionRead() {
       armed = false;
       reached();
       await gate;
+      finishedAfterGate = true;
     }
     return record;
   };
@@ -1869,6 +1871,8 @@ function holdNextOwnerSessionRead() {
     restore() {
       store.readSession = original;
     },
+    /** True once the held read has been let go and has returned its record. */
+    settled: () => finishedAfterGate,
   };
 }
 
@@ -5563,6 +5567,14 @@ for (const method of SESSION_END_METHODS) {
     const upstreamPort = (upstream.address() as import("node:net").AddressInfo).port;
     const store = getOwnerSessionStore();
     const originalReadSession = store.readSession;
+    // Every session read is counted: an open stream rechecks its session by reading the store, so the count says
+    // how many rechecks have run.
+    let sessionReads = 0;
+    const countedReadSession: typeof originalReadSession = async (idHash, nowSeconds) => {
+      sessionReads += 1;
+      return await originalReadSession.call(store, idHash, nowSeconds);
+    };
+    store.readSession = countedReadSession;
     // Whatever is still open when the test ends (it fails before the fix) must not hold the server open.
     const openConnections: Array<() => void> = [];
     try {
@@ -5659,7 +5671,12 @@ for (const method of SESSION_END_METHODS) {
             // Control: ending a different session of the same person leaves this stream alone.
             const spareId = await currentSessionId(spare);
             assert.equal((await jsonPost(`${asUrl}/owner/sessions/${spareId}/revoke`, phone)).status, 204);
-            await new Promise((resolve) => setTimeout(resolve, 400));
+            const readsAfterRevoke = sessionReads;
+            await waitUntilTrue(
+              () => sessionReads >= readsAfterRevoke + 6,
+              Date.now() + 3_000,
+              "the open streams recheck their session while another session is gone"
+            );
             assert.equal(anyEnded(), false, "ending another session must not close this person's open stream");
             assert.deepEqual(state.nekoLogouts, []);
 
@@ -5680,7 +5697,7 @@ for (const method of SESSION_END_METHODS) {
                 .update(computer.slice("pdpp_owner_session=".length))
                 .digest("base64url");
               store.readSession = async (idHash, nowSeconds) =>
-                originalReadSession.call(store, idHash, idHash === computerHash ? nowSeconds + 400 * 86_400 : nowSeconds);
+                countedReadSession.call(store, idHash, idHash === computerHash ? nowSeconds + 400 * 86_400 : nowSeconds);
             }
 
             const deadline = Date.now() + 3_000;
@@ -5743,12 +5760,21 @@ test("a stream attach the browser drops while its owner check is running leaves 
           await waitForCondition(hold.hasRead, "stream attach reached its owner-session read");
           abort.abort();
           await attach;
-          await new Promise((resolve) => setTimeout(resolve, 100));
+          // Let the server see the hang-up before the held read finishes: a few turns of its event loop.
+          for (let turn = 0; turn < 50; turn += 1) {
+            // biome-ignore lint/performance/noAwaitInLoops: Each turn must complete before the next.
+            await new Promise((resolve) => setImmediate(resolve));
+          }
           hold.release();
-          await new Promise((resolve) => setTimeout(resolve, 150));
+          // Several recheck intervals pass (a recheck would read the store every 20 ms). Reads that were already
+          // running finish first, so measure from a settled count.
+          await waitUntilTrue(() => hold.settled(), Date.now() + 3_000, "the held owner-session read finishes");
           const settled = reads;
-          await new Promise((resolve) => setTimeout(resolve, 300));
-          assert.equal(reads, settled, "no owner-session reads continue after the connection is gone");
+          await assert.rejects(
+            waitUntilTrue(() => reads > settled, Date.now() + 300, "an owner-session read after the connection is gone"),
+            /did not happen before its deadline/u,
+            "no owner-session reads continue after the connection is gone"
+          );
         } finally {
           hold.release();
           const fresh = await ownerSessionCookie(asUrl, password);

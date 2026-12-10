@@ -82,6 +82,10 @@ function IcTimestamp({ value }: { value: string }) {
   return createElement("time", { dateTime: value }, value);
 }
 
+function Caption({ as, children, ...rest }: { as?: string; children?: React.ReactNode } & Record<string, unknown>) {
+  return createElement(as ?? "span", rest, children);
+}
+
 function Shell({ children }: { children: React.ReactNode }) {
   return createElement("div", { "data-testid": "shell" }, children);
 }
@@ -107,6 +111,7 @@ mock.module("next/navigation", {
 mock.module("next/link", { namedExports: { default: Link } });
 mock.module("@pdpp/brand-react", {
   namedExports: {
+    Caption,
     IcButton,
     IcInput,
     IcTimestamp,

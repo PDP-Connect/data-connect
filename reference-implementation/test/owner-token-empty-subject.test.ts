@@ -15,6 +15,7 @@ import { introspect, issueOwnerToken } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
+import { closeTestServer } from "./helpers/close-test-server.ts";
 
 const CONNECTOR_ID = "owner-token-subject-fixture";
 const OWNER_SUBJECT_ID = "owner_local";
@@ -140,11 +141,6 @@ test("an owner token stored with an empty subject is not active and gets 401 on 
     assert.equal(refused.status, 401, refusedBody);
     assert.ok(!refusedBody.includes("the install owner's note"), "the install owner's records stay out of the response");
   } finally {
-    server.asServer.closeAllConnections();
-    server.rsServer.closeAllConnections();
-    await Promise.allSettled([
-      new Promise((resolve) => server.asServer.close(resolve)),
-      new Promise((resolve) => server.rsServer.close(resolve)),
-    ]);
+    await closeTestServer(server);
   }
 });

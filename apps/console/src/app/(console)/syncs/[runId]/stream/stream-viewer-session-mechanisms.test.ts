@@ -24,7 +24,7 @@ const TYPED_SHEET_ADAPTER_RE = /sendSheetTextToBrowser\([\s\S]*pasteText: getPas
 const VIEWPORT_DIAGNOSTIC_RE = /const handleViewerDiagnostic = useCallback/;
 const VIEWPORT_DIAGNOSTIC_WIRING_RE = /onDiagnostic: handleViewerDiagnostic/;
 const VIEWPORT_ERROR_STATE_RE = /viewerRef\.current\?\.getViewportState\(\) === "error"/;
-const VIEWPORT_ERROR_AFFORDANCE_RE = /setError\("The secure browser viewport could not be applied\."\)/;
+const VIEWPORT_ERROR_AFFORDANCE_RE = /setError\(BROWSER_TROUBLE\.viewportFailed\)/;
 // Brief item 4 and DIRECTION.md, “What must stay true” #3: show plain failure words and retry action.
 const INLINE_ERROR_PANEL_RE = /COULDNT_REACH_BROWSER/;
 const INLINE_ERROR_RETRY_RE = /Try again/;
