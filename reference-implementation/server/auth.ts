@@ -14386,6 +14386,10 @@ export async function introspect(
   if (!row || row.person_disabled_at !== null) {
     return { active: false };
   }
+  // An owner credential never implies the default owner. A missing subject has no authority.
+  if (row.token_kind === "owner" && !isNonEmptyString(row.subject_id)) {
+    return { active: false };
+  }
 
   if (row.revoked) {
     return {
