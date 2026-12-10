@@ -1,5 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { syncHistoryFallbackOutcome } from "@pdpp/display/run-status";
 import { getRunStatus, getRunTimeline, listSyncHistory, getConnectionSetupStatus } from "../../lib/ref-client.ts";
 import { getCurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { classifyKnownGaps, extractKnownGapsFromEventData, setAsideGaps } from "../../lib/run-gaps.ts";
@@ -43,7 +44,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     (status ? isRunHandleActive(status.status) : !timeline?.terminal_status);
   const active = !interrupted && (status ? isRunHandleActive(status.status) : persisted ? persisted.outcome === "syncing" : !timeline?.terminal_status);
   const assistance = active ? getCurrentRunAssistance(events) : null;
-  const outcome = interrupted ? "interrupted" : assistance && assistance.ownerAction !== "none" ? "needs_you" : active ? "syncing" : settledOutcome ?? (status?.status === "completed" || timeline?.terminal_status === "completed" ? "finished" : status?.status === "cancelled" ? "stopped" : status?.status === "abandoned" ? "interrupted" : ["deferred","surface_failed"].includes(status?.status ?? "") ? "could_not_start" : "failed");
+  const outcome = interrupted ? "interrupted" : assistance && assistance.ownerAction !== "none" ? "needs_you" : active ? "syncing" : settledOutcome ?? syncHistoryFallbackOutcome(status?.status, timeline?.terminal_status);
   const terminal = getCollectionTerminalEvent(events);
   const kinds = getCollectedKinds(terminal);
   const knownGaps = extractKnownGapsFromEventData({ known_gaps: Array.isArray(status?.known_gaps) && status.known_gaps.length ? status.known_gaps : terminal?.data.known_gaps ?? status?.known_gaps }).gaps;

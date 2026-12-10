@@ -68,6 +68,7 @@ import {
 } from "./run-detail-labels.ts";
 import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { RunDetailPoller } from "./run-detail-poller.tsx";
+import { describeSettledSyncDetailStatus } from "@pdpp/display/run-status";
 import {
   isRunActive,
   isRunHandleActive,
@@ -486,10 +487,7 @@ function describeRunState(
   status: TerminalRunStatus,
 ): string {
   if (!active) {
-    if (status === "cancelled") return "This sync was cancelled.";
-    if (status === "failed") return "This sync did not finish.";
-    if (status === "deferred") return "This sync could not start.";
-    return "This sync finished.";
+    return describeSettledSyncDetailStatus(status);
   }
   if (assistance?.ownerAction === "act_elsewhere") {
     return "Waiting for you to approve the request.";
