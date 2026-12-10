@@ -1199,6 +1199,8 @@ interface ServerOpts {
   streamingCompanionFactory?: StreamingCompanionFactory | null;
   streamingLogger?: LoggerLike | null;
   streamingNow?: (() => number) | null;
+  /** How often open streams re-check their owner session (ms). Tests shorten it. */
+  streamingOwnerSessionRecheckMs?: number | null;
   streamingSessionStore?: StreamingSessionStore | null;
   streamingSessionTtlMs?: number | null;
   streamingSetTimeout?: ((fn: () => void, ms: number) => unknown) | null;
@@ -6291,6 +6293,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     },
     onViewportDispatchQueued: opts.onStreamingViewportQueued,
     ownerAuth,
+    ...(opts.streamingOwnerSessionRecheckMs ? { ownerSessionRecheckMs: opts.streamingOwnerSessionRecheckMs } : {}),
     requireReadAuthority,
     setTimeoutImpl: opts.streamingSetTimeout,
     streamingSessions,
@@ -10250,6 +10253,7 @@ async function startServerOwned(
     streamingCompanionFactory: opts.streamingCompanionFactory,
     streamingLogger: opts.streamingLogger,
     streamingNow: opts.streamingNow,
+    streamingOwnerSessionRecheckMs: opts.streamingOwnerSessionRecheckMs,
     streamingSessionStore: opts.streamingSessionStore,
     streamingSessionTtlMs: opts.streamingSessionTtlMs,
     streamingSetTimeout: opts.streamingSetTimeout,

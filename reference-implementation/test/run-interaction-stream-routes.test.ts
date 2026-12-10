@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -889,6 +890,7 @@ interface HarnessOptions extends Record<string, unknown> {
   streamingCompanionFactory?: StartServerOptions["streamingCompanionFactory"];
   streamingLogger?: unknown;
   streamingNow?: () => number;
+  streamingOwnerSessionRecheckMs?: number;
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   streamingSessionStore?: unknown;
   streamingSetTimeout?: (callback: () => void, delay: number) => unknown;
@@ -1034,6 +1036,9 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
         : (harnessOptions.streamingCompanionFactory as NonNullable<StartServerOptions["streamingCompanionFactory"]>),
     streamingLogger: harnessOptions.streamingLogger,
     streamingNow: harnessOptions.streamingNow,
+    ...(harnessOptions.streamingOwnerSessionRecheckMs
+      ? { streamingOwnerSessionRecheckMs: harnessOptions.streamingOwnerSessionRecheckMs }
+      : {}),
     streamingSessionStore: harnessOptions.streamingSessionStore,
     streamingSetTimeout: harnessOptions.streamingSetTimeout,
   });
@@ -5508,3 +5513,205 @@ test("POST cancel waits for presentation restore after the bearer session expire
     }
   );
 });
+
+// Every way an owner session can end other than "sign out on this browser" must
+// close the connections it already has open: a tab left open on a shared computer
+// keeps live control of the connector browser until the session is gone.
+const SESSION_END_METHODS = [
+  "sign out this device",
+  "sign out other devices",
+  "sign out everywhere",
+  "password change or recovery",
+  "expiry",
+] as const;
+
+for (const method of SESSION_END_METHODS) {
+  test(`${method} closes the stream, n.eko websocket and HTTP proxy the session had open`, async () => {
+    const password = "stream-owner-test-password";
+    const heldSockets = new Set<import("node:stream").Duplex>();
+    let upgradeSeen: () => void = () => undefined;
+    const upgraded = new Promise<void>((resolve) => {
+      upgradeSeen = resolve;
+    });
+    const state = { nekoLogouts: [] as string[], upstreamSocketEnded: false, websocketClosed: false, sseEnded: false };
+    let nekoSessionEnded: () => void = () => undefined;
+    const sessionEnded = new Promise<void>((resolve) => {
+      nekoSessionEnded = resolve;
+    });
+    const upstream = http.createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/neko/api/logout") {
+        state.nekoLogouts.push(String(req.headers.authorization));
+        res.writeHead(204);
+        res.end();
+        nekoSessionEnded();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(": open\n\n");
+    });
+    upstream.on("upgrade", (_req, socket) => {
+      heldSockets.add(socket);
+      socket.once("end", () => {
+        state.upstreamSocketEnded = true;
+        socket.end();
+      });
+      socket.resume();
+      upgradeSeen();
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const upstreamPort = (upstream.address() as import("node:net").AddressInfo).port;
+    const store = getOwnerSessionStore();
+    const originalReadSession = store.readSession;
+    // Whatever is still open when the test ends (it fails before the fix) must not hold the server open.
+    const openConnections: Array<() => void> = [];
+    try {
+      await withHarness(
+        {
+          isNekoProxyTargetApproved: () => true,
+          makeCompanion: makeMockNekoCompanion(`http://127.0.0.1:${upstreamPort}`),
+          ownerAuthPassword: password,
+          streamingOwnerSessionRecheckMs: 50,
+        },
+        async ({ asUrl, spotifyManifest }) => {
+          // "computer" has the stream open; "phone" is the person's other sign-in; "spare" is a third one.
+          const computer = await ownerSessionCookie(asUrl, password);
+          const phone = await ownerSessionCookie(asUrl, password);
+          const spare = await ownerSessionCookie(asUrl, password);
+          const jsonPost = (url: string, cookie: string) =>
+            fetch(url, { headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie }, method: "POST" });
+          const currentSessionId = async (cookie: string): Promise<string> => {
+            const list = await fetchJson(`${asUrl}/owner/sessions`, { headers: { Accept: "application/json", Cookie: cookie } });
+            const current = (list.body as { sessions: Array<{ current: boolean; id: string }> }).sessions.find((row) => row.current);
+            assert.ok(current, "the signed-in session is listed");
+            return current.id;
+          };
+          const started = await startRun(asUrl, spotifyManifest.connector_id, computer);
+          const pending = await waitForPendingInteraction(asUrl, started.run_id, 5000, computer);
+          try {
+            const mint = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/run-interaction-stream`, {
+              body: JSON.stringify({ interaction_id: pending.interaction_id }),
+              headers: { "Content-Type": "application/json", Cookie: computer },
+              method: "POST",
+            });
+            assert.equal(mint.status, 201, JSON.stringify(mint.body));
+            const mintBody = mint.body as MintBody;
+            const token = encodeURIComponent(mintBody.token ?? "");
+
+            // Open all three transports on the computer's session.
+            const attached = await fetch(`${asUrl}${mintBody.viewer_path}`, { headers: { Cookie: computer } });
+            assert.equal(attached.status, 200);
+            const sseReader = attached.body?.getReader();
+            assert.ok(sseReader);
+            openConnections.push(() => void sseReader.cancel().catch(() => undefined));
+            void (async () => {
+              for (;;) {
+                const result = await sseReader.read().catch(() => ({ done: true }));
+                if (result.done) {
+                  state.sseEnded = true;
+                  return;
+                }
+              }
+            })();
+            const entry = await fetch(`${asUrl}/_ref/run-interaction-streams/${token}/neko/session`, {
+              headers: { Cookie: computer },
+            });
+            assert.equal(entry.status, 200);
+            const cookie = `${(entry.headers.get("set-cookie") ?? "").split(";", 1)[0]}; ${computer}`;
+            const target = new URL("/neko/socket?token=neko-session-token", asUrl);
+            await new Promise<void>((resolve, reject) => {
+              const request = http.request({
+                headers: { Connection: "Upgrade", Cookie: cookie, Upgrade: "websocket" },
+                host: target.hostname,
+                path: `${target.pathname}${target.search}`,
+                port: target.port,
+              });
+              request.once("upgrade", (_response, socket: import("node:stream").Duplex) => {
+                openConnections.push(() => socket.destroy());
+                socket.once("close", () => {
+                  state.websocketClosed = true;
+                });
+                socket.resume();
+                resolve();
+              });
+              request.once("response", () => reject(new Error("n.eko websocket upgrade was refused for its own owner")));
+              request.once("error", reject);
+              request.end();
+            });
+            const proxied = await fetch(`${asUrl}/neko/stream`, { headers: { Cookie: cookie } });
+            assert.equal(proxied.status, 200);
+            const proxyReader = proxied.body?.getReader();
+            assert.ok(proxyReader);
+            openConnections.push(() => void proxyReader.cancel().catch(() => undefined));
+            await proxyReader.read();
+            let httpEnded = false;
+            void proxyReader.read().then(
+              ({ done }) => {
+                if (done) httpEnded = true;
+              },
+              () => {
+                httpEnded = true;
+              }
+            );
+            await waitForCondition(upgraded, "upstream websocket upgrade");
+            const anyEnded = () => state.sseEnded || state.websocketClosed || state.upstreamSocketEnded || httpEnded;
+
+            // Control: ending a different session of the same person leaves this stream alone.
+            const spareId = await currentSessionId(spare);
+            assert.equal((await jsonPost(`${asUrl}/owner/sessions/${spareId}/revoke`, phone)).status, 204);
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            assert.equal(anyEnded(), false, "ending another session must not close this person's open stream");
+            assert.deepEqual(state.nekoLogouts, []);
+
+            // End the computer's session.
+            if (method === "sign out this device") {
+              const computerId = await currentSessionId(computer);
+              assert.equal((await jsonPost(`${asUrl}/owner/sessions/${computerId}/revoke`, phone)).status, 204);
+            } else if (method === "sign out other devices") {
+              assert.equal((await jsonPost(`${asUrl}/owner/sessions/revoke-others`, phone)).status, 204);
+            } else if (method === "sign out everywhere") {
+              assert.equal((await jsonPost(`${asUrl}/owner/sessions/revoke-all`, phone)).status, 204);
+            } else if (method === "password change or recovery") {
+              // The recovery and password-change reset revokes every session of the owner in the store.
+              await store.revokeAllSessions(OWNER_AUTH_DEFAULT_SUBJECT_ID, Math.floor(Date.now() / 1000));
+            } else {
+              // The store reports this one session as past its expiry; every other session keeps its real time.
+              const computerHash = createHash("sha256")
+                .update(computer.slice("pdpp_owner_session=".length))
+                .digest("base64url");
+              store.readSession = async (idHash, nowSeconds) =>
+                originalReadSession.call(store, idHash, idHash === computerHash ? nowSeconds + 400 * 86_400 : nowSeconds);
+            }
+
+            const deadline = Date.now() + 3_000;
+            await waitUntilTrue(() => state.sseEnded, deadline, `stream attach close after ${method}`);
+            await waitUntilTrue(() => state.websocketClosed, deadline, `n.eko websocket close after ${method}`);
+            await waitUntilTrue(() => state.upstreamSocketEnded, deadline, `upstream n.eko socket close after ${method}`);
+            await waitUntilTrue(() => httpEnded, deadline, `n.eko HTTP proxy close after ${method}`);
+            await readBeforeDeadline(sessionEnded, deadline, `n.eko session end after ${method}`);
+            assert.deepEqual(state.nekoLogouts, ["Bearer neko-session-token"]);
+          } finally {
+            store.readSession = originalReadSession;
+            for (const close of openConnections) close();
+            for (const socket of heldSockets) socket.destroy();
+            upstream.closeAllConnections();
+            const fresh = await ownerSessionCookie(asUrl, password);
+            await cancelRun(asUrl, started.run_id, pending.interaction_id, fresh).catch(() => undefined);
+          }
+        }
+      );
+    } finally {
+      store.readSession = originalReadSession;
+      for (const socket of heldSockets) socket.destroy();
+      await new Promise((resolve) => upstream.close(resolve));
+    }
+  });
+}
+
+async function waitUntilTrue(check: () => boolean, deadline: number, message: string): Promise<void> {
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error(`${message} did not happen before its deadline`);
+    // biome-ignore lint/performance/noAwaitInLoops: Polling must wait between checks.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
