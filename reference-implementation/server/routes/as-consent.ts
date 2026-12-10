@@ -57,6 +57,11 @@ interface RouteRequest {
   readonly query: Readonly<Record<string, unknown>>;
 }
 
+/** A client call, not a browser page: the body is JSON, or the caller asks for JSON. One rule for every route here. */
+function isClientCall(req: RouteRequest): boolean {
+  return Boolean(req.is("application/json")) || req.accepts(["html", "json"]) === "json";
+}
+
 interface RouteResponse {
   json: (body: unknown) => unknown;
   redirect: (status: number, url: string) => unknown;
@@ -297,8 +302,7 @@ async function dispatchApproveResponse(
     return;
   }
   await ctx.agentConnectAttemptStore.complete(approvedRequestUri, { grant, status: "approved", token });
-  const wantsJson = req.is("application/json") || req.accepts(["html", "json"]) === "json";
-  if (wantsJson) {
+  if (isClientCall(req)) {
     applyCredentialResponseNoStoreHeaders(res);
     if (isPackage) {
       res.json({ grant, package_id: packageInfo?.package_id ?? grant.grant_id, token });
@@ -812,11 +816,11 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
-        // A form post here is the Allow on a page drawn before the review, so it carries the person's own tick like
-        // every other Allow. The body's content type tells a form post from a client call, not the Accept header: a
-        // client library that sends JSON with no Accept header only stages the review and approves nothing; its
-        // approval is refused at `/consent/approve` without the same tick.
-        if (req.is(["application/x-www-form-urlencoded", "multipart/form-data"]) && !isApprovalConfirmed(req.body)) {
+        // A browser form post here is the Allow on a page drawn before the review, so it carries the person's own tick
+        // like every other Allow. A client call (a JSON body, or a caller that asks for JSON: the console, a client
+        // library) only stages the review and approves nothing; its approval is refused at `/consent/approve`
+        // without the same tick.
+        if (!isClientCall(req) && !isApprovalConfirmed(req.body)) {
           ctx.pdppError(res, approvalNotConfirmed.status, approvalNotConfirmed.code, approvalNotConfirmed.message);
           return;
         }
