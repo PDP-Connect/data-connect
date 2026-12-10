@@ -42,6 +42,7 @@ import {
 	UPSERT_LAST_GROUPS_SQL,
 } from "./people-admission-sql.ts";
 import { EMPTY_UNMEASURED_CONNECTION_SQL } from "./retained-size-predicates.ts";
+import { BY_OWNER_COLUMN } from "../person-scope-tables.ts";
 
 /** The name an adopted install owner carries until they choose one. */
 export const PLACEHOLDER_ADMIN_NAME = "Admin";
@@ -432,6 +433,34 @@ function decideAdoption(input: {
 		null,
 		input.configured,
 		"Refusing to start: people exist but the configured owner is not one of them.",
+	);
+}
+
+/**
+* Tables whose rows name the person they belong to and that a fresh install does not have: what the install
+* already holds under an owner. Each is one of the owner-column tables in person-scope-tables.ts.
+*/
+const INSTALL_DATA_TABLES = [
+	"connector_instances",
+	"connector_instance_groups",
+	"grants",
+	"owner_show_on_today_preferences",
+] as const;
+
+/**
+* Refuses the first adoption when the install's data belongs to someone else. If the configured subject changed at
+* upgrade, adopting it would give the owner an empty install and then move and delete the old password. The check
+* runs before anything is written, so a refusal leaves every row as it was, and a start under the right subject
+* then adopts as usual. An install with no data, or with data under the configured subject, adopts as before.
+*/
+function refuseInstallDataOfAnotherSubject(configured: string, dataSubjects: ReadonlySet<string>): void {
+	if (dataSubjects.has(configured)) return;
+	const [other] = [...dataSubjects].sort();
+	if (other === undefined) return;
+	throw new InstallOwnerMismatchError(
+		other,
+		configured,
+		"Refusing to start: this install's data belongs to a different owner, so it would open empty.",
 	);
 }
 
@@ -1374,6 +1403,19 @@ export function createPeopleStore(): PeopleStore {
 						);
 						return;
 					}
+					const dataSubjects = new Set<string>();
+					for (const table of INSTALL_DATA_TABLES) {
+						const column = BY_OWNER_COLUMN[table];
+						const exists = (
+							await client.query<{ found: string | null }>("SELECT to_regclass($1) AS found", [table])
+						).rows[0]?.found;
+						if (!exists) continue;
+						const found = await client.query<{ subject: string }>(
+							`SELECT DISTINCT ${column} AS subject FROM ${table} WHERE ${column} IS NOT NULL AND ${column} <> ''`,
+						);
+						for (const row of found.rows) dataSubjects.add(row.subject);
+					}
+					refuseInstallDataOfAnotherSubject(subjectId, dataSubjects);
 					const legacy = (
 						await client.query<{ verifier_json: string }>(
 							"SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1 FOR UPDATE",
@@ -1433,6 +1475,21 @@ export function createPeopleStore(): PeopleStore {
 								.run(subjectId);
 							return;
 						}
+						const dataSubjects = new Set<string>();
+						for (const table of INSTALL_DATA_TABLES) {
+							const column = BY_OWNER_COLUMN[table];
+							const exists = database
+								.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
+								.get<{ found: number }>(table);
+							if (!exists) continue;
+							const found = database
+								.prepare(
+									`SELECT DISTINCT ${column} AS subject FROM ${table} WHERE ${column} IS NOT NULL AND ${column} <> ''`,
+								)
+								.all<{ subject: string }>();
+							for (const row of found) dataSubjects.add(row.subject);
+						}
+						refuseInstallDataOfAnotherSubject(subjectId, dataSubjects);
 						const legacy = database
 							.prepare(
 								"SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1",
