@@ -130,14 +130,9 @@ test("getOwnerTokenSubjectId: uses tokenInfo.subject_id when present", () => {
   assert.equal(getOwnerTokenSubjectId({ tokenInfo: { subject_id: "sub-42" } }), "sub-42");
 });
 
-test("getOwnerTokenSubjectId: falls back to the default owner subject id when absent", () => {
-  const fallback = getOwnerTokenSubjectId({});
-  const fallback2 = getOwnerTokenSubjectId({ tokenInfo: {} });
-  assert.equal(typeof fallback, "string");
-  assert.ok(fallback.length > 0, "default subject id must be a non-empty string");
-  assert.equal(fallback, fallback2, "both empty-token cases resolve to the same default");
-  // the fallback must NOT equal an explicit subject id, proving the branch matters
-  assert.notEqual(getOwnerTokenSubjectId({ tokenInfo: { subject_id: "explicit" } }), fallback);
+test("getOwnerTokenSubjectId: a token that names no person is refused, not given the default owner", () => {
+  assert.throws(() => getOwnerTokenSubjectId({}), { message: "Invalid or expired token" });
+  assert.throws(() => getOwnerTokenSubjectId({ tokenInfo: {} }), { message: "Invalid or expired token" });
 });
 
 // --- resolveSingleConnectorIdQueryValue: trim + non-string guard --------------

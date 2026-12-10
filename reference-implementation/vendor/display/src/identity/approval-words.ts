@@ -51,6 +51,10 @@ export const approvalConfirmFirst = "Tick the box above first.";
 export const approvalCheckDates = "Check the dates you limited.";
 /** The server's answer to an approval sent without the person's confirmation: nothing was approved. */
 export const approvalNeedsConfirmation = "Nothing was shared. Confirm that this is what you want to share, then allow again.";
+/** When Allow is pressed on a page drawn before the person's data sources changed: nothing was approved. */
+export const approvalPageChanged = "Your data sources changed while this page was open. Go back to the app and connect again. Nothing was shared.";
+/** When an approval could not be finished for a reason the person cannot act on: nothing was approved. */
+export const approvalNotCompleted = "This request could not be completed. Nothing was shared.";
 
 export interface ConnectionAccount {
   id: string;

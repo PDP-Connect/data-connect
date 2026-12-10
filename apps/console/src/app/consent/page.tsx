@@ -19,7 +19,7 @@
 
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "@/app/(console)/lib/owner-token.ts";
+import { getReferencePublicOrigin } from "@/app/(console)/lib/owner-token.ts";
 import { verifyDashboardSession } from "@/app/(console)/lib/verify-session.ts";
 import { ConsentScreen, ConsentUnavailable, ConsentFinished } from "@/components/consent-screen/consent-screen-client.tsx";
 import { loadGrantConnectorManifests } from "@/app/(console)/apps/load-grant-connector-manifests.ts";
@@ -31,6 +31,10 @@ import type {
   ConsentScreenModel,
 } from "@/components/consent-screen/consent-screen-model.ts";
 import { acceptConsentChallenge, rejectConsentChallenge } from "./actions.ts";
+import { acceptConsentForm, denyConsentForm } from "./form-actions.ts";
+import { pickerSources, pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
+import { TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
+import { loadChallenge } from "./load-challenge.ts";
 
 // A consent decision is per-request and carries the requesting client's
 // identity; it must never be indexed, cached, or followed.
@@ -41,25 +45,6 @@ export const metadata: Metadata = {
 // The model reflects the owner's connections at the moment they look, and a
 // challenge is single-use. Nothing here may come from a cache.
 export const dynamic = "force-dynamic";
-
-async function loadChallenge(challenge: string): Promise<ConsentScreenModel | null> {
-  const response = await referenceFetch(
-    `${getAsInternalUrl()}/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}`,
-    {
-      ...(await withOwnerSessionCookie({ headers: { accept: "application/json" } })),
-      cache: "no-store",
-    }
-  );
-  // Unknown, expired, and already-consumed are one answer from the AS, and
-  // one answer here: this decision is no longer available to make.
-  if (response.status === 404) {
-    return null;
-  }
-  if (!response.ok) {
-    throw new Error(`Consent challenge fetch failed (${response.status})`);
-  }
-  return (await response.json()) as ConsentScreenModel;
-}
 
 export default async function ConsentPage({
   searchParams,
@@ -141,13 +126,43 @@ export default async function ConsentPage({
     "use server";
     return rejectConsentChallenge(challenge);
   }
+  // The same two choices as plain form posts, for a browser whose scripts have not loaded.
+  async function allowForm(formData: FormData): Promise<void> {
+    "use server";
+    await acceptConsentForm(challenge, formData);
+  }
+  async function denyForm(): Promise<void> {
+    "use server";
+    await denyConsentForm(challenge);
+  }
 
   const [origin, { manifests }] = await Promise.all([getReferencePublicOrigin(), loadGrantConnectorManifests()]);
   const presentedModel = withConsentStreamPresentation(model, manifests);
+  // The request as sent lives on its own page. Inline it would be sent with every visit, and the page's first bytes
+  // cross whatever link the person has.
+  const consentHref = `/consent?challenge=${encodeURIComponent(challenge)}`;
+  if (params.technical === "1") {
+    return (
+      <TechnicalPage title="Technical details" trail={[{ href: consentHref, label: "Permission request" }, { label: "Technical details" }]}>
+        <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-3 text-xs">
+          {JSON.stringify({ ...presentedModel, sources: pickerSources(presentedModel.sources) }, null, 2)}
+        </pre>
+      </TechnicalPage>
+    );
+  }
   return (
     <>
       <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
-      <ConsentScreen acceptAction={acceptAction} model={presentedModel} rejectAction={rejectAction} dataConnectAddress={origin ?? undefined} />
+      <ConsentScreen
+        acceptAction={acceptAction}
+        allowFormAction={allowForm}
+        dataConnectAddress={origin ?? undefined}
+        denyFormAction={denyForm}
+        model={presentedModel}
+        problem={pickProblemMessage(typeof params.problem === "string" ? params.problem : undefined) ?? undefined}
+        rejectAction={rejectAction}
+        technicalHref={`${consentHref}&technical=1`}
+      />
     </>
   );
 }
