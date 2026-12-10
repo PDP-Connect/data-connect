@@ -34,6 +34,7 @@ import { completionSourceSummary } from "./completion-source-summary.ts";
 import type { PasswordStatus } from "../settings/password-gate.ts";
 import { ProviderSignInHint } from "./provider-sign-in-hint.tsx";
 import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "../settings/password-prompt.ts";
+import { type OtherSignIns, showPasswordEffect } from "../settings/other-sign-ins.ts";
 import { StayOnNotice } from "../settings/stay-on-notice.tsx";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
@@ -87,7 +88,7 @@ export function ConnectView({
   /** The person's zone as the server read it, for the first paint of the dated rows. */
   zone?: ViewerTimeZone;
   onStartAgain?: () => void;
-  passwordGate?: { status: PasswordStatus; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null };
+  passwordGate?: { status: PasswordStatus; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null; otherSignIns?: OtherSignIns | "loading" };
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
@@ -298,7 +299,7 @@ export function ConnectView({
       content: passwordGate.status === "missing" ? (
         <>
           <p className="rr-g-second">{PASSWORD_PROMPT}</p>
-          <p className="rr-g-second">{PASSWORD_EFFECT}</p>
+          {showPasswordEffect(passwordGate.otherSignIns ?? "unknown") ? <p className="rr-g-second">{PASSWORD_EFFECT}</p> : null}
           <Button tone="outlined" onClick={passwordGate.setPassword} type="button">{CHOOSE_PASSWORD}</Button>
           {passwordGate.error ? <p role="alert">{passwordGate.error}</p> : null}
         </>

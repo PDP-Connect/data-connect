@@ -87,6 +87,11 @@ struct OwnerPasswordRequestState {
     /// password.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     password_existed_before: Option<bool>,
+    /// On a password window request: what the console knew about other sign-ins when it asked for the
+    /// window, "yes", "no" or "unknown". Only "no" lets the window leave out the sentence that choosing a
+    /// password signs other browsers and command-line tokens out; a request without it says the sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    other_sign_ins: Option<String>,
 }
 
 /// The revocation a stack-restart request asks for. A request without a
@@ -1124,7 +1129,7 @@ pub(crate) fn spawn_owner_password_window_watcher(app: AppHandle) {
                     &state,
                     "owner-password window request",
                 );
-                open_owner_password_window(&app);
+                open_owner_password_window(&app, state.other_sign_ins.as_deref());
             }
             let recovery_path = match owner_password_recovery_window_request_path(&app) {
                 Ok(path) => path,
@@ -1156,7 +1161,7 @@ pub(crate) fn spawn_owner_password_window_watcher(app: AppHandle) {
                     &recovery_state,
                     "owner-password recovery request",
                 );
-                open_owner_password_window(&app);
+                open_owner_password_window(&app, None);
             }
         }
     });
@@ -1449,7 +1454,16 @@ async fn owner_os_reauthenticate(_deadline_unix_ms: u64) -> Result<&'static str,
     Err("OS re-auth is unavailable on this platform.".to_string())
 }
 
-fn open_owner_password_window(app: &AppHandle) {
+/// The window's page. `others=0` tells it that nothing else is signed in, so it leaves out the sentence about
+/// signing other browsers and command-line tokens out; with no word on it, the sentence stays.
+fn owner_password_window_page(other_sign_ins: Option<&str>) -> &'static str {
+    match other_sign_ins {
+        Some("no") => "owner-password.html?others=0",
+        _ => "owner-password.html",
+    }
+}
+
+fn open_owner_password_window(app: &AppHandle, other_sign_ins: Option<&str>) {
     if let Some(window) = app.get_webview_window(OWNER_PASSWORD_WINDOW_LABEL) {
         let _ = window.show();
         let _ = window.set_focus();
@@ -1459,7 +1473,7 @@ fn open_owner_password_window(app: &AppHandle) {
     let result = WebviewWindowBuilder::new(
         app,
         OWNER_PASSWORD_WINDOW_LABEL,
-        WebviewUrl::App("owner-password.html".into()),
+        WebviewUrl::App(owner_password_window_page(other_sign_ins).into()),
     )
     .title("DataConnect - Choose a password")
     .inner_size(520.0, 420.0)
@@ -2541,6 +2555,28 @@ mod tests {
         let state = load_owner_password_request_state(&path, "owner-password stack-restart request")
             .expect("state");
         assert_eq!(state.completed_request_id, Some(9));
+    }
+
+    #[test]
+    fn the_password_window_leaves_out_the_sign_out_sentence_only_when_nothing_else_is_signed_in() {
+        assert_eq!(owner_password_window_page(Some("no")), "owner-password.html?others=0");
+        for said in [Some("yes"), Some("unknown"), Some("anything else"), None] {
+            assert_eq!(owner_password_window_page(said), "owner-password.html", "{said:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_request_keeps_what_the_console_said_about_other_sign_ins() {
+        let state: OwnerPasswordRequestState = serde_json::from_str(
+            r#"{"requestId":4,"purpose":"initial_setup","otherSignIns":"no"}"#,
+        )
+        .expect("request");
+        assert_eq!(state.other_sign_ins.as_deref(), Some("no"));
+        let saved = serde_json::to_string(&state).expect("saved");
+        assert!(saved.contains(r#""otherSignIns":"no""#), "{saved}");
+        let older: OwnerPasswordRequestState =
+            serde_json::from_str(r#"{"requestId":3,"purpose":"initial_setup"}"#).expect("older");
+        assert_eq!(older.other_sign_ins, None);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { requestReachability } from "./reachability-client.ts";
+import type { OtherSignIns } from "./other-sign-ins.ts";
 type OpenPasswordWindow = () => Promise<{ ok: true } | { ok: false; message: string }>;
 
 const PASSWORD_SET_FRAGMENT = "#remote-access-password-set";
@@ -52,10 +53,38 @@ async function readPasswordStatus(): Promise<PasswordStatus> {
   const result = await requestReachability("/state");
   return result.ok && result.data && typeof result.data === "object" ? passwordStatus(result.data) : "unknown";
 }
+/** What the console route says about other sign-ins; any answer it cannot give is "unknown". */
+async function readOtherSignIns(): Promise<OtherSignIns> {
+  try {
+    const response = await fetch("/api/other-sign-ins", { cache: "no-store" });
+    if (!response.ok) return "unknown";
+    const body: unknown = await response.json();
+    const answer = body && typeof body === "object" ? (body as { otherSignIns?: unknown }).otherSignIns : undefined;
+    return answer === "yes" || answer === "no" ? answer : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+/** "loading" until the answer arrives (or while `enabled` is false). */
+export function useOtherSignIns(enabled: boolean, read: () => Promise<OtherSignIns> = readOtherSignIns): OtherSignIns | "loading" {
+  const [others, setOthers] = useState<OtherSignIns | "loading">("loading");
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    void read().then((answer) => {
+      if (current) setOthers(answer);
+    });
+    return () => {
+      current = false;
+    };
+  }, [enabled, read]);
+  return others;
+}
 export function usePasswordGate(enabled: boolean, open: OpenPasswordWindow) {
   const [status, setStatus] = useState<PasswordStatus>("unknown");
   const [error, setError] = useState<string | null>(null);
   const { returned, openWindow } = usePasswordWindow(open, undefined, CONNECT_PASSWORD_SET_FRAGMENT);
+  const otherSignIns = useOtherSignIns(enabled && status === "missing");
   const checkAgain = useCallback(async () => {
     setStatus(await readPasswordStatus());
   }, []);
@@ -78,5 +107,5 @@ export function usePasswordGate(enabled: boolean, open: OpenPasswordWindow) {
       setError(PASSWORD_WINDOW_FAILED);
     }
   };
-  return { status, returned, setPassword, checkAgain, error };
+  return { status, returned, setPassword, checkAgain, error, otherSignIns };
 }

@@ -71,3 +71,40 @@ test("coming back from the password window says so once and clears the address",
     }
   }
 });
+
+test("the Connect password step names the sign-out only when another browser or token is signed in", async () => {
+  const { ConnectView } = await import("./connect-page.tsx");
+  const sentence = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access.";
+  for (const [others, shown] of [["no", false], ["yes", true], ["unknown", true]] as const) {
+    const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connect-an-app?app=claude-code" });
+    const previousFetch = globalThis.fetch;
+    Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+    const asked: string[] = [];
+    globalThis.fetch = async (input) => {
+      asked.push(String(input));
+      const url = String(input);
+      if (url.startsWith("/owner/provider")) return new Response(JSON.stringify({ provider: null }));
+      if (url === "/api/other-sign-ins") return Response.json({ otherSignIns: others });
+      return new Response(JSON.stringify({ ok: true, data: { passwordSet: false } }));
+    };
+    function Screen() {
+      const gate = usePasswordGate(true, async () => ({ ok: true as const }));
+      return <ConnectView apps={[]} appId="claude-code" serverAddress={{ kind: "public", address: "https://example.test", mcpUrl: "https://example.test/mcp" }} passwordGate={gate} />;
+    }
+    const container = dom.window.document.querySelector("#root")!;
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<Screen />); });
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      const text = container.textContent ?? "";
+      assert.ok(text.includes("An app may ask for this password when you sign in."), others);
+      assert.equal(text.includes(sentence), shown, `${others}: ${text}`);
+      assert.ok([...container.querySelectorAll("button")].some(button => button.textContent === "Choose a password"), others);
+      assert.ok(asked.includes("/api/other-sign-ins"), "the page asks, and asks once the password is known to be missing");
+    } finally {
+      await act(async () => root.unmount());
+      globalThis.fetch = previousFetch;
+      dom.window.close();
+    }
+  }
+});

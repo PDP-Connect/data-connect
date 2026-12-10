@@ -76,6 +76,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         ) : null}
         {canManageServer ? (
           <RowGroup label="Server">
+            <Row href="/settings/people" name="People" second="Who can sign in to this server" />
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
             <Row href="/settings/storage" name="Storage" second="Space used by each person" />
           </RowGroup>
@@ -83,7 +84,6 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         {!ownerSessions.enabled && !canManageServer ? <TurnOnServerSignIn /> : null}
         <RowGroup label="More">
           <Row href="/settings/for-developers" name="For developers" second={developersSecond(canManageServer)} />
-          {canManageServer ? <Row href="/settings/people" name="People" second="Who can sign in to this server" /> : null}
         </RowGroup>
         {managedDesktopHost && inDesktopApp && canManageServer ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">

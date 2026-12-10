@@ -152,6 +152,32 @@ test("owner password requests serialize concurrent increments", async () => {
   })
 })
 
+test("a first-password window request carries what the console knew about other sign-ins", async () => {
+  await withTempDir(async dataDir => {
+    for (const otherSignIns of ["yes", "no", "unknown"] as const) {
+      const { requestId } = await requestOwnerPasswordWindow(dataDir, {
+        otherSignIns,
+        purpose: "initial_setup",
+      })
+      assert.deepEqual(
+        JSON.parse(
+          await readFile(join(dataDir, OWNER_PASSWORD_WINDOW_REQUEST_FILE), "utf8")
+        ),
+        { otherSignIns, purpose: "initial_setup", requestId }
+      )
+    }
+    // A request that says nothing about it leaves the field out, so the window keeps the sentence.
+    await requestOwnerPasswordWindow(dataDir)
+    assert.equal(
+      "otherSignIns" in
+        JSON.parse(
+          await readFile(join(dataDir, OWNER_PASSWORD_WINDOW_REQUEST_FILE), "utf8")
+        ),
+      false
+    )
+  })
+})
+
 test("window request carries only the reauth request correlation id", async () => {
   await withTempDir(async dataDir => {
     assert.deepEqual(
