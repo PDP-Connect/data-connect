@@ -120,11 +120,16 @@ export type StepView = {
   link: string | null;
   /** The secret store was unavailable: nothing was saved. */
   blockedNote: string | null;
-  /** The next four are filled for a setup approval only. */
+  /** The next five are filled for a setup approval only. */
   facts: FactRow[];
   target: string | null;
   reach: string | null;
   checkedFrom: string | null;
+  /**
+   * The library's own prose for the step (its body and help), which for a setup approval says how the connection is
+   * made. It is drawn only behind "Connection details", never above the buttons.
+   */
+  technicalNotes: string[];
   /** An approval asked again because the way changed: what it now says, in plain sentences. Null for every other step. */
   changes: string[] | null;
 };
@@ -178,14 +183,15 @@ export function stepView(step: RouteStep): StepView {
   const confirm = step.kind === "approve" && step.disclosures !== undefined && step.reason !== "changed";
   const approval = step.kind === "approve" && !confirm;
   const changed = approval && step.reason === "changed";
+  const setupApproval = approval && !changed;
   const sentences = changed ? changedWaySentences(step.disclosures) : [];
   return {
     kind: step.kind,
     confirm,
     support: text(step.words.support),
     title: text(step.words.title),
-    body: text(step.words.body),
-    help: text(step.words.help),
+    body: setupApproval ? null : text(step.words.body),
+    help: setupApproval ? null : text(step.words.help),
     field: text(step.words.field),
     format: step.kind === "value" ? (step.format ?? "text") : null,
     options: step.kind === "choice" ? (step.options ?? []).map(({ value, label }) => ({ value, label })) : [],
@@ -193,10 +199,11 @@ export function stepView(step: RouteStep): StepView {
     blockedNote: step.kind === "secret" && step.blocked ? ERROR_MESSAGES.secret_backend_unavailable! : null,
     // A changed approval lists no raw value: its facts, the local address and how it was checked stay in `support`
     // ("Copy details for support"), where every other technical text of a step is.
-    facts: approval && !changed ? step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
-    target: approval && !changed ? text(step.target) : null,
-    reach: approval && !changed ? place(step.reach) : null,
-    checkedFrom: approval && !changed ? place(step.check?.vantage) : null,
+    facts: setupApproval ? step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
+    target: setupApproval ? text(step.target) : null,
+    reach: setupApproval ? place(step.reach) : null,
+    checkedFrom: setupApproval ? place(step.check?.vantage) : null,
+    technicalNotes: setupApproval ? [text(step.words.body), text(step.words.help)].filter((note): note is string => note !== null) : [],
     changes: changed ? (sentences.length > 0 ? sentences : [WAY_SETUP_CHANGED]) : null,
   };
 }

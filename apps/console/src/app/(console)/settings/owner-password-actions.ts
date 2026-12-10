@@ -15,6 +15,7 @@ import { requireDashboardAccess } from "../lib/dashboard-access.ts"
 import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client.ts"
 import { redirectToOwnerLogin } from "../lib/login-redirect.ts"
 import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "../lib/owner-token.ts"
+import { loadOtherSignIns } from "./other-sign-ins-data.ts"
 import { DESKTOP_PASSWORD_CHANGE_FAILED, OS_REAUTH_FAILED } from "./password-window-words.ts"
 
 export interface ChangeOwnerPasswordResult {
@@ -112,6 +113,8 @@ export async function requestReauthenticatedOwnerPasswordWindowAction(): Promise
   await requestOwnerPasswordWindow(dataDir(), {
     grantForRequestId: reauth.requestId,
     grantId: reauth.grantId,
+    // Said to the window, which shows the sentence about signing others out only when one may be signed in.
+    otherSignIns: await loadOtherSignIns(),
     purpose: "change",
   })
   revalidatePath("/settings", "layout")

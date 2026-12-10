@@ -223,7 +223,10 @@ test("every kind of step reaches the page with its own words and nothing else it
     if (view.screen !== "needs-you" || !view.step) continue;
     assert.equal(view.step.kind, kind);
     assert.equal(view.step.title, "T");
-    assert.equal(view.step.body, "B");
+    // A setup approval's own prose says how the connection is made: it is kept for the folded details, never the body.
+    assert.equal(view.step.body, kind === "approve" ? null : "B");
+    assert.equal(view.step.help, kind === "approve" ? null : "H");
+    assert.deepEqual(view.step.technicalNotes, kind === "approve" ? ["B", "H"] : [], `${kind}: the library's prose is folded for an approval only`);
     const operational = [view.step.facts.length, view.step.target, view.step.reach, view.step.checkedFrom];
     if (kind === "approve") assert.deepEqual(operational, [1, "127.0.0.1:1", "The internet", "The internet"], "an approval shows what it covers");
     else assert.deepEqual(operational, [0, null, null, null], `${kind} shows no operational value`);

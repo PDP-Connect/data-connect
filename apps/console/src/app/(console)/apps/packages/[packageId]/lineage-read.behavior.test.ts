@@ -17,6 +17,7 @@ mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, { named
 let manifestFailure = false;
 let unreadableConnectorIds: string[] = [];
 mock.module(new URL("../../../lib/rs-client.ts", import.meta.url).href, { namedExports: { readConnectorManifests: async () => { if (manifestFailure) throw Error("manifest outage"); return { manifests: [], unreadableConnectorIds }; }, listConnectorManifests: async () => { if (manifestFailure) throw Error("manifest outage"); return []; } } });
+mock.module(new URL("../../developer-mode-gate.tsx", import.meta.url).href, { namedExports: { DeveloperModeGate: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, children) } });
 mock.module(new URL("./revoke-action.ts", import.meta.url).href, { namedExports: { revokePackageAction: async () => {} } });
 mock.module(new URL("../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 test("linked package access stays visibly unavailable rather than absent after an outage", async () => {
