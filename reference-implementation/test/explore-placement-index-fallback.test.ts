@@ -4,6 +4,7 @@
 // The PostgreSQL Explore reads place a record by event time, else first-copy time, through idx_pg_records_placement_time.
 // That index is built after the service starts listening. Until it is valid the reads use the older key (event time,
 // else emitted_at) that idx_pg_records_semantic_time serves, so the first start after an upgrade does not scan `records`.
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { executeExploreRecordBuckets } from "../operations/rs-explore-record-buckets/index.ts";
@@ -26,7 +27,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const stamp = "2026-12-01T00:00:00.000Z";
 const NOW = "2026-12-08T00:00:00.000Z";
-const person = personScopeFromOwnerToken({});
+const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
 /** The index the older placement key `COALESCE(NULLIF(semantic_time, ''), emitted_at)` is read through. */
 const OLDER_KEY_INDEX_NAME = "idx_pg_records_semantic_time";
 
