@@ -496,7 +496,7 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
       /class="hosted-ui-consent-source-row"[^>]*>[\s\S]*?Choose types of data/,
       "each source selection row has its record details folded below it"
     );
-    const actionStart = html.indexOf('<div class="hosted-ui-consent-pair">');
+    const actionStart = html.indexOf('<div class="hosted-ui-consent-pair"');
     const policyStart = html.indexOf('<p class="hosted-ui-client-policy-links"', actionStart);
     const actionPair = html.slice(actionStart, policyStart);
     assert.equal((actionPair.match(/<button\b/g) || []).length, 2, "only Allow and Don't allow are visible actions");
@@ -770,7 +770,7 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
     const { html: firstPage } = await consentPage(asUrl, firstRequestUri);
     // The request page has two actions and no approve-all: choosing every source is Allow with every source ticked.
     assert.doesNotMatch(firstPage, /Allow every data source|I confirm allowing all/);
-    const pairStart = firstPage.indexOf('<div class="hosted-ui-consent-pair">');
+    const pairStart = firstPage.indexOf('<div class="hosted-ui-consent-pair"');
     const pair = firstPage.slice(pairStart, firstPage.indexOf('<p class="hosted-ui-client-policy-links"', pairStart));
     assert.equal((pair.match(/<button\b/g) || []).length, 2);
     assert.equal((firstPage.match(/data-variant="primary"/g) || []).length, 1);
@@ -818,7 +818,7 @@ test("batch consent gate: the request page has the person's tick, the held-data 
     assert.match(html, /is not allowed to pass your data to anyone else/);
     assert.match(html, /What happens to data it has read/);
     assert.doesNotMatch(html, /Allow every data source/);
-    const pairStart = html.indexOf('<div class="hosted-ui-consent-pair">');
+    const pairStart = html.indexOf('<div class="hosted-ui-consent-pair"');
     const pair = html.slice(pairStart, html.indexOf('<p class="hosted-ui-client-policy-links"', pairStart));
     assert.deepEqual(
       [...pair.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)].map(([, label]) => label),

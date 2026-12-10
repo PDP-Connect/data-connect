@@ -1321,6 +1321,25 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   line-height: 1.3;
 }
 .hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair > .hosted-ui-source-toggle { min-height: 30px; }
+/* The foot of the server's request and review pages is the same bar, so it is as compact and, while it fits (the script
+   asks the same question the picker's does), it stays at the bottom of the window as the page scrolls. Until the script
+   has measured it, and without scripts, it follows the end of the page. */
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar] {
+  row-gap: 4px;
+  padding-block: 6px;
+}
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar] > :is([data-approval-foot="summary"], [data-approval-foot="reason"]) {
+  font-size: var(--approval-meta-size);
+  line-height: 1.3;
+}
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar] > .hosted-ui-source-toggle { min-height: 30px; }
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar="pinned"] {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  background: var(--background);
+  border-top: var(--hairline) solid var(--border);
+}
 /* A decision bar too tall to pin (the script's call: see approvalBarPinned) follows the end of the page, with the
    same summary beside the same buttons. Nothing is fixed, so nothing covers a sentence, and the page scrolls
    whole, so both buttons are reachable at any size or zoom. */
