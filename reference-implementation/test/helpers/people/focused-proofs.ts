@@ -15,6 +15,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PRIVATE_NETWORK_TEST_FILES } from "../../../scripts/run-tests-discovery.ts";
+import { PROOF_TIMEOUT_MS } from "./run-focused-proof.ts";
 
 export interface FocusedProofInput {
 	registry: Record<string, string>;
@@ -39,6 +40,15 @@ export interface FocusedProofInput {
 	privateNetworkFiles?: readonly string[];
 }
 
+/**
+ * How long past its own deadline the wrapper may run before the guard gives up on it. The wrapper (`run-focused-proof.ts`)
+ * owns the deadline: at `PROOF_TIMEOUT_MS` it kills the file's process group, then drops the database, so the drop is
+ * not cut short. This bound is only a backstop for what the wrapper's deadline does not cover (a stalled PostgreSQL
+ * during provisioning or the final drop), so the shard fails instead of hanging. It sits above the deadline plus
+ * the room the drop needs, so it never pre-empts the wrapper's own cleanup.
+ */
+export const WRAPPER_BACKSTOP_MS = PROOF_TIMEOUT_MS + 60_000;
+
 const RUN_FOCUSED_PROOF = fileURLToPath(new URL("./run-focused-proof.ts", import.meta.url));
 
 /**
@@ -46,24 +56,28 @@ const RUN_FOCUSED_PROOF = fileURLToPath(new URL("./run-focused-proof.ts", import
  * With PostgreSQL configured, the file gets its own empty database (the runner does the same for every file), because
  * a people world leaves rows behind and the next file on the same database would be refused at admission.
  */
-export function passedLeafTitles(file: URL): Set<string> {
+export function passedLeafTitles(file: URL, spawn: typeof spawnSync = spawnSync): Set<string> {
 	// The guard itself runs inside `node --test`, which marks its environment as a test child. A child that inherits the
 	// mark runs as a nested file and reports in the parent's binary format, so no TAP line comes back.
 	const env = { ...process.env };
 	delete env.NODE_TEST_CONTEXT;
-	const run = spawnSync(process.execPath, ["--import", "tsx", RUN_FOCUSED_PROOF, fileURLToPath(file)], {
+	const run = spawn(process.execPath, ["--import", "tsx", RUN_FOCUSED_PROOF, fileURLToPath(file)], {
 		encoding: "utf8",
 		env,
-		timeout: 600_000,
+		// The wrapper owns the deadline (see `WRAPPER_BACKSTOP_MS`); this is only the backstop above it.
+		timeout: WRAPPER_BACKSTOP_MS,
+		killSignal: "SIGKILL",
 	});
+	const stdout = run.stdout ?? "";
+	const stderr = run.stderr ?? "";
+	if (run.error || run.status !== 0) {
+		throw new Error(`${fileURLToPath(file)} must pass:\n${stdout.slice(-2000)}${stderr.slice(-500)}`);
+	}
 	const titles = new Set<string>();
-	for (const line of run.stdout.split("\n")) {
+	for (const line of stdout.split("\n")) {
 		// Top-level leaves only: nested subtests are indented and may share a title with another file's leaf.
 		const ok = /^ok \d+ - (.*?)(?: # (SKIP|TODO).*)?$/.exec(line);
 		if (ok?.[1] && !ok[2]) titles.add(ok[1].trim());
-	}
-	if (run.status !== 0) {
-		throw new Error(`${fileURLToPath(file)} must pass:\n${run.stdout.slice(-2000)}${run.stderr.slice(-500)}`);
 	}
 	return titles;
 }
