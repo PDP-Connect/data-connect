@@ -401,6 +401,15 @@ test("load-error state offers a retry and plain next step", () => {
   assertPlainCopy(view.container);
 });
 
+test("a request that is gone is served as plain markup with a heading and the one next step, and no button", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const html = JSDOM.fragment(renderToStaticMarkup(createElement(ConsentUnavailable, { kind: "unavailable" })));
+  assert.equal(html.querySelector("h1")?.textContent, approvalLabels.requestUnavailable);
+  assert.ok((html.textContent ?? "").includes(approvalLabels.reconnectFromApp));
+  assert.equal(html.querySelector("button"), null);
+  assert.deepEqual([...html.querySelectorAll("a")].map((link) => link.getAttribute("href")), ["/"], "the only link is the DataConnect mark's own; none goes back to the app");
+});
+
 test("normal state renders Spotify's declared record label and description", async () => {
   const { view } = await journey();
   assert.ok(view.getByRole("checkbox", { name: "Your playlists" }));
