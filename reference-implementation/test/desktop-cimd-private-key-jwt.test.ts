@@ -213,8 +213,8 @@ test("a rejected assertion is logged with its reason and nothing secret", async 
 
 test("a host named only by a request header is never an accepted audience", async () => {
   await withChatGptThroughRoute(async (walk) => {
-    const result = await walk.exchange("https://evil.example/oauth/token", { forwardedHost: "evil.example" });
-    assert.notEqual(result.status, 200, JSON.stringify(result.body));
-    assert.ok(result.status === 401 || result.status === 421, `status ${result.status}`);
+    // The assertion names exactly the address the forged headers spell (scheme from X-Forwarded-Proto, host from X-Forwarded-Host).
+    const result = await walk.exchange("http://evil.example/oauth/token", { forwardedHost: "evil.example" });
+    assert.equal(result.status, 401, JSON.stringify(result.body));
   });
 });
