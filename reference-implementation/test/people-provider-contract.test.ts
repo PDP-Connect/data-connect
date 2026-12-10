@@ -2142,22 +2142,19 @@ peopleTest("a-new-password-without-the-old-one-needs-a-fresh-sign-in-by-the-same
 	assert.deepEqual(await wrong.json(), { error: { code: "provider_wrong_account" } });
 	await unchanged("another person's account");
 
-	// A return after five minutes is refused and stays spent; one inside five minutes works.
-	const late = await world.authorize(await replace(maya), "maya");
+	// A return after five minutes is refused and stays spent; one inside five minutes works. The server's clock stands
+	// still from before the attempt starts, so the minutes between start and return are the ones ticked here and not
+	// the real time the provider round trip takes (a slow runner took over the margin of one second).
 	mock.timers.enable({ apis: ["Date"], now: Date.now() });
 	try {
+		const late = await world.authorize(await replace(maya), "maya");
 		mock.timers.tick(301 * 1000);
 		const tooLate = await world.get(late.callback, `${maya}; ${late.browser}`);
 		assert.equal(tooLate.status, 400);
 		assert.deepEqual(await tooLate.json(), { error: { code: "invalid_provider_attempt" } });
-	} finally {
-		mock.timers.reset();
-	}
-	await unchanged("a late return");
-	assert.equal((await world.get(late.callback, `${maya}; ${late.browser}`)).status, 400, "and stays spent");
-	const inTime = await world.authorize(await replace(maya), "maya");
-	mock.timers.enable({ apis: ["Date"], now: Date.now() });
-	try {
+		await unchanged("a late return");
+		assert.equal((await world.get(late.callback, `${maya}; ${late.browser}`)).status, 400, "and stays spent");
+		const inTime = await world.authorize(await replace(maya), "maya");
 		mock.timers.tick(299 * 1000);
 		assert.equal((await world.get(inTime.callback, `${maya}; ${inTime.browser}`)).status, 200, "a return inside five minutes is accepted");
 	} finally {
