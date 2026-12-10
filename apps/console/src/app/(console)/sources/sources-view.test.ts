@@ -598,7 +598,7 @@ test("a runtime retry or a not_retriable stop has no row button of its own, and 
     assert.deepEqual(retry.controls, [], `runtime retry has no row button of its own, ${label}`);
     assert.deepEqual(retry.menu, SYNC_NOW_LABELS, `the menu keeps Sync now where nothing refuses it, ${label}`);
     const never = manualStarts(stoppedInstance(terminal, { armed, manual_start }));
-    assert.match(never.html, /said this sync can(?:&#x27;|')t succeed by trying again\./, label);
+    assert.match(never.html, /said this sync can’t succeed by trying again\./, label);
     assert.doesNotMatch(never.html, /try again on its own|next check/, label);
     assert.deepEqual([never.controls, never.menu], [[], SYNC_NOW_LABELS], `not_retriable, ${label}`);
   }
@@ -676,4 +676,14 @@ test("a source row groups its record count in the reader’s language", () => {
   assert.ok(source);
   const rows = toSourcesView([{ ...source, total_records: 7431, total_records_state: "known", stream_records: [] }], { language: "de-DE", now: NOW });
   assert.match(renderedCopy(renderSourcesView(rows, false, false, "de-DE")), /7\.431 records/);
+});
+
+// Sweep row 23: the list never repeats what DataConnect has not checked under every data source row.
+test("a data source row shows its status and never the unchecked-definition line", () => {
+  const { instances } = seededViews("mixed");
+  const [instance] = instances;
+  assert.ok(instance);
+  // A row carrying a definition origin of its own, as the list once read it, draws nothing about it.
+  const markup = renderToStaticMarkup(createElement(SourceRowStatus, { instance: { ...instance, definitionOrigin: "added_on_server" } as typeof instance }));
+  assert.doesNotMatch(renderedCopy(markup), /checked|added this data source|Added on this server/i);
 });

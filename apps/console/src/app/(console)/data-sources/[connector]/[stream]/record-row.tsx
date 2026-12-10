@@ -41,7 +41,7 @@ export function StreamRecordRow({
   const row = exploreRecordRow({ connectionDisplayName, displayAt, preview, stream }, now, zone, language);
   const date = presentRecordRowDate({
     displayAt, placement, legacyEventAt: preview?.eventAt, fallbackLabel: row.time,
-    language, zone, showInstant: true,
+    language, now, zone, showInstant: true,
   });
   const second = lead?.text ?? exploreRecordSecond({ connectionDisplayName, preview, stream }, { hideKind: true });
   return (

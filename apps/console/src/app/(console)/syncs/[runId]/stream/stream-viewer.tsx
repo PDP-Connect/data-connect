@@ -1584,7 +1584,7 @@ function LiveStreamSurface({
         <OrientationCard
           buttonLabel={`Open ${connectorName}`}
           isMinting={isMinting}
-          message={interactionMessage || `This is ${connectorName}'s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`}
+          message={interactionMessage || `This is ${connectorName}’s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`}
           onAction={openBrowser}
           troubleMessage={status.display === "trouble" ? status.troubleMessage : null}
         />
@@ -5889,7 +5889,7 @@ function statusLabel(state: ShownState, pictureSeen: boolean): string {
     return "Live";
   }
   if (state === "trouble") {
-    return "Couldn't reach the browser";
+    return "Couldn’t reach the browser";
   }
   if (state === "unsupported") return "This browser cannot confirm the picture is live";
   if (state === "stalled") {
@@ -6105,7 +6105,7 @@ function CloseConfirmBubble({
       <div className="pdpp-stream-toast-bubble flex w-full flex-col gap-2 text-left">
         <p className="pdpp-caption font-medium text-foreground">Stop signing in to {connectorName}?</p>
         <p className="pdpp-caption text-muted-foreground">
-          DataConnect can't copy your {connectorName} data until the sign-in is finished. You can start again from Data sources.
+          DataConnect can’t copy your {connectorName} data until the sign-in is finished. You can start again from Data sources.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button tone="danger" onClick={onConfirm} type="button">
@@ -6209,7 +6209,7 @@ function StreamInteractionDock({
     if (interactionKind === "otp") {
       const trimmed = code.trim();
       if (!trimmed) {
-        setError(`Type the code, or press "I typed it into ${connectorName} already".`);
+        setError(`Type the code, or press “I typed it into ${connectorName} already”.`);
         return;
       }
       submitInteraction({ code: trimmed });
@@ -6361,7 +6361,7 @@ export function ResolvedSurface({ connector, statusHref = "/data-sources", previ
     if (preview) return;
     return scheduleSignInContinuation(statusHref, (href) => router.replace(href));
   }, [preview, router, statusHref]);
-  return <SignInFrame connector={connector} step={false} title={`You're signed in to ${connector?.displayName ?? "the data source"}.`}><Button tone="filled" onClick={() => router.replace(statusHref)} type="button">Continue</Button></SignInFrame>;
+  return <SignInFrame connector={connector} step={false} title={`You’re signed in to ${connector?.displayName ?? "the data source"}.`}><Button tone="filled" onClick={() => router.replace(statusHref)} type="button">Continue</Button></SignInFrame>;
 }
 
 // ─── Unsupported interaction kind (credentials / OTP) ────────────────────────

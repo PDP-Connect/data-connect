@@ -58,7 +58,7 @@ for (const demo of settingsPracticeNames) {
       assert.ok([...container.querySelectorAll("button")].some((node) => node.textContent === "Turn off"));
     }
     if (demo === "windows") {
-      assert.match(text, /Remote access isn't available on Windows yet\./);
+      assert.match(text, /Remote access isn’t available on Windows yet\./);
       assert.equal(container.querySelector("[aria-label='Choose a way']"), null);
     }
     if (demo === "on-public") assert.doesNotMatch(text, /Copy details for support/);

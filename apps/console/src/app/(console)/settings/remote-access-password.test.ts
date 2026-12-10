@@ -59,7 +59,7 @@ test("the desktop app can set the missing password before remote access is avail
   try {
     const text = screen.container.textContent ?? ""
     assert.ok(text.includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."))
-    assert.ok(text.includes("Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access."), "it says what choosing a password does, before the button")
+    assert.ok(text.includes("Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you’ve allowed keep their access."), "it says what choosing a password does, before the button")
     assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
     assert.doesNotMatch(text, /DataConnect made a password|Choose your own password/)
     assert.doesNotMatch(text, /Turn on remote access/)
@@ -69,7 +69,7 @@ test("the desktop app can set the missing password before remote access is avail
   }
 })
 
-const SIGN_OUT_SENTENCE = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access."
+const SIGN_OUT_SENTENCE = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you’ve allowed keep their access."
 
 /** The password step with the console route's answer about other sign-ins replaced by `answer`. */
 async function passwordStepSaying(answer: (() => Promise<Response>) | "never") {

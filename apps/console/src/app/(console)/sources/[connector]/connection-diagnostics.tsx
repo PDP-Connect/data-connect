@@ -1119,7 +1119,7 @@ function sourceOutboxToneClass(tone: ReturnType<typeof formatSourceOutboxState>[
 
 function outboxCauseExplanation(cause: RefActionRemediation["cause"], hostPhrase: string, stepCount: number): string {
   const commandAdvice = stepCount === 0
-    ? "The commands for this source aren't available on this page."
+    ? "The commands for this source aren’t available on this page."
     : countForm(stepCount, {
         one: `Run the command below on ${hostPhrase}.`,
         other: `Run the commands below on ${hostPhrase}, in order.`,

@@ -177,11 +177,11 @@ test("app and history practice authorize the same sources and reading clocks",as
  const html=renderToStaticMarkup(React.createElement(AppPage,{app,recent:{rows,sources:historyPracticeSources(),offset:0}}));
  const list=renderToStaticMarkup(React.createElement(AppAccessList,{ now: Date.now(), apps:[app]}));
  assert.match(html, /href="\/activity\/day\?/);
- assert.ok(list.includes("Read "));
+ assert.ok(list.includes("read "));
  assert.ok(html.includes("What it has read lately"));
 });
 
-test("a verified app's page says which host DataConnect checked and does not lead with Remove access", () => {
+test("a verified app’s page says which host DataConnect checked and does not lead with Remove access", () => {
   const app = { ...buildAppPractice("one").apps[0]!, verified: true, verifiedHost: "chatgpt.com", state: "reading" as const };
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
   assert.match(html, /DataConnect checked this app’s details at chatgpt\.com\./);
@@ -194,9 +194,9 @@ test("a self-named app shows its known host and offers removal beside it", () =>
   const app = { ...buildAppPractice("app-unverified").apps[0]!, state: "reading" as const };
   assert.equal(app.verified, false);
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
-  assert.match(html, /This app gave its own name\. It is registered to return to chatgpt\.com\./);
+  assert.match(html, /This app gave its own name\. After you approve, it goes back to chatgpt\.com\./);
   assert.doesNotMatch(html, /DataConnect checked|not confirmed|runs this app|access goes/);
-  assert.ok(html.indexOf("It is registered to return to") < html.indexOf("Remove access"));
+  assert.ok(html.indexOf("After you approve, it goes back to") < html.indexOf("Remove access"));
   assert.ok(html.indexOf("Remove access") < html.indexOf("What it can read"));
 });
 
@@ -264,7 +264,7 @@ test("a sentence ending under Technical details passes the plain-words guard", (
   assert.match(plain(React.createElement("p", null, "What it recorded is under Technical details.")), /What it recorded is under \./);
   assert.throws(() => plain(React.createElement("h2", null, "Under Technical details.")), /outside a link or a sentence pointing to it/);
 });
-test("an app's page lists its approvals inside it and folds the older ones", () => {
+test("an app’s page lists its approvals inside it and folds the older ones", () => {
   const base = buildAppPractice("one").apps[0]!;
   const row = (id: string, issued: string) => ({ ...base.sourceAccess[0]!, source: { ...base.sourceAccess[0]!.source, connection_id: id }, first_issued_at: issued });
   const app = {

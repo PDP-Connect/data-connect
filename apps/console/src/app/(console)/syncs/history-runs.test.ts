@@ -37,7 +37,7 @@ test("a failed run that needs you is listed once, in its day, with its action; t
   assert.equal(document.querySelectorAll('[data-row="sync"]').length, history.data.length, "each run is one row")
   const steps = [...document.querySelectorAll('a[href="/data-sources/practice-source-0"]')]
   assert.equal(steps.length, 1, "the source's step is offered once")
-  assert.match(steps[0]!.textContent ?? "", /^Open source to /)
+  assert.match(steps[0]!.textContent ?? "", /^Open Amazon to sign in again$/)
   assert.ok(steps[0]!.classList.contains("pdpp-btn"), "the step is a pressable navigation control")
   assert.equal(steps[0]!.parentElement?.closest("a"), null, "not nested inside the run row's own link")
   assert.ok(![...document.querySelectorAll('[data-tone="attention"]')].some((mark) => mark.textContent?.includes(steps[0]!.textContent ?? "")), "the step is not duplicated inside the warning")

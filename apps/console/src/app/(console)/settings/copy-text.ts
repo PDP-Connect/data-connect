@@ -27,6 +27,6 @@ export async function copyText(text: string): Promise<CopyOutcome> {
 /** What to tell the owner when a copy did not happen; null when it did. */
 export function copyFailureLine(outcome: CopyOutcome): string | null {
   if (outcome === "unavailable") return "Clipboard unavailable. Copy the text by hand.";
-  if (outcome === "failed") return "Couldn't copy to the clipboard. Copy the text by hand.";
+  if (outcome === "failed") return "Couldn’t copy to the clipboard. Copy the text by hand.";
   return null;
 }

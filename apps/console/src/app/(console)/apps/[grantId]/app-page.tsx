@@ -155,7 +155,7 @@ export function AppPage({
     <>
       {question(
         "all",
-        `Remove ${app.name}'s access?`,
+        `Remove ${app.name}’s access?`,
         `${app.name} will no longer be able to read your data. It keeps anything it already read.`,
         () => void removal.remove("all"),
         removeAllLabel

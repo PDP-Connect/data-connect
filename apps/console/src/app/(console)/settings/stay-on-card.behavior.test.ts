@@ -106,7 +106,7 @@ test("a stopped address: Off since and the stopped sentence, the old address as 
     assert.ok(shown.includes(`Old address, no longer works: ${OLD}`));
     assert.equal(shown.split(OLD).length - 1, 1, "the old address appears once, under the sentence, not as a listed address");
     assert.ok(!document.querySelector(".rr-g-copy"), "no Copy control on the page for the old address");
-    assert.ok(shown.includes("Choose a way"), "the page's own way to turn on is there");
+    assert.ok(shown.includes("Choose a way"), "the page’s own way to turn on is there");
     assert.ok(!has(/^Turn on again$/u), "the notice adds no second button of its own");
   });
 });
@@ -115,7 +115,7 @@ test("a carried address whose close is unconfirmed says so once and is not liste
   const stuck = snapshot({ status: "cleanup-unconfirmed", exposure: "unknown", cleanup: { state: "unconfirmed", next: null } });
   const stayOn = { state: "cleanup-unconfirmed", routeId: "route-1", exposure: "unknown" };
   await withScreen(LOCAL, { "/state": withStayOn(stuck, stayOn) }, async ({ text, has }) => {
-    assert.equal(text().split("We couldn't confirm your address closed.").length - 1, 1);
+    assert.equal(text().split("We couldn’t confirm your address closed.").length - 1, 1);
     assert.ok(!text().includes(OLD));
     assert.ok(has(/^Turn off$/u));
   });
@@ -124,7 +124,7 @@ test("a carried address whose close is unconfirmed says so once and is not liste
 test("back at a new address: the page lists the new one with Copy and tells apps to use it", async () => {
   const stayOn = { state: "on", address: NEW, changedFrom: OLD, routeId: "route-1", exposure: "published" };
   await withScreen(LOCAL, { "/state": withStayOn(onAt(NEW), stayOn) }, async ({ text }) => {
-    assert.ok(text().includes("Apps that use the old address can't reach this server. Give them the new one:"));
+    assert.ok(text().includes("Apps that use the old address can’t reach this server. Give them the new one:"));
     assert.equal(document.querySelectorAll(".rr-g-copy").length, 1, "the new address has one Copy");
     assert.ok(!text().includes(OLD), "the old address is not shown once it is back");
   });

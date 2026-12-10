@@ -241,7 +241,7 @@ export default async function RunInteractionStreamPage({
       interactionKind={streamableAssistance.kind === "otp" ? "otp" : "manual_action"}
       interactionMessage={normalizeInteractionPrompt(
         streamableAssistance.message,
-        `This is ${connectorWithIcon?.displayName ?? "the data source"}'s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`
+        `This is ${connectorWithIcon?.displayName ?? "the data source"}’s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`
       )}
       interactionRequiresResponse={streamableAssistance.responseContract === "response_required"}
       runId={runId}

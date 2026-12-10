@@ -3,6 +3,7 @@
 import { PASSWORD_WINDOW_FAILED } from "./password-window-words.ts";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { requestReachability } from "./reachability-client.ts";
+import { isServiceDownCode } from "./reachability-errors.ts";
 import type { OtherSignIns } from "./other-sign-ins.ts";
 type OpenPasswordWindow = () => Promise<{ ok: true } | { ok: false; message: string }>;
 
@@ -49,9 +50,11 @@ export function usePasswordWindow(open: OpenPasswordWindow, onReturn?: () => voi
   };
   return { returned, openWindow };
 }
-async function readPasswordStatus(): Promise<PasswordStatus> {
+/** `serviceDown` is the cause behind an unknown status when DataConnect itself is not running; a page says that once. */
+async function readPasswordStatus(): Promise<{ status: PasswordStatus; serviceDown: boolean }> {
   const result = await requestReachability("/state");
-  return result.ok && result.data && typeof result.data === "object" ? passwordStatus(result.data) : "unknown";
+  if (result.ok && result.data && typeof result.data === "object") return { status: passwordStatus(result.data), serviceDown: false };
+  return { status: "unknown", serviceDown: !result.ok && isServiceDownCode(result.code) };
 }
 /** What the console route says about other sign-ins; any answer it cannot give is "unknown". */
 async function readOtherSignIns(): Promise<OtherSignIns> {
@@ -82,17 +85,22 @@ export function useOtherSignIns(enabled: boolean, read: () => Promise<OtherSignI
 }
 export function usePasswordGate(enabled: boolean, open: OpenPasswordWindow) {
   const [status, setStatus] = useState<PasswordStatus>("unknown");
+  const [serviceDown, setServiceDown] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { returned, openWindow } = usePasswordWindow(open, undefined, CONNECT_PASSWORD_SET_FRAGMENT);
   const otherSignIns = useOtherSignIns(enabled && status === "missing");
   const checkAgain = useCallback(async () => {
-    setStatus(await readPasswordStatus());
+    const next = await readPasswordStatus();
+    setStatus(next.status);
+    setServiceDown(next.serviceDown);
   }, []);
   useEffect(() => {
     if (!enabled) return;
     let current = true;
     void readPasswordStatus().then((next) => {
-      if (current) setStatus(next);
+      if (!current) return;
+      setStatus(next.status);
+      setServiceDown(next.serviceDown);
     });
     return () => {
       current = false;
@@ -107,5 +115,5 @@ export function usePasswordGate(enabled: boolean, open: OpenPasswordWindow) {
       setError(PASSWORD_WINDOW_FAILED);
     }
   };
-  return { status, returned, setPassword, checkAgain, error, otherSignIns };
+  return { status, serviceDown, returned, setPassword, checkAgain, error, otherSignIns };
 }

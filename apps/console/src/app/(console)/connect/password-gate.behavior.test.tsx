@@ -74,7 +74,7 @@ test("coming back from the password window says so once and clears the address",
 
 test("the Connect password step names the sign-out only when another browser or token is signed in", async () => {
   const { ConnectView } = await import("./connect-page.tsx");
-  const sentence = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access.";
+  const sentence = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you’ve allowed keep their access.";
   for (const [others, shown] of [["no", false], ["yes", true], ["unknown", true]] as const) {
     const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connect-an-app?app=claude-code" });
     const previousFetch = globalThis.fetch;

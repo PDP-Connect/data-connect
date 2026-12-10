@@ -141,7 +141,7 @@ test("in the desktop app window a managed desktop host renders the Desktop and V
   try {
     const shared = await render(true)
     assert.match(shared, /Show recovery code/)
-    assert.match(shared, /everyone&#x27;s saved sign-ins/)
+    assert.match(shared, /everyone’s saved sign-ins/)
   } finally {
     severalPeople = false
   }

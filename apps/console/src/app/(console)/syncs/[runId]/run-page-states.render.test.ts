@@ -466,8 +466,8 @@ test("informational-only gaps stay informational alongside a skipped event", asy
     status: statusFor("completed"),
     terminal: "completed",
   });
-  assert.match(details, /This item is outside what you've chosen to collect\./);
+  assert.match(details, /This item is outside what you’ve chosen to collect\./);
   assert.match(details, /Recorded reason: out_of_scope/);
-  assert.doesNotMatch(details, /Some records could not be copied, and DataConnect doesn't know why/);
+  assert.doesNotMatch(details, /Some records could not be copied, and DataConnect doesn’t know why/);
   assert.doesNotMatch(visible, /out_of_scope/);
 });

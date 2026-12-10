@@ -545,6 +545,6 @@ function LogoutForm({ account }: { account: SignedInOwnerAccount }) {
     <input name="session_ref" type="hidden" value={account.sessionRef ?? ""} />
     <button className={styles.signOut} disabled={submitting} type="submit">Sign out</button>
     {feedback === "refreshed" ? <p role="status">Your session was refreshed. Choose Sign out again.</p> : null}
-    {feedback === "failed" ? <p role="alert">Couldn&apos;t sign out. Check your connection and try again.</p> : null}
+    {feedback === "failed" ? <p role="alert">Couldn’t sign out. Check your connection and try again.</p> : null}
   </form>;
 }

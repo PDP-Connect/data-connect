@@ -18,7 +18,7 @@ export const redesignScenes = [
     pages: [{
       path: "/connect-an-app?app=chatgpt",
       expect: "Get an address ChatGPT can reach",
-      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
+      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "DataConnect isn’t running on this computer", why: "The practice world has no desktop background service; its real reachability routes answer 409 and the page explains it." }],
     }],
   }),
   defineScene({
@@ -29,7 +29,7 @@ export const redesignScenes = [
       path: assistantPath,
       expect: "check how this server is reached",
       failRead: "^/_ref/server-address$",
-      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "background service isn't running", why: "The desktop practice host has no background service." }],
+      expectedConsole: [{ match: "status of 409.*\\[/api/reachability/", requireText: "DataConnect isn’t running on this computer", why: "The desktop practice host has no background service." }],
     }],
   }),
   defineScene({

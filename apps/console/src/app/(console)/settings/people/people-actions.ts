@@ -104,7 +104,7 @@ export async function checkFirstInvite(signInName: string, displayName: string, 
     ...(onlyIfUnnamed === true ? { onlyIfUnnamed: true } : {}),
   });
   if (!response.ok) {
-    return failure(response, "Couldn't turn on invitations. Try again.");
+    return failure(response, "Couldn’t turn on invitations. Try again.");
   }
   const outcome = firstInviteOutcome.safeParse(await response.json().catch(() => null));
   if (!outcome.success) {

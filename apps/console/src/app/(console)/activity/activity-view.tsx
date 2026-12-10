@@ -72,7 +72,7 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
     return knownSource ? `DataConnect's own sync was set up for ${knownSource}.` : "";
   }
   if (change.change === "not_allowed") { return approvalRefused(app.name); }
-  if (change.change === "removed") { return knownSource ? `You stopped ${app.name} reading ${knownSource}.` : `You removed ${app.name}'s access.`; }
+  if (change.change === "removed") { return knownSource ? `You stopped ${app.name} reading ${knownSource}.` : `You removed ${app.name}’s access.`; }
   if(storedSources.length>1 && app.state === "reading") {
     const current=currentAccessNames(app,sources);
     return `${approvalAllowed(app.name)} Now it can read ${limitedSourceList(current, 3, language)}.`;

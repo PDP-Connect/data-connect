@@ -21,14 +21,14 @@ const items: ReadingItem[] = [
   { by: { name: "critic", who: "other" }, id: "c:9", kind: "message", text: "Said by another" },
 ];
 const render = (props: Record<string, unknown> = {}) =>
-  renderToStaticMarkup(React.createElement(ReadingView, { items, kind: "messages", kindSingular: "message", sourceName: "ChatGPT", ...props } as never));
+  renderToStaticMarkup(React.createElement(ReadingView, { items, kind: "messages", kindSingular: "message", language: "en-US", now: Date.parse("2026-12-10T12:00:00Z"), sourceName: "ChatGPT", ...props } as never));
 const at = (html: string, needle: string) => {
   const index = html.indexOf(needle);
   assert.ok(index >= 0, `${needle} is on the page`);
   return index;
 };
 
-test("the owner is You, the service is the source's name, another is shown as written, and an undeclared author is not named", () => {
+test("the owner is You, the service is the source’s name, another is shown as written, and an undeclared author is not named", () => {
   const html = render();
   const order = ["You", "Which whey isolate", "ChatGPT", "Bulk powders", "A line with no author", "critic", "Said by another"].map((needle) => at(html, needle));
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
@@ -125,9 +125,10 @@ test("undeclared record prose preserves literal Markdown punctuation", () => {
 const whatsappManifest = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/whatsapp/manifest.json", import.meta.url), "utf8")) as { streams: ReadingStream[] };
 const sentAt = "2026-06-05T02:15:22.000Z";
 const whatsappMessage = { id: "msg-1", chat_id: "chat-1", author: "Practice Example", content: "Awesome!", has_attachment: false, sent_at: sentAt };
-const localSentTime = /<time datetime="2026-06-05T02:15:22\.000Z">[^<]*4\u00a0Jun\u00a02026[^<]*21:15<\/time>/i;
+// The year is left out of the current year (the clocks here read December 2026), as on every other date of the page.
+const localSentTime = /<time datetime="2026-06-05T02:15:22\.000Z">4\u00a0Jun,? 21:15<\/time>/i;
 
-test("shipped WhatsApp exports show the sender's own name and local sent times in message rows", () => {
+test("shipped WhatsApp exports show the sender’s own name and local sent times in message rows", () => {
   const manifest = whatsappManifest;
   const edge = readingViewEdge(manifest.streams, "chats");
   assert.ok(edge);
@@ -172,7 +173,7 @@ test("ordinary WhatsApp rows use sent time rather than import time", () => {
   }
 });
 
-test("the shipped ChatGPT manifest shows its undeclared role field's own values as written, tidied, and never as You or the source", () => {
+test("the shipped ChatGPT manifest shows its undeclared role field’s own values as written, tidied, and never as You or the source", () => {
   const manifest = JSON.parse(readFileSync(new URL("../../../../../../reference-implementation/test/fixtures/shipped-manifests/connectors/chatgpt/manifest.json", import.meta.url), "utf8")) as { streams: ReadingStream[] };
   const edge = readingViewEdge(manifest.streams, "conversations");
   assert.ok(edge);
@@ -207,4 +208,15 @@ test("rows from the shipped ChatGPT manifest show no role as a second line", () 
     assert.match(row, /Here is the plan for the trip/);
     assert.doesNotMatch(row, /assistant/);
   }
+});
+
+// Sweep question: a record page writes one moment one way. The year is left out of the current year by the same rule everywhere.
+test("a message’s time drops the year in the current year, as the record’s own date does, and keeps it in another", async () => {
+  const { exploreRecordMoment } = await import("../explore/explore-presentation.ts");
+  const now = Date.parse("2026-12-10T12:00:00Z");
+  const dated = (eventAt: string) => render({ items: [{ by: null, eventAt, id: "c:2", kind: "message", text: "Hello there" }], zone: 0 });
+  const thisYear = "2026-11-28T12:00:00Z";
+  assert.match(dated(thisYear), />Nov\s28,\s12:00\s+PM<\/time>/);
+  assert.equal(exploreRecordMoment(thisYear, now, 0, "en-US").replace(/\s/gu, " "), "Nov 28, 12:00 PM");
+  assert.match(dated("2025-11-28T12:00:00Z"), />Nov\s28,\s2025,\s12:00\s+PM<\/time>/);
 });

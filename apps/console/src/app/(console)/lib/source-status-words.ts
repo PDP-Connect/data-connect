@@ -278,14 +278,14 @@ function onlyUnmeasuredCompleteness(source: RefConnectorSummary): boolean {
     actions.length === 1 &&
     item?.audience === "maintainer" && item.kind === "code_fix" && !item.terminal &&
     item.satisfied_when.kind === "none" && item.surface?.kind === "maintainer" &&
-    (item.cta === "Some data from this source isn't being measured yet" ||
+    (item.cta === "Some data from this source isn’t being measured yet" ||
       item.cta === "Some data from this source ended before it could be measured, and this one-time import will not run again");
 }
 
 /** The one sentence for a copy DataConnect cannot yet check. The list row says "Synced {when}" only. */
 /** The cause of a failure is unknown. */
 export const UNKNOWN_CAUSE = "DataConnect doesn’t know why.";
-export const UNMEASURED_CAVEAT = "DataConnect can't yet tell whether it got everything. Nothing for you to do.";
+export const UNMEASURED_CAVEAT = "DataConnect can’t yet tell whether it got everything. Nothing for you to do.";
 
 /** The sentence for a source whose last copy is old. Says "a refresh is due" only when a schedule is on. */
 function refreshRow(source: RefConnectorSummary, name: string, when: string | null, options: SourceStatusOptions): MatchedStatus {
@@ -375,9 +375,9 @@ function lifecycleRow(
     }
     let text = connectorReinstallWords(name);
     if (state === "not_published") {
-      text = `${name} can't sync in this version of DataConnect yet. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`;
+      text = `${name} can’t sync in this version of DataConnect yet. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`;
     } else if (state === "catalog_unavailable") {
-      text = `${name} can't sync while DataConnect can't check the connector catalog. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`;
+      text = `${name} can’t sync while DataConnect can’t check the connector catalog. ${recordsKept(options.language ?? DEFAULT_LANGUAGE)}`;
     }
     const installAction = state === "not_installed" ? action("install", REINSTALL_SOURCE, true) : null;
     return { row: 4, words: text, tone: state === "not_published" ? "plain" : "attention", action: installAction, sentence: { text, slot: null }, problem: true };
@@ -1160,8 +1160,8 @@ export const firstSyncWords = {
   unverifiedZero: "The sync finished with no records. DataConnect can’t tell whether there was nothing to copy or something went wrong.",
   unverifiedNoCount: "The sync finished without saying how many records arrived, so DataConnect can’t tell whether anything did.",
   noneConfirmed: (name: string | null) => name ? `DataConnect couldn’t confirm that any ${name} records were saved.` : "DataConnect couldn’t confirm that any records were saved.",
-  rejectedKey: (name: string | null) => name ? `${name} didn't accept the key.` : "The service didn't accept the key.",
-  rejectedSignIn: (name: string | null) => name ? `${name} didn't accept the sign-in.` : "The service didn't accept the sign-in.",
+  rejectedKey: (name: string | null) => name ? `${name} didn’t accept the key.` : "The service didn’t accept the key.",
+  rejectedSignIn: (name: string | null) => name ? `${name} didn’t accept the sign-in.` : "The service didn’t accept the sign-in.",
   checkKey: "Check that all of the key was copied and that it has not expired.",
   checkSignIn: "Check the username and password.",
   pausedNote: `Nothing syncs until you resume it. ${recordsKept(DEFAULT_LANGUAGE)}`,

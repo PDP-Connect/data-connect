@@ -161,7 +161,7 @@ test("an unverified request names the callback without a trust chip", () => {
   assertPlainCopy(view.container);
 });
 
-test("a return place that cannot be read says DataConnect can't tell, and the text as sent is not on the page", () => {
+test("a return place that cannot be read says DataConnect can’t tell, and the text as sent is not on the page", () => {
   const unreadable = structuredClone(model);
   unreadable.client.trust = "unverified";
   unreadable.client.returnTo = "exa mple.com";
@@ -172,7 +172,7 @@ test("a return place that cannot be read says DataConnect can't tell, and the te
       rejectAction: async () => ({ ok: true, redirectUrl: "" }),
     })
   );
-  assert.ok(view.getByText("DataConnect can't tell where you go after you approve."));
+  assert.ok(view.getByText("DataConnect can’t tell where you go after you approve."));
   // The text as sent is only in the Technical details fold (the request as plain text), never in the page's words.
   const words = view.container.cloneNode(true);
   for (const pre of words.querySelectorAll("pre")) pre.remove();
@@ -195,7 +195,7 @@ test("a page given the address of its technical details links to it and carries 
   cleanup();
 });
 
-test("the header says where this DataConnect is in people's words, never a raw address", () => {
+test("the header says where this DataConnect is in people’s words, never a raw address", () => {
   const header = (address) => {
     const view = render(createElement(ConsentScreen, {
       acceptAction: async () => ({ ok: true, redirectUrl: "" }),
@@ -401,7 +401,7 @@ test("load-error state offers a retry and plain next step", () => {
   assertPlainCopy(view.container);
 });
 
-test("normal state renders Spotify's declared record label and description", async () => {
+test("normal state renders Spotify’s declared record label and description", async () => {
   const { view } = await journey();
   assert.ok(view.getByRole("checkbox", { name: "Your playlists" }));
   const playlists = manifest.streams.find((stream) => stream.name === "playlists");
@@ -869,7 +869,7 @@ test("font loading remeasures collapsed overflow while expanded and removes its 
   }
 });
 
-test("a kind's description shares its tick target while More remains a separate control", async () => {
+test("a kind’s description shares its tick target while More remains a separate control", async () => {
   const sample = structuredClone(buildConsentDemoModel("normal"));
   const source = sample.sources[0];
   const sentence = "Order numbers, dates, totals and the delivery status for each order.";
@@ -899,11 +899,11 @@ test("a white-glyph connector mark keeps its declared brand background on the co
     icon: { kind: "inline_svg", svg: whiteGlyph },
   });
   const tile = renderModel(whiteGlyphModel).container.querySelector("section .pdpp-connector-icon");
-  assert.ok(tile?.querySelector("svg path"), "the manifest's glyph renders, not a fallback mark");
+  assert.ok(tile?.querySelector("svg path"), "the manifest’s glyph renders, not a fallback mark");
   assert.equal(
     dom.window.getComputedStyle(tile).backgroundColor,
     "rgb(29, 185, 84)",
-    "a white glyph needs the connector's declared brand background to be visible"
+    "a white glyph needs the connector’s declared brand background to be visible"
   );
 });
 
@@ -932,7 +932,7 @@ for (const [label, value] of [
     assert.ok(tile?.classList.contains("bg-foreground"), "the glyph is filled with the text colour");
     assert.ok(
       tileStyle.includes(encodeURIComponent('d="M3 3h18v18H3z"')),
-      "the glyph still renders, as the manifest's own glyph"
+      "the glyph still renders, as the manifest’s own glyph"
     );
     assert.equal(tile.style.backgroundColor, "", "no inline background: the invalid brand colour is not applied");
     assert.doesNotMatch(tileStyle, /\/\/x\/y|background-image/, "nothing from the rejected value reaches the tile");
@@ -956,7 +956,7 @@ test("a brand background without a manifest glyph is not applied to the resolved
   assert.notEqual(
     tile.style.backgroundColor,
     "rgb(29, 185, 84)",
-    "the mark keeps its own background, not the manifest's"
+    "the mark keeps its own background, not the manifest’s"
   );
 });
 
@@ -1108,7 +1108,7 @@ test("Allow is greyed with its reason in plain words directly above the buttons 
   assert.equal(view.queryByText("Tick the box above first."), null);
 });
 
-test("the posted decision carries the confirmation only while the person's own tick is set", async () => {
+test("the posted decision carries the confirmation only while the person’s own tick is set", async () => {
   const decisions = [];
   const view = render(
     createElement(ConsentScreen, {
@@ -1291,7 +1291,7 @@ test("grouped accounts retain separate choices and account accessible names", as
  assert.deepEqual(posted.sources.map(s=>s.sourceId),[first.id,"second"]);
  assert.equal(posted.reviewDigest,sample.reviewDigest);
 });
-test("the app's own purpose is quoted word for word, as the server-drawn page quotes it", () => {
+test("the app’s own purpose is quoted word for word, as the server-drawn page quotes it", () => {
   // reference-implementation/test/hosted-mcp-picker-render.test.ts asserts this same sentence for the same words.
   const view = pickerRegressionView({ ...buildConsentDemoModel("one"), purpose: { code: "assist.search", declared: true, description: "Rank my client streams, then tokens!" } });
   assert.ok(view.getByText("ChatGPT says: “Rank my client streams, then tokens!”"));
@@ -1549,7 +1549,7 @@ test("a failed approval is said in the page, above the bar, never inside it",asy
  const bar=v.container.querySelector(".rr-g-page__submit");
  assert.ok(bar&&!bar.contains(alert),"the error is outside the pinned bar");
  assert.ok(alert.compareDocumentPosition(bar)&Node.DOCUMENT_POSITION_FOLLOWING,"the error comes before the bar");
- assert.ok(alert.closest(".rr-g-page__scroll"),"the error is in the page's own content");
+ assert.ok(alert.closest(".rr-g-page__scroll"),"the error is in the page’s own content");
 });
 test("the bar is pinned only while it takes at most a third of the window, and the same summary stays in it",()=>{
  const v=pickerRegressionView();fireEvent.click(v.getByRole("checkbox",{name:"Spotify"}));
@@ -1635,7 +1635,7 @@ test("every duration posts the displayed terms and custom dates enforce server b
    const input=v.getByLabelText("End date");
    assert.ok(v.getByText("End date"));
    const bounds=approvalEndDayBounds(Date.now(),zone,5*365);
-   assert.deepEqual([input.min,input.max],[bounds.min,bounds.max],"the field's bounds are the server's for the person's zone");
+   assert.deepEqual([input.min,input.max],[bounds.min,bounds.max],"the field’s bounds are the server’s for the person’s zone");
    assert.equal(input.min,zoneDayOfMs(Date.now(),zone),"today is the first day");
    const yesterday=new Date(Date.parse(bounds.min+"T00:00:00Z")-86_400_000).toISOString().slice(0,10);
    // Each edit needs a fresh tick, so tick after it: a refused day is greyed for the day, not for the missing tick.
@@ -1711,7 +1711,7 @@ test("a named app has no missing-name notice", () => {
   assert.equal(v.queryByText(/did not provide a name/), null);
 });
 
-test("server approval uses the picker's deterministic monogram tint", async () => {
+test("server approval uses the picker’s deterministic monogram tint", async () => {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { Monogram } = await import("../../../../../reference-implementation/vendor/brand-react/src/data-row.tsx");
   const ui = await import("../../../../../reference-implementation/server/hosted-ui.ts");
@@ -1938,7 +1938,7 @@ test("the editable and the fixed request draw the same who-is-asking block, with
   }
 });
 
-test("a purpose shows only when the app declared it, worded as the app's claim", () => {
+test("a purpose shows only when the app declared it, worded as the app’s claim", () => {
   const shown = (view) => {
     const root = view.container.cloneNode(true);
     for (const details of root.querySelectorAll("details")) details.remove();
@@ -2125,7 +2125,7 @@ test("a focused Console approval refreshes its prospective cutoff", async () => 
   }
 });
 
-test("a picked day ends at the end of that day in the owner's time zone, and the zone is sent with it", async () => {
+test("a picked day ends at the end of that day in the owner’s time zone, and the zone is sent with it", async () => {
   const savedZone = process.env.TZ;
   try {
     // 12:00 UTC on 1 Mar is already 01:00 on 2 Mar in Auckland.
@@ -2282,7 +2282,7 @@ test("an approval review uses the same date style for the data limit and the acc
   }
 });
 
-test("a review says its end date in the person's time zone once the browser knows it", async () => {
+test("a review says its end date in the person’s time zone once the browser knows it", async () => {
   const savedZone = process.env.TZ;
   try {
     process.env.TZ = "Pacific/Auckland";

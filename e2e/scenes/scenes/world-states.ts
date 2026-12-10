@@ -40,7 +40,7 @@ export const worldStateScenes = [
     id: "packages-install-verification",
     journey: "data-source-updates",
     pages: [{
-      expect: "DataConnect couldn't verify the installed files for Steam.",
+      expect: "DataConnect couldn’t verify the installed files for Steam.",
       name: "source",
       path: "/data-sources/{conn:a}",
       press: "Sync now for Steam",

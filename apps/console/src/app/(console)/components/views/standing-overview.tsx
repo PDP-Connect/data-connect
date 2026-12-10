@@ -178,7 +178,7 @@ function SourcesSummary({ data, language }: { data: HomeData; language: string }
   return (
     <RowGroup label="Data sources">
       {data.dataSourceError ? (
-        <ReadFailure href={data.reloadHref} message="Couldn't check your data sources." />
+        <ReadFailure href={data.reloadHref} message="Couldn’t check your data sources." />
       ) : (
         <Row href={data.sourcesHref} name={data.partialSourceCount === null
           ? data.sourcesSummary ?? "All data sources"

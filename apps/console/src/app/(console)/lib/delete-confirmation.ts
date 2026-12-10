@@ -19,7 +19,7 @@ export function deleteRefusal(input: {
     return "Choose to delete the saved records to continue. Nothing was erased.";
   }
   if (input.resolvedName === null || input.typedName !== input.resolvedName) {
-    return "Type the data source's name exactly to confirm deletion. Nothing was erased.";
+    return "Type the data source’s name exactly to confirm deletion. Nothing was erased.";
   }
   return null;
 }

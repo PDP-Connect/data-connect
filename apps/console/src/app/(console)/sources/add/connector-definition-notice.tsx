@@ -5,11 +5,11 @@
 
 import { useActionState, useId } from "react";
 import { Button } from "../../components/button.tsx";
-import { connectorDefinitionWords as words, definitionOriginNote, type ConnectorDefinition, type ConnectorDefinitionOrigin } from "../../lib/connector-definition.ts";
+import { connectorDefinitionWords as words, definitionOriginNote, type ConnectorDefinition } from "../../lib/connector-definition.ts";
 import { removeConnectorDefinitionAction, type DefinitionRemovalResult } from "./connector-definition-actions.ts";
 
-export function DefinitionOriginNote({ origin }: { origin: ConnectorDefinitionOrigin | undefined }) {
-  const note = definitionOriginNote(origin);
+export function DefinitionOriginNote({ definition }: { definition: ConnectorDefinition | undefined }) {
+  const note = definitionOriginNote(definition);
   return note ? <span className="block" data-testid="definition-origin">{note}</span> : null;
 }
 

@@ -106,14 +106,14 @@ test("colliding added definition rows post their own id and revision and show a 
     : Response.json({ object: "connector_definition_removal", data: {} }));
   await React.act(async () => root.render(React.createElement(AddSourceList, { model, query: "" })));
   const [first, second] = fixtures.map(({ id }) => container.querySelector(`[data-testid="add-source-row-${id}"]`)!);
-  assert.equal(first?.querySelector('[data-testid="definition-origin"]')?.textContent, "Added on this server. Not checked by DataConnect.");
-  assert.equal(second?.querySelector('[data-testid="definition-origin"]')?.textContent, "Added on this server. Not checked by DataConnect.");
+  assert.equal(first?.querySelector('[data-testid="definition-origin"]')?.textContent, "You added this data source yourself. DataConnect has not checked it.");
+  assert.equal(second?.querySelector('[data-testid="definition-origin"]')?.textContent, "You added this data source yourself. DataConnect has not checked it.");
   for (const [index, row] of [first, second].entries()) {
     const fixture = fixtures[index]!;
     assert.equal(row?.querySelector("a")?.getAttribute("href"), `/data-sources/add/${fixture.id}`);
     const form = row?.querySelector("form");
     assert.ok(form);
-    assert.equal(form.querySelector("button")?.getAttribute("aria-label"), `Remove definition: ${fixture.name}`);
+    assert.equal(form.querySelector("button")?.getAttribute("aria-label"), `Remove from this list: ${fixture.name}`);
     // biome-ignore lint/performance/noAwaitInLoops: Submit and observe each row independently in the same mounted list.
     await React.act(async () => { form.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })); });
     assert.deepEqual(JSON.parse(String(request.mock.calls[index]?.arguments[1]?.body)), {
@@ -121,9 +121,9 @@ test("colliding added definition rows post their own id and revision and show a 
     });
   }
   assert.equal(request.mock.callCount(), 2);
-  assert.equal(first?.querySelector("[role=alert]")?.textContent, "This definition changed. Open this page again to see the current definition.");
+  assert.equal(first?.querySelector("[role=alert]")?.textContent, "This data source changed. Open this page again to see what it is now.");
   assert.equal(first?.querySelector("button")?.disabled, true);
-  assert.equal(second?.querySelector("[role=status]")?.textContent, "Definition removed.");
+  assert.equal(second?.querySelector("[role=status]")?.textContent, "Removed from this list.");
 });
 
 test("the Add action sends only the chosen digest to the guarded install operation", async (t) => {
@@ -158,7 +158,7 @@ test("a stale release offers retry without installing the new release automatica
   assert.equal(request.mock.callCount(), 1);
 });
 
-test("an update refused over the source's identity returns its own reason, matched by code", async (t) => {
+test("an update refused over the source’s identity returns its own reason, matched by code", async (t) => {
   const { updateConnectorAction } = await actions;
   const cases: { body: unknown; status: number; reason: string; message: string }[] = [
     { body: { error: { code: "connector_source_identity_refused", message: "wording that must not matter" } }, status: 409, reason: "source_identity", message: "wording that must not matter" },
