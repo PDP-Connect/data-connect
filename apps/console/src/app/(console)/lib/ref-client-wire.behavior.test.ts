@@ -252,6 +252,20 @@ test("an owner-device approval posts the code the owner typed, and sends nothing
   const sent = new URLSearchParams(String(init?.body));
   assert.equal(sent.get("approval_id"), "approval-dev");
   assert.equal(sent.get("user_code"), "WDJB-MJHT");
+  assert.equal(sent.has("subject_id"), false);
+});
+
+test("an owner-device decline sends only the approval identifier", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => Response.json({ ok: true }));
+
+  await approvals.denyPendingApproval({ approvalId: "approval-dev", kind: "owner_device" });
+
+  assert.equal(fetchMock.mock.callCount(), 1);
+  const [input, init] = fetchMock.mock.calls[0]?.arguments ?? [];
+  assert.equal(new URL(input instanceof Request ? input.url : String(input)).pathname, "/device/deny");
+  assert.equal(init?.method, "POST");
+  assert.deepEqual([...new URLSearchParams(String(init?.body))], [["approval_id", "approval-dev"]]);
 });
 
 test("approveConsentRequest uses the signed-in owner for staged consent review", async (t) => {
