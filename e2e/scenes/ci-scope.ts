@@ -13,8 +13,66 @@ export interface CiScope {
   readonly skip: Readonly<Record<string, string>>
 }
 
+/**
+ * The scenes whose checks failed in the sweep of 10 December (and now pass), and the ones that check a screen reader
+ * hears the sign-in helper's words once. They run on every pull request, so a page that drifts from its scene fails there.
+ */
+export const sweptScenes: readonly string[] = [
+  "accept-intro-open",
+  "accept-invalid",
+  "accept-other-person",
+  "activity-member",
+  "add-signin-form-submitted",
+  "app-remove-confirm",
+  "app-request-expired-review",
+  "approval",
+  "approval-shared",
+  "apps-member",
+  "assistant-completion-four-sources",
+  "assistant-completion-three-sources",
+  "assistant-connected-questions",
+  "assistant-first-read",
+  "connect-member",
+  "connect-member-provider",
+  "explore-member",
+  "explore-reads-failed",
+  "first-records",
+  "first-sync-failed",
+  "first-sync-result-read-failed",
+  "first-sync-unverified",
+  "helper-browser-lost",
+  "helper-waiting-for-password",
+  "helper-waiting-for-security-code",
+  "invite-home",
+  "invite-home-long-name",
+  "invite-pages",
+  "invite-recovery",
+  "my-signin",
+  "notifications-member",
+  "packages-install-verification",
+  "people-invite-unavailable",
+  "provider-admission",
+  "provider-failed",
+  "routes-one-source-detail",
+  "routes-tools",
+  "row-16-some-did-not-come",
+  "row-6-first-sync-zero",
+  "schedules-member",
+  "settings-sections",
+  "signin-several-forgot",
+  "sync-detail-stopped",
+  "today-member",
+  "unknown-first-scheduled",
+  "unknown-third-scheduled",
+]
+
 export const ciScope: CiScope = {
-  match: [/^approval-order-picker-large$/, /^large-account$/, /^home-/, /^before-invite-/, /^approval-picker-archived-entry$/],
+  match: [
+    /^approval-order-picker-large$/, /^large-account$/, /^home-/, /^before-invite-/, /^approval-picker-archived-entry$/,
+    /^invite-(?:pages|home|recovery)$/, /^desktop-password-(?:unset|chosen)$/,
+    /^recover-password$/, /^signin-several$/, /^approval-chatgpt-(?:one-source|no-sources)$/,
+    new RegExp(`^(?:${sweptScenes.join("|")})$`),
+  ],
   skip: {},
 }
 

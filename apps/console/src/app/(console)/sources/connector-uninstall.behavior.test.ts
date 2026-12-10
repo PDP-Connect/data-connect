@@ -176,7 +176,7 @@ test("package table confirms uninstall and displays refusal or success without o
     uninstallResult = { message: "Connector still has sources.", ok: false };
     await act(async () => uninstall.click());
     assert.equal(uninstallCalls, 1);
-    assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't uninstall GitHub\./);
+    assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn’t uninstall GitHub\./);
     assert.doesNotMatch(container.textContent ?? "", /Connector still has sources/);
     assert.ok(container.querySelector('[data-testid="package-row-github"]'));
 
@@ -205,14 +205,14 @@ test("package table offers Update only when a newer version exists, and it calls
   await mounted(createElement(PackageTable, { rows: [row] }), async (container) => {
     assert.equal([...container.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Update"), false);
   });
-  const blocked = { ...row, canUninstall: false, uninstallBlock: "Can't uninstall while 2 accounts use it." };
+  const blocked = { ...row, canUninstall: false, uninstallBlock: "Can’t uninstall while 2 accounts use it." };
   await mounted(createElement(PackageTable, { rows: [blocked] }), async (container) => {
     const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
     assert.equal(detailsButton?.getAttribute("aria-expanded"), "false");
-    assert.doesNotMatch(container.textContent ?? "", /Can't uninstall/);
+    assert.doesNotMatch(container.textContent ?? "", /Can’t uninstall/);
     await act(async () => detailsButton?.click());
     assert.equal(detailsButton?.getAttribute("aria-expanded"), "true");
-    assert.match(container.textContent ?? "", /Can't uninstall while 2 accounts use it\./);
+    assert.match(container.textContent ?? "", /Can’t uninstall while 2 accounts use it\./);
     assert.equal(container.querySelector('button[aria-label="Uninstall GitHub"]'), null);
   });
 });
@@ -232,34 +232,34 @@ test("Update all runs on the server, keeps success, and retries only the failed 
     assert.ok(mailRow);
     assert.deepEqual(attempts, ["github", "mail"]);
     assert.match(github?.textContent ?? "", /Up to date/);
-    assert.match(mailRow.textContent ?? "", /1\.0\.0 → 2\.0\.0.*Couldn't update Mail\. DataConnect couldn't reach the service that provides updates\./);
+    assert.match(mailRow.textContent ?? "", /1\.0\.0 → 2\.0\.0.*Couldn’t update Mail\. DataConnect couldn’t reach the service that provides updates\./);
     assert.ok(mailRow.querySelector('a[href="/server-checks"]'));
     assert.doesNotMatch(mailRow.textContent ?? "", /raw details/);
-    assert.match(container.textContent ?? "", /1 updated\. 1 couldn't update\./);
+    assert.match(container.textContent ?? "", /1 updated\. 1 couldn’t update\./);
 
     failMail = false;
     await act(async () => button(mailRow, "Try again").click());
     assert.deepEqual(attempts, ["github", "mail", "mail"]);
     assert.match(github?.textContent ?? "", /Up to date/);
     assert.match(mailRow.textContent ?? "", /2\.1\.0.*Up to date/);
-    assert.doesNotMatch(mailRow.textContent ?? "", /Couldn't update Mail/);
+    assert.doesNotMatch(mailRow.textContent ?? "", /Couldn’t update Mail/);
   });
 });
 
 const UPDATE_REFUSAL_WORDS = [
   {
     row: { connectorId: "chatgpt", displayName: "ChatGPT", updateTo: "0.3.21", version: "0.3.1" },
-    words: /Couldn't update ChatGPT\. It was set up in an older way that this update can't replace yet\. Nothing changed: your data and syncs are as they were\./,
+    words: /Couldn’t update ChatGPT\. It was set up in an older way that this update can’t replace yet\. Nothing changed: your data and syncs are as they were\./,
     notWords: /safely replace/,
   },
   {
     row: { connectorId: "amazon", displayName: "Amazon", updateTo: "0.2.31", version: "0.2.15" },
-    words: /Couldn't update Amazon\. This update can't safely replace its current setup\. Nothing changed: your data and syncs are as they were\./,
+    words: /Couldn’t update Amazon\. This update can’t safely replace its current setup\. Nothing changed: your data and syncs are as they were\./,
     notWords: /older way/,
   },
 ];
 for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
-  test(`an update the source's identity refuses (${refused.displayName}) says nothing changed and offers no retry`, async () => {
+  test(`an update the source’s identity refuses (${refused.displayName}) says nothing changed and offers no retry`, async () => {
     const { PackageTable } = await components;
     attempts.length = 0;
     const target = { ...row, canUninstall: false, canUpdate: true, updateDigest: UPDATE_DIGEST, connectorKey: refused.connectorId, ...refused };
@@ -272,7 +272,7 @@ for (const { row: refused, words, notWords } of UPDATE_REFUSAL_WORDS) {
       assert.doesNotMatch(refusedRow.textContent ?? "", notWords);
       assert.ok(refusedRow.querySelector('a[href="/server-checks"]'));
       assert.equal([...refusedRow.querySelectorAll("button")].some((item) => /Retry update|^Update$/.test(item.textContent?.trim() ?? "")), false);
-      assert.doesNotMatch(refusedRow.textContent ?? "", /raw details|couldn't determine/);
+      assert.doesNotMatch(refusedRow.textContent ?? "", /raw details|couldn’t determine/);
     });
   });
 }
@@ -285,8 +285,8 @@ test("an update refused for an unrecognised reason claims nothing changed and ke
     await act(async () => button(container, "Update").click());
     const gmail = container.querySelector<HTMLElement>('[data-testid="package-row-gmail"]');
     assert.ok(gmail);
-    assert.match(gmail.textContent ?? "", /Couldn't update Gmail\. Check the installed version before trying again\. The server couldn't confirm that the update finished\./);
-    assert.doesNotMatch(gmail.textContent ?? "", /Nothing changed|older way|safely replace|raw details|couldn't determine/);
+    assert.match(gmail.textContent ?? "", /Couldn’t update Gmail\. Check the installed version before trying again\. The server couldn’t confirm that the update finished\./);
+    assert.doesNotMatch(gmail.textContent ?? "", /Nothing changed|older way|safely replace|raw details|couldn’t determine/);
     assert.ok(gmail.querySelector('a[href="/server-checks"]'));
     assert.ok(button(gmail, "Try again"));
   });

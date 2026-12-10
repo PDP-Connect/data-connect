@@ -30,7 +30,7 @@ export function manualStartNeedsInstall(answer: { readonly admitted: boolean; re
 /** What to tell the person when the connector cannot run until it is installed again. */
 export function connectorReinstallWords(name: string, installedFilesInvalid = false): string {
   const installAgain = `${name} needs to be installed again before it can sync.`;
-  return installedFilesInvalid ? `DataConnect couldn't verify the installed files for ${name}. ${installAgain}` : installAgain;
+  return installedFilesInvalid ? `DataConnect couldn’t verify the installed files for ${name}. ${installAgain}` : installAgain;
 }
 
 /**

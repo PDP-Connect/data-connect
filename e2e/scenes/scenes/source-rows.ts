@@ -25,7 +25,7 @@ const rateLimitedFriends = skip("friends", "rate_limited", "Steam asked to slow 
 export const sourceRowScenes = [
   sourceRow("row-3-disconnected", "Steam: disconnected", [ok, { on: "a", owner: "revoke" }], "Disconnected", "Steam"),
   sourceRow("row-4-not-installed", "Steam: its program is not installed any more", [ok, { uninstall: "a" }], "Reinstall"),
-  sourceRow("row-6-first-sync-zero", "Steam: first sync found no records", [steam("a", { messages: [done(0)] })], "No Steam records were confirmed", "Steam"),
+  sourceRow("row-6-first-sync-zero", "Steam: first sync found no records", [steam("a", { messages: [done(0)] })], "couldn’t confirm that any Steam records were saved", "Steam"),
   sourceRow(
     "row-8-waiting-for-code",
     "Venmo: first sync waits for a security code",

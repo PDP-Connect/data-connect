@@ -194,7 +194,7 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
     assert.equal(reads, id === refusedRequest ? 1 : 0);
     if (state === "refused") {
       const displayedName = name === longAppName ? clippedAppName : name;
-      assert.ok(html.includes(refusedByOwner ? `You didn&#x27;t allow ${displayedName}.` : `${displayedName} was not given access.`));
+      assert.ok(html.includes(refusedByOwner ? `You didn’t allow ${displayedName}.` : `${displayedName} was not given access.`));
       assert.ok(!html.includes(longAppName));
       if (name !== longAppName && refusedByOwner) {
         const dom = new JSDOM('<div id="root"></div>', {
@@ -206,7 +206,7 @@ for (const [id, state, name = "Practice Notebook", refusedByOwner = true] of [
         try {
           const length = dom.window.history.length;
           await act(async () => root.render(shell.props.children.props.state));
-          assert.equal(dom.window.document.querySelector('[role="status"]')?.textContent, "You didn't allow Practice Notebook.");
+          assert.equal(dom.window.document.querySelector('[role="status"]')?.textContent, "You didn’t allow Practice Notebook.");
           assert.equal(dom.window.location.href, "https://console.test/apps?other=1#pending-approvals");
           assert.equal(dom.window.history.length, length);
         } finally {
@@ -298,9 +298,9 @@ for (const [state, name, heading, guidance, refusedByOwner, address = "notebook.
   ["approved", "Practice Notebook", "You allowed this app to read your data.", null, false, null],
   ["refused", "Practice Notebook", "Practice Notebook was not given access.", null],
   ["refused", "Practice Notebook", "This app was not given access.", null, false, null],
-  ["refused", "Practice Notebook", "You didn&#x27;t allow Practice Notebook.", null, true],
-  ["refused", "Practice Notebook", "You didn&#x27;t allow this app.", null, true, null],
-  ["refused", longAppName, `You didn&#x27;t allow ${clippedAppName}.`, null, true],
+  ["refused", "Practice Notebook", "You didn’t allow Practice Notebook.", null, true],
+  ["refused", "Practice Notebook", "You didn’t allow this app.", null, true, null],
+  ["refused", longAppName, `You didn’t allow ${clippedAppName}.`, null, true],
   ["approved", longAppName, `You allowed ${clippedAppName} to read your data.`, null],
   ["expired", longAppName, "This request has run out.", `Ask ${clippedAppName} to try again.`],
   [null, null, null, null],
@@ -348,8 +348,8 @@ test("the console orders readable manifests by connector ID", async (t) => {
 
 const manifestCases = [
   { label: "the manifest catalog fails to load", unreadableConnectorId: null, showNotice: true },
-  { label: "this source's manifest is unreadable", unreadableConnectorId: "mail", showNotice: true },
-  { label: "another source's manifest is unreadable", unreadableConnectorId: "other", showNotice: false },
+  { label: "this source’s manifest is unreadable", unreadableConnectorId: "mail", showNotice: true },
+  { label: "another source’s manifest is unreadable", unreadableConnectorId: "other", showNotice: false },
 ] as const;
 
 for (const scenario of manifestCases) {

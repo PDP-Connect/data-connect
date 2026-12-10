@@ -15,7 +15,7 @@ const PRACTICE_APP_0_RE = /Practice app 0/;
 const PRACTICE_APP_2_RE = /Practice app 2/;
 const PRACTICE_APP_3_PRIVATE_SOURCE_NAME_RE = /Practice app 3/;
 const ALL_APPS_RE = /All 8 apps/;
-const HAS_NOT_READ_ANYTHING_YET_RE = /Has not read anything yet/;
+const HAS_NOT_READ_ANYTHING_YET_RE = /has not read anything yet/;
 const EIGHT_APPS_CAN_READ_YOUR_DATA_RE = /Apps that can read your data/;
 
 const HREFS = {
@@ -30,7 +30,7 @@ const HREFS = {
   };
 Object.assign(globalThis, { React });
 
-test("Home puts the app's own words and the caution on separate lines under the request", () => {
+test("Home puts the app’s own words and the caution on separate lines under the request", () => {
   const inputs = buildDemoInputs("decide", HREFS);
   const [approval] = inputs.approvals;
   assert.ok(approval);
@@ -89,7 +89,7 @@ test("Home names no app above a request whose app could not be checked", () => {
   const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
   assert.ok(html.includes("An app is asking to read your data"), "the heading claims no name");
   assert.ok(html.includes('aria-label="Review this request"'), "the Review link claims no name");
-  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /DataConnect can’t tell where you go after you approve\./);
   assert.doesNotMatch(html, /Could not check who is asking|aria-label="Review (?!this request)/);
   // The name the request gave appears only inside "Says it is <name>.", if the list knew one.
   assert.doesNotMatch(html.replace(/Says it is [^<]*?\./g, ""), /Field Journal|field-journal/);
@@ -114,7 +114,7 @@ test("Home shows three app names and reading times, then links to the remaining 
   assert.doesNotMatch(html, PRACTICE_APP_3_PRIVATE_SOURCE_NAME_RE);
   assert.match(html, ALL_APPS_RE);
   assert.match(html, HAS_NOT_READ_ANYTHING_YET_RE);
-  assert.match(html, /9 data sources · Has not read anything yet · Ends today at 16:40/);
+  assert.match(html, /9 data sources · has not read anything yet · Ends today at 16:40/);
   assert.match(html, EIGHT_APPS_CAN_READ_YOUR_DATA_RE);
   assert.ok(html.includes("9 data sources · read 2 hours ago"));
   // First-answer brief C: adjacent shared groups own the gap between records and sources.
@@ -192,7 +192,7 @@ for (const cause of ["first page fails", "later page fails", "page cap reached"]
     assert.match(html, /is asking to read your data/);
     assert.doesNotMatch(html, />All data sources</);
     if (cause === "first page fails") {
-      assert.match(html, /Couldn't check your data sources\.|Couldn&#x27;t check your data sources\./);
+      assert.match(html, /Couldn’t check your data sources\.|Couldn’t check your data sources\./);
       assert.match(html, /<a[^>]*href="[^"]+"[^>]*>Try again<\/a>/);
     } else {
       assert.match(html, /Checked 1 of your data sources\./);

@@ -45,7 +45,7 @@ test("the password the app made is shown nowhere: no component, action, client c
   assert.doesNotMatch(setting, /Show password|Reveal|canReveal|OwnerCredentialSetting|DataConnect made/)
 })
 
-test("the password control is offered only for the RI's desktop source in the desktop's own webview", async () => {
+test("the password control is offered only for the RI’s desktop source in the desktop’s own webview", async () => {
   Object.assign(globalThis, { React })
   mock.module("server-only", { namedExports: {} })
   let passwordState = { isAdmin: true, source: "desktop", severalPeople: false }
@@ -88,7 +88,7 @@ test("the password control is offered only for the RI's desktop source in the de
   assert.match(client, /timingSafeEqual\(expectedBytes, presentedBytes\)/)
 })
 
-test("the desktop's own window is told apart by the proof cookie, not by request Host", async () => {
+test("the desktop’s own window is told apart by the proof cookie, not by request Host", async () => {
   const client = await readFile(`${HERE}../lib/owner-credential-client.ts`, "utf8")
   assert.match(client, /pdpp_owner_credential_reveal/)
   assert.match(client, /cookies\(\)/)
@@ -122,7 +122,7 @@ test("the verified local proof gates a change before any request is written", as
 test("one prompt and one button ask for the password everywhere, and the native window says the same words", async () => {
   const html = (await readFile(`${ROOT}public/owner-password.html`, "utf8")).replace(/\s+/g, " ")
   assert.ok(html.includes(PASSWORD_PROMPT), "the native password window uses the same prompt")
-  assert.equal(PASSWORD_EFFECT, "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access.")
+  assert.equal(PASSWORD_EFFECT, "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you’ve allowed keep their access.")
   assert.ok(html.includes(`<p id="password-effect">${PASSWORD_EFFECT}</p>`), "the native password window says what choosing a password does, in the same words")
   assert.ok(html.includes(`<h1>${CHOOSE_PASSWORD}</h1>`))
   const dialog = await readFile(`${ROOT}public/passphrase/dialog.js`, "utf8")

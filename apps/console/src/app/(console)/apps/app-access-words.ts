@@ -87,12 +87,17 @@ export function appReadableSourceCount(count: number): string {
  * What an app row and the Home line say about an app that asked what it can read and has read no records. "Read" keeps
  * meaning records, so this is its own sentence, and the app is not called one that never read.
  */
-export function appLookedPhrase(when: string): string {
-  return `Looked at what it can read ${when} · no records read yet`;
+export function appLookedPhrase(when: string, startsLine = true): string {
+  return afterDot(`Looked at what it can read ${when} · no records read yet`, startsLine);
+}
+
+/** A phrase that starts a row starts with a capital; one that follows a middle dot continues the line, so it does not. */
+export function afterDot(phrase: string, startsLine: boolean): string {
+  return startsLine ? phrase : `${phrase.charAt(0).toLowerCase()}${phrase.slice(1)}`;
 }
 
 export function appHomeReadingLine(scope: string, lastRead: string | null, lastLooked: string | null = null): string {
-  return `${scope} · ${lastRead ? `read ${lastRead}` : lastLooked ? appLookedPhrase(lastLooked) : "Has not read anything yet"}`;
+  return `${scope} · ${lastRead ? `read ${lastRead}` : lastLooked ? appLookedPhrase(lastLooked, false) : afterDot("Has not read anything yet", false)}`;
 }
 
 /**

@@ -149,6 +149,7 @@ test("a help link is named for the page it opens, from its address", () => {
       required: true,
     }),
   );
-  assert.match(html, /href="https:\/\/developer\.example\.net\/keys"[^>]*target="_blank"[^>]*>Open developer\.example\.net<\/a>/);
+  assert.match(html, /href="https:\/\/developer\.example\.net\/keys"[^>]*target="_blank"[^>]*>developer\.example\.net<\/a>/);
+  assert.doesNotMatch(html, />Open developer/);
   assert.doesNotMatch(html, /this page|>here</);
 });

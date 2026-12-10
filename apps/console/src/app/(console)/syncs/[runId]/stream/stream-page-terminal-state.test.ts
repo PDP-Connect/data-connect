@@ -73,14 +73,14 @@ test("active runs without assistance go to status; only reported completion show
 test("completed browser assistance uses the signed-in surface and same-copy destination", () => {
   assert.match(pageSource, /hasResolvedBrowserSurfaceAssistance\(envelope.events\)/);
   assert.match(pageSource, /statusHref=\{statusHref\}/);
-  assert.match(streamViewerSource, /You're signed in to/);
+  assert.match(streamViewerSource, /You’re signed in to/);
   assert.match(streamViewerSource, /scheduleSignInContinuation/);
 });
 test("automatic browser waits have no history detour", () => {
   assert.doesNotMatch(pageSource, /Sync details|Data source status/);
   assert.match(pageSource, /sign-in page will appear here/);
 });
-test("browser assistance keeps the server's OTP kind through to the live code field", () => {
+test("browser assistance keeps the server’s OTP kind through to the live code field", () => {
   const otpEvent = {
     actor_id: "runtime",
     actor_type: "runtime",

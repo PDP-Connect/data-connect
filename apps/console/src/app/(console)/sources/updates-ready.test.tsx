@@ -85,7 +85,7 @@ test("no update line shows while no data source needs an update to sync", async 
 test("list renders when the separate updates read rejects", async () => {
   const markup = await prerenderList(readUpdatesReadySafely(() => Promise.reject(Object.assign(new Error("unavailable"), { name: "ReferenceServerUnreachableError" }))));
   assert.match(markup, /data-testid="sources-list"/);
-  assert.match(markup, /Couldn&#x27;t check for data source updates/);
+  assert.match(markup, /Couldn’t check for data source updates/);
   assert.doesNotMatch(markup, /View updates<\/a><\/span>/);
 });
 

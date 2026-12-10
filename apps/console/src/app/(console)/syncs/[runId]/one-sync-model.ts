@@ -10,6 +10,7 @@ import { historyKindName, type HistorySource } from "../../history/source-names.
 import type { CurrentRunAssistance } from "../../lib/run-assistance.ts";
 import { classifySourceGap, CUT_OFF_BY_CLOSE, SYNCING_NOW, WAITING_FOR_SAVE, type SourceGapClass, UNKNOWN_CAUSE } from "../../lib/source-status-words.ts";
 import { normalizeKnownGaps, SET_ASIDE_GAP_REASON } from "../../lib/run-gaps.ts";
+import { isUnknownStop } from "../../lib/sync-cause.ts";
 import { isOwnerRecordKind } from "../../lib/source-record-label.ts";
 export interface OneSyncModel {
   id: string; name: string; connector: string; connection: string | null;
@@ -147,6 +148,17 @@ export function missingRowReason(reason: string | null | undefined): string {
   return reason ?? UNKNOWN_CAUSE;
 }
 
+/**
+ * What a "Not copied this time" row says under its name: what was set aside, else the cause recorded for this kind,
+ * unless the sync's own sentence (`said`) already gave it. A kind with no recorded cause says DataConnect does not know
+ * why, except on a sync that did not finish: its sentence above is the one place the run's cause is said.
+ */
+export function notCopiedRowSecond(outcome: OneSyncModel["outcome"], row: { reason?: string | null | undefined }, setAside: string | null, said: string | null): string | undefined {
+  if (setAside !== null) return setAside;
+  if (row.reason) return row.reason === said ? undefined : row.reason;
+  return outcome === "failed" ? undefined : missingRowReason(row.reason);
+}
+
 export function durationWords(started: string | null, completed: string | null, language = "en-US"): string | null {
   if (!(started && completed)) { return null; }
   const minutes = Math.max(0,Math.round((Date.parse(completed)-Date.parse(started))/60_000));
@@ -240,7 +252,8 @@ export function oneSyncSections(m: OneSyncModel) {
       ...prior, kind, name, count: prior?.count ?? 0, setAside,
       ...(chosen ? {
         gap: type,
-        ...(cause?.known ? { reason: cause.sentence } : {}),
+        // A stop with no words of its own is the whole run's ("The last sync stopped…"): never a reason for one kind.
+        ...(cause?.known && !(cause.stop && isUnknownStop(cause.stop)) ? { reason: cause.sentence } : {}),
         ...(cause?.action ? { action: cause.action } : {}),
         canRetry: gap.recovery_hint?.retryable === true,
       } : {}),

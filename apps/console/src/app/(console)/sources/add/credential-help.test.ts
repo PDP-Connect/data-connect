@@ -23,7 +23,9 @@ test("the field shows the complete instructions beside the input", () => {
     React.createElement(CredentialFields, { fields: [{ autocomplete: null, helpText: LONG, label: "Steam identity", name: "steamid", placeholder: null, required: true, secret: false, type: "text" }], idPrefix: "key", required: true }),
   );
   assert.match(html, /id="key-steamid-help">Enter your 17-digit SteamID64/);
-  assert.match(html, /href="https:\/\/steamcommunity\.com\/my\/profile"[^>]*>Open steamcommunity\.com<\/a>/);
+  assert.match(html, /href="https:\/\/steamcommunity\.com\/my\/profile"[^>]*>steamcommunity\.com<\/a>/);
+  assert.match(html.replace(/<[^>]+>/g, ""), /Use steamcommunity\.com while logged in/);
+  assert.doesNotMatch(html, />Open steamcommunity/);
   assert.doesNotMatch(html.replace(/<[^>]+>/g, ""), /https:\/\//);
   assert.doesNotMatch(html, /<details/);
 });

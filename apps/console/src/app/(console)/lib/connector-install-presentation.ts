@@ -225,7 +225,7 @@ export function connectorInstallRowModel(
   // A definition can be registered without coming from a trusted package.
   // Absence from the package catalogue is not evidence that it shipped.
   let activationLabel = entry.definition?.origin === "shipped" ? "Included"
-    : definitionOriginNote(entry.definition?.origin ?? (entry.registrationStatus === "registered" ? "unknown" : undefined))
+    : definitionOriginNote(entry.definition ?? (entry.registrationStatus === "registered" ? { origin: "unknown" } : undefined))
       ?? "Not available in this app";
   let action: ConnectorInstallAction | null = null;
 

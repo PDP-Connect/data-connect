@@ -38,8 +38,8 @@ export type RecoveryPracticeState = "asking" | "wrong" | "no-password" | "shown"
 
 /** The one paragraph above the recovery code. With several people it speaks of everyone's sign-ins and data. */
 export function recoveryKeyWords(severalPeople: boolean): string {
-  const signIns = severalPeople ? "everyone's saved sign-ins" : "your saved sign-ins"
-  const data = severalPeople ? "everyone's data" : "your data"
+  const signIns = severalPeople ? "everyone’s saved sign-ins" : "your saved sign-ins"
+  const data = severalPeople ? "everyone’s data" : "your data"
   return `DataConnect locks ${signIns} with a key that this computer keeps. If the computer ever loses that key, this code unlocks them again. If your DataConnect database is encrypted, it also restores the key that unlocks ${data}. Keep it somewhere safe, such as a password manager. It does not hold ${data}: keep a backup of your DataConnect files as well. Anyone who has both can read everything.`
 }
 

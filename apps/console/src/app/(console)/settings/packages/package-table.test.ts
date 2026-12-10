@@ -184,8 +184,8 @@ test("an update blocked by the server still shows its reported target and can ex
   })[0];
   assert.equal(blocked?.canUpdate, false);
   assert.equal(blocked?.updateTo, "1.3.0");
-  assert.equal(blocked?.updateBlock, "This server can't run the new version.");
-  assert.equal(blocked?.uninstallBlock, "Can't uninstall while 2 accounts use it.");
+  assert.equal(blocked?.updateBlock, "This server can’t run the new version.");
+  assert.equal(blocked?.uninstallBlock, "Can’t uninstall while 2 accounts use it.");
 });
 
 test("returning to Settings shows the running batch and all four row states without pressing Update all", async () => {
@@ -214,14 +214,14 @@ test("returning to Settings shows the running batch and all four row states with
   assert.match(html, />Waiting</);
   assert.match(html, /<button[^>]*disabled[^>]*>Updating…<\/button>/);
   assert.match(html, />Up to date</);
-  assert.match(html, /Couldn(?:&#x27;|')t update Stopped\./);
+  assert.match(html, /Couldn’t update Stopped\./);
   assert.match(html, /DataConnect restarted while it was updating Stopped\./);
   assert.match(html, /aria-label="Try again Stopped"/);
   assert.doesNotMatch(html, /Nothing was changed\./);
   assert.match(html, /<button[^>]*disabled[^>]*aria-label="Update Queued"|<button[^>]*aria-label="Update Queued"[^>]*disabled/);
 });
 
-test("a completed older batch doesn't hide the button for a newly offered digest", async () => {
+test("a completed older batch doesn’t hide the button for a newly offered digest", async () => {
   const { PackageTable } = await tableModule;
   const base = rows.find((row) => row.connectorKey === "chase");
   assert.ok(base?.updateDigest);
@@ -259,9 +259,9 @@ test("finished Update all summarizes all-success or partial results without stal
   };
   assert.match(render([one, two]), /All 2 data sources are up to date\./);
   const html = render([{ ...one, status: "failed", reason: "unknown" }, { ...two, status: "failed", reason: "server" }]);
-  assert.match(html, /0 updated\. 2 couldn(?:&#x27;|')t update\./);
-  assert.doesNotMatch(html, /Old error must not leak|couldn(?:&#x27;|')t determine/);
+  assert.match(html, /0 updated\. 2 couldn’t update\./);
+  assert.doesNotMatch(html, /Old error must not leak|couldn’t determine/);
   assert.match(html, /The connection dropped while updating Other\./);
   assert.match(html, /aria-label="Try again Other"/);
-  assert.match(render([one, { ...two, status: "failed", reason: "timeout" }]), /1 updated\. 1 couldn(?:&#x27;|')t update\./);
+  assert.match(render([one, { ...two, status: "failed", reason: "timeout" }]), /1 updated\. 1 couldn’t update\./);
 });

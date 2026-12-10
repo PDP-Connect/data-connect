@@ -26,11 +26,11 @@ test("a run that needs the person says what the source page says, in the same to
   const mark = window.document.querySelector('[data-testid="sync-state"] [data-tone]');
   window.close();
   assert.equal(mark?.getAttribute("data-tone"), "attention");
-  assert.match(mark?.textContent ?? "", /(^|\. )Venmo is waiting for a security code\.$/, "the source page's own words end the sentence");
+  assert.match(mark?.textContent ?? "", /(^|\. )Venmo is waiting for a security code\.$/, "the source page’s own words end the sentence");
   assert.doesNotMatch(html, /Needs you to finish signing in/);
 });
 
-test("a finished sync does not offer the source's current retry", async () => {
+test("a finished sync does not offer the source’s current retry", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const base = oneSyncPractice("needs-you", Date.now())!;
@@ -39,7 +39,7 @@ test("a finished sync does not offer the source's current retry", async () => {
   assert.doesNotMatch(html, /Try again/);
 });
 
-test("a finished sync uses its own recorded gap, not a newer run's sign-in sentence", async () => {
+test("a finished sync uses its own recorded gap, not a newer run’s sign-in sentence", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const base = oneSyncPractice("finished");
@@ -80,8 +80,8 @@ test("an unexpected sign-in page offers no credential fields or dead browser lin
   const html = renderToStaticMarkup(React.createElement(OneSyncView, { language: "en-US", model, offset: 0, practice: true }));
   const { window } = new JSDOM(html);
   const state = window.document.querySelector("[data-testid=sync-state]")!;
-  assert.ok(state.textContent?.includes("The last sync couldn't finish. Your records are kept."));
-  assert.ok(state.textContent?.includes("USAA showed a page DataConnect didn't expect, so it never got to sign in. Your saved sign-in was not tried."));
+  assert.ok(state.textContent?.includes("The last sync couldn’t finish. Your records are kept."));
+  assert.ok(state.textContent?.includes("USAA showed a page DataConnect didn’t expect, so it never got to sign in. Your saved sign-in was not tried."));
   assert.ok(state.textContent?.includes("There is no visible browser to continue this sync."));
   assert.ok(state.textContent?.includes("Changed your USAA password? Update sign-in"));
   assert.equal(state.querySelector("input"), null);
@@ -95,7 +95,7 @@ test("an unexpected sign-in page offers no credential fields or dead browser lin
   const declinedWindow = new JSDOM(declined).window;
   try {
     const declinedState = declinedWindow.document.querySelector("[data-testid=sync-state]");
-    assert.ok(declinedState?.textContent?.includes("USAA didn't accept the sign-in."));
+    assert.ok(declinedState?.textContent?.includes("USAA didn’t accept the sign-in."));
     assert.ok(declinedState?.querySelector("input"));
   } finally {
     declinedWindow.close();
@@ -107,7 +107,7 @@ test("an unexpected sign-in page offers no credential fields or dead browser lin
   assert.doesNotMatch(neutral, /Update sign-in/u);
 });
 
-test("the run page groups record counts in the reader's language", async () => {
+test("the run page groups record counts in the reader’s language", async () => {
   const { OneSyncView } = await import("./one-sync-view.tsx");
   const { oneSyncPractice } = await import("./one-sync-model.ts");
   const model = { ...oneSyncPractice("finished"), total: 12_900, kinds: [{ kind: "messages", count: 12_900 }] };
