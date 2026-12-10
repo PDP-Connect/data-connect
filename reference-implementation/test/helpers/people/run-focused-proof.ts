@@ -18,7 +18,8 @@ import { dedicatedPostgresTestUrl } from "../dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "../postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "../postgres-test-urls.ts";
 
-const PROOF_TIMEOUT_MS = 600_000;
+/** The wrapper's own deadline for one proof: provisioning and the file's run. `focused-proofs.ts` bounds the wrapper a little above it. */
+export const PROOF_TIMEOUT_MS = 600_000;
 const GROUP_EXIT_WAIT_MS = 5_000;
 
 interface ProofChild {

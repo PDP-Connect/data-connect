@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
-import { runFocusedProof } from "./helpers/people/run-focused-proof.ts";
+import type { spawnSync } from "node:child_process";
+import { passedLeafTitles, WRAPPER_BACKSTOP_MS } from "./helpers/people/focused-proofs.ts";
+import { PROOF_TIMEOUT_MS, runFocusedProof } from "./helpers/people/run-focused-proof.ts";
 
 type Deps = NonNullable<Parameters<typeof runFocusedProof>[1]>;
 type Timer = { delayMs: number; fire: () => void; canceled: boolean };
@@ -97,4 +99,19 @@ test("a successful child cannot mask a database cleanup failure", async () => {
 	child.emit("close", 0);
 	await assert.rejects(running, /fixture cleanup error/u);
 	assert.deepEqual(events, ["create", "spawn", "drop"]);
+});
+
+// The wrapper owns the deadline, but it cannot bound a stalled PostgreSQL during provisioning or the final drop, so the
+// guard puts a kill above it. It must sit above the wrapper's deadline (or it would cut the drop short) and a stalled
+// wrapper must come back as a failure, not as a pass.
+test("the guard bounds the wrapper above its own deadline, and a wrapper that stalls past it fails", () => {
+	let options: Parameters<typeof spawnSync>[2];
+	const stalled = ((_command: string, _args: readonly string[], given: typeof options) => {
+		options = given;
+		return { status: null, signal: "SIGKILL", stdout: "", stderr: "", error: Object.assign(new Error("spawnSync ETIMEDOUT"), { code: "ETIMEDOUT" }) };
+	}) as unknown as typeof spawnSync;
+	assert.throws(() => passedLeafTitles(new URL("file:///fixture.test.ts"), stalled), /must pass/u);
+	assert.equal(options?.timeout, WRAPPER_BACKSTOP_MS);
+	assert.ok(WRAPPER_BACKSTOP_MS > PROOF_TIMEOUT_MS, "the backstop leaves the wrapper its own deadline and its cleanup");
+	assert.equal(options?.killSignal, "SIGKILL");
 });
