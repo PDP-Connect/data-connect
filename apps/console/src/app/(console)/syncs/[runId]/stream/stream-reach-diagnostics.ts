@@ -147,3 +147,16 @@ function classifyReason(probe: StreamReachProbeResult): StreamReachReason {
       return "unknown";
   }
 }
+
+/** Shown when the person who opened the browser signs out while it is still on screen. */
+export const STREAM_SIGNED_OUT_MESSAGE = "You were signed out, so this browser was closed. Sign in to open it again.";
+
+/**
+ * A probe of an already-attached stream that answers 401 means this viewer is no
+ * longer allowed to watch or drive it (the owner session ended). The viewer must
+ * stop its n.eko client then, not keep retrying: n.eko's own reconnector holds
+ * the picture for about 20 seconds.
+ */
+export function streamEndedBySignOut(probe: StreamReachProbeResult): boolean {
+  return probe.probeStatus === 401;
+}
