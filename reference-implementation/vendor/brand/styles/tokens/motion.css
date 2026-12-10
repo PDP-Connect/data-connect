@@ -14,8 +14,6 @@
   --duration-max: 250ms;
   --duration-spinner: 600ms;
   --duration-pulse: 1200ms;
-  /* How long a page that needs its scripts waits for them before it shows what it holds without them. Not an animation. */
-  --duration-grace: 1000ms;
   --duration-fast: var(--duration-press);
   --duration-base: var(--duration-surface);
   --duration-moderate: var(--duration-max);
