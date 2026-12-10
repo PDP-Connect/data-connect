@@ -22,10 +22,7 @@ export interface FocusedProofInput {
 	routeKeys: readonly string[];
 	/** The unproven lists that name a route unproven on every store, so a proven route cannot stay in one. */
 	unproven: readonly Record<string, string>[];
-	/**
-	 * The list of routes unproven on PostgreSQL only. A proof that runs in the private network has no PostgreSQL leaf (the
-	 * loopback-only namespace cannot reach the PostgreSQL listener), so each such route must be named here; any other proof must not be.
-	 */
+	/** Any residual routes lacking PostgreSQL proof; registered proofs must not appear here. */
 	postgresUnproven?: Record<string, string>;
 	/**
 	 * `shared` (default): the guard runs the registered files that run on the shards. `private`: it runs only the files that
@@ -132,10 +129,7 @@ export function focusedProofFaults(
 	for (const [file, keys] of keysByFile) {
 		for (const key of keys) {
 			const namedPostgresGap = Object.hasOwn(input.postgresUnproven ?? {}, key);
-			if (privateNetwork.has(file) && !namedPostgresGap) {
-				faults.push(`${key}: ${file} runs in the private network, where no PostgreSQL leaf runs, so list the route in unproven.postgres with the reason`);
-			}
-			if (!privateNetwork.has(file) && namedPostgresGap) {
+			if (namedPostgresGap) {
 				faults.push(`${key}: proven by ${file}, so it leaves every unproven list`);
 			}
 		}
@@ -154,7 +148,7 @@ export function focusedProofFaults(
 			// A test that starts a people world takes its store from the runner, and the file ran here under the same
 			// settings, so a passed leaf titled with the route is a pass on the configured store; the other store runs
 			// when the runner's PostgreSQL lane runs the file. A test built on eachBackend names each store in its leaf title.
-			const stores = input.postgresConfigured && scope === "shared" ? ["SQLite", "PostgreSQL"] : ["SQLite"];
+			const stores = input.postgresConfigured ? ["SQLite", "PostgreSQL"] : ["SQLite"];
 			const perStore = stores.every((store) => passed.has(`${key} (${store})`));
 			// A bare title is a per-store proof only when the file starts a people world, which takes its store from the runner.
 			if (!(passed.has(key) && startsWorld.has(file)) && !perStore) {
