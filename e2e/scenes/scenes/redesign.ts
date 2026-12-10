@@ -57,7 +57,7 @@ export const redesignScenes = [
     advertisedOrigin: publicOrigin,
     steps: [],
     pages: [
-      { ...healthyAssistantPage(`${publicOrigin}/mcp`), also: ["Server address"] },
+      healthyAssistantPage(`${publicOrigin}/mcp`),
       { path: "/connect-an-app/technical", expect: `${publicOrigin}/mcp` },
     ],
   }),
