@@ -369,7 +369,7 @@ export const peopleScenes = [
     id: "signin-several",
     title: "Sign in: several people on this server",
     steps: household,
-    pages: [{ path: "/owner/login", signedOut: true, expect: "Sign-in name" }],
+    pages: [{ path: "/owner/login", signedOut: true, expect: "Sign-in name", also: ["Password"] }],
   }),
   defineScene({
     id: "signin-away",
