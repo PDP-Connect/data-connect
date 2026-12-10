@@ -32,7 +32,7 @@ export const worldStateScenes = [
     id: "packages-batch-partial",
     journey: "data-source-updates",
     dials: { catalogue: "one-install-fails" },
-    pages: [{ also: ["Couldn't update Oura."], expect: "1 updated. 1 couldn't update.", name: "packages", path: "/settings/data-source-updates", press: "Update all" }],
+    pages: [{ also: ["Couldn’t update Oura."], expect: "1 updated. 1 couldn’t update.", name: "packages", path: "/settings/data-source-updates", press: "Update all" }],
     steps: twoUpdates("0.1.30-offline"),
     title: "Steam updated and Oura can retry",
   }),
@@ -67,7 +67,7 @@ export const worldStateScenes = [
     dials: { catalogue: "down" },
     id: "packages-catalogue-down",
     journey: "data-source-updates",
-    pages: [{ expect: "DataConnect couldn't reach the update catalog.", name: "packages", path: "/settings/data-source-updates" }],
+    pages: [{ expect: "DataConnect couldn’t reach the update catalog.", name: "packages", path: "/settings/data-source-updates" }],
     steps: [
       { catalog: [{ available: "0.1.26", connector: "steam", installed: "0.1.25" }] },
       steam("a", steamRun(2)),

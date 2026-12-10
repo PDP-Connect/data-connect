@@ -123,7 +123,7 @@ export const coverage = {
     "collector setup command on a private network": ["desktop-collector-network-setup"],
   } satisfies Record<string, Entry>,
   Settings: {
-    "remote access off": { none: "The scene server does not start DataConnect's background service, so Remote access shows \"background service isn't running\" (settings-default)" },
+    "remote access off": { none: "The scene server does not start DataConnect's background service, so Remote access shows \"DataConnect isn’t running on this computer\" (settings-default)" },
     "remote access on": { none: "Needs the background service (the remote-access embedding); a scene server has none, and a direct write would not be an honest state" },
     "earlier setup found": { none: "Needs the same background service" },
     "self-hosted same-computer address": ["settings-default"],

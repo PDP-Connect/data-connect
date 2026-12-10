@@ -161,7 +161,7 @@ export const importantViewScenes = [
       path: "/search",
       failRead: "^/owner/session$",
       captureFault: "error",
-      expect: "This page couldn't load.",
+      expect: "This page couldn’t load.",
     }],
   }),
   defineScene({

@@ -95,7 +95,7 @@ export const pageScenes = [
       { request: { as: "r", client: "Field Journal Assistant", source: "steam", streams: ["owned_games"] } },
     ],
     pages: [{
-      expect: "Couldn't check your data sources.",
+      expect: "Couldn’t check your data sources.",
       failRead: "^/_ref/connectors[?].*sources_visibility=1",
       name: "home",
       path: "/",

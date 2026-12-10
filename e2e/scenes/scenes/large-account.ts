@@ -260,7 +260,7 @@ export const largeAccount = defineScene({
     { path: "/", name: "home", heading: "Today", expect: "Shelves are ready for pickup", also: [{ in: "Apps that can read your data", text: "Notebook Assistant" }, { in: "Apps that can read your data", text: "All 44 apps" }], absent: ["Set up DataConnect"] },
     {
       path: "/data-sources", name: "sources", heading: "Data sources",
-      expect: "GitHub can't sync in this version of DataConnect yet.",
+      expect: "GitHub can’t sync in this version of DataConnect yet.",
       // The two scheduled retries don't need a person to act.
       also: [
         "Needs you · 8",
