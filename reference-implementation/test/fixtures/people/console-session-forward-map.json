@@ -264,17 +264,18 @@
 			"AS POST /owner/password/change"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": [
-			"AS GET /owner/session"
+			"AS GET /owner/session",
+			"AS GET /owner/sessions"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": [
-			"AS GET /owner/session"
+			"AS GET /owner/session",
+			"AS GET /owner/sessions"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": [
 			"AS GET /owner/session"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": [
-			"AS GET /owner/session",
-			"AS GET /owner/sessions"
+			"AS GET /owner/session"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": [
 			"AS GET /owner/session",
@@ -1966,15 +1967,16 @@
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": [
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant)"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": [
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant)"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": [
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)"
+		],
+		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": [
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console action (console)/settings/people/people-actions.ts#cancelInvite": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
@@ -2270,7 +2272,8 @@
 		"console page /connect-an-app": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)"
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /connect-an-app/technical": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
@@ -2460,27 +2463,30 @@
 		"console page /settings/password-and-sign-in": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant)"
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/people": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
 		],
 		"console page /settings/people/before-invite": [
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/remote-access": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)"
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /settings/storage": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
 		],
 		"console page /settings/technical": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
-			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)"
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
+			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
 		],
 		"console page /stream-playground": [
 			"a fetch to an address the walk cannot read (it may be a Request with its own headers) (app/(console)/syncs/[runId]/stream/stream-viewer-remote-surface-transport.ts#createPdppRemoteSurfaceTransport)",
@@ -2760,17 +2766,18 @@
 			"app/(console)/settings/owner-password-actions.ts#changeOwnerPasswordAction@1"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1"
 		],
 		"console action (console)/settings/owner-sessions-actions.ts#revokeAllOwnerSessionsAction": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -3171,7 +3178,6 @@
 		"console page /connect-an-app": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /connect-an-app/technical": [

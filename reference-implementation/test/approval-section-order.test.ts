@@ -45,6 +45,11 @@ test("hosted review of a shipped manifest shows the shared section order before 
   // The hosted decision page carries the person's own tick beside Allow, and no third action.
   assert.match(html, /<input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required \/> This is what I want to share\./);
   assert.deepEqual([...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map(([, label]) => label), [approvalLabels.allow, approvalLabels.deny]);
+  // The foot is the Allow bar the picker has: it follows the page until a script finds it fits, then stays in the window.
+  const bar = /<div class="hosted-ui-consent-pair" data-approval-bar="flow">[\s\S]*?<\/div>\s*<script>([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(bar, "the foot is one bar that starts in flow, with the script that measures it right after it");
+  assert.match(bar[1] ?? "", /function approvalBarPinned\(/);
+  assert.match(bar[1] ?? "", /dataset\.approvalBar = approvalBarPinned\(/);
 });
 
 test("the request page of an unreviewed batch shows the shared section order and offers no approve-all", async () => {

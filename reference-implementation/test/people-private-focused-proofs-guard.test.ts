@@ -23,6 +23,7 @@ test("every registered proof that needs the private network runs here, and its r
     testDir: new URL("./", import.meta.url),
     postgresConfigured: false,
     scope: "private",
+    progress: (message) => process.stderr.write(message),
   });
   assert.deepEqual(faults, []);
 });

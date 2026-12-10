@@ -1438,12 +1438,12 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
     body: [
       ui.renderPageIntro({
         eyebrow: "Data access request",
-        title: "This request is no longer available",
+        title: approvalLabels.requestUnavailable,
       }),
       ui.renderSurface({
         ariaLabel: "Consent request expired",
         children: ui.renderResultState({
-          body: "Go back to the app and start again.",
+          body: approvalLabels.reconnectFromApp,
           title: "Nothing was shared",
           tone: "neutral",
         }),
@@ -1622,7 +1622,27 @@ function renderApprovalFoot({ actions, formId, summary = "", technical }: { acti
     summary: summary ? `<p data-approval-foot="summary" data-approval-summary><bdi>${escapeSummary(summary)}</bdi></p>` : "",
     technical,
   });
-  return [...page, `<div class="hosted-ui-consent-pair">${bar.join("")}</div>`].join("\n");
+  return [...page, `<div class="hosted-ui-consent-pair" data-approval-bar="flow">${bar.join("")}</div>`, renderApprovalBarPinScript()].join("\n");
+}
+
+/**
+ * Pins the Allow bar above to the window only while it takes at most a third of the window (`approvalBarPinned`, the
+ * question the picker and the console page ask too); otherwise, and without scripts, it follows the end of the page.
+ */
+function renderApprovalBarPinScript(): string {
+  return `<script>
+(() => {
+  ${approvalBarPinned.toString()}
+  const bar = document.currentScript.previousElementSibling;
+  if (!bar || !bar.dataset) return;
+  const pin = () => {
+    bar.dataset.approvalBar = approvalBarPinned(bar.getBoundingClientRect().height, innerHeight) ? "pinned" : "flow";
+  };
+  requestAnimationFrame(pin);
+  addEventListener("resize", pin);
+  if (typeof ResizeObserver === "function") new ResizeObserver(pin).observe(bar);
+})();
+</script>`;
 }
 
 function escapeSummary(text: string): string {
