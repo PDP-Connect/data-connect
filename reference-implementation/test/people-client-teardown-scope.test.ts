@@ -138,8 +138,18 @@ test("a registration only its owner has approved is deleted as before", async ()
 	assert.equal(await registrationExists(clientId), false);
 });
 
-test("deleting a hosted client document leaves another person's approval of that app standing", async () => {
+test("deleting a hosted client document leaves another person's approval of that app standing", async (t) => {
 	const { A, B } = world.people;
+	// The in-process grant calls resolve this server's own client documents by the install's public address.
+	const priorPublicUrl = process.env.AS_PUBLIC_URL;
+	process.env.AS_PUBLIC_URL = "https://issuer.example";
+	t.after(() => {
+		if (priorPublicUrl === undefined) {
+			delete process.env.AS_PUBLIC_URL;
+		} else {
+			process.env.AS_PUBLIC_URL = priorPublicUrl;
+		}
+	});
 	// A client document's id is an https address, so the requests arrive as if through the install's public address.
 	const viaPublicAddress = { "X-Forwarded-Host": "issuer.example", "X-Forwarded-Proto": "https" };
 	const created = await fetch(`${world.asUrl}/_ref/cimd-client-documents`, {
