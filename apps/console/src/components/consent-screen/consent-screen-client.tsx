@@ -894,7 +894,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
     // still on screen. Keep it: the tick and Allow then agree with what the person did.
     if (review) {
       const confirm = form.elements.namedItem(PICK_FIELD.confirm);
-      if (confirm instanceof HTMLInputElement && confirm.checked) setConfirmedFor(JSON.stringify(buildChoice()));
+      if (confirm && "checked" in confirm && confirm.checked) setConfirmedFor(JSON.stringify(buildChoice()));
       return;
     }
     const ticked = selectionFromFields(model.sources, new FormData(form));
