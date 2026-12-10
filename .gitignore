@@ -52,6 +52,8 @@ service-account*.json
 # Default server data dir when PDPP_DATA_DIR is unset (tests that pair a desktop
 # write instance-identity.json here); nothing in it is tracked.
 reference-implementation/data/
+# The same default for console tests that start a reference server from apps/console.
+apps/console/data/
 *.sqlite
 *.sqlite-*
 *.sqlite3
