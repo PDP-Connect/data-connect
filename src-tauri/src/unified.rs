@@ -768,7 +768,7 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
         tray_builder = tray_builder.icon(icon);
     }
     tray_builder.build(app)?;
-    report_unhandled_deep_links(app);
+    handle_deep_links(app);
 
     // Seed the in-memory closeToTray cache once, synchronously, at startup
     // -- before any window can receive a CloseRequested event -- so the
@@ -821,27 +821,124 @@ pub(crate) fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
     Ok(())
 }
 
-/// No URL scheme is registered, so the OS should not deliver links. Record any
-/// that arrive so a dropped link shows in the log instead of vanishing.
-fn report_unhandled_deep_links(app: &tauri::App) {
+/// The scheme the app registers for its deep links (RFC 8252 section 7.1).
+pub(crate) const DEEP_LINK_SCHEME: &str = "dataconnect";
+
+/// A provider sign-in that finished in the system browser, handed to the app by the link
+/// `dataconnect://provider-auth/claim?connector=<id>&secret=<one-time secret>` that the server's return page opens.
+/// The secret is what lets this app's window claim the return; it never goes in a log or in a console address.
+#[derive(Debug, PartialEq, Eq)]
+struct ProviderClaimLink {
+    connector: String,
+    secret: String,
+}
+
+impl ProviderClaimLink {
+    /// Accepts only that exact shape. Anything else is not ours to act on.
+    fn parse(url: &tauri::Url) -> Option<Self> {
+        if url.scheme() != DEEP_LINK_SCHEME
+            || url.host_str() != Some("provider-auth")
+            || url.path() != "/claim"
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        let mut connector = None;
+        let mut secret = None;
+        for (key, value) in url.query_pairs() {
+            match key.as_ref() {
+                "connector" if connector.is_none() => connector = Some(value.into_owned()),
+                "secret" if secret.is_none() => secret = Some(value.into_owned()),
+                _ => return None,
+            }
+        }
+        let (connector, secret) = (connector?, secret?);
+        let connector_is_plain = !connector.is_empty()
+            && connector.len() <= 128
+            && connector
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+        let secret_is_plain = secret.starts_with("pcs_")
+            && (20..=132).contains(&secret.len())
+            && secret
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'));
+        (connector_is_plain && secret_is_plain).then_some(Self { connector, secret })
+    }
+
+    /// The console page that finishes the sign-in. The origin always comes from the console this process runs.
+    /// The secret goes in the fragment: a fragment never reaches a server, a log or a referrer, and the page
+    /// removes it from the address before it does anything else.
+    fn console_url(&self, console_origin: &tauri::Url) -> tauri::Url {
+        let mut url = console_origin.clone();
+        url.set_path(&format!("/connect/provider-auth/{}", self.connector));
+        url.set_query(None);
+        url.set_fragment(Some(&format!("claim={}", self.secret)));
+        url
+    }
+}
+
+/// Opens the console's provider page with the one-time secret, in the app's own window. Does nothing visible
+/// if the console is not up: the sign-in was started in this app, so it is running.
+fn open_provider_claim(app: &AppHandle, link: ProviderClaimLink) {
+    let Some(origin) = current_console_origin(app) else {
+        log::warn!("Ignoring a provider sign-in link: the console is not running");
+        return;
+    };
+    let Some(window) = app.get_webview_window(CONSOLE_WINDOW_LABEL) else {
+        log::warn!("Ignoring a provider sign-in link: there is no console window");
+        return;
+    };
+    let url = link.console_url(&origin);
+    log::info!("Finishing the provider sign-in for {} from its link", link.connector);
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) =
+            navigate_console_window(&window, url, ConsoleAuthentication::with_cookies(Vec::new())).await
+        {
+            log::warn!("Could not open the provider sign-in in the console: {error}");
+            return;
+        }
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    });
+}
+
+fn handle_deep_link(app: &AppHandle, url: &tauri::Url) {
+    match ProviderClaimLink::parse(url) {
+        Some(link) => open_provider_claim(app, link),
+        None => log::warn!("{}", unhandled_deep_link_notice(url)),
+    }
+}
+
+/// Acts on the links the OS delivers (the registered `dataconnect` scheme); records any other that arrives so a
+/// dropped link shows in the log instead of vanishing.
+fn handle_deep_links(app: &tauri::App) {
     use tauri_plugin_deep_link::DeepLinkExt;
+    // Linux and Windows development builds and AppImages are not registered by an installer: do it at startup.
+    #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
+    if let Err(error) = app.deep_link().register_all() {
+        log::warn!("Could not register the {DEEP_LINK_SCHEME} link scheme: {error}");
+    }
+    let handle = app.handle().clone();
     if let Ok(Some(urls)) = app.deep_link().get_current() {
         for url in &urls {
-            log::warn!("{}", unhandled_deep_link_notice(url));
+            handle_deep_link(&handle, url);
         }
     }
+    let handle = app.handle().clone();
     app.deep_link().on_open_url(move |event| {
         for url in &event.urls() {
-            log::warn!("{}", unhandled_deep_link_notice(url));
+            handle_deep_link(&handle, url);
         }
     });
 }
 
-/// Log line for an unhandled deep link. Grant links carry a session secret
-/// in the query, so only the scheme and host are included.
+/// Log line for an unhandled deep link. Links can carry a secret in the
+/// query, so only the scheme and host are included.
 fn unhandled_deep_link_notice(url: &tauri::Url) -> String {
     format!(
-        "Ignoring a {} link: unified mode has no handler for incoming links",
+        "Ignoring a {} link: unified mode does not handle it",
         log_url_origin(url)
     )
 }
@@ -6612,6 +6709,59 @@ mod tests {
         let notice = unhandled_deep_link_notice(&url);
         assert!(notice.contains("example://connect"), "{notice}");
         assert!(!notice.contains("hunter2") && !notice.contains("s-1"), "{notice}");
+    }
+
+    const CLAIM_SECRET: &str = "pcs_AbCdEf0123456789_-AbCdEf0123456789_-AbCd";
+
+    fn claim_link(raw: &str) -> Option<ProviderClaimLink> {
+        ProviderClaimLink::parse(&raw.parse::<tauri::Url>().expect("url"))
+    }
+
+    #[test]
+    fn a_provider_claim_link_carries_the_connector_and_the_secret() {
+        let link = claim_link(&format!(
+            "dataconnect://provider-auth/claim?connector=github&secret={CLAIM_SECRET}"
+        ))
+        .expect("a valid link");
+        assert_eq!(link.connector, "github");
+        assert_eq!(link.secret, CLAIM_SECRET);
+    }
+
+    #[test]
+    fn a_provider_claim_link_of_any_other_shape_is_refused() {
+        let ok = format!("connector=github&secret={CLAIM_SECRET}");
+        for raw in [
+            format!("other://provider-auth/claim?{ok}"),
+            format!("dataconnect://grant/claim?{ok}"),
+            format!("dataconnect://provider-auth/other?{ok}"),
+            format!("dataconnect://provider-auth/claim?{ok}#frag"),
+            format!("dataconnect://provider-auth/claim?{ok}&extra=1"),
+            format!("dataconnect://provider-auth/claim?{ok}&connector=gmail"),
+            format!("dataconnect://provider-auth/claim?secret={CLAIM_SECRET}"),
+            "dataconnect://provider-auth/claim?connector=github".to_string(),
+            format!("dataconnect://provider-auth/claim?connector=a%2Fb&secret={CLAIM_SECRET}"),
+            format!("dataconnect://provider-auth/claim?connector=&secret={CLAIM_SECRET}"),
+            format!("dataconnect://provider-auth/claim?connector={}&secret={CLAIM_SECRET}", "a".repeat(129)),
+            "dataconnect://provider-auth/claim?connector=github&secret=pcs_short".to_string(),
+            "dataconnect://provider-auth/claim?connector=github&secret=abcdefghijklmnopqrstuvwxyz".to_string(),
+            format!("dataconnect://provider-auth/claim?connector=github&secret={CLAIM_SECRET}%2F"),
+        ] {
+            assert!(claim_link(&raw).is_none(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn the_claim_goes_to_the_console_in_the_fragment_and_never_the_query() {
+        let link = claim_link(&format!(
+            "dataconnect://provider-auth/claim?connector=github&secret={CLAIM_SECRET}"
+        ))
+        .expect("a valid link");
+        let origin: tauri::Url = "http://127.0.0.1:3000/connect?old=1#old".parse().expect("origin");
+        let url = link.console_url(&origin);
+        assert_eq!(url.origin(), origin.origin());
+        assert_eq!(url.path(), "/connect/provider-auth/github");
+        assert_eq!(url.query(), None);
+        assert_eq!(url.fragment(), Some(format!("claim={CLAIM_SECRET}").as_str()));
     }
 
     const FAKE_READINESS_DEADLINE: Duration = Duration::from_secs(3);

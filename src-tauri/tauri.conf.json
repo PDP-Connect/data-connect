@@ -9,6 +9,13 @@
     "beforeDevCommand": "node scripts/ensure-connectors.js && node scripts/ensure-reference-stack.js --profile debug && node scripts/ensure-console-stack.js --profile debug && pnpm run dev",
     "beforeBuildCommand": "node scripts/ensure-connectors.js && node scripts/ensure-pdpp-runtime.js && node scripts/ensure-reference-stack.js --profile release && node scripts/ensure-console-stack.js --profile release && pnpm run build"
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["dataconnect"]
+      }
+    }
+  },
   "app": {
     "withGlobalTauri": true,
     "security": {
