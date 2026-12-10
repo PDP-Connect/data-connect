@@ -702,12 +702,12 @@
 .streamList[hidden] { display: none; }
 /* Before the page's scripts run, nothing can open a list of types of data, yet Allow posts every type of a ticked
    source. So until the scripts have run (data-hydrated) the lists are in the page, and a person who presses Allow has
-   seen what it sends. For the first second they stay out of sight, and Allow with them, so a page whose scripts arrive
-   at once never flashes them. Without animations they simply show. */
-.page[data-hydrated="false"] .streamList { animation: typesGrace 1s steps(1, end); }
-.page[data-hydrated="false"] .plainAllow { animation: allowGrace 1s steps(1, end); }
-@keyframes typesGrace { from { visibility: hidden; max-height: 0; overflow: hidden; } }
-@keyframes allowGrace { from { visibility: hidden; } }
+   seen what it sends. For the first second they stay transparent, and Allow with them, so a page whose scripts arrive
+   at once never flashes them (they keep their place until the scripts fold them). Without animations they simply show. */
+.page[data-hydrated="false"] .streamList { animation: typesGrace var(--duration-grace) steps(1, end); }
+.page[data-hydrated="false"] .plainAllow { animation: allowGrace var(--duration-grace) steps(1, end); }
+@keyframes typesGrace { from { opacity: 0; } }
+@keyframes allowGrace { from { opacity: 0; } }
 .listHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: var(--scale-8); }
 .sourceCount { color: var(--muted-foreground); font-size: var(--approval-meta-size); line-height: var(--leading-second); }
 .limitSummary { display: block; line-height: var(--leading-second); color: var(--muted-foreground); font-size: var(--approval-meta-size); }

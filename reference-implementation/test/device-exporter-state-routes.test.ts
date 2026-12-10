@@ -395,9 +395,8 @@ test("startup migrates legacy local-device source namespaces to connector-instan
       assert.equal(instanceRow.source_kind, "local_device");
       // Startup's schedule auto-enrollment also reaches this source now that it belongs to the configured owner,
       // and may add why it was skipped; that runs in the background and is not what this test is about.
-      const { auto_enroll_skip_reason: _autoEnrollSkipReason, ...migratedBinding } = JSON.parse(
-        instanceRow.source_binding_json
-      ) as Record<string, unknown>;
+      const migratedBinding = JSON.parse(instanceRow.source_binding_json) as Record<string, unknown>;
+      delete migratedBinding.auto_enroll_skip_reason;
       assert.deepEqual(migratedBinding, {
         device_id: device.device_id,
         kind: "local_device",
