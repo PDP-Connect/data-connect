@@ -109,6 +109,7 @@ interface StreamingController {
 
 interface OwnerAuth {
   enabled?: boolean;
+  onSessionLogout?: (req: unknown, listener: () => void) => () => void;
   readOwnerAuthorizationFence?: (req: unknown) => Promise<{ sessionIdHash?: string } | null>;
   requireOwnerSession: RouteHandler;
 }
@@ -1102,7 +1103,7 @@ export function registerStreamingRoutes({
     return companion;
   }
 
-  async function ownerSessionHashForRequest(req: StreamingRequest): Promise<string | null> {
+  async function ownerSessionHashForRequest(req: Pick<StreamingRequest, "headers">): Promise<string | null> {
     if (typeof ownerAuth.readOwnerAuthorizationFence === "function") {
       const fence = await ownerAuth.readOwnerAuthorizationFence(req);
       return fence?.sessionIdHash ?? (ownerAuth.enabled === true ? null : "open-session");
@@ -1110,10 +1111,31 @@ export function registerStreamingRoutes({
     return ownerAuth.enabled === true ? null : "open-session";
   }
 
-  async function hostOwnerAuthorized(req: StreamingRequest, session: StreamingSession): Promise<boolean> {
+  async function hostOwnerAuthorized(req: Pick<StreamingRequest, "headers">, session: StreamingSession): Promise<boolean> {
     if (!session.owner_session_hash) return true;
     const ownerHash = await ownerSessionHashForRequest(req);
     return ownerHash !== null && ownerHash === session.owner_session_hash;
+  }
+
+  /**
+   * Every stream belongs to the owner session that opened it. Token-scoped
+   * transports (n.eko entry, HTTP proxy, websocket upgrade, status) carry the
+   * owner cookie too, so a different person signed in on the same browser, or
+   * nobody, is refused even while the stream token and n.eko cookie are live.
+   */
+  async function requireStreamOwnerSession(
+    req: Pick<StreamingRequest, "headers">,
+    res: StreamingReply,
+    session: StreamingSession
+  ): Promise<boolean> {
+    if (await hostOwnerAuthorized(req, session)) return true;
+    pdppError(res, 401, "owner_session_mismatch", "The owner session that minted this stream is required.");
+    return false;
+  }
+
+  /** Close this connection when the owner session that opened the stream signs out. */
+  function closeOnOwnerSignOut(req: Pick<StreamingRequest, "headers">, close: () => void): () => void {
+    return ownerAuth.onSessionLogout?.(req, close) ?? (() => undefined);
   }
 
   function hostLeaseIsCurrent(session: StreamingSession): boolean {
@@ -1197,7 +1219,6 @@ export function registerStreamingRoutes({
     runId: string;
   }): Promise<RecordFields> {
     const hostLease = mintScope.target?.backend === "cdp" && Boolean(mintScope.target.lease_id);
-    const ownerBound = hostLease || isLocalPlaygroundRunId(runId);
     function requireCurrentLocalRun(): void {
       if (isLocalPlaygroundRunId(runId) && !hasLocalPlaygroundInteraction?.(runId, interactionId)) {
         throw mintError(409, "interaction_not_pending", "The local playground interaction has ended.");
@@ -1221,11 +1242,11 @@ export function registerStreamingRoutes({
       browser_session_id: browserSessionId,
       idempotency_key: idempotencyKey,
       interaction_id: interactionId,
-      ...(ownerBound ? { owner_session_hash: ownerSessionHash ?? "open-session" } : {}),
+      owner_session_hash: ownerSessionHash ?? "open-session",
       run_id: runId,
       viewport,
     });
-    if (ownerBound && session.owner_session_hash !== (ownerSessionHash ?? "open-session")) {
+    if (session.owner_session_hash !== (ownerSessionHash ?? "open-session")) {
       throw mintError(409, "owner_session_mismatch", "This stream belongs to another owner session.");
     }
     if (hostLease && session.token_hash && mintScope.target) hostLeaseTargets.set(session.token_hash, mintScope.target);
@@ -2098,7 +2119,7 @@ body>p{display:none!important}
     return next;
   }
 
-  function handleNekoHttpProxy(req: StreamingRequest, res: StreamingReply): void {
+  async function handleNekoHttpProxy(req: StreamingRequest, res: StreamingReply): Promise<void> {
     let authorized: { companion: StreamingCompanion; origin: URL; session: StreamingSession };
     try {
       authorized = getNekoCookieSession(req, "neko_proxy_http");
@@ -2107,6 +2128,7 @@ body>p{display:none!important}
       pdppError(res, status, errorCode(err, "invalid_token"), errorMessage(err, "invalid token"));
       return;
     }
+    if (!(await requireStreamOwnerSession(req, res, authorized.session))) return;
 
     // Remote-surface Core §3.2 admission rule: n.eko's generic proxy is
     // another presentation mutation transport, not an observer bypass.
@@ -2159,6 +2181,11 @@ body>p{display:none!important}
         upstreamRes.pipe(raw);
       }
     );
+    const stopWatchingSignOut = closeOnOwnerSignOut(req, () => {
+      upstream.destroy();
+      raw.destroy();
+    });
+    raw.once("close", stopWatchingSignOut);
     upstream.once("error", (err) => {
       observeStreamTransport("stream_neko_proxy_upstream_failed", authorized.session, {
         error_code: safeNetworkErrorCode(err),
@@ -2183,9 +2210,28 @@ body>p{display:none!important}
     if (parsed.pathname !== "/neko" && !parsed.pathname.startsWith("/neko/")) {
       return false;
     }
+    // Routing stays synchronous. The owner-session check is asynchronous, so
+    // swallow socket errors until the proxy takes the socket over.
+    socket.on("error", () => undefined);
+    void proxyAuthorizedNekoUpgrade(rawReq, socket, head);
+    return true;
+  }
+
+  async function proxyAuthorizedNekoUpgrade(
+    rawReq: http.IncomingMessage,
+    socket: import("node:net").Socket,
+    head: Buffer
+  ): Promise<void> {
     try {
       const authorized = getNekoCookieSession({ headers: rawReq.headers }, "neko_proxy_websocket_upgrade");
+      if (!(await hostOwnerAuthorized({ headers: rawReq.headers }, authorized.session))) {
+        writeUpgradeError(socket, 401, upgradeStatusMessage(401));
+        return;
+      }
+      if (socket.destroyed) return;
       const targetUrl = buildNekoTargetUrl(authorized.origin, rawReq.url || nekoProxyPath);
+      const stopWatchingSignOut = closeOnOwnerSignOut({ headers: rawReq.headers }, () => socket.destroy());
+      socket.once("close", stopWatchingSignOut);
       proxyUpgradeRequest(
         rawReq,
         socket,
@@ -2199,11 +2245,9 @@ body>p{display:none!important}
             ...(fields.transport === undefined ? {} : { transport: fields.transport }),
           })
       );
-      return true;
     } catch (err) {
       const status = proxySessionErrorStatus(err);
       writeUpgradeError(socket, status, upgradeStatusMessage(status));
-      return true;
     }
   }
 
@@ -2232,10 +2276,8 @@ body>p{display:none!important}
         );
       }
       const ownerSessionHash = await ownerSessionHashForRequest(req);
-      const requireBoundSession =
-        isLocalPlaygroundRunId(runId) || (mintScope.target?.backend === "cdp" && mintScope.target.lease_id);
-      if (requireBoundSession && ownerSessionHash === null) {
-        return pdppError(res, 401, "owner_session_required", "A valid owner session is required for host browser streaming.");
+      if (ownerSessionHash === null) {
+        return pdppError(res, 401, "owner_session_required", "A valid owner session is required to open a browser stream.");
       }
       const responseBody = await mintStreamSession({
         body,
@@ -2466,6 +2508,7 @@ body>p{display:none!important}
         return;
       }
       perConnectionClosed = true;
+      stopWatchingSignOut();
       localAttachments?.close.delete(closeLocalAttachment);
       clearInterval(keepAliveInterval);
       try {
@@ -2479,6 +2522,15 @@ body>p{display:none!important}
         /* unsubscribe best-effort */
       }
     }
+
+    const stopWatchingSignOut = closeOnOwnerSignOut(req, () => {
+      closePerConnection();
+      try {
+        raw.end();
+      } catch {
+        /* socket may already be gone */
+      }
+    });
 
     function closeLocalAttachment(): void {
       closePerConnection();
@@ -2688,7 +2740,7 @@ body>p{display:none!important}
       const status = errorCode(err, "") === "session_not_attached" ? 409 : 401;
       return pdppError(res, status, errorCode(err, "invalid_token"), errorMessage(err, "invalid token"));
     }
-    if (isLocalPlaygroundRunId(session.run_id) && !(await validateHostSession(req, res, session))) return;
+    if (!(await validateHostSession(req, res, session))) return;
     const { since } = parseReferenceWireInputTelemetryCursor(req.query.since);
     const { seq, records } = inputTelemetry.readSince(sessionIdentityKey(session), since);
     return res.status(200).json({
@@ -2707,7 +2759,7 @@ body>p{display:none!important}
       const status = errorCode(err, "") === "session_not_attached" ? 409 : 401;
       return pdppError(res, status, errorCode(err, "invalid_token"), errorMessage(err, "invalid token"));
     }
-    if (isLocalPlaygroundRunId(session.run_id) && !(await validateHostSession(req, res, session))) return;
+    if (!(await validateHostSession(req, res, session))) return;
     const viewport = pickViewport(req.body || {});
     if (!viewport) {
       return pdppError(res, 400, "invalid_request", "viewport.width and viewport.height are required", "viewport");
@@ -2767,11 +2819,11 @@ body>p{display:none!important}
     };
   }
 
-  function authorizeNekoEntryToken(
+  async function authorizeNekoEntryToken(
     req: StreamingRequest,
     res: StreamingReply,
     stage: string
-  ): { companion: StreamingCompanion; origin: URL; session: StreamingSession } | null {
+  ): Promise<{ companion: StreamingCompanion; origin: URL; session: StreamingSession } | null> {
     let authorized: { companion: StreamingCompanion; origin: URL; session: StreamingSession };
     try {
       authorized = getNekoProxySession(req.params.token, stage);
@@ -2780,6 +2832,7 @@ body>p{display:none!important}
       pdppError(res, status, errorCode(err, "invalid_token"), errorMessage(err, "invalid token"));
       return null;
     }
+    if (!(await requireStreamOwnerSession(req, res, authorized.session))) return null;
     setNekoProxyCookie(
       res,
       req.params.token ?? "",
@@ -2789,8 +2842,8 @@ body>p{display:none!important}
     return authorized;
   }
 
-  function handleNekoEntry(req: StreamingRequest, res: StreamingReply): StreamingReply | undefined {
-    if (!authorizeNekoEntryToken(req, res, "neko_entry")) {
+  async function handleNekoEntry(req: StreamingRequest, res: StreamingReply): Promise<StreamingReply | undefined> {
+    if (!(await authorizeNekoEntryToken(req, res, "neko_entry"))) {
       return;
     }
     const entryPath = nekoProxyBasePath();
@@ -2806,8 +2859,8 @@ body>p{display:none!important}
     return res.redirect(302, `${entryPath}?${params.toString()}`);
   }
 
-  function handleNekoClientConfig(req: StreamingRequest, res: StreamingReply): StreamingReply | undefined {
-    const authorized = authorizeNekoEntryToken(req, res, "neko_client_config");
+  async function handleNekoClientConfig(req: StreamingRequest, res: StreamingReply): Promise<StreamingReply | undefined> {
+    const authorized = await authorizeNekoEntryToken(req, res, "neko_client_config");
     if (!authorized) {
       return;
     }
@@ -2828,6 +2881,7 @@ body>p{display:none!important}
       const status = proxySessionErrorStatus(err);
       return pdppError(res, status, errorCode(err, "invalid_token"), errorMessage(err, "invalid token"));
     }
+    if (!(await requireStreamOwnerSession(req, res, authorized.session))) return res;
     const { companion } = authorized;
     if (!companion || typeof companion.queryNekoStatus !== "function") {
       return res.status(200).json({
