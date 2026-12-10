@@ -79,6 +79,7 @@ import {
 import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { APPROVAL_SOURCE_STAND_IN, BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
+import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
 import { Check } from "lucide-react";
@@ -1315,9 +1316,9 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
             <p>{approvalSourceWords.empty}</p>
             <div className="rr-g-buttons">
               {/* A new tab, so this page stays open for the person to come back to. */}
-              <a className={buttonClass({ tone: "filled" })} href="/data-sources/add" rel="noopener" target="_blank">
+              <OpenExternalLink className={buttonClass({ tone: "filled" })} href="/data-sources/add" rel="noopener" target="_blank">
                 Add a data source
-              </a>
+              </OpenExternalLink>
             </div>
           </div>
         ) : review ? (
