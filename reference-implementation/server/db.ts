@@ -7488,22 +7488,33 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   migrateRecordSemanticTimeColumn(raw);
   // Deliberately nullable: existing writes do not prove when a record was first copied.
   addColumnIfMissing(raw, "records", "first_copied_at", "TEXT");
+  // SQLite stores the CREATE statement without IF NOT EXISTS. Keep the
+  // already-current definitions rather than rebuilding their index trees on every boot.
+  const existingIndex = raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?");
+  for (const [name, tableAndColumns] of [
+    ["idx_records_lookup", "records(connector_instance_id, stream, record_key)"],
+    ["idx_records_version", "records(connector_instance_id, stream, version)"],
+    ["idx_record_changes_record", "record_changes(connector_instance_id, stream, record_key, version)"],
+    ["idx_blob_bindings_record", "blob_bindings(connector_instance_id, stream, record_key)"],
+  ] as const) {
+    const wanted = `CREATE INDEX ${name} ON ${tableAndColumns}`;
+    const current = existingIndex.get<{ sql: string | null }>(name);
+    if (current?.sql === wanted) {
+      continue;
+    }
+    if (current) {
+      raw.exec(`DROP INDEX ${name}`);
+    }
+    raw.exec(wanted);
+  }
   raw.exec(`
-DROP INDEX IF EXISTS idx_records_lookup;
-DROP INDEX IF EXISTS idx_records_version;
-DROP INDEX IF EXISTS idx_record_changes_record;
-DROP INDEX IF EXISTS idx_blob_bindings_record;
-CREATE INDEX IF NOT EXISTS idx_records_lookup ON records(connector_instance_id, stream, record_key);
-CREATE INDEX IF NOT EXISTS idx_records_version ON records(connector_instance_id, stream, version);
 CREATE INDEX IF NOT EXISTS idx_records_semantic_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), emitted_at)) DESC, record_key DESC);
 CREATE INDEX IF NOT EXISTS idx_records_placement_time ON records(connector_instance_id, stream, (COALESCE(NULLIF(semantic_time, ''), first_copied_at)) DESC, record_key DESC)
   WHERE COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_records_placement_missing ON records(connector_instance_id, stream)
   WHERE deleted = 0 AND COALESCE(NULLIF(semantic_time, ''), first_copied_at) IS NULL;
 CREATE INDEX IF NOT EXISTS idx_records_canonical_count ON records(connector_instance_id, deleted, stream, emitted_at);
-CREATE INDEX IF NOT EXISTS idx_record_changes_record ON record_changes(connector_instance_id, stream, record_key, version);
 CREATE INDEX IF NOT EXISTS idx_record_changes_emitted ON record_changes(connector_instance_id, stream, emitted_at);
-CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_instance_id, stream, record_key);
 `);
   migrateSchedulerInstanceColumns(scope, raw);
   migrateRunHistoryRename(scope, raw);
