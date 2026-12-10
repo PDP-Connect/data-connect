@@ -582,9 +582,13 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   const requests: Record<string, string> = {}
   const approvals: Record<string, string> = {}
   const pickerQueries: Record<string, string> = {}
-  async function registerApprovalApp(clientName: string) {
+  const localApprovalRedirect = "http://127.0.0.1:9/callback"
+  // Public OAuth fixture metadata. These scenes stop at the authorization page
+  // and never complete a grant or load the callback.
+  const chatgptApprovalRedirect = "https://chatgpt.com/connector_platform_oauth_redirect"
+  async function registerApprovalApp(clientName: string, redirectUri = localApprovalRedirect) {
     return must<ClientRegistration>(
-      await call(request, "POST", `${stack.baseUrl}/oauth/register`, { client_name: clientName, grant_types: ["authorization_code"], redirect_uris: ["http://127.0.0.1:9/callback"], token_endpoint_auth_method: "none" }),
+      await call(request, "POST", `${stack.baseUrl}/oauth/register`, { client_name: clientName, grant_types: ["authorization_code"], redirect_uris: [redirectUri], token_endpoint_auth_method: "none" }),
       `Registering the app ${clientName}`,
       "The scripted client uses dynamic registration"
     )
@@ -630,12 +634,16 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
   }
 
   async function pendingPicker(step: Extract<SceneStep, { picker: unknown }>["picker"]) {
-    const client = await registerApprovalApp(step.client)
+    const redirect_uri = step.returnTarget === "chatgpt" ? chatgptApprovalRedirect : localApprovalRedirect
+    // Even a broken authorization exchange must not navigate an external callback in CI.
+    if (step.returnTarget === "chatgpt")
+      await adminContext.route(url => url.origin === "https://chatgpt.com", route => route.abort("blockedbyclient"))
+    const client = await registerApprovalApp(step.client, redirect_uri)
     pickerQueries[step.as] = new URLSearchParams({
       client_id: String(client.client_id),
       code_challenge: createHash("sha256").update("scene-picker-verifier".repeat(3)).digest("base64url"),
       code_challenge_method: "S256",
-      redirect_uri: "http://127.0.0.1:9/callback",
+      redirect_uri,
       response_type: "code",
       scope: "mcp",
     }).toString()

@@ -57,6 +57,18 @@ export const importantViewScenes = [
     pages: [{ path: "/oauth/authorize?{picker:p}", name: "empty-picker", expect: "You have no data sources yet" }],
   }),
   defineScene({
+    id: "approval-chatgpt-one-source",
+    title: "ChatGPT asks for access with one data source connected",
+    steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "ChatGPT", returnTarget: "chatgpt" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-one-source", expect: "Tick at least one data source.", also: ["ChatGPT", "Steam"] }],
+  }),
+  defineScene({
+    id: "approval-chatgpt-no-sources",
+    title: "ChatGPT asks for access before any data source is connected",
+    steps: [{ picker: { as: "p", client: "ChatGPT", returnTarget: "chatgpt" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-no-sources", expect: "You have no data sources yet", also: ["ChatGPT", "Add a data source"] }],
+  }),
+  defineScene({
     id: "sync-detail-stopped",
     title: "A sync the owner stopped before it finished",
     steps: [

@@ -126,8 +126,8 @@ export type SceneStep =
   | { readonly request: ApprovalRequestSource & { readonly client: string; readonly as: string; readonly extra?: ApprovalRequestSource; readonly review?: boolean; readonly verifiedDomain?: true } }
   /** Review and allow an earlier request through the server before opening its return page. */
   | { readonly approveRequest: string }
-  /** A registered app starts the OAuth account picker. */
-  | { readonly picker: { readonly client: string; readonly as: string } }
+  /** A registered app starts the OAuth account picker. A ChatGPT return is registration metadata only; no scene follows it. */
+  | { readonly picker: { readonly client: string; readonly as: string; readonly returnTarget?: "chatgpt" } }
   /**
    * The owner saves a shared sign-in app's details (Settings, Sign-in apps) through the server's own
    * route, e.g. `{ group: "shared-google-oauth-app", values: { client_id: "…", client_secret: "…" } }`.

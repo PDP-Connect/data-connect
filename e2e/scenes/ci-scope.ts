@@ -67,7 +67,12 @@ export const sweptScenes: readonly string[] = [
 ]
 
 export const ciScope: CiScope = {
-  match: [/^approval-order-picker-large$/, /^large-account$/, /^home-/, /^before-invite-/, /^approval-picker-archived-entry$/, new RegExp(`^(?:${sweptScenes.join("|")})$`)],
+  match: [
+    /^approval-order-picker-large$/, /^large-account$/, /^home-/, /^before-invite-/, /^approval-picker-archived-entry$/,
+    /^invite-(?:pages|home|recovery)$/, /^desktop-password-(?:unset|chosen)$/,
+    /^recover-password$/, /^signin-several$/, /^approval-chatgpt-(?:one-source|no-sources)$/,
+    new RegExp(`^(?:${sweptScenes.join("|")})$`),
+  ],
   skip: {},
 }
 
