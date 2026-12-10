@@ -513,8 +513,8 @@ function SourceRow({
   ranges: Record<string, { since: string; until: string }>;
   initiallyOpen?: boolean;
   /**
-   * The lists of types of data cannot be opened (the page's scripts have not run), yet a tick on the source stands for
-   * every type in its list. So the lists show, and the person sees each type before pressing Allow.
+   * The page as served, before its scripts have run. Each type of data has its own box and its list is open; the
+   * source's own box, the counts and the button that opens a list are what a script adds, so they are not drawn.
    */
   showAllTypes?: boolean;
   selection: SelectionState;
@@ -558,26 +558,26 @@ function SourceRow({
               }
             }}
           >
-            <input
-              aria-label={archiveLine ? `${rowLabel}, ${archiveLine}` : rowLabel}
-              checked={allSelected}
-              // Until the scripts run, a tick on the source cannot tick the types under it, and the form sends only
-              // the types ticked one by one: the source's own tick is not one of the page's choices yet.
-              disabled={!source.streams.some(stream => !stream.inventoryOnly) || showAllTypes}
-              onChange={(e) => onToggleSource(e.target.checked)}
-              ref={(el) => {
-                if (el) {
-                  el.indeterminate = source.streams.some(stream => !stream.inventoryOnly && selection[source.id]?.[stream.name]) && !allSelected;
-                }
-              }}
-              type="checkbox"
-            />
+            {showAllTypes ? <span aria-hidden="true" className={styles.sourceBoxSpace} /> : (
+              <input
+                aria-label={archiveLine ? `${rowLabel}, ${archiveLine}` : rowLabel}
+                checked={allSelected}
+                disabled={!source.streams.some(stream => !stream.inventoryOnly)}
+                onChange={(e) => onToggleSource(e.target.checked)}
+                ref={(el) => {
+                  if (el) {
+                    el.indeterminate = source.streams.some(stream => !stream.inventoryOnly && selection[source.id]?.[stream.name]) && !allSelected;
+                  }
+                }}
+                type="checkbox"
+              />
+            )}
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
             {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
-            <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>
+            {showAllTypes ? null : <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>}
           </label>
         </span>
-        {source.streams.some(stream => !stream.inventoryOnly) ? <Button tone="quiet" className={styles.expandButton}
+        {source.streams.some(stream => !stream.inventoryOnly) && !showAllTypes ? <Button tone="quiet" className={styles.expandButton}
           aria-label={`${expanded ? "Hide" : "Show"} types of data for ${grouped ? shownAccount || source.name : source.name}`}
           disabled={Boolean(searchQuery)}
           aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
@@ -1134,6 +1134,9 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   const busy = submitState === "submitting";
   // The scripts have run once the clock is read; until then the page is only what the server sent.
   const hydrated = clock !== null;
+  // The page as served, before its scripts have run. It shows what is true without them (the choices, the form), and
+  // leaves out what only a script can do: the counts, the reason Allow is blocked, and the controls that would do nothing.
+  const scriptsPending = plainForm && !hydrated;
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
   const failure = review?.failed ?? submitError ?? (problemOpen ? problem : undefined);
@@ -1161,7 +1164,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
   const allowBlocked = nothingChosen || invalidRange || invalidExpiry || !confirmed;
   let summary = "";
-  if (model.sources.length) {
+  if (model.sources.length && !scriptsPending) {
     const count = chosenSources.length;
     if (nothingChosen) {
       summary = approvalPickerNeedsSource;
@@ -1237,7 +1240,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   );
   const duration = (
     <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
-      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} />}
+      {review || scriptsPending ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} />}
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
       <p>{durationSentence}</p>
     </section>
@@ -1255,7 +1258,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
   ) : null;
   const services = groupApprovalSources(model.sources, source => source.connectorId || source.name)
     .map(accounts => [accounts[0]!.connectorId || accounts[0]!.name, accounts] as const);
-  const search_ = model.sources.length > searchFrom ? (
+  const search_ = model.sources.length > searchFrom && !scriptsPending ? (
     <>
       <div className={styles.searchRow}>
         <IcInput
@@ -1311,10 +1314,10 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
           <div className={styles.searchEmpty}>
             <p>{approvalSourceWords.empty}</p>
             <div className="rr-g-buttons">
-              <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
+              {/* A new tab, so this page stays open for the person to come back to. */}
+              <a className={buttonClass({ tone: "filled" })} href="/data-sources/add" rel="noopener" target="_blank">
                 Add a data source
               </a>
-              <a className={buttonClass({ tone: "outlined" })} href="/">{approvalLabels.home}</a>
             </div>
           </div>
         ) : review ? (
@@ -1346,11 +1349,11 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
             {search_}
             <div className={styles.listHeading}>
               {dataSourceCount ? <span>{dataSourceCount}</span> : null}
-                <div className={styles.fieldBulkActions}>
+              {scriptsPending ? null : <div className={styles.fieldBulkActions}>
                 <Button tone="link" onClick={() => selectShown(true)} disabled={!visibleSources.length}>{query ? "Select shown" : "Select all"}</Button>
                 <span aria-hidden="true">·</span>
                 <Button tone="link" onClick={() => selectShown(false)} disabled={!visibleSources.length}>{query ? "Clear shown" : "Clear"}</Button>
-              </div>
+              </div>}
             </div>
             {limitedAccounts.length ? <div className={styles.bulkLimits}><span>{formatCount(limitedAccounts.length, language)} limited · </span><Button tone="link" onClick={() => removeLimits(model.sources.flatMap(source => source.streams))}>Remove all limits</Button></div> : null}
             {hiddenTickedCount > 0 ? <div className={styles.hiddenTicked}>
@@ -1373,7 +1376,7 @@ export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false,
                   hidden={isHidden}
                   initiallyOpen={openKinds}
                   key={source.id}
-                  showAllTypes={plainForm && !hydrated}
+                  showAllTypes={scriptsPending}
                   onRemoveLimits={(streamId) => removeLimits(source.streams.filter(stream => stream.id === streamId))}
                   onSelectAll={(streamId) => selectFields(streamId, true)}
                   onSelectNone={(streamId) => selectFields(streamId, false)}

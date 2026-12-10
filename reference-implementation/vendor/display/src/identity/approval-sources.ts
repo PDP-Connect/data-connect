@@ -25,7 +25,7 @@ export const approvalNothingCopied = "Nothing copied yet";
 
 export const approvalSourceWords = {
   find: "Find a data source",
-  empty: "You have no data sources yet, so there is nothing to share.",
+  empty: "You have no data sources yet, so there is nothing to allow. Add one, then come back to this page.",
   /** A search that leaves nothing: the person's words go between the two halves. */
   noMatch: { after: "”. Clear the search to see everything.", before: "No data sources match “" },
 } as const;

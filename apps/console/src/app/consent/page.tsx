@@ -35,6 +35,7 @@ import { acceptConsentForm, denyConsentForm } from "./form-actions.ts";
 import { pickerSources, pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
 import { TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { loadChallenge } from "./load-challenge.ts";
+import { RefreshOnFocus } from "./refresh-on-focus.tsx";
 
 // A consent decision is per-request and carries the requesting client's
 // identity; it must never be indexed, cached, or followed.
@@ -152,8 +153,11 @@ export default async function ConsentPage({
   }
   return (
     <>
+      {pickerSources(presentedModel.sources).length === 0 ? <RefreshOnFocus /> : null}
       <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
+      {/* Keyed by what is offered: when a source arrives and the page is read again, the choices start from it. */}
       <ConsentScreen
+        key={pickerSources(presentedModel.sources).map(source => source.id).join("|")}
         acceptAction={acceptAction}
         allowFormAction={allowForm}
         dataConnectAddress={origin ?? undefined}
