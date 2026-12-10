@@ -40,7 +40,7 @@ test("when the card cannot read remote access, the row gives the card's own word
   const { publicError } = await import("./reachability-errors.ts")
   assert.equal(
     remoteAccessRowWords({ ok: false, ...publicError("service_unreachable") }),
-    "DataConnect's background service isn't running. On the computer that hosts DataConnect, quit and reopen the desktop app. Try again."
+    "DataConnect isn’t running on this computer. Quit DataConnect and open it again. Try again."
   )
   assert.equal(remoteAccessRowWords({ ok: false, ...publicError(undefined) }), "Could not check")
   assert.equal(remoteAccessRowWords({ ok: false, ...publicError("not_a_known_code") }), "Could not check")

@@ -24,7 +24,7 @@ export const TURNING_ON_AGAIN = "Turning on again…";
 export const TURN_ON_AGAIN = "Turn on again";
 export const REVIEW_AND_TURN_ON = "Review and turn on";
 /** The address changed: never a silent change. */
-export const NEW_ADDRESS_LEAD = "Apps that use the old address can't reach this server. Give them the new one:";
+export const NEW_ADDRESS_LEAD = "Apps that use the old address can’t reach this server. Give them the new one:";
 /** Before the address that stopped working: shown, never with a Copy control, never listed as an address. */
 export const OLD_ADDRESS_LEAD = "Old address, no longer works:";
 /** For a way the app does not bring back by itself. */
@@ -36,7 +36,7 @@ const OFF_REASONS: Record<string, string> = {
   not_confirmed: "DataConnect could not confirm that the address still works.",
   saved_choice_unreadable: "DataConnect could not read that it was left on.",
   owner_password_required: "Remote access needs your password first.",
-  host_policy_denied: "Remote access is turned off in this computer's settings.",
+  host_policy_denied: "Remote access is turned off in this computer’s settings.",
   host_supervisor_unavailable: "DataConnect could not reach its own window to share.",
   invalid_input: "DataConnect could not reach its own window to share.",
   requirements_unsatisfied: "The way you chose cannot run on this computer now.",

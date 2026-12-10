@@ -21,11 +21,11 @@ test("same failed-sync evidence gives every current surface the history cause an
   const source=buildSourcesDemoSummaries("mixed")[0]!;
   for(const [reason,sentence,label] of [
     ["session_expired","Northwind asked for a new sign-in.","Sign in again"],
-    ["auth_failed","Northwind didn't accept the sign-in.","Sign in again"],
-    ["assistance_timed_out","The sign-in wasn't finished.","Try again"],
+    ["auth_failed","Northwind didn’t accept the sign-in.","Sign in again"],
+    ["assistance_timed_out","The sign-in wasn’t finished.","Try again"],
     ["surface_start_failed","DataConnect could not start its browser.",null],
     ["rate_limited","Northwind asked DataConnect to slow down.",null],
-    ["auth_blocked","Northwind didn't let DataConnect sign in.","Sign in again"],
+    ["auth_blocked","Northwind didn’t let DataConnect sign in.","Sign in again"],
     ["static_secret_credential_unavailable","DataConnect could not find the saved sign-in details for Northwind.","Sign in again"],
     ["headed_browser_unavailable","DataConnect could not start its browser.",null],
     ["ingest_http_error","DataConnect could not save the copies because its storage refused them.",null],
@@ -38,7 +38,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["run_timed_out","DataConnect stopped the sync because it took too long.",null],
     ["connector_exit_without_done","The sync stopped before it reported a result.",null],
     ["stream_collection_failed","DataConnect could not copy some records from Northwind.","Try again"],
-    ["venmo_login_incomplete_after_submit","The sign-in wasn't finished.","Try again"],
+    ["venmo_login_incomplete_after_submit","The sign-in wasn’t finished.","Try again"],
     ["unknown","The last sync stopped and DataConnect doesn’t know why. Your records are kept.","Try again"],
   ] as const) {
     const shared={...source,display_name:"Northwind",connector_display_name:"Northwind",last_run:{...source.last_run!,status:"failed",failure_reason:reason},owner_state:{...source.owner_state!,resolver:"system_degraded" as const}};

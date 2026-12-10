@@ -139,7 +139,7 @@ const batchFailureDetails = (reason: Extract<ConnectorUpdateBatchRow, { status: 
     case "timeout": return { note: "The update took too long. Check the installed version before trying again.", retry: true, checks: true };
     case "sync_running": return { note: `A sync of ${name} was running, so nothing was updated. Try again when it ends.`, retry: true, checks: false };
     case "busy": return { note: "This update waited for another operation to finish. Try again when that operation ends.", retry: true, checks: false };
-    case "unknown": return { note: "Check the installed version before trying again. The server couldn't confirm that the update finished.", retry: true, checks: true };
+    case "unknown": return { note: "Check the installed version before trying again. The server couldn’t confirm that the update finished.", retry: true, checks: true };
     default: return updateFailureDetails[reason];
   }
 };
@@ -245,10 +245,10 @@ export function PackageTable({
         if (response.busy) {
           setStartMessage("Another update is running. Try again when it finishes.");
         } else {
-          setStartMessage("Couldn't confirm that updates started.");
+          setStartMessage("Couldn’t confirm that updates started.");
         }
       } catch {
-        setStartMessage("Couldn't confirm that updates started.");
+        setStartMessage("Couldn’t confirm that updates started.");
       } finally {
         starting.current = false;
       }
@@ -264,7 +264,7 @@ export function PackageTable({
   const summary = batch && !running && updated + failed > 0
     ? failed === 0
       ? `All ${formatCount(updated)} data sources are up to date.`
-      : `${formatCount(updated)} updated. ${formatCount(failed)} couldn't update.`
+      : `${formatCount(updated)} updated. ${formatCount(failed)} couldn’t update.`
     : null;
   return (
     <RowGroup action={running || targets.length > 1 ? (
@@ -274,7 +274,7 @@ export function PackageTable({
         : pending ? <p role="status">Working…</p> : null}
       {summary ? <p role="status">{summary}</p> : null}
       {startMessage && !running ? <p role="status">{startMessage}</p> : null}
-      {readUnavailable ? <p role="status">Couldn't check update progress. Trying again…</p> : null}
+      {readUnavailable ? <p role="status">Couldn’t check update progress. Trying again…</p> : null}
       {rows.length === 0 ? (
         <div data-testid="package-table-empty">
           {running || needsRead ? null : <EmptyRows note={packagesCopy.empty} />}

@@ -73,7 +73,7 @@ test("the banner counts the same packages as Settings, including unconnected pac
     "https://registry.pdpp.dev/connectors/apple-contacts": 1,
   });
   const rows = buildPackageRows(packages);
-  assert.equal(rows.find((row) => row.connectorKey === "apple-contacts")?.uninstallBlock, "Can't uninstall while 2 accounts use it.");
+  assert.equal(rows.find((row) => row.connectorKey === "apple-contacts")?.uninstallBlock, "Can’t uninstall while 2 accounts use it.");
   assert.equal(rows.find((row) => row.connectorKey === "unconnected")?.canUninstall, true);
   assert.equal(rows.filter((row) => row.canUpdate).length, 2);
   assert.deepEqual(buildUpdatesReadyModel(packages), { serviceCount: 2 });

@@ -17,6 +17,8 @@ const NOW = Date.parse("2026-11-30T12:02:00Z");
 const TWO_MINUTES_AGO = "2026-11-30T12:00:00Z";
 const PERSON = { language: "en-US", zone: 0 as const };
 const WORDS = "Looked at what it can read 2 minutes ago · no records read yet";
+// After a middle dot the phrase continues the line, so it starts lowercase; a phrase that starts a row starts with a capital.
+const AFTER_DOT = "looked at what it can read 2 minutes ago · no records read yet";
 
 /** The server's own shape for one app's reading (reference-implementation/lib/app-history.ts), so a dropped field fails to compile. */
 function reading(app: { clientIds: string[] }, over: Partial<AppLastRead>): AppLastRead {
@@ -51,10 +53,14 @@ test("the Apps row, the Home line and the words agree: a look is not 'never read
   assert.equal(appLastReadPhrase({ lastRead: null, lastLooked: null }, NOW, PERSON), "Never read");
   assert.equal(appLastReadPhrase({ lastRead: null }, NOW, PERSON), "Never read");
   assert.equal(appLookedPhrase("2 minutes ago"), WORDS);
-  assert.equal(appHomeReadingLine("Gmail", null, "2 minutes ago"), `Gmail · ${WORDS}`);
+  assert.equal(appHomeReadingLine("Gmail", null, "2 minutes ago"), `Gmail · ${AFTER_DOT}`);
+  assert.equal(appLookedPhrase("2 minutes ago", false), AFTER_DOT);
+  assert.equal(appLastReadPhrase({ lastRead: null, lastLooked: TWO_MINUTES_AGO }, NOW, PERSON, false), AFTER_DOT);
+  assert.equal(appLastReadPhrase({ lastRead: "2026-11-30T10:02:00Z" }, NOW, PERSON, false), "read 2 hours ago");
+  assert.equal(appLastReadPhrase({ lastRead: null }, NOW, PERSON, false), "never read");
   assert.equal(appHomeReadingLine("Gmail", "3 hours ago", "2 minutes ago"), "Gmail · read 3 hours ago");
-  assert.equal(appHomeReadingLine("Gmail", null, null), "Gmail · Has not read anything yet");
-  assert.equal(appHomeReadingLine("Gmail", null), "Gmail · Has not read anything yet");
+  assert.equal(appHomeReadingLine("Gmail", null, null), "Gmail · has not read anything yet");
+  assert.equal(appHomeReadingLine("Gmail", null), "Gmail · has not read anything yet");
 });
 
 test("the Apps list shows the look on the row of the app that made it, and 'Never read' only on an app that made no call", () => {
@@ -66,9 +72,11 @@ test("the Apps list shows the look on the row of the app that made it, and 'Neve
     { ...app, hrefId: "reader", name: "Reader app", lastRead: "2026-11-30T10:02:00Z", lastLooked: TWO_MINUTES_AGO },
   ];
   const html = renderToStaticMarkup(React.createElement(AppAccessList, { language: "en-US", now: NOW, apps }));
-  assert.equal(html.match(/Looked at what it can read 2 minutes ago · no records read yet/g)?.length, 1);
-  assert.equal(html.match(/Never read/g)?.length, 1);
-  assert.match(html, /Read 2 hours ago/);
+  // The practice app names where it connects from, so each phrase follows a middle dot and starts lowercase.
+  assert.equal(html.match(/· looked at what it can read 2 minutes ago · no records read yet/g)?.length, 1);
+  assert.equal(html.match(/· never read/g)?.length, 1);
+  assert.match(html, /· read 2 hours ago/);
+  assert.doesNotMatch(html, /· (?:Looked|Never|Read) /);
 });
 
 test("a grouped app shows the newest look of any of its registrations", () => {

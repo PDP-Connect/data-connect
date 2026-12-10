@@ -25,11 +25,11 @@ export const gettingReadyCopy = {
   installing: (name: string) => `Adding ${name}…`,
   checking: (name: string) => `Checking that ${name} is ready…`,
   failure: {
-    "download-failed": (name: string) => `Couldn't download support for ${name}.`,
-    "install-failed": (name: string) => `Couldn't install support for ${name}.`,
+    "download-failed": (name: string) => `Couldn’t download support for ${name}.`,
+    "install-failed": (name: string) => `Couldn’t install support for ${name}.`,
     "disk-space": () => installFailureCopy.diskSpace,
     "release-changed": () => installFailureCopy.releaseChanged,
-    unconfirmed: (name: string) => `DataConnect hasn't confirmed ${name} is ready.`,
+    unconfirmed: (name: string) => `DataConnect hasn’t confirmed ${name} is ready.`,
   },
   stillUnconfirmed: "It may still be getting ready. Check again in a moment.",
   retry: "Try again",
@@ -66,6 +66,9 @@ export const savedSignInCopy = {
     `Your sign-in details are stored encrypted ${dataHomePhrase(home)}. They are sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in details yet.",
 } as const;
+
+/** The one name for how a data source is added: a declared key says so, even beside another value; any other way is sign-in details. */
+export const addWayWords = (declaresKey: boolean): string => declaresKey ? keyCopy.picker : savedSignInCopy.picker;
 
 export const fileCopy = {
   lead: (name: string) => `DataConnect does not sign in to ${name}. You download an export from ${name} and give the file to DataConnect.`,
@@ -208,25 +211,25 @@ export function addSourceBlockCopy(name: string, kind: AddSourceBlockKind, setti
         : { checkAgain: true, links: [], message: `${notReady} ${askWhoRunsThisServer}` };
     }
     case "browser-host":
-      return { checkAgain: false, links: [chooseAnother], message: `This server can't open the browser ${name} needs.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This server can’t open the browser ${name} needs.` };
     case "host":
-      return { checkAgain: false, links: [chooseAnother], message: `This server can't run ${name} here.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This server can’t run ${name} here.` };
     case "testing":
       return { checkAgain: false, links: [chooseAnother], message: `${name} is still in testing here.` };
     case "unsupported-browser":
-      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't set up browser sign-in for ${name}.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can’t set up browser sign-in for ${name}.` };
     case "unsupported-import":
-      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't import files from ${name}.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can’t import files from ${name}.` };
     case "unsupported":
-      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can't add ${name}.` };
+      return { checkAgain: false, links: [chooseAnother], message: `This version of DataConnect can’t add ${name}.` };
     case "verification":
       return {
         checkAgain: true,
         links: [{ href: "/settings/data-source-updates", label: "Data source updates" }],
-        message: `DataConnect couldn't verify the installed files for ${name}.`,
+        message: `DataConnect couldn’t verify the installed files for ${name}.`,
       };
     case "unchecked":
-      return { checkAgain: true, links: [], message: `Couldn't check whether ${name} can be added.` };
+      return { checkAgain: true, links: [], message: `Couldn’t check whether ${name} can be added.` };
   }
 }
 

@@ -24,7 +24,7 @@ test("desktop: a stopped background service offers Restart DataConnect and no qu
 test("anywhere else: no restart button, and the sentence says what to do", () => {
   const html = renderToStaticMarkup(createElement(RecoveryContext.Provider, { value: recover() }, createElement(ErrorNotice, { error })));
   assert.doesNotMatch(html, /Restart DataConnect/);
-  assert.match(html, /On the computer that hosts DataConnect, quit and reopen the desktop app\./);
+  assert.match(html, /DataConnect isn’t running on this computer\. Quit DataConnect and open it again\./);
 });
 
 test("on a technical page the page's own support button is the only one", () => {

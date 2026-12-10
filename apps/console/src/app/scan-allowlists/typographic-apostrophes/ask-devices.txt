@@ -1,0 +1,15 @@
+# Files in ask-devices that still break "typographic-apostrophes". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/device-exporters/enrollment-form.tsx
+apps/console/src/components/ask/ask-model-settings.tsx
+apps/console/src/components/ask/ask-thread.tsx
+apps/console/src/lib/ask/engine/device-check.ts
+apps/console/src/lib/ask/engine/model-gate.ts
+apps/console/src/lib/ask/engine/models.ts
+apps/console/src/lib/ask/harness/agent-loop.ts
+apps/console/src/lib/ask/harness/failure-words.ts
+apps/console/src/lib/ask/harness/harness.ts
+apps/console/src/lib/ask/harness/json-schema.ts
+apps/console/src/lib/ask/harness/mcp-client.ts
+apps/console/src/lib/ask/mcp/console-mcp-handler.ts
+apps/console/src/lib/ask/mcp/transport.ts
+apps/console/src/lib/ask/records/step-words.ts

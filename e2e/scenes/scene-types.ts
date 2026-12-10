@@ -126,8 +126,8 @@ export type SceneStep =
   | { readonly request: ApprovalRequestSource & { readonly client: string; readonly as: string; readonly extra?: ApprovalRequestSource; readonly review?: boolean; readonly verifiedDomain?: true } }
   /** Review and allow an earlier request through the server before opening its return page. */
   | { readonly approveRequest: string }
-  /** A registered app starts the OAuth account picker. */
-  | { readonly picker: { readonly client: string; readonly as: string } }
+  /** A registered app starts the OAuth account picker. A ChatGPT return is registration metadata only; no scene follows it. */
+  | { readonly picker: { readonly client: string; readonly as: string; readonly returnTarget?: "chatgpt" } }
   /**
    * The owner saves a shared sign-in app's details (Settings, Sign-in apps) through the server's own
    * route, e.g. `{ group: "shared-google-oauth-app", values: { client_id: "…", client_secret: "…" } }`.
@@ -201,6 +201,11 @@ export interface ScenePage {
   readonly also?: readonly (string | { readonly in: string; readonly text: string })[]
   /** Text the page must not show, at any moment from its first paint: it would be false for this scene's facts. */
   readonly absent?: readonly string[]
+  /**
+   * Sentences a screen reader must hear exactly once. Read from the page's accessibility tree, which leaves out
+   * what is behind an open dialog, so a copy of a sentence kept in the page under a dialog does not count.
+   */
+  readonly heardOnce?: readonly string[]
   /** Choose this fictional export before pressing the page button. */
   readonly file?: SceneFile
   /** Delay only matching GET requests while photographing this page. */

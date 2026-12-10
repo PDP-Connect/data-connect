@@ -10,7 +10,7 @@ const client = (over: Partial<PendingApprovalClient> = {}): PendingApprovalClien
   ({ display_name: "Notes", registered_at: null, return_host: null, verified_domain: null, ...over });
 const CLAIMS_WHO_RUNS_IT = /runs on this computer|runs this app|A program on this computer|access goes/;
 
-test("a verified app's check and its return address are two facts: 'verified at' is never said of the return host", () => {
+test("a verified app’s check and its return address are two facts: 'verified at' is never said of the return host", () => {
   const identity = pendingClientIdentity("Notes", client({ verified_domain: "notes.example", return_host: "elsewhere.example" }));
   assert.equal(identity.title, "Notes · verified at notes.example");
   assert.equal(identity.address, "After you approve, you go back to elsewhere.example.");
@@ -32,7 +32,7 @@ test("an app set up on this server shows only the return address for this reques
     "After you approve, you come back to this computer.");
   assert.equal(pendingClientIdentity("Notes", prepared).address, "");
   assert.equal(pendingClientIdentity("Notes", { ...prepared, return_host: "return.example.test" }, true).address,
-    "DataConnect can't tell where you go after you approve.");
+    "DataConnect can’t tell where you go after you approve.");
 });
 
 test("a return to this computer says where the browser returns, never who runs the app", () => {
@@ -54,9 +54,9 @@ test("a return address is said as a place: this computer for any address on this
   }
 });
 
-test("a return place that cannot be read is said in the design lead's words, never as given and never as no address", () => {
+test("a return place that cannot be read is said in the design lead’s words, never as given and never as no address", () => {
   for (const host of ["exa mple.com", "[127.0.0.1]", "notes.example:99999"]) {
-    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, "DataConnect can't tell where you go after you approve.", host);
+    assert.equal(pendingClientIdentity("Notes", client({ return_host: host })).address, "DataConnect can’t tell where you go after you approve.", host);
   }
   assert.equal(pendingClientIdentity("Notes", client({ return_host: null })).address, "No address given.", "no place at all stays its own sentence");
 });
@@ -64,7 +64,7 @@ test("a return place that cannot be read is said in the design lead's words, nev
 test("a request whose own details could not be read says what the app says it is and claims no address", () => {
   const identity = pendingClientIdentity("Notes", null, true);
   assert.equal(identity.title, "Says it is Notes.");
-  assert.equal(identity.address, "DataConnect can't tell where you go after you approve.");
+  assert.equal(identity.address, "DataConnect can’t tell where you go after you approve.");
   assert.match(identity.warning, /Approve only if you started this yourself/);
   assert.equal(pendingClientIdentity(null, null, true).title, "An app that gave no name.");
   // A request that names no app at all is an app that gave no name; nothing failed to be read.
@@ -72,17 +72,17 @@ test("a request whose own details could not be read says what the app says it is
   assert.equal(none.title, "An app that gave no name.");
 });
 
-test("a saved app's page says what was checked and whether a registered return is known, never where its data goes", () => {
+test("a saved app’s page says what was checked and whether a registered return is known, never where its data goes", () => {
   const page = (over: Partial<Parameters<typeof appIdentityDescription>[0]> = {}) =>
     appIdentityDescription({ verifiedHost: null, place: null, grouped: false, returnsToVerifiedOrigin: false, ...over });
   assert.equal(page({ verifiedHost: "notes.example" }), "DataConnect checked this app’s details at notes.example.");
   assert.equal(page({ verifiedHost: "notes.example", registeredReturnHost: "return.example.test" }),
-    "DataConnect checked this app’s details at notes.example. It is registered to return to return.example.test.");
-  assert.equal(page({ place: "notes.example" }), "This app gave its own name. It is registered to return to notes.example. If you don't recognize it, remove its access.");
-  assert.equal(page({ place: "this computer" }), "This app gave its own name. It is registered to return to this computer. If you don't recognize it, remove its access.");
-  assert.equal(page({ place: "notes.example", nameGiven: false }), "This app gave no name. It is registered to return to notes.example. If you don't recognize it, remove its access.");
-  assert.equal(page({ nameGiven: false }), "This app gave no name and no address. If you don't recognize it, remove its access.");
-  assert.equal(page({ place: null }), "This app gave its own name and no address. If you don't recognize it, remove its access.");
+    "DataConnect checked this app’s details at notes.example. After you approve, it goes back to return.example.test.");
+  assert.equal(page({ place: "notes.example" }), "This app gave its own name. After you approve, it goes back to notes.example. If you don’t recognize it, remove its access.");
+  assert.equal(page({ place: "this computer" }), "This app gave its own name. After you approve, it goes back to an address on this computer. If you don’t recognize it, remove its access.");
+  assert.equal(page({ place: "notes.example", nameGiven: false }), "This app gave no name. After you approve, it goes back to notes.example. If you don’t recognize it, remove its access.");
+  assert.equal(page({ nameGiven: false }), "This app gave no name and no address. If you don’t recognize it, remove its access.");
+  assert.equal(page({ place: null }), "This app gave its own name and no address. If you don’t recognize it, remove its access.");
   for (const text of [page({ verifiedHost: "a.example" }), page({ place: "this computer" }), page({ place: "a.example" }), page({})]) {
     assert.doesNotMatch(text, CLAIMS_WHO_RUNS_IT);
   }

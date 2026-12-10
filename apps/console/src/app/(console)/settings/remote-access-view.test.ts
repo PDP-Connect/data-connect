@@ -37,7 +37,7 @@ test("no answer yet is unknown; no route is Off with the ways in the order the s
   assert.equal(view.possiblyLive, false);
 });
 
-test("before the server's first startup check succeeds, Off is never shown as safely off", () => {
+test("before the server’s first startup check succeeds, Off is never shown as safely off", () => {
   // The server says what may be reachable; with no route yet, that answer alone decides.
   const unknown = remoteAccessView(input({ state: stateOf(null, { exposure: "unknown" }) }));
   assert.equal(unknown.screen === "off" && unknown.possiblyLive, true);
@@ -83,7 +83,7 @@ test("an unknown result and an address coming back are not the startup check", (
   assert.notEqual(remoteAccessWords(failed), "Checking what was left on…");
 });
 
-test("a first turn-on is the library's confirmation; a setup approval shows what it will do", () => {
+test("a first turn-on is the library’s confirmation; a setup approval shows what it will do", () => {
   const disclosures = { readers: { provider: true, others: [], metadata: [] } } as unknown as NonNullable<Parameters<typeof step>[0]["disclosures"]>;
   const words = { title: "Turn on a temporary address?", body: "DataConnect will get a public web address.", help: null, support: "Sends to the local app" };
   const facts = [{ id: "cost", label: "Cost", value: "Free", known: true }] as unknown as Parameters<typeof step>[0]["facts"];
@@ -99,13 +99,15 @@ test("a first turn-on is the library's confirmation; a setup approval shows what
   assert.deepEqual(view.step.facts, [], "a confirmation shows no facts");
   const changed = stepView(step({ kind: "approve", reason: "changed", disclosures, words, facts }));
   assert.equal(changed.confirm, false, "an approval asked again because the way changed shows what changed");
-  assert.deepEqual(changed.facts, [{ label: "Cost", value: "Free" }]);
+  assert.deepEqual(changed.facts, [], "its raw facts are not drawn beside the plain sentences");
+  assert.equal(changed.support, words.support, "the technical text stays under Copy details for support");
+  assert.equal(stepView(step({ kind: "approve", reason: "first-time", facts })).changes, null, "only a changed approval lists what changed");
   const setup = stepView(step({ kind: "approve", reason: "first-time", facts }));
   assert.equal(setup.confirm, false);
   assert.deepEqual(setup.facts, [{ label: "Cost", value: "Free" }]);
 });
 
-test("a way's row says the library's four sentences in order, and keeps its technical text for support", () => {
+test("a way’s row says the library’s four sentences in order, and keeps its technical text for support", () => {
   const own = way("own-address:durable", "Your own address", {
     words: {
       name: "Your own address",
@@ -130,9 +132,9 @@ test("a way's row says the library's four sentences in order, and keeps its tech
   assert.deepEqual(wayRows({ ways: [bare], absent: [] }, undefined)[0]!.sentences, [], "a missing sentence is left out");
 });
 
-test("an off route that carries an error says it in the owner's words and offers Turn on again", () => {
+test("an off route that carries an error says it in the owner’s words and offers Turn on again", () => {
   const view = remoteAccessView(input({ state: stateOf(snapshot({ intent: "on", error: { code: "provider_unavailable", message: "library words with host_runtime codes" } })) }));
-  assert.equal(view.screen === "off" && view.notice, "Couldn't reach the service. It may be busy or down. Try again.");
+  assert.equal(view.screen === "off" && view.notice, "Couldn’t reach the service. It may be busy or down. Try again.");
   assert.equal(view.screen === "off" && view.turnOnLabel, "Turn on again");
 });
 
@@ -153,7 +155,7 @@ test("an assistant on the internet is offered only internet ways, and is told wh
   assert.ok(stable.screen === "off" && stable.guidance === null && stable.ways[0]!.note === null);
 });
 
-test("starting shows the library's progress words", () => {
+test("starting shows the library’s progress words", () => {
   const view = remoteAccessView(input({ state: stateOf(snapshot({ intent: "on", status: "starting", progress: { stage: "opening", words: "Opening the address" } })) }));
   assert.deepEqual(view, { screen: "starting", headline: "Turning on", words: "Opening the address" });
 });
@@ -192,10 +194,10 @@ test("an expired or unreadable proof never supplies a copyable address", () => {
 test("an address that changed since apps were given one says so, from the stay-on status", () => {
   const stayOn = { state: "on", address: "https://new.example.test", changedFrom: "https://old.example.test", routeId: null } as const;
   const view = remoteAccessView(input({ state: stateOf(onAt("https://new.example.test"), { stayOn }) }));
-  assert.ok(view.screen === "on" && view.changed === "Apps that use the old address can't reach this server. Give them the new one:");
+  assert.ok(view.screen === "on" && view.changed === "Apps that use the old address can’t reach this server. Give them the new one:");
 });
 
-test("down shows the library's words and whether it is retrying", () => {
+test("down shows the library’s words and whether it is retrying", () => {
   const route = snapshot({ intent: "on", status: "down", down: { since: null, cause: "network", retrying: false, words: "The network dropped." } });
   assert.deepEqual(remoteAccessView(input({ state: stateOf(route) })), { screen: "down", headline: "Down", words: "The network dropped.", retrying: false });
 });
@@ -277,4 +279,28 @@ test("no code, state name or library message reaches the words of any status", (
   const cause = snapshot({ intent: "on", status: "off", error: { code: "requirements_unsatisfied", message: "requirements_unsatisfied: raw text" } });
   const view = JSON.stringify(remoteAccessView(input({ state: stateOf(cause) })));
   assert.doesNotMatch(view, /requirements_unsatisfied|raw text/u);
+});
+
+test("a changed approval states cost, readers and address in the way's own plain words, and lists no local address", () => {
+  const disclosures = (over: Record<string, unknown>) =>
+    ({
+      reach: "internet",
+      transport: "https",
+      tlsEndsAt: "provider",
+      readers: { provider: true, others: [], metadata: [] },
+      cost: { kind: "free", summary: "Free" },
+      address: { canChange: false, stability: "stable", scope: "account", conditions: [], ports: null },
+      ...over,
+    }) as unknown as NonNullable<Parameters<typeof step>[0]["disclosures"]>;
+  const view = (over: Record<string, unknown>) => stepView(step({ kind: "approve", reason: "changed", disclosures: disclosures(over), target: "127.0.0.1:37807" }));
+  assert.deepEqual(view({}).changes, ["It now costs nothing.", "Who can read what passes through: the service that gives you the address.", "Its address stays the same."]);
+  assert.deepEqual(view({ cost: { kind: "paid", summary: "$8 a month.", amount: 8, currency: "USD", period: "month" } }).changes?.[0], "It now costs $8 a month.");
+  assert.equal(view({ cost: { kind: "unknown", summary: "?" } }).changes?.[0], "What it costs is not known.");
+  assert.equal(view({ readers: { provider: false, others: [], metadata: [] } }).changes?.[1], "Who can read what passes through: no one else.");
+  assert.equal(view({ readers: { provider: true, others: ["people on this network", "your host"], metadata: [] } }).changes?.[1], "Who can read what passes through: the service that gives you the address, people on this network, and your host.");
+  assert.equal(view({ readers: { provider: null, others: [], metadata: [] } }).changes?.[1], "Who can read what passes through: not known.");
+  assert.equal(view({}).target, null, "the local address is not listed");
+  assert.deepEqual([view({}).facts, view({}).reach, view({}).checkedFrom], [[], null, null]);
+  const bare = stepView(step({ kind: "approve", reason: "changed", target: "127.0.0.1:37807" }));
+  assert.deepEqual(bare.changes, ["The way this address is set up has changed. What it costs and who can read it have not."]);
 });

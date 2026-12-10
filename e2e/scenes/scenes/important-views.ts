@@ -57,6 +57,18 @@ export const importantViewScenes = [
     pages: [{ path: "/oauth/authorize?{picker:p}", name: "empty-picker", expect: "You have no data sources yet" }],
   }),
   defineScene({
+    id: "approval-chatgpt-one-source",
+    title: "ChatGPT asks for access with one data source connected",
+    steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "ChatGPT", returnTarget: "chatgpt" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-one-source", expect: "Tick at least one data source.", also: ["ChatGPT", "Steam"] }],
+  }),
+  defineScene({
+    id: "approval-chatgpt-no-sources",
+    title: "ChatGPT asks for access before any data source is connected",
+    steps: [{ picker: { as: "p", client: "ChatGPT", returnTarget: "chatgpt" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-no-sources", expect: "You have no data sources yet", also: ["ChatGPT", "Add a data source"] }],
+  }),
+  defineScene({
     id: "sync-detail-stopped",
     title: "A sync the owner stopped before it finished",
     steps: [
@@ -64,7 +76,7 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/sync-history/{run:a}", expect: "You stopped this sync." },
+      { path: "/sync-history/{run:a}", expect: "You started this sync and stopped it before it finished." },
       { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
@@ -149,7 +161,7 @@ export const importantViewScenes = [
       path: "/search",
       failRead: "^/owner/session$",
       captureFault: "error",
-      expect: "This page couldn't load.",
+      expect: "This page couldn’t load.",
     }],
   }),
   defineScene({
@@ -173,7 +185,9 @@ export const importantViewScenes = [
       path: "/explore",
       failRead: "^/_ref/connector-manifests(?:[?]|$)",
       captureFault: "error",
-      expect: "Couldn’t load records.",
+      // A manifest read that fails takes the whole view to the page's error screen; "Couldn’t load records." is the feed's own message.
+      expect: "Try again",
+      also: ["Back to Home"],
     }],
   }),
   defineScene({
@@ -239,8 +253,8 @@ export const importantViewScenes = [
     steps: [],
     pages: [{
       path: "/invite",
-      heading: "This invite can’t be used any more.",
-      expect: "Ask the person who invited you for a new one if it still doesn’t work.",
+      heading: "This invite can’t be used any more",
+      expect: "Ask the person who invited you for a new one.",
     }],
   }),
   defineScene({

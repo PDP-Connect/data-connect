@@ -18,7 +18,7 @@ import { approvalIdentity, approvalLabels, localAppName, saysItIs } from "@pdpp/
 import { appSecondLine } from "../apps/app-rows.tsx";
 import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
 import { FailureNotice } from "../components/failure-notice.tsx";
-import { TryAgainLink } from "../components/try-again.tsx";
+import { TRY_AGAIN_LABEL, TryAgainLink } from "../components/try-again.tsx";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
@@ -36,6 +36,7 @@ import { ProviderSignInHint } from "./provider-sign-in-hint.tsx";
 import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "../settings/password-prompt.ts";
 import { type OtherSignIns, showPasswordEffect } from "../settings/other-sign-ins.ts";
 import { StayOnNotice } from "../settings/stay-on-notice.tsx";
+import { DATACONNECT_NOT_RUNNING } from "../settings/reachability-errors.ts";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 
@@ -88,7 +89,7 @@ export function ConnectView({
   /** The person's zone as the server read it, for the first paint of the dated rows. */
   zone?: ViewerTimeZone;
   onStartAgain?: () => void;
-  passwordGate?: { status: PasswordStatus; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null; otherSignIns?: OtherSignIns | "loading" };
+  passwordGate?: { status: PasswordStatus; serviceDown?: boolean; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null; otherSignIns?: OtherSignIns | "loading" };
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
@@ -415,7 +416,7 @@ export function ConnectView({
   return (
     <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
       {/* Remote access is the job of the person who runs the server: a member, or a person whose role was not read, gets no notice and makes no read of it. */}
-      {member || unread ? null : <StayOnNotice />}
+      {member || unread || passwordGate?.serviceDown ? null : <StayOnNotice />}
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>
@@ -425,6 +426,11 @@ export function ConnectView({
             </Row>
           </RowGroup>
         </>
+      ) : passwordGate?.serviceDown ? (
+        // One cause, said once in place of the steps: no step shows a failure of its own.
+        <FailureNotice retry={<Button tone="outlined" onClick={passwordGate.checkAgain} type="button">{TRY_AGAIN_LABEL}</Button>}>
+          {DATACONNECT_NOT_RUNNING}
+        </FailureNotice>
       ) : <Steps steps={steps} />}
       {namedApps.length ? (
         <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps that say they are ${assistant.name}`}>

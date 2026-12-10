@@ -35,9 +35,9 @@ function unfinishedRunLine(row: SyncEntry, source: HistorySource | undefined, na
   return row.outcome === "failed" ? cause.sentence : (label ?? "")
 }
 
-/** The history row opens the data source's page and does not do the step itself, so the button says that. */
-export function historyActionLabel(label: string): string {
-  return `Open source to ${label.charAt(0).toLowerCase()}${label.slice(1)}`
+/** The history row opens the data source's page and does not do the step itself, so the button says that and names the data source. */
+export function historyActionLabel(label: string, name: string): string {
+  return `Open ${name} to ${label.charAt(0).toLowerCase()}${label.slice(1)}`
 }
 
 export function historyRunHasUncopiedRecords(row: SyncEntry, source?: HistorySource): boolean {
@@ -132,7 +132,7 @@ export function HistoryRuns({
         {step ? (
           <div>
             <Link className={buttonClass({ tone: "outlined" })} href={`/data-sources/${encodeURIComponent(row.connection_id)}`}>
-              {historyActionLabel(step.label)}
+              {historyActionLabel(step.label, source?.serviceName ?? name)}
             </Link>
           </div>
         ) : null}

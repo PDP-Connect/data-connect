@@ -95,13 +95,13 @@ test("a client ID URL does not stand in for an unknown callback", () => {
 });
 
 
-test("a return place that cannot be read: the identity says DataConnect can't tell, and the text as sent is only under Technical details", () => {
+test("a return place that cannot be read: the identity says DataConnect can’t tell, and the text as sent is only under Technical details", () => {
   const client = { ...operatorClient, client_id: "https://unverified.example/client" };
   const raw = "exa mple.com";
   const pending = { request: { client, selection: { streams: [{ name: "records" }] }, source_binding: { id: "example", kind: "connector" } }, returnHost: raw };
   const html = renderPendingGrantConsentHtml(pending as never, "request", null, "csrf", "DataConnect", ui, undefined, true);
   const identity = html.slice(html.indexOf("hosted-ui-consent-identity"), html.indexOf("</section>", html.indexOf("hosted-ui-consent-identity")));
-  assert.match(identity, /class="hosted-ui-client-trust"><bdi>DataConnect can&#39;t tell where you go after you approve\.<\/bdi>/);
+  assert.match(identity, /class="hosted-ui-client-trust"><bdi>DataConnect can’t tell where you go after you approve\.<\/bdi>/);
   assert.ok(!identity.includes(raw), "the text as sent is not in the Who is asking lines");
   assert.doesNotMatch(identity, /No address given/, "an unreadable place is not told as no place");
   const technical = html.slice(html.indexOf("Technical details"));

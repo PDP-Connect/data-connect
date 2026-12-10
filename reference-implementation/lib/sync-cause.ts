@@ -24,7 +24,7 @@ export interface SyncCauseEvidence { reason?: string | null; error?: string | nu
 
 /** When a known sign-in entry field was never shown, not a rejected credential. */
 export const SIGN_IN_PAGE_UNEXPECTED = "sign_in_page_unexpected";
-export const SIGN_IN_PAGE_UNEXPECTED_HEADING = "The last sync couldn't finish. Your records are kept.";
+export const SIGN_IN_PAGE_UNEXPECTED_HEADING = "The last sync couldn’t finish. Your records are kept.";
 export const SIGN_IN_PAGE_BROWSER_UNAVAILABLE = "There is no visible browser to continue this sync.";
 export function signInPageNeedsYou(name: string): string {
   return `${name} needs you to get past a page.`;
@@ -212,11 +212,11 @@ const STOPS = {
   /** The data source says the site blocked the sync (recovery_hint upstream_unblock). A retry may work, so it says so only while one is armed. */
   blocked: { head: (name) => `${name} blocked this sync.`, list: () => "Blocked by the site.", kept: false, retry: true, retryWhenArmed: true, button: true, failure: true },
   /** The data source says the site changed and its selectors no longer read it (recovery_hint update_selector). */
-  siteChanged: { head: (name) => `${name} changed its site, and this data source can't read it yet.`, list: () => "Can't read the site.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
+  siteChanged: { head: (name) => `${name} changed its site, and this data source can’t read it yet.`, list: () => "Can’t read the site.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
   /** The data source says it needs a newer connector (recovery_hint retry_on_connector_upgrade). */
   needsConnectorUpdate: { head: () => "This data source needs an update before it can sync again.", list: () => "Needs an update.", kept: false, retry: false, button: false, failure: true, needsUpdate: true },
   /** The data source says trying again will not help (recovery_hint not_retriable). Nothing to retry and nothing for the person to do. */
-  notRetriable: { head: (name) => `${name} said this sync can't succeed by trying again.`, detail: () => "Nothing for you to do.", list: () => "Trying again won't help.", kept: false, retry: false, button: false, failure: true },
+  notRetriable: { head: (name) => `${name} said this sync can’t succeed by trying again.`, detail: () => "Nothing for you to do.", list: () => "Trying again won’t help.", kept: false, retry: false, button: false, failure: true },
   /** The data source says DataConnect retries it (recovery_hint retry_by_runtime). The retry is promised only while one is armed; the person is offered no sync of their own, since the source said the runtime retries. */
   retryByRuntime: { head: (name) => `${name} asked DataConnect to try again later.`, list: () => "Asked to try again later.", kept: false, retry: true, retryWhenArmed: true, button: false, failure: true },
   /** The person pressed Stop, and the viewer is the run's owner: only the run's owner can stop it. */
@@ -224,9 +224,9 @@ const STOPS = {
   /** Anyone else reading the history, or a stop no person asked for. */
   stopped: { head: () => STOPPED_SYNC, list: () => "Stopped.", kept: true, retry: false, button: true, failure: false },
   /** The connector names a version or capability this DataConnect does not have. No retry helps; an update may. */
-  needsNewerVersion: { head: (name) => `${name} can't sync with this version of DataConnect.`, list: () => "Can't sync here.", kept: false, retry: false, button: false, failure: true, updateMayFix: true },
+  needsNewerVersion: { head: (name) => `${name} can’t sync with this version of DataConnect.`, list: () => "Can’t sync here.", kept: false, retry: false, button: false, failure: true, updateMayFix: true },
   /** The connector's own declaration is faulty. No retry helps; an update of the connector may. */
-  faultyConnector: { head: (name) => `${name}'s connector has a fault that stops it syncing.`, list: () => "Can't sync here.", kept: false, retry: false, button: false, failure: true, updateMayFix: true },
+  faultyConnector: { head: (name) => `${name}’s connector has a fault that stops it syncing.`, list: () => "Can’t sync here.", kept: false, retry: false, button: false, failure: true, updateMayFix: true },
 } satisfies Record<string, WordedStop>;
 
 /**
@@ -430,7 +430,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
         isSignInPageUnexpected(connector?.code, connector?.message ?? evidence.connector_error) ||
         isSignInPageUnexpected(connector?.code, evidence.error) ||
         isSignInPageUnexpected(connector?.code, evidence.reason)))) {
-      return { sentence: `${name} showed a page DataConnect didn't expect, so it never got to sign in. Your saved sign-in was not tried.`,
+      return { sentence: `${name} showed a page DataConnect didn’t expect, so it never got to sign in. Your saved sign-in was not tried.`,
         action: null, known: true, needsPerson: true, signInPageUnexpected: true };
     }
     // Typed recovery is the only authority when present: a declared hint, or the connector's own retryable flag. Text that
@@ -440,10 +440,10 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
     if (fallbackCode && SIGN_IN_OR_CHALLENGE_CODE.test(fallbackCode)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
     if (!typedRecovery && /(?:^|[^a-z])(?:[a-z]+_)*session_(?:expired|inactive|required|failed)(?:$|[^a-z])|(?:session|sign-in) (?:is |was )?(?:no longer|not) active/.test(text)) return { sentence: `${name} asked for a new sign-in.`, action: "Sign in again", known: true, needsPerson: true };
     if ((!typedRecovery && REJECTED_SIGN_IN.test(text)) || (fallbackCode && REJECTED_SIGN_IN_CODE.test(fallbackCode))) {
-      return { sentence: `${name} didn't accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
+      return { sentence: `${name} didn’t accept the sign-in.`, action: "Sign in again", known: true, needsPerson: true, credentialRejected: true };
     }
-    if (!typedRecovery && /\b(auth_blocked|login_blocked|access_denied)\b/.test(text)) return { sentence: `${name} didn't let DataConnect sign in.`, action: "Sign in again", known: true, needsPerson: true };
-    if (!typedRecovery && /\b(interaction_timeout|assistance_timeout|assistance_timed_out|login_timeout)\b/.test(text)) return { sentence: "The sign-in wasn't finished.", action: "Try again", known: true, needsPerson: true };
+    if (!typedRecovery && /\b(auth_blocked|login_blocked|access_denied)\b/.test(text)) return { sentence: `${name} didn’t let DataConnect sign in.`, action: "Sign in again", known: true, needsPerson: true };
+    if (!typedRecovery && /\b(interaction_timeout|assistance_timeout|assistance_timed_out|login_timeout)\b/.test(text)) return { sentence: "The sign-in wasn’t finished.", action: "Try again", known: true, needsPerson: true };
     if (/\bupstream_unavailable\b/.test(text)) return { sentence: `${name} was not available.`, action: "Try again", known: true, needsPerson: false, unavailable: true };
     if (/\b(?:rate_limited|upstream_pressure)\b/.test(text)) return { sentence: `${name} asked DataConnect to slow down.`, action: null, known: true, needsPerson: false, slowDown: true };
     if (!typedRecovery && /\bstatic_secret_credential_unavailable\b/.test(text)) return { sentence: `DataConnect could not find the saved sign-in details for ${name}.`, action: "Sign in again", known: true, needsPerson: true };
@@ -454,7 +454,7 @@ export function resolveSyncCause(evidence: SyncCauseEvidence, name: string, { vi
     if (/\b(?:econnrefused|econnreset|enotfound|eai_again|etimedout)\b/.test(text)) return { sentence: `DataConnect could not reach everything it needed to sync ${name}.`, action: null, known: true, needsPerson: false };
     if (/\bconnector_exit_without_done\b/.test(text)) return { sentence: "The sync stopped before it reported a result.", action: null, known: true, needsPerson: false };
     if (/\bstream_collection_failed\b/.test(text)) return { sentence: `DataConnect could not copy some records from ${name}.`, action: "Try again", known: true, needsPerson: false };
-    if (!typedRecovery && /\bvenmo_login_incomplete_after_submit\b/.test(text)) return { sentence: "The sign-in wasn't finished.", action: "Try again", known: true, needsPerson: true };
+    if (!typedRecovery && /\bvenmo_login_incomplete_after_submit\b/.test(text)) return { sentence: "The sign-in wasn’t finished.", action: "Try again", known: true, needsPerson: true };
     if (/\b(?:launch_failed|implementation_changed_before_launch)\b/.test(text)) return { sentence: "DataConnect could not start this sync.", action: null, known: true, needsPerson: false };
     if (/\bcontroller_restarted\b/.test(text)) return { sentence: "DataConnect restarted before the sync finished.", action: null, known: true, needsPerson: false };
     if (/\bqueued_before_upgrade\b/.test(text)) return { sentence: "DataConnect was updated while this sync was waiting, so it did not run.", action: "Try again", known: true, needsPerson: false };

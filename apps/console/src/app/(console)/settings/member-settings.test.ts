@@ -91,7 +91,7 @@ async function settings(isAdmin: boolean): Promise<string> {
   return as(isAdmin, async () => renderToStaticMarkup(await Page({})))
 }
 
-test("a member's Settings has no Updates group; the admin's keeps it", async () => {
+test("a member’s Settings has no Updates group; the admin’s keeps it", async () => {
   const member = await settings(false)
   assert.doesNotMatch(member, /Updates/)
   assert.doesNotMatch(member, /See the latest version/)
@@ -100,7 +100,7 @@ test("a member's Settings has no Updates group; the admin's keeps it", async () 
   assert.match(adminHtml, /See the latest version/)
 })
 
-test("Remote access and the server's own check pages are not there for a member", async () => {
+test("Remote access and the server’s own check pages are not there for a member", async () => {
   const { default: RemoteAccess } = await import("./remote-access/page.tsx")
   await assert.rejects(as(false, () => RemoteAccess({})), /NEXT_NOT_FOUND/)
   await as(true, () => RemoteAccess({}))
@@ -115,7 +115,7 @@ test("Remote access and the server's own check pages are not there for a member"
   }
 })
 
-test("a member keeps Access for scripts and tools, without the link to the server's technical page", async () => {
+test("a member keeps Access for scripts and tools, without the link to the server’s technical page", async () => {
   const { default: Page } = await import("../server-checks/access-for-scripts-and-tools/page.tsx")
   const render = (isAdmin: boolean) => as(isAdmin, async () => renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) })))
   const technical = /href="\/server-checks\/access-for-scripts-and-tools\/technical"/
@@ -125,7 +125,7 @@ test("a member keeps Access for scripts and tools, without the link to the serve
   assert.match(await render(true), technical)
 })
 
-test("a member's Settings has no Data source updates row and a For developers line that promises no server checks", async () => {
+test("a member’s Settings has no Data source updates row and a For developers line that promises no server checks", async () => {
   const member = await settings(false)
   assert.doesNotMatch(member, /Data source updates/)
   assert.match(member, /For developers/)
@@ -162,12 +162,12 @@ test("the data source updates page is not there for a member", async () => {
   await assert.rejects(as(false, () => Page()), /NEXT_NOT_FOUND/)
 })
 
-test("the recovery code speaks of everyone's sign-ins and data with two or more people, and is unchanged for one", async () => {
+test("the recovery code speaks of everyone’s sign-ins and data with two or more people, and is unchanged for one", async () => {
   const { recoveryKeyWords } = await import("./recovery-key-setting.tsx")
   const group = recoveryKeyWords(true)
-  assert.match(group, /^DataConnect locks everyone's saved sign-ins with a key that this computer keeps\. If the computer ever loses that key, this code unlocks them again\./)
-  assert.match(group, /restores the key that unlocks everyone's data\./)
-  assert.match(group, /It does not hold everyone's data:/)
+  assert.match(group, /^DataConnect locks everyone’s saved sign-ins with a key that this computer keeps\. If the computer ever loses that key, this code unlocks them again\./)
+  assert.match(group, /restores the key that unlocks everyone’s data\./)
+  assert.match(group, /It does not hold everyone’s data:/)
   assert.doesNotMatch(group, /\byour (saved sign-ins|data)\b/)
   const alone = recoveryKeyWords(false)
   assert.match(alone, /^DataConnect locks your saved sign-ins with a key that this computer keeps\./)

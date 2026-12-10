@@ -812,10 +812,11 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
-        // A browser form post here is the Allow on a page drawn before the review, so it carries the person's own tick
-        // like every other Allow. A JSON caller (the console, a client library) only stages the review and approves
-        // nothing; its approval is refused at `/consent/approve` without the same tick.
-        if (req.accepts(["html", "json"]) !== "json" && !isApprovalConfirmed(req.body)) {
+        // A form post here is the Allow on a page drawn before the review, so it carries the person's own tick like
+        // every other Allow. The body's content type tells a form post from a client call, not the Accept header: a
+        // client library that sends JSON with no Accept header only stages the review and approves nothing; its
+        // approval is refused at `/consent/approve` without the same tick.
+        if (req.is(["application/x-www-form-urlencoded", "multipart/form-data"]) && !isApprovalConfirmed(req.body)) {
           ctx.pdppError(res, approvalNotConfirmed.status, approvalNotConfirmed.code, approvalNotConfirmed.message);
           return;
         }

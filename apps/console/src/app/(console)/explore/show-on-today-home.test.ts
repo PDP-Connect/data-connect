@@ -49,10 +49,10 @@ async function renderToday(choices: TodayKindChoices, entries: never[]) {
   const html = renderToStaticMarkup(createElement(StandingOverview, { language: "en-US",
     data, records: entries, recordsFailed: false, now: Date.parse("2026-11-28T12:00:00Z"), timezoneOffset: 0, ...today,
   }));
-  return html.replaceAll("&#x27;", "'");
+  return html;
 }
 
-const UNAVAILABLE_LINE = "Couldn't load your Today choices.";
+const UNAVAILABLE_LINE = "Couldn’t load your Today choices.";
 const hiddenEntry = { connectionId: "one", connectorId: "mail", stream: "messages", displayAt: "2026-11-28T12:00:00Z", object: "timeline_record", recordId: "hidden-mail", preview: { title: "Hidden mail kind" }, source: "mail" } as never;
 const shownEntry = { connectionId: "two", connectorId: "bank", stream: "transactions", displayAt: "2026-11-28T11:00:00Z", object: "timeline_record", recordId: "shown-bank", preview: { title: "Shown bank kind" }, source: "bank" } as never;
 

@@ -3,7 +3,6 @@
 
 import { LiveRunStatus } from "../components/live-run-status.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
-import { DefinitionOriginNote } from "./add/connector-definition-notice.tsx";
 import type { SourceInstanceView } from "./sources-view-model.ts";
 
 const TIME_SEPARATOR = " · ";
@@ -37,7 +36,6 @@ export function SourceRowStatus({ instance }: { instance: SourceInstanceView }) 
           {when ? <SourceStatusText className="rr-s-row__status-part rr-s-row__status-when" status={{ tone, words: when }} /> : null}
         </span>
       </LiveRunStatus>
-      <DefinitionOriginNote origin={instance.definitionOrigin} />
     </span>
   );
 }

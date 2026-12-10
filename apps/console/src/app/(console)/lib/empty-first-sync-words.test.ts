@@ -23,5 +23,5 @@ test("the result distinguishes verified empty from unverified list evidence", ()
 });
 
 test("the caveat about an unmeasured copy says whether the person has anything to do", () => {
-  assert.match(UNMEASURED_CAVEAT, /can't yet tell whether it got everything\. Nothing for you to do\.$/);
+  assert.match(UNMEASURED_CAVEAT, /can’t yet tell whether it got everything\. Nothing for you to do\.$/);
 });
