@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
 
 import { registerConnector } from "../server/auth.ts";
+import { createInProcessPendingAuthStore } from "../server/routes/ref-provider-auth.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { installReleasesForServer } from "./helpers/installed-collection-profiles.ts";
 import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
@@ -370,12 +371,20 @@ test("a provider return with no session is refused with the remote-access reason
     assert.equal(exchangedCodes.length, exchangedBefore, "a refused return exchanges nothing");
     assert.deepEqual(await connectionsOf("A"), aBefore, "nothing was saved");
 
-    // A return from elsewhere keeps the old words: remote access is not the reason it is refused.
-    const elsewhere = await json(`/_ref/provider-auth/callback?code=codeRemoteOn&state=${state}`, {
-      headers: { "X-Forwarded-For": "203.0.113.7" },
-    });
-    assert.equal(elsewhere.status, 403);
-    assert.equal(elsewhere.body?.error?.code, "provider_auth_session_mismatch");
+    // The same words for a return that does not look like this computer's at all: the console's proxy marks it as
+    // made for someone elsewhere (the "my devices only" posture reaches the server by its LAN address), or a proxy
+    // reports another client. Nothing about where it came from is proven, and the words are true either way.
+    for (const headers of [
+      { "X-Pdpp-For-Remote-Request": "1" },
+      { "X-Forwarded-For": "203.0.113.7" },
+      { "X-Forwarded-Host": "192.168.1.50:3000" },
+    ]) {
+      const elsewhere = await json(`/_ref/provider-auth/callback?code=codeRemoteOn&state=${state}`, { headers });
+      assert.equal(elsewhere.status, 403, JSON.stringify(headers));
+      assert.equal(elsewhere.body?.error?.code, "provider_auth_remote_access_on", JSON.stringify(headers));
+      assert.match(String(elsewhere.body?.error?.message), /turn off remote access in DataConnect Settings/);
+    }
+    assert.equal(exchangedCodes.length, exchangedBefore, "a refused return exchanges nothing");
 
     // The window that started the sign-in is told the same, once, and nothing is held for it to claim.
     const told = await claim();
@@ -396,4 +405,30 @@ test("a provider return with no session is refused with the remote-access reason
   assert.equal(finished.status, 201, JSON.stringify(finished.body));
   assert.deepEqual(exchangedCodes.slice(exchangedBefore), ["codeAfterRemote"]);
   assert.ok((await connectionsOf("A")).some((connection) => connection.includes("acct_after_remote_for_A")));
+});
+
+test("a sign-in a claim already took is not found again by a late remote-access refusal", () => {
+  const store = createInProcessPendingAuthStore();
+  const entry = {
+    connectorId: "test-provider",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    expiresAt: "2026-01-01T00:10:00.000Z",
+    ownerSessionIdHash: "hash-A",
+    ownerSubjectId: "sub-A",
+    redirectUri: "https://example.test/cb",
+    releaseFence: "fence",
+  };
+  const match = { connectorId: "test-provider", now: "2026-01-01T00:05:00.000Z", ownerSessionIdHash: "hash-A" };
+  // Used up before the refusal marks it: the mark does not bring it back.
+  store.markRefusedForRemoteAccess("gone");
+  assert.equal(store.get("gone"), null);
+  // Holding a code for a claim: not marked either.
+  store.put("held", { ...entry, heldCode: "code" });
+  store.markRefusedForRemoteAccess("held");
+  assert.equal(store.takeRefusedForRemoteAccess(match), false);
+  // Still waiting: marked, and reported once.
+  store.put("waiting", entry);
+  store.markRefusedForRemoteAccess("waiting");
+  assert.equal(store.takeRefusedForRemoteAccess(match), true);
+  assert.equal(store.takeRefusedForRemoteAccess(match), false);
 });

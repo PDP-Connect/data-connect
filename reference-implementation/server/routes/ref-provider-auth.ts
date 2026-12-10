@@ -195,6 +195,11 @@ export interface PendingAuthStore {
   get: (stateToken: string) => PendingAuthEntry | null;
   put: (stateToken: string, entry: PendingAuthEntry) => void;
   /**
+   * Marks a sign-in whose return was refused because remote access is on, only if it is still waiting and nothing
+   * is held for it: a claim that finished in between must not find it again.
+   */
+  markRefusedForRemoteAccess: (stateToken: string) => void;
+  /**
    * Whether this session has an unexpired sign-in of this connector whose return was refused because remote access
    * is on. Answers once: the mark is cleared, so the reason is shown once and not on every later look.
    */
@@ -226,6 +231,12 @@ export function createInProcessPendingAuthStore(): PendingAuthStore {
     },
     put(stateToken, entry) {
       map.set(stateToken, entry);
+    },
+    markRefusedForRemoteAccess(stateToken) {
+      const current = map.get(stateToken);
+      if (current && !current.heldCode) {
+        map.set(stateToken, { ...current, refusedForRemoteAccess: true });
+      }
     },
     takeRefusedForRemoteAccess({ connectorId, now, ownerSessionIdHash }) {
       let taken = false;
@@ -368,11 +379,6 @@ export interface MountRefProviderAuthContext {
    * relay may be carrying remote callers in. The same answer every owner gate asks when the install has no password.
    */
   requestIsFromThisDevice: (req: unknown) => boolean;
-  /**
-   * True for a request from this device that is refused as one only because remote access is on: a loopback
-   * connection whose headers all say so, while a relay or LAN-wide bind may be carrying outside callers.
-   */
-  requestWouldBeFromThisDeviceWithoutRemoteAccess: (req: unknown) => boolean;
   /** Whether remote access is on right now, from the server's own reachability state, never from a request. */
   remoteAccessIsOn: () => boolean;
   requireOwnerSession: MiddlewareHandler;
@@ -808,12 +814,12 @@ async function rejectWithSessionMismatch(
 }
 
 const REMOTE_ACCESS_REFUSAL =
-  "Remote access is on, so DataConnect cannot tell that this sign-in came from your own computer, and nothing was saved. To connect this account, turn off remote access in DataConnect Settings, connect the account, then turn remote access back on.";
+  "DataConnect could not confirm this sign-in came from the window that started it, and nothing was saved. If you started it on this computer, turn off remote access in DataConnect Settings, connect the account, then turn remote access back on. Otherwise, finish it in the DataConnect window that started it.";
 
 /**
- * The provider's return carries no session and looks like it came from this device, but remote access is on, so it
- * cannot be told from someone else's. Nothing is held and the state is kept. The sign-in is marked, so the window
- * that started it can say the same thing the page does.
+ * The provider's return carries no session and is not proven to come from this device, while remote access is on in
+ * any form (a relay, a tunnel or a LAN-wide bind). Nothing is held and the state is kept. The sign-in is marked, so
+ * the window that started it can say the same thing the page does. The words are true for a return from elsewhere too.
  */
 async function rejectForRemoteAccess(
   ctx: MountRefProviderAuthContext,
@@ -822,7 +828,7 @@ async function rejectForRemoteAccess(
   pending: PendingAuthEntry
 ): Promise<"rejected"> {
   if (stateToken) {
-    ctx.pendingAuthStore.put(stateToken, { ...pending, refusedForRemoteAccess: true });
+    ctx.pendingAuthStore.markRefusedForRemoteAccess(stateToken);
   }
   await emitCallbackAudit(ctx, res, {
     connectorId: pending.connectorId,
@@ -839,8 +845,8 @@ async function rejectForRemoteAccess(
  * How the request that carries the provider's return relates to the session that started the sign-in:
  * - `own`: it is that session (or the install has no sign-in at all);
  * - `absent`: it carries no session but comes from this device, as the system browser a desktop app opens does;
- * - `remote_access`: it carries no session and looks like this device, but remote access is on, so nothing can be
- *   proven. It finishes nothing, and its refusal says why and what to do;
+ * - `remote_access`: it carries no session and is not proven to be this device's, while remote access is on in any
+ *   form. It finishes nothing, and its refusal says why and what to do;
  * - `other`: anything else, which finishes nothing. That is another person's session, and also a return with no
  *   session from anywhere but this device: a person elsewhere cannot reach this device, so a link passed to
  *   them (who completes it in a browser with no session) cannot be held for the sender to claim.
@@ -862,7 +868,9 @@ async function relateSession(
   if (ctx.requestIsFromThisDevice(req)) {
     return "absent";
   }
-  return ctx.requestWouldBeFromThisDeviceWithoutRemoteAccess(req) ? "remote_access" : "other";
+  // Nothing is proven about where the request came from, and the message does not need it: while remote access is
+  // on in any form, the refusal says so and says what to do.
+  return ctx.remoteAccessIsOn() ? "remote_access" : "other";
 }
 
 async function rejectWithStateExpired(
