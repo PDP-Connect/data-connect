@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption, Eyebrow } from "@pdpp/brand-react";
 import { Button } from "../../../components/button.tsx";
 import { formatCount } from "@pdpp/display/plain-words";
 import { usePersonDate } from "../../../history/person-date-context.tsx";
@@ -88,8 +89,8 @@ export function ColumnsMenu({
           <PopoverPopup className="w-72 overflow-hidden">
             <div className="border-border/70 border-b px-3 py-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="pdpp-eyebrow">Displayed columns</span>
-                <div className="pdpp-caption flex items-center gap-2">
+                <Eyebrow>Displayed columns</Eyebrow>
+                <Caption as="div" className="flex items-center gap-2">
                   <Button tone="link"
                     className="text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                     onClick={() => apply("reset")}
@@ -105,7 +106,7 @@ export function ColumnsMenu({
                   >
                     Show all
                   </Button>
-                </div>
+                </Caption>
               </div>
             </div>
             <ul className="max-h-80 overflow-y-auto overscroll-contain py-1">
@@ -113,7 +114,7 @@ export function ColumnsMenu({
                 const checked = selectedColumns.includes(column);
                 return (
                   <li key={column}>
-                    <label className="pdpp-caption flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-muted/40">
+                    <Caption as="label" className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-muted/40">
                       <input
                         checked={checked}
                         className="h-3.5 w-3.5 accent-foreground"
@@ -121,12 +122,12 @@ export function ColumnsMenu({
                         type="checkbox"
                       />
                       <span className="flex-1">{column === "id" ? "Record id" : humanizeFieldLabel(column)}</span>
-                    </label>
+                    </Caption>
                   </li>
                 );
               })}
             </ul>
-            <div className="pdpp-caption border-border/70 border-t px-3 py-2 text-muted-foreground">
+            <Caption as="div" className="border-border/70 border-t px-3 py-2 text-muted-foreground">
               <Link
                 className="underline-offset-2 hover:underline"
                 href="?columns=*&view=table"
@@ -136,7 +137,7 @@ export function ColumnsMenu({
                 Share this view
               </Link>
               <span className="ml-2 text-muted-foreground/60">— URL state</span>
-            </div>
+            </Caption>
           </PopoverPopup>
         </PopoverPositioner>
       </PopoverPortal>

@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { programCopy } from "./connect-copy.ts";
@@ -71,9 +72,9 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
         <>
           {view.reach === "private-network" ? <p>{programCopy.sameNetwork} {programCopy.otherNetworks} <Link className="underline underline-offset-2" href="/settings/remote-access">{programCopy.remoteAccess}</Link>.</p> : null}
           <div className="grid gap-2">
-            <code className="pdpp-caption min-w-0 break-words rounded-md border border-border/70 bg-muted/30 px-3 py-2 font-mono text-foreground" data-testid="program-command">
+            <Caption as="code" className="min-w-0 break-words rounded-md border border-border/70 bg-muted/30 px-3 py-2 font-mono text-foreground" data-testid="program-command">
               {view.displayCommand}
-            </code>
+            </Caption>
             <p className="rr-g-second">{programCopy.enrollmentLifetime(view.expiresInMinutes)}</p>
             <ProgramCopyButton command={view.command} copy={copySetupCommand} failure={programCopy.copySetupFailed} label={programCopy.copySetup} />
           </div>
@@ -83,7 +84,7 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
         <ProgramCopyButton command={view.command} copy={copyText} failure={programCopy.copyFailed} label={programCopy.copySync} />
       ) : null}
       {view.kind === "waiting" || view.kind === "checked-in" || view.kind === "synced" ? (
-        <p className="pdpp-caption text-muted-foreground" role="status">
+        <Caption as="p" className="text-muted-foreground" role="status">
           {view.kind === "waiting" ? programCopy.waiting : null}
           {view.kind === "checked-in" ? `${programCopy.checkedIn(name)} ${programCopy.waitingForSync}` : null}
           {view.kind === "synced" ? (
@@ -92,7 +93,7 @@ export function ProgramConnectBody({ name, onRetry, onSetupHere, view }: { name:
               <Link className="underline underline-offset-2" href={`/data-sources/${encodeURIComponent(view.connectionId)}`}>{programCopy.seeData}</Link>
             </>
           ) : null}
-        </p>
+        </Caption>
       ) : null}
     </div>
   );

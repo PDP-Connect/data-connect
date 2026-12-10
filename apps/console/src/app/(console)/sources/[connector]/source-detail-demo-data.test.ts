@@ -3,12 +3,15 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createElement } from "react";
+import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type SourceStatusRow, sourceStateSentence, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
+
+// The shared type components compile to classic JSX under the test loader, so they find React on the global.
+Object.assign(globalThis, { React });
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 

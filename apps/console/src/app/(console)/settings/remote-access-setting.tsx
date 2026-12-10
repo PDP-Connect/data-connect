@@ -6,6 +6,7 @@
 // status (`/state`) and the ways this computer can be reached (`/ways`); remote-access-view.ts decides what
 // to show from them, remote-access-step-card.tsx draws the step the owner is asked for, and this file reads,
 // polls and sends the owner's clicks (start, answer, stop). Nothing starts or is approved without a click.
+import { Caption } from "@pdpp/brand-react";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { Input } from "@pdpp/operator-ui/ui/input";
 import type { RouteSnapshot, RouteStep } from "@tnunamak/gozar";
@@ -109,7 +110,7 @@ function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: Way
       <legend className="rr-g-text-body">{CHOOSE_A_WAY}</legend>
       {ways.map((way, index) => (
         <div className="grid gap-2 border-border/70 border-t py-3" key={way.key}>
-          {index === 0 || ways[index - 1]!.heading !== way.heading ? <p className="pdpp-caption">{way.heading}</p> : null}
+          {index === 0 || ways[index - 1]!.heading !== way.heading ? <Caption as="p">{way.heading}</Caption> : null}
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="grid gap-1">
               <p className="rr-g-text-body font-medium">{way.name}</p>

@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption } from "@pdpp/brand-react";
 import { Callout } from "@pdpp/operator-ui/components/primitives";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
@@ -60,13 +61,13 @@ export function CancelRunControl({ runId }: { runId: string }) {
       title="Cancel run"
     >
       {message ? (
-        <p className={`pdpp-caption mb-2 ${messageTone}`} role={result?.ok ? "status" : "alert"}>
+        <Caption as="p" className={`mb-2 ${messageTone}`} role={result?.ok ? "status" : "alert"}>
           {message}
-        </p>
+        </Caption>
       ) : null}
       {confirming ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="pdpp-caption text-foreground">Cancel this run? This stops only the current run.</p>
+          <Caption as="p" className="text-foreground">Cancel this run? This stops only the current run.</Caption>
           <div className="flex flex-wrap gap-2">
             <Button tone="danger" disabled={isPending} onClick={handleConfirm} type="button">
               {isPending ? "Cancelling…" : "Yes, cancel run"}

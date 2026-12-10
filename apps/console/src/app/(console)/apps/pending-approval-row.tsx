@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { PendingButton } from "../components/pending-button.tsx";
-import { IcTimestamp } from "@pdpp/brand-react";
+import { Caption, IcTimestamp } from "@pdpp/brand-react";
 import { approvalLabels } from "@pdpp/display";
 import { formatCount } from "@pdpp/display/plain-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -68,9 +68,9 @@ export function PendingApprovalRow({
         {confirming ? (
           <div aria-label={deny.label} role="alertdialog">
             <div className="mt-2 rounded-md border border-border-strong p-3">
-              <p className="pdpp-caption text-foreground">
+              <Caption as="p" className="text-foreground">
                 {deny.text}
-              </p>
+              </Caption>
               <form action={denyAction} className="mt-3 flex flex-wrap gap-2">
                 <input
                   name="requests"

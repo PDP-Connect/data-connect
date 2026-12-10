@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption } from "@pdpp/brand-react";
 import { PendingButton } from "../components/pending-button.tsx";
 import { useState } from "react";
 import { Button } from "../components/button.tsx";
@@ -133,10 +134,10 @@ export function TechnicalRemovePackage({ action, packageId, childCount }: { acti
   }
   return <form action={remove} className="flex flex-wrap items-center gap-3">
     <input name="package_id" type="hidden" value={packageId} />
-    <label className="pdpp-caption flex items-center gap-2 text-muted-foreground">
+    <Caption as="label" className="flex items-center gap-2 text-muted-foreground">
       <input name="confirm_revoke" type="checkbox" value="yes" />
       <span>Confirm revoke of package <code className="font-mono">{packageId}</code> and all {childCount} child grants.</span>
-    </label>
+    </Caption>
     {error ? <p role="alert">{error}</p> : null}
     <PendingButton tone="danger" type="submit" pendingLabel="Working…">Revoke package</PendingButton>
   </form>;
