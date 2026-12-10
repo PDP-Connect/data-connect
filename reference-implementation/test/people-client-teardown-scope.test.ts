@@ -16,10 +16,12 @@ import { after, before, test } from "node:test";
 
 import {
 	approveGrant,
+	cimdDocumentIdOfClientId,
 	getPendingConsent,
 	initiateGrant,
 	parsePendingConsentRequestUri,
 	registerDynamicClient,
+	resolveOAuthClient,
 } from "../server/auth.ts";
 import { sqlAll } from "../server/stores/people-store.ts";
 import { gmailManifest, type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
@@ -236,7 +238,62 @@ test("a hosted client document's delete is refused by what is stored, not by the
 	assert.equal(await statusOf(grantA), "revoked", "A's own approval ended with the document");
 });
 
+/** Ways a hosted document's client id can be written, beyond the canonical one the console shows. */
 const issuer = "https://issuer.example";
+function variantsOf(documentId: string): Record<string, string> {
+	const path = `${issuer}/oauth/client-metadata`;
+	return {
+		"a query string": `${path}/${documentId}?v=1`,
+		"a bare question mark": `${path}/${documentId}?`,
+		"a second slash before the id": `${path}//${documentId}`,
+		"the default port": `https://issuer.example:443/oauth/client-metadata/${documentId}`,
+		"an upper-case host": `https://ISSUER.example/oauth/client-metadata/${documentId}`,
+		"a backslash for the slash": `${issuer}\\oauth\\client-metadata\\${documentId}`,
+		"a tab inside the id": `${path}/${documentId.slice(0, 6)}\t${documentId.slice(6)}`,
+		"a newline inside the path": `${issuer}/oauth/client-\nmetadata/${documentId}`,
+		"an encoded slash": `${issuer}/oauth%2Fclient-metadata/${documentId}`,
+		"an encoded letter in the id": `${path}/%63${documentId.slice(1)}`,
+		"a dot segment": `${issuer}/oauth/./client-metadata/${documentId}`,
+		"an encoded dot segment": `${issuer}/oauth/%2e/client-metadata/${documentId}`,
+		"a dot-dot segment": `${issuer}/oauth/x/../client-metadata/${documentId}`,
+		"a third slash before the id": `${path}///${documentId}`,
+		"a trailing slash": `${path}/${documentId}/`,
+		"an upper-case id": `${path}/${documentId.toUpperCase()}`,
+		"a fragment": `${path}/${documentId}#x`,
+		"a leading space": ` ${path}/${documentId}`,
+		"a trailing space": `${path}/${documentId} `,
+		"a backslash before the id": `${path}/\\${documentId}`,
+		"several query parameters": `${path}/${documentId}?a=b&c`,
+		"an upper-case scheme": `HTTPS://issuer.example/oauth/client-metadata/${documentId}`,
+	};
+}
+
+test("the delete reads a client id as the server's own lookup does: every id the lookup resolves to the document is one the delete counts", async (t) => {
+	const { documentId } = await createHostedApp(t, "A");
+	const canonical = `${issuer}/oauth/client-metadata/${documentId}`;
+	assert.equal(cimdDocumentIdOfClientId(canonical), documentId);
+	const variants = variantsOf(documentId);
+	const resolved: string[] = [];
+	for (const [how, clientId] of Object.entries(variants)) {
+		const lookup = await resolveOAuthClient(clientId, { issuerBase: issuer }).then(
+			(client) => client,
+			() => null
+		);
+		const named = cimdDocumentIdOfClientId(clientId) === documentId;
+		if (lookup) {
+			resolved.push(how);
+			assert.equal(named, true, `${how}: the lookup finds the document, so the delete must too (${clientId})`);
+		}
+	}
+	// Control: the ones this test is about do resolve, so the loop above is not vacuous.
+	for (const how of ["a query string", "a bare question mark", "a second slash before the id", "the default port", "a leading space", "a backslash before the id", "an upper-case scheme"]) {
+		assert.ok(resolved.includes(how), `${how} resolves to the document`);
+	}
+	// Other documents, other paths and things that are not URLs name nothing.
+	assert.equal(cimdDocumentIdOfClientId("cimd_abc"), null);
+	assert.equal(cimdDocumentIdOfClientId(`${issuer}/oauth/other/${documentId}`), null);
+	assert.equal(cimdDocumentIdOfClientId(`${issuer}/oauth/client-metadata/${documentId}x`), `${documentId}x`);
+});
 
 for (const [how, suffix] of [
 	["a query string", (id: string) => `/oauth/client-metadata/${id}?v=1`],

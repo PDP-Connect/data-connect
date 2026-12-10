@@ -204,7 +204,8 @@ export interface ReferenceQueryRegistry extends Readonly<Record<string, Register
   readonly authOauthAuthorizationCodesIssueForDeviceCode: MutationQuery;
   readonly authOauthAuthorizationCodesMarkExpiredByDeviceCode: MutationQuery;
   readonly authOauthAuthorizationCodesUpsertPending: MutationQuery;
-  readonly authOauthClientsClientIdsOfCimdDocument: SmallEnumerationQuery;
+  readonly authOauthClientsClientIdsHeldByOtherPeople: SmallEnumerationQuery;
+  readonly authOauthClientsClientIdsHeldByPerson: SmallEnumerationQuery;
   readonly authOauthClientsDeleteByClientId: MutationQuery;
   readonly authOauthClientsGetByClientId: ReadOneQuery;
   readonly authOauthClientsGetByClientIdForOwner: ReadOneQuery;
