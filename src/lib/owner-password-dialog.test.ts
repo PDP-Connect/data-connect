@@ -59,6 +59,18 @@ describe("the owner password window", () => {
     expect(effect!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  it("says the sign-out only when the desktop did not open the window as 'nothing else is signed in'", () => {
+    const effect = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you've allowed keep their access.";
+    for (const [search, shown] of [["", true], ["?others=0", false], ["?others=1", true], ["?others=", true], ["?x=others%3D0", true]] as const) {
+      document.body.innerHTML = body;
+      mountOwnerPasswordDialog(document, { invoke: vi.fn(), clipboard: { writeText: async () => undefined }, search });
+      const line = document.getElementById("password-effect")!;
+      expect(line.hidden, search).toBe(!shown);
+      if (shown) expect(line.textContent?.trim(), search).toBe(effect);
+      expect(document.getElementById("password-explanation")?.textContent, search).toContain("An app may ask for this password when you sign in.");
+    }
+  });
+
   it("does not leave the length check to the browser's own bubble", () => {
     document.body.innerHTML = body;
     expect(document.getElementById("password-form")?.hasAttribute("novalidate")).toBe(true);

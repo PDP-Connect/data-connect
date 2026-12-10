@@ -59,6 +59,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
     else process.env.PDPP_DATA_DIR = previousDataDir;
     await rm(scratch, { recursive: true, force: true });
     if (configuredPostgresTestUrl) {
+      // The identity file goes with `scratch`, so the database forgets the identity it pinned; the next test
+      // on this database (the runner gives one database to both page-access files) starts a new server.
+      await sqlAll("UPDATE people_install_state SET instance_identity_fingerprint = NULL WHERE singleton = 1 RETURNING singleton", []);
       const { closePostgresStorage } = await import(`${referenceDir}/server/postgres-storage.ts`) as {
         closePostgresStorage(): Promise<void>;
       };

@@ -18,6 +18,7 @@ import { Caption, IcTimestamp } from "@pdpp/brand-react";
 import { EmptyState } from "@pdpp/operator-ui/components/empty-state";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ListPage } from "../../components/page-kinds.tsx";
+import { DeveloperModeGate } from "../developer-mode-gate.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -42,7 +43,9 @@ export default async function GrantPackagesIndex() {
       return (
         <RecordroomShellWithPalette>
           <ListPage title="Grant packages">
+          <DeveloperModeGate>
           <ServerUnreachable />
+          </DeveloperModeGate>
           </ListPage>
         </RecordroomShellWithPalette>
       );
@@ -55,6 +58,7 @@ export default async function GrantPackagesIndex() {
   return (
     <RecordroomShellWithPalette>
       <ListPage title="Grant packages" intro="One package per hosted-MCP approval. Each wraps one or more source-bounded child grants and a single bearer-token lifecycle.">
+      <DeveloperModeGate>
       <Section title={`Packages (${formatCount(items.length, language)})`}>
         {items.length === 0 ? (
           <EmptyState
@@ -71,6 +75,7 @@ export default async function GrantPackagesIndex() {
           </DataList>
         )}
       </Section>
+      </DeveloperModeGate>
       </ListPage>
     </RecordroomShellWithPalette>
   );

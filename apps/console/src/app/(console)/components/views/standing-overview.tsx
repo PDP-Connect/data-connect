@@ -189,7 +189,7 @@ function SourcesSummary({ data, language }: { data: HomeData; language: string }
 }
 
 function AppRow({ app }: { app: HomeData["apps"][number] }) {
-  return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead), app.endSoon].filter(Boolean).join(" · ")} />;
+  return <Row href={app.href} name={app.name} second={[appHomeReadingLine(app.reads, app.lastRead, app.lastLooked ?? null), app.endSoon].filter(Boolean).join(" · ")} />;
 }
 
 /** With data sources and no app, nothing else on Today is the page's main action, so this section's own call is. */

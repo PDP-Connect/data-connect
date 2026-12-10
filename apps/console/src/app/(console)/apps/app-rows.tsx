@@ -9,7 +9,7 @@ import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
 import { appNameSharedLine, localAppName } from "@pdpp/display";
-import { appAccessNextEnd, appIdentityLine } from "./app-access-words.ts";
+import { appAccessNextEnd, appIdentityLine, appLookedPhrase } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
@@ -34,9 +34,13 @@ function readsPhrase(app: AppAccess, language: string): string {
   return count ? countWords(count, { one: "data source", other: "data sources" }, language) : "No data sources";
 }
 
-/** When an app last read, in the words a row shows: a time, or "Never read". */
-export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number, person: { language: string; zone: PersonZone }): string {
-  return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now, person)}` : "Never read";
+/**
+ * When an app last read, in the words a row shows: a time, or, for an app that only asked what it can read, when it did
+ * that and that no records were read, or "Never read" for an app that made no call at all.
+ */
+export function appLastReadPhrase(app: Pick<AppAccess, "lastRead" | "lastLooked">, now: number, person: { language: string; zone: PersonZone }): string {
+  if (app.lastRead) return `Read ${formatAppLastRead(app.lastRead, now, person)}`;
+  return app.lastLooked ? appLookedPhrase(formatAppLastRead(app.lastLooked, now, person)) : "Never read";
 }
 
 /** Add the name-conflict warning to an app row. */

@@ -72,6 +72,20 @@ async function drawnSettingsGroups(isAdmin: boolean): Promise<{ label: string; r
   }
 }
 
+// Drawn, not read from the source: People is a row of the Server group, with How people sign in and Storage, for the
+// person who runs the server, and no row of any other group; an invited person has neither the group nor the row.
+test("People is in the Server group with How people sign in and Storage", async () => {
+  const admin = await drawnSettingsGroups(true);
+  const server = admin.find((group) => group.label === "Server");
+  assert.deepEqual(server?.rows, ["People", "How people sign in", "Storage"]);
+  assert.deepEqual(admin.filter((group) => group.rows.includes("People")).map((group) => group.label), ["Server"]);
+  const more = admin.find((group) => group.label === "More");
+  assert.deepEqual(more?.rows, ["For developers"]);
+  const invited = await drawnSettingsGroups(false);
+  assert.equal(invited.some((group) => group.rows.includes("People")), false);
+  assert.equal(invited.some((group) => group.label === "Server"), false);
+});
+
 // GRAMMAR.md 3: a row's status is its one second line, under the name, at every width.
 test("a row's status goes under its label", () => {
   for (const timeInDetails of [false, true]) {

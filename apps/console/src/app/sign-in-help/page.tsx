@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Metadata } from "next";
-import Image from "next/image";
 import styles from "../invite/invite.module.css";
+import { StandaloneBrandHeader } from "../standalone-brand-header.tsx";
 import { SignInHelpFlow } from "./sign-in-help-flow.tsx";
 
 export const metadata: Metadata = {
@@ -15,10 +15,7 @@ export const metadata: Metadata = {
 export default function SignInHelpPage() {
   return (
     <main className={styles.page}>
-      <header className={styles.brand}>
-        <Image alt="" height={20} src="/brand/dataconnect-mark.svg" width={20} />
-        DataConnect
-      </header>
+      <StandaloneBrandHeader />
       <SignInHelpFlow />
     </main>
   );

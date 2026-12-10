@@ -28,14 +28,15 @@ import { resolveConsentDemoState } from "@/components/consent-screen/consent-scr
 import type {
   ConsentActionResult,
   ConsentDecision,
-  ConsentScreenModel,
 } from "@/components/consent-screen/consent-screen-model.ts";
 import { acceptConsentChallenge, rejectConsentChallenge } from "./actions.ts";
 import { acceptConsentForm, denyConsentForm } from "./form-actions.ts";
 import { pickerSources, pickProblemMessage } from "@/components/consent-screen/consent-form-decision.ts";
+import { navTrail } from "@/app/(console)/components/navigation-trail.ts";
 import { TechnicalPage } from "@/app/(console)/components/page-kinds.tsx";
 import { loadChallenge } from "./load-challenge.ts";
 import { RefreshOnFocus } from "./refresh-on-focus.tsx";
+import { TechnicalRequest } from "./technical-request.tsx";
 
 // A consent decision is per-request and carries the requesting client's
 // identity; it must never be indexed, cached, or followed.
@@ -141,23 +142,23 @@ export default async function ConsentPage({
   const presentedModel = withConsentStreamPresentation(model, manifests);
   // The request as sent lives on its own page. Inline it would be sent with every visit, and the page's first bytes
   // cross whatever link the person has.
+  const offered = pickerSources(presentedModel.sources);
   const consentHref = `/consent?challenge=${encodeURIComponent(challenge)}`;
   if (params.technical === "1") {
     return (
-      <TechnicalPage title="Technical details" trail={[{ href: consentHref, label: "Permission request" }, { label: "Technical details" }]}>
-        <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-muted/40 p-3 text-xs">
-          {JSON.stringify({ ...presentedModel, sources: pickerSources(presentedModel.sources) }, null, 2)}
-        </pre>
+      <TechnicalPage title="Technical details" trail={navTrail("/apps", { href: consentHref, label: "Permission request" }, { label: "Technical details" })}>
+        <TechnicalRequest value={{ ...presentedModel, sources: pickerSources(presentedModel.sources) }} />
       </TechnicalPage>
     );
   }
   return (
     <>
-      {pickerSources(presentedModel.sources).length === 0 ? <RefreshOnFocus /> : null}
-      <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript>
+      {offered.length === 0 ? <RefreshOnFocus /> : null}
+      {/* With nothing to choose from there is nothing to choose, so the way to choose elsewhere is not offered. */}
+      {offered.length > 0 ? <noscript><a href={`/oauth/authorize/mcp-package?consent_challenge=${encodeURIComponent(challenge)}&native=1`}>Choose what to share</a></noscript> : null}
       {/* Keyed by what is offered: when a source arrives and the page is read again, the choices start from it. */}
       <ConsentScreen
-        key={pickerSources(presentedModel.sources).map(source => source.id).join("|")}
+        key={offered.map(source => source.id).join("|")}
         acceptAction={acceptAction}
         allowFormAction={allowForm}
         dataConnectAddress={origin ?? undefined}

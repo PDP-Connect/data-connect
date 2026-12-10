@@ -38,6 +38,11 @@ export interface AppAccess {
   grantIds: string[];
   hrefId: string;
   lastRead: string | null;
+  /**
+   * The newest time one of this person's approvals of the app asked what it can read (a call that reads no records).
+   * Null or missing: it made none. `lastRead` is about records only and never moves because of this.
+   */
+  lastLooked?: string | null;
   name: string;
   /** False when the name shown is a stand-in (a host taken from the app's address, or none), not one the app gave. */
   nameGiven?: boolean;

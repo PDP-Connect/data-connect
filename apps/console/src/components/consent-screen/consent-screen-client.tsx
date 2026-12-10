@@ -761,7 +761,7 @@ type ConsentScreenProps = {
       rejectAction: () => Promise<ConsentActionResult>;
       review?: undefined;
       /**
-       * The page that shows the request as sent. With it the page carries a "Technical details" link and none of
+       * The page that shows the request as sent. With it the page carries a link to the technical details and none of
        * that text inline: the text is as long as the request, and every byte of the page crosses a slow link first.
        */
       technicalHref?: string;

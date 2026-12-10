@@ -7,5 +7,6 @@ export function mountOwnerPasswordDialog(
     invoke?: (command: string, args: { password: string }) => Promise<unknown>;
     clipboard?: { writeText: (text: string) => Promise<void> };
     generate?: () => string;
+    search?: string;
   }
 ): void;
