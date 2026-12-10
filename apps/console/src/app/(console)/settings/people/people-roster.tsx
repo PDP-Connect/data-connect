@@ -11,13 +11,13 @@ import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import {
-  Dialog,
-  DialogBackdrop,
-  DialogDescription,
-  DialogPopup,
-  DialogPortal,
-  DialogTitle,
-} from "../../../../components/ui/dialog.tsx";
+  IcDialog as Dialog,
+  IcDialogBackdrop as DialogBackdrop,
+  IcDialogDescription as DialogDescription,
+  IcDialogPopup as DialogPopup,
+  IcDialogPortal as DialogPortal,
+  IcDialogTitle as DialogTitle,
+} from "@pdpp/brand-react";
 import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, helpLinkAddressGone, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";

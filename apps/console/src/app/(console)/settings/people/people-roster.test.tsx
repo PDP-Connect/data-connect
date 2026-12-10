@@ -9,7 +9,7 @@ import { NO_WAY_IN } from "pdpp-reference-implementation/sign-in-service-words";
 import { type PeopleRosterModel, peopleRoster } from "./people-model.ts";
 import { PersonDateProvider, type PersonDateSettings } from "../../history/person-date-context.tsx";
 
-mock.module("next/navigation", { exports: { useRouter: () => ({ refresh: () => undefined }) } });
+mock.module("next/navigation", { exports: { usePathname: () => "/settings/people", useRouter: () => ({ refresh: () => undefined }) } });
 
 const base = { canRestore: false, canHelpSignIn: false, current: false, role: "person" as const, signInContact: null, state: "active" as const };
 
