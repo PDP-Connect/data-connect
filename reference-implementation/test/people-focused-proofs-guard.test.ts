@@ -72,21 +72,21 @@ test("a registered route must exist, leave the unproven lists, and not pin a bac
   assert.match(faults(file, { unproven: [{ [KEY]: "reason" }] }).join("\n"), /leaves every unproven list/);
 });
 
-test("a proof that needs the loopback sign-in service must be in the private-network list and name its PostgreSQL gap; the shared guard does not run it", () => {
+test("a proof that needs the loopback sign-in service must be in the private-network list; the shared guard does not run it", () => {
   const file = proofFile("provider.test.ts", `// from "./helpers/people/provider-world.ts"\nimport { eachBackend } from "x";\ntest(${JSON.stringify(KEY)}, async () => { throw new Error("only the private-network step may run this"); });`);
   assert.match(faults(file).join("\n"), /PRIVATE_NETWORK_TEST_FILES/);
   const listed = { privateNetworkFiles: [`test/${file}`] };
-  assert.match(faults(file, listed).join("\n"), /unproven\.postgres/);
-  assert.deepEqual(faults(file, { ...listed, postgresUnproven: { [KEY]: "no PostgreSQL leaf" } }), []);
+  assert.deepEqual(faults(file, listed), []);
+  assert.match(faults(file, { ...listed, postgresUnproven: { [KEY]: "stale gap" } }).join("\n"), /leaves every unproven list/);
   // A route that runs on PostgreSQL must not sit in that list.
   const plain = proofFile("plain.test.ts", `eachBackend(${JSON.stringify(KEY)}, async () => {});`);
   assert.match(faults(plain, { postgresUnproven: { [KEY]: "x" } }).join("\n"), /leaves every unproven list/);
 });
 
 test("the private-network guard runs a listed proof and requires its passed, unskipped SQLite leaf", () => {
-  const listed = (file: string) => ({ privateNetworkFiles: [`test/${file}`], postgresUnproven: { [KEY]: "no PostgreSQL leaf" }, scope: "private" as const });
+  const listed = (file: string) => ({ privateNetworkFiles: [`test/${file}`], scope: "private" as const });
   const good = proofFile("private-good.test.ts", `eachBackend(${JSON.stringify(KEY)}, async () => {});`);
-  assert.deepEqual(faults(good, { ...listed(good), postgres: true }), []);
+  assert.deepEqual(faults(good, listed(good)), []);
   const renamed = proofFile("private-renamed.test.ts", `eachBackend("AS POST /other/route", async () => {});`);
   assert.match(faults(renamed, listed(renamed)).join("\n"), /through eachBackend/);
   const skipped = proofFile("private-skipped.test.ts", `test.skip(${JSON.stringify(`${KEY} (SQLite)`)}, async () => {});`);
@@ -94,6 +94,19 @@ test("the private-network guard runs a listed proof and requires its passed, uns
   // A comment that mentions the service does not take a file out of the shard run.
   const comment = proofFile("private-comment.test.ts", `// provider-world\neachBackend(${JSON.stringify(KEY)}, async () => {});`);
   assert.match(faults(comment, { scope: "private" }).join("\n"), /PRIVATE_NETWORK_TEST_FILES/);
+});
+
+test("the private-network guard requires a PostgreSQL leaf when the runner supplies PostgreSQL", () => {
+  const file = proofFile("private-pg.test.ts", `eachBackend(${JSON.stringify(KEY)}, async () => {});`);
+  const input = {
+    registry: { [KEY]: file }, routeKeys: [KEY], unproven: [],
+    testDir: pathToFileURL(`${dir}/`), postgresConfigured: true,
+    privateNetworkFiles: [`test/${file}`], scope: "private" as const,
+  };
+  const sqlite = `${KEY} (SQLite)`;
+  const postgres = `${KEY} (PostgreSQL)`;
+  assert.match(focusedProofFaults(input, () => new Set([sqlite])).join("\n"), /through eachBackend/);
+  assert.deepEqual(focusedProofFaults(input, () => new Set([sqlite, postgres])), []);
 });
 
 test("each registered file's run is reported as it ends, so a long list never goes silent", () => {
