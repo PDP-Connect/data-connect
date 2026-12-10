@@ -108,6 +108,7 @@ export {
   isFallbackConnectionLabel,
 } from "./identity/connector-display.ts";
 export { isApprovalOfferedKind } from "./identity/approval-offer.ts";
+export { senderLabel } from "./identity/sender-label.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
 export { streamDisplayDetail, streamDisplayLabel, streamSingularLabel } from "./identity/stream-display.ts";
 export type {
