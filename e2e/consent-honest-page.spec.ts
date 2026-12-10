@@ -171,9 +171,6 @@ function kindBoxes(page: Page, source: string) {
 
 /** Tick the types of data of a source one by one, as a page without scripts needs: the source's own box chooses none. */
 async function tickKinds(page: Page, source: string, leave: readonly string[] = []) {
-  // For its first second the page holds the lists of types out of sight, so a page whose scripts come at once never
-  // flashes them. A page with no script to run draws no frame for that second to pass, so let it pass here.
-  await page.waitForTimeout(1200)
   for (const box of await kindBoxes(page, source).all()) {
     if (!leave.includes((await box.getAttribute("value")) ?? "")) await box.check()
   }
@@ -296,8 +293,6 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       const request = await pendingRequest(session, `app served plain, ${mode}`)
       await page.goto(`${BASE}${request.path}`)
       await expect(page.getByRole("button", ALLOW)).toBeEnabled()
-      // Wait out the first second, in which the page holds its lists out of sight (no frame is drawn without scripts).
-      await page.waitForTimeout(1200)
       const body = await page.locator("body").innerText()
       expect(body, "no count of ticked types").not.toMatch(/\d+\s+of\s+\d+\s+types?\s+of\s+data/)
       expect(body, "no reason for a button").not.toContain("Tick at least one data source.")
@@ -315,7 +310,6 @@ for (const mode of ["scripts off", "script files blocked"] as const) {
       await page.getByRole("checkbox", SHARE).check()
       await page.getByRole("button", ALLOW).click()
       await expect(page.getByRole("alert")).toContainText("Tick at least one data source.")
-      await page.waitForTimeout(1200)
       await tickKinds(page, "Strava")
       await page.getByRole("button", ALLOW).click()
       await expect(page.getByRole("alert")).toContainText("Confirm that this is what you want to share")
