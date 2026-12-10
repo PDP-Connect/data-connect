@@ -478,8 +478,12 @@ function implicitForwardedHost(
   if (!trusted || !contract.implicitLoopbackProxy) return undefined
   const host = headerValue(req, "x-forwarded-host")
   const proto = headerValue(req, "x-forwarded-proto")
-  // The bundled console sets this pair. Do not implicitly trust a peer for
-  // other forwarded fields (such as a caller-supplied client IP).
+  // The bundled console's proxy of browser requests sets this pair. Its server
+  // actions send the host without the proto (`forwardingHeadersFor`), so a call
+  // they make is not read as arriving on that host; an answer that names an
+  // address must not depend on it (as-authorize.ts, `withIssuerOfChallenge`).
+  // Do not implicitly trust a peer for other forwarded fields (such as a
+  // caller-supplied client IP).
   return (proto === "http" || proto === "https") && parseRequestHost(host) ? host : undefined
 }
 
