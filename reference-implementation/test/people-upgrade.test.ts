@@ -435,3 +435,73 @@ eachBackend(
 		assert.equal(await people.readAdoptedSubject(), null, "nothing was recorded");
 	},
 );
+
+// The install already holds data under one owner. A start under a different configured subject must not
+// give the owner an empty install, move their password away, or lock the old subject out.
+async function seedDataOf(subject: string): Promise<void> {
+	await exec(
+		"INSERT INTO owner_show_on_today_preferences(owner_subject_id, connection_id, stream, show_on_today) VALUES(?, 'conn_1', 'posts', ?)",
+		[subject, isPostgresStorageBackend() ? true : 1],
+	);
+}
+
+async function installRows() {
+	return {
+		people: await rows("SELECT * FROM people"),
+		install: await rows("SELECT * FROM people_install_state"),
+		verifier: await rows("SELECT * FROM owner_password_verifier"),
+		data: await rows("SELECT * FROM owner_show_on_today_preferences"),
+	};
+}
+
+eachBackend("an install whose data is under the configured subject is adopted as before", async () => {
+	await seedLegacyVerifier();
+	await seedDataOf("my_existing_subject");
+	const owner = await createPeopleStore().adoptInstallOwner("my_existing_subject");
+	assert.equal(owner.subjectId, "my_existing_subject");
+	assert.equal(owner.hasVerifier, true, "their password moved with them");
+	assert.deepEqual(await rows("SELECT * FROM owner_password_verifier"), []);
+});
+
+eachBackend("an install with no data under any subject is adopted under whatever subject is configured", async () => {
+	await seedLegacyVerifier();
+	const owner = await createPeopleStore().adoptInstallOwner("brand_new_subject");
+	assert.equal(owner.subjectId, "brand_new_subject");
+	assert.equal(owner.hasVerifier, true);
+});
+
+eachBackend(
+	"data under a different subject is refused, naming both subjects, and every row is left as it was",
+	async () => {
+		await seedLegacyVerifier();
+		await seedDataOf("the_real_owner");
+		const before = await installRows();
+		const people = createPeopleStore();
+
+		await assert.rejects(
+			people.adoptInstallOwner("a_changed_subject"),
+			(error: unknown) =>
+				error instanceof InstallOwnerMismatchError &&
+				error.message.includes('"the_real_owner"') &&
+				error.message.includes('"a_changed_subject"') &&
+				error.message.includes("PDPP_OWNER_SUBJECT_ID"),
+		);
+
+		assert.deepEqual(await installRows(), before, "no person, no verifier move, no adoption record");
+		assert.equal(await people.count(), 0);
+		assert.equal(await people.readAdoptedSubject(), null);
+	},
+);
+
+eachBackend("after a refused start, a start under the data's own subject adopts and keeps the password", async () => {
+	await seedLegacyVerifier();
+	await seedDataOf("the_real_owner");
+	const people = createPeopleStore();
+	await assert.rejects(people.adoptInstallOwner("a_changed_subject"), InstallOwnerMismatchError);
+
+	const owner = await people.adoptInstallOwner("the_real_owner");
+	assert.equal(owner.subjectId, "the_real_owner");
+	assert.equal(owner.hasVerifier, true, "the old password was not lost to the refused start");
+	assert.equal(await people.readAdoptedSubject(), "the_real_owner");
+	assert.equal(await people.count(), 1);
+});
