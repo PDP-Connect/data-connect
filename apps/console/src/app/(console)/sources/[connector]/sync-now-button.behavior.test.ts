@@ -196,7 +196,7 @@ test("the sync refusal shows a verification reason beside Reinstall", async () =
   await mounted({}, async (container) => {
     await act(async () => button(container, "Refresh now").click());
     const prompt = container.querySelector('[data-testid="connector-not-installed-inline"]');
-    assert.match(prompt?.textContent ?? "", /DataConnect couldn't verify the installed files for Chase\./);
+    assert.match(prompt?.textContent ?? "", /DataConnect couldn’t verify the installed files for Chase\./);
     assert.doesNotMatch(prompt?.textContent ?? "", /Internal diagnostic/);
     button(container, "Reinstall");
   });

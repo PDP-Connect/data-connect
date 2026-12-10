@@ -9,7 +9,7 @@ import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
 import { appNameSharedLine, localAppName } from "@pdpp/display";
-import { appAccessNextEnd, appIdentityLine, appLookedPhrase } from "./app-access-words.ts";
+import { afterDot, appAccessNextEnd, appIdentityLine, appLookedPhrase } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
@@ -38,9 +38,9 @@ function readsPhrase(app: AppAccess, language: string): string {
  * When an app last read, in the words a row shows: a time, or, for an app that only asked what it can read, when it did
  * that and that no records were read, or "Never read" for an app that made no call at all.
  */
-export function appLastReadPhrase(app: Pick<AppAccess, "lastRead" | "lastLooked">, now: number, person: { language: string; zone: PersonZone }): string {
-  if (app.lastRead) return `Read ${formatAppLastRead(app.lastRead, now, person)}`;
-  return app.lastLooked ? appLookedPhrase(formatAppLastRead(app.lastLooked, now, person)) : "Never read";
+export function appLastReadPhrase(app: Pick<AppAccess, "lastRead" | "lastLooked">, now: number, person: { language: string; zone: PersonZone }, startsLine = true): string {
+  if (app.lastRead) return afterDot(`Read ${formatAppLastRead(app.lastRead, now, person)}`, startsLine);
+  return app.lastLooked ? appLookedPhrase(formatAppLastRead(app.lastLooked, now, person), startsLine) : afterDot("Never read", startsLine);
 }
 
 /** Add the name-conflict warning to an app row. */
@@ -71,9 +71,10 @@ export function appRowData(
   }
   const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
   const sources = grouped?.sources;
+  const identity = appIdentityLine(app);
   const detail = [
-    appIdentityLine(app),
-    appLastReadPhrase(grouped ?? app, now, person),
+    identity,
+    appLastReadPhrase(grouped ?? app, now, person, !identity),
     sources ? (sources.length > 2 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : joinList(sources, language) || "No data sources") : readsPhrase(app, language),
     grouped ? "" : appAccessNextEnd(app, clock, now, language),
   ].filter(Boolean).join(" · ");

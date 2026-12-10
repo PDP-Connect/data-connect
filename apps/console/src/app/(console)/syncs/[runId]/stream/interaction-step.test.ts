@@ -25,7 +25,7 @@ test("the instruction panel takes its step line from the interaction, not a fixe
 
 test("the done button says what the step asked for", () => {
   assert.equal(interactionDoneLabel("otp"), "Continue");
-  assert.equal(interactionDoneLabel("manual_action", "Sign in to Venmo in the browser"), "I've signed in");
-  assert.equal(interactionDoneLabel("manual_action", "Enter the code Venmo sent to your phone, in the browser"), "I've entered the code");
-  assert.equal(interactionDoneLabel("manual_action"), "I've signed in");
+  assert.equal(interactionDoneLabel("manual_action", "Sign in to Venmo in the browser"), "I’ve signed in");
+  assert.equal(interactionDoneLabel("manual_action", "Enter the code Venmo sent to your phone, in the browser"), "I’ve entered the code");
+  assert.equal(interactionDoneLabel("manual_action"), "I’ve signed in");
 });

@@ -1,0 +1,13 @@
+# Files in vendor-server that still break "typographic-apostrophes". Delete a line when its file is fixed; never add one.
+reference-implementation/lib/app-history.ts
+reference-implementation/lib/controller-boot.ts
+reference-implementation/lib/db.ts
+reference-implementation/lib/history-query.ts
+reference-implementation/lib/spine-owner.ts
+reference-implementation/lib/sync-history.ts
+reference-implementation/vendor/display/src/health/axis-vocabulary.ts
+reference-implementation/vendor/display/src/time/zone-calendar.ts
+reference-implementation/vendor/operator-ui/src/components/views/deployment-diagnostics-view.tsx
+reference-implementation/vendor/operator-ui/src/components/views/explorer-utils.ts
+reference-implementation/vendor/operator-ui/src/explore/explore-data-assembler.ts
+reference-implementation/vendor/operator-ui/src/lib/source-storage.ts

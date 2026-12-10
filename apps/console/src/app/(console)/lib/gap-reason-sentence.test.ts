@@ -17,7 +17,7 @@ test("each recorded reason has a sentence without a retry promise", () => {
   assert.equal(gapReasonSentence("upstream_pressure", SOURCE), "Steam asked DataConnect to slow down.");
 });
 
-test("the slow-down sentence is the page's one definition", () => {
+test("the slow-down sentence is the page’s one definition", () => {
   assert.equal(gapReasonSentence("rate_limited", SOURCE), slowDownCause(SOURCE));
   assert.equal(gapReasonSentence("upstream_pressure", SOURCE), slowDownCause(SOURCE));
 });
@@ -29,11 +29,11 @@ test("a reason that is not retried by DataConnect, or none, adds no sentence", (
 });
 
 test("informational reasons use their recorded meaning", () => {
-  assert.equal(gapSentence("out_of_scope", SOURCE, "informational"), "This item is outside what you've chosen to collect.");
+  assert.equal(gapSentence("out_of_scope", SOURCE, "informational"), "This item is outside what you’ve chosen to collect.");
   assert.equal(gapSentence("user_disabled", SOURCE, "informational"), "This was turned off in your collection settings.");
-  assert.equal(gapSentence("not_available_in_mode", SOURCE, "informational"), "This item is not available with the settings you've chosen.");
+  assert.equal(gapSentence("not_available_in_mode", SOURCE, "informational"), "This item is not available with the settings you’ve chosen.");
   assert.equal(gapSentence("new_informational_code", SOURCE, "informational"), "This item was not copied because it was marked informational.");
-  assert.equal(gapSentence("out_of_scope", SOURCE), "Some records could not be copied, and DataConnect doesn't know why.");
+  assert.equal(gapSentence("out_of_scope", SOURCE), "Some records could not be copied, and DataConnect doesn’t know why.");
 });
 
 test("no sentence says we, uses a dash, or lacks a full stop", () => {

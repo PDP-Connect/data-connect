@@ -13,18 +13,23 @@ export function splitHelpText(text: string): { more: string | null; short: strin
 }
 
 /**
- * The words of a link to a manifest's help page: "Open <host name>", read from its address ("www." dropped).
- * `null` for an address that is not http(s): there is nothing safe to open, so no link is drawn.
+ * The host name of a web address ("www." dropped). `null` for an address that is not http(s): there is nothing
+ * safe to open, so no link is drawn.
  */
-export function helpLinkLabel(href: string): string | null {
+export function helpAddressLabel(href: string): string | null {
   try {
     const url = new URL(href);
     if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    const host = url.hostname.replace(/^www\./i, "");
-    return host ? `Open ${host}` : null;
+    return url.hostname.replace(/^www\./i, "") || null;
   } catch {
     return null;
   }
+}
+
+/** The words of a link that stands by itself: "Open <host name>". Inside a sentence the address is drawn alone (`helpAddressLabel`). */
+export function helpLinkLabel(href: string): string | null {
+  const host = helpAddressLabel(href);
+  return host ? `Open ${host}` : null;
 }
 
 /** The label a field shows: the manifest's own, or a readable form of the field name when it is empty or just the raw name. */

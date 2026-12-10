@@ -14,7 +14,7 @@ const base = { kind: "unknown" } as const;
 const HOST_SETUP = "host-setup-panel";
 
 /** Renders Connect for a desktop-run server and reports what the person sees and which admin-only reads it made. */
-async function connectOnDesktop(serverAddress: ServerAddress) {
+async function connectOnDesktop(serverAddress: ServerAddress, answer: unknown = { ok: true, data: { passwordSet: false } }) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/connect?app=chatgpt" });
   const previousFetch = globalThis.fetch;
   Object.assign(globalThis, { React, self: dom.window, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
@@ -22,7 +22,7 @@ async function connectOnDesktop(serverAddress: ServerAddress) {
   globalThis.fetch = async (input) => {
     const url = String(input);
     reads.push(url);
-    return new Response(JSON.stringify(url.includes("/api/reachability") ? { ok: true, data: { passwordSet: false } } : {}), { status: 200 });
+    return new Response(JSON.stringify(url.includes("/api/reachability") ? answer : {}), { status: 200 });
   };
   const initial: ConnectModel = { apps: [], readFailed: false, serverAddress, waited: [] };
   const container = dom.window.document.querySelector("#root")!;
@@ -66,4 +66,21 @@ test("a person whose role could not be read is shown no host setup either", asyn
   assert.doesNotMatch(seen.text, /Choose a password|could not check whether a password/);
   assert.equal(seen.hostSetupShown, false);
   assert.deepEqual(seen.adminReads, []);
+});
+
+// Row 22: one cause (DataConnect is not running) is said once, in place of the steps, never as a failure per step.
+test("when DataConnect is not running the page says so once, in place of the steps, with Try again", async () => {
+  const seen = await connectOnDesktop({ ...base }, { ok: false, code: "host_supervisor_unavailable", message: "x" });
+  const sentence = "DataConnect isn’t running on this computer. Quit DataConnect and open it again.";
+  assert.equal(seen.text.split(sentence).length - 1, 1, "the cause is said once");
+  assert.match(seen.text, /Connect ChatGPT/);
+  assert.match(seen.text, /Try again/);
+  assert.doesNotMatch(seen.text, /could not check whether a password|Choose a password|Get an address|Add DataConnect in|background service|computer that hosts/);
+  assert.equal(seen.hostSetupShown, false, "no step draws a failure of its own");
+});
+
+test("a failed read that is not the service being down keeps the steps and the password step's own words", async () => {
+  const seen = await connectOnDesktop({ ...base }, { ok: false, code: "internal_error", message: "x" });
+  assert.match(seen.text, /could not check whether a password is set/);
+  assert.doesNotMatch(seen.text, /isn’t running on this computer/);
 });

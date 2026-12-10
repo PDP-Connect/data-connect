@@ -203,6 +203,14 @@ test("the key page, in every state, uses none of the banned words, badges or fol
   assert.doesNotMatch(details, /Sign-in help|Where to find it|\bhere\b/);
   assert.match(details, /Your sign-in details are stored encrypted on (your server|this computer)\. They are sent only to YNAB\./);
   assert.doesNotMatch(details, /Paste it here|Get your key/);
+  // Sweep row 26: one rule names how a data source is added, so a key beside another value reads "Enter a key" here as it does in the list.
+  const keyBesideAnother = visibleText(renderToStaticMarkup(createElement(KeyConnectBody, {
+    ...base,
+    credentialKind: "api_key",
+    fields: [field("steamid", "Steam ID", false), field("key", "Web API key", true)],
+  }))).replace(/\s+/g, " ");
+  assert.match(keyBesideAnother, /Enter a key/);
+  assert.doesNotMatch(keyBesideAnother, /Enter your sign-in details/);
 });
 
 test("the file page, in every state, uses none of the banned words, badges or folds", async () => {
@@ -218,7 +226,7 @@ test("the file page, in every state, uses none of the banned words, badges or fo
     validation_expectations: ["export.xml"],
   };
   const instructions = {
-    links: [{ href: "https://support.apple.com/health-export", label: "Apple's own guide" }],
+    links: [{ href: "https://support.apple.com/health-export", label: "Apple’s own guide" }],
     steps: ["Open the Health app. Tap your picture. Scroll down and tap Export All Health Data.", "Wait for the file to be made."],
   };
   const health = { ...service(), connectorKey: "apple-health", name: "Apple Health" };
@@ -295,7 +303,7 @@ test("a service that cannot be connected shows its sentence, an acted-on reason,
   const plain = renderToStaticMarkup(createElement(CannotBeAddedHere, { block: addSourceBlockCopy("WHOOP", "unsupported"), name: "WHOOP" }));
   assertClean(plain, "cannot be added here");
   const text = visibleText(plain).replace(/\s+/g, " ");
-  assert.match(text, /This version of DataConnect can't add WHOOP\./);
+  assert.match(text, /This version of DataConnect can’t add WHOOP\./);
   assert.match(plain, /href="\/data-sources\/add"[^>]*>Choose another data source</);
   const withReason = renderToStaticMarkup(createElement(CannotBeAddedHere, { block: addSourceBlockCopy("WHOOP", "host"), name: "WHOOP" }));
   assertClean(withReason, "cannot be added here with reason");

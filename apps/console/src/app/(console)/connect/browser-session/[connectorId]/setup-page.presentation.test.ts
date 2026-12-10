@@ -55,7 +55,7 @@ test("browser-session setup keeps one clear action and one way back", async () =
 	);
 	assert.match(launch, /<BrowserSessionLaunchPanel/);
 	assert.match(panel, /Opening \$\{displayName\}…/);
-	assert.match(panel, /couldn't be opened/);
+	assert.match(panel, /couldn’t be opened/);
 	assert.match(panel, /Back to all services/);
 	assert.match(panel, /<WentWrong/);
 	assert.doesNotMatch(panel, /Open sync history/);
@@ -65,7 +65,7 @@ test("browser-session copy examples use plain words in start, repair, unavailabl
 	const samples = [
 		`Connect Gmail. ${signInCopy.lead("Gmail")}`,
 		"Reconnect Gmail. Reconnect Gmail.",
-		"Gmail can't be added here yet. Back to all services.",
+		"Gmail can’t be added here yet. Back to all services.",
 		"The sign-in could not start. Try again.",
 	];
 	const banned =

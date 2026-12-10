@@ -63,11 +63,12 @@ test("Privacy distinguishes future access, copies already read, and retained his
   assert.ok(document.querySelector("#collecting-records")?.textContent?.includes("can also contact other services"));
   assert.ok(text.includes("It does not delete copies an app already has"));
   assert.ok(text.includes("keeps its activity and sync history"));
-  assert.ok(text.includes("The server downloads models only when the operator enables model downloads."));
+  assert.ok(text.includes("DataConnect downloads a search model only if the person who runs this server allows it."));
   assert.ok(text.includes("An app with full access can read your records without asking for separate approval. Keep its sign-in details private."));
   assert.ok(text.includes("Wait for an active sync to finish before deleting."));
   assert.ok(text.includes("After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain."));
-  for (const words of ["Hugging Face", "[F", "records and sync history"]) {
+  assert.ok(text.includes("DataConnect stores your synced records, the data sources you connected, the apps you approved, and a history of sign-ins and of what apps read."));
+  for (const words of ["Hugging Face", "[F", "records and sync history", "source connections", "access history", "the operator", "model downloads"]) {
     assert.equal(text.includes(words), false);
   }
 });

@@ -83,6 +83,15 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
       ) : null}
       {step.kind === "approve" && !step.confirm ? (
         <>
+          {step.changes ? (
+            <div className="rr-g-stack" data-testid="way-changes">
+              {step.changes.map((sentence) => (
+                <p className="rr-g-text-body" key={sentence}>
+                  {sentence}
+                </p>
+              ))}
+            </div>
+          ) : null}
           <Disclosure rows={step.facts} />
           <Disclosure
             rows={[

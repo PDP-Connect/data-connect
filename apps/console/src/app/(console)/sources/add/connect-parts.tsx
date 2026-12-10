@@ -56,7 +56,7 @@ export function ConnectTask({
 }) {
   return (
     <TaskPage
-      intro={step || description || promise || isUncheckedDefinition(definition?.origin) ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}{promise ? <span className="block">{promise}</span> : null}<DefinitionOriginNote origin={definition?.origin} /></> : undefined}
+      intro={step || description || promise || isUncheckedDefinition(definition?.origin) ? <>{step ? <span className="rr-g-step">{step}</span> : null}{description}{promise ? <span className="block">{promise}</span> : null}<DefinitionOriginNote definition={definition} /></> : undefined}
       technicalFold={technicalFold}
       mark={<ConnectorMark connectorId={connectorKey} icon={icon} name={name} />}
       title={title ?? connectHeading(name)}
