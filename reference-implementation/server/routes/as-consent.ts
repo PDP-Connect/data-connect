@@ -122,6 +122,13 @@ interface AgentConnectAttemptStore {
 
 // ─── Context injected by the composition root ─────────────────────────────────
 
+/** Where a denied OAuth request returns the person to its app. */
+interface DeniedOAuthResponse {
+  issuer: string | null;
+  redirectUri: string;
+  state: string | null;
+}
+
 export interface MountAsConsentContext {
   agentConnectAttemptStore: AgentConnectAttemptStore;
   buildPendingConsentRequestUri: (deviceCode: string) => string;
@@ -152,10 +159,7 @@ export interface MountAsConsentContext {
   ownerAuth: OwnerAuth;
   pdppError: PdppErrorFn;
   providerName: string;
-  readDeniedOAuthResponse?: (
-    deviceCode: string,
-    scope: PersonScope
-  ) => Promise<{ issuer: string | null; redirectUri: string; state: string | null } | null>;
+  readDeniedOAuthResponse?: (deviceCode: string, scope: PersonScope) => Promise<DeniedOAuthResponse | null>;
   resolveBaseUrl: (req: RouteRequest) => string;
   resolveSourceName?: ConsentSourceNameLookup;
   resolveReturnHost?: (clientId: string, deviceCode: string | null) => Promise<string | null>;
@@ -653,7 +657,10 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     return resolvePendingSourceNames(pending, ctx.resolveSourceName ?? (async () => null), owner);
   }
 
-  function buildConsentDecisionDeps(req: RouteRequest): AsConsentDecisionDependencies {
+  /** The decision's dependencies, plus the denied callback read by the same person scope as the denial. */
+  function buildConsentDecisionDeps(req: RouteRequest): AsConsentDecisionDependencies & {
+    readDeniedResponse: (deviceCode: string) => Promise<DeniedOAuthResponse | null>;
+  } {
     const baseUrl = resolveBaseUrlForRequest(req);
     const owner = ownDataOwner(req);
     const scope = ownPersonScope(req);
@@ -667,6 +674,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
       buildPendingConsentRequestUri: (deviceCode) => ctx.buildPendingConsentRequestUri(deviceCode),
       denyGrant: (deviceCode) => ctx.consentStore.denyGrant(deviceCode, { scope }),
       getPendingConsentByApprovalId: (id) => pendingApprovalForPerson(id, scope),
+      readDeniedResponse: async (deviceCode) => (await ctx.readDeniedOAuthResponse?.(deviceCode, scope)) ?? null,
       getPendingFromRequestUri: async (uri) => {
         const deviceCode = ctx.consentStore.parseRequestUri(uri);
         if (!deviceCode) {
@@ -1000,9 +1008,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
         }
         await ctx.agentConnectAttemptStore.fail(outcome.requestUri, "denied");
         // A missing or unreadable return target does not undo the recorded denial.
-        const callback = committed.deviceCode && ctx.readDeniedOAuthResponse
-          ? await ctx.readDeniedOAuthResponse(committed.deviceCode, ownPersonScope(req)).catch(() => null)
-          : null;
+        const callback = committed.deviceCode ? await deps.readDeniedResponse(committed.deviceCode).catch(() => null) : null;
         if (callback) {
           // The issuer recorded at /authorize, as the approval redirect uses it; the resolver only when none was kept.
           res.redirect(
