@@ -83,8 +83,16 @@ export function appReadableSourceCount(count: number): string {
   return countWords(count, { one: "data source", other: "data sources" }, "en-US");
 }
 
-export function appHomeReadingLine(scope: string, lastRead: string | null): string {
-  return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
+/**
+ * What an app row and the Home line say about an app that asked what it can read and has read no records. "Read" keeps
+ * meaning records, so this is its own sentence, and the app is not called one that never read.
+ */
+export function appLookedPhrase(when: string): string {
+  return `Looked at what it can read ${when} · no records read yet`;
+}
+
+export function appHomeReadingLine(scope: string, lastRead: string | null, lastLooked: string | null = null): string {
+  return `${scope} · ${lastRead ? `read ${lastRead}` : lastLooked ? appLookedPhrase(lastLooked) : "Has not read anything yet"}`;
 }
 
 /**

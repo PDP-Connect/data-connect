@@ -3967,7 +3967,7 @@ export async function abandonBrowserEnrollmentShell(
 }
 
 export type { SyncHistory, SyncHistoryQuery as SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
-export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AccessChange } from "pdpp-reference-implementation/app-history";
+export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AppLook, AccessChange } from "pdpp-reference-implementation/app-history";
 export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryQuery): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
   return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
 }

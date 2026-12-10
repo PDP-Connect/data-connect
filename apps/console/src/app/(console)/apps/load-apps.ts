@@ -48,7 +48,7 @@ export async function loadApps(demo?: string, reads: LoadAppsReads = {}) {
     reads.approvals ?? listPendingApprovals(),
     loadSourceInventory(),
     loadGrantConnectorManifests(),
-    listAppLastReads(historyRange(offset)),
+    listAppLastReads({ ...historyRange(offset), as_of: new Date(now).toISOString() }),
   ]);
   const { manifests, unavailable: connectorDetailsUnavailable } = manifestRead;
   const sourceNames = sourceInventory.names;

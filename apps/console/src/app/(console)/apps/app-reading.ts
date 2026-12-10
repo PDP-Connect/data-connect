@@ -34,6 +34,7 @@ export function applyAppReading(app: AppAccess, history: AppReading[], now: numb
   return {
     ...app,
     lastRead: latest(rows.map(row => row.last_at), now),
+    lastLooked: latest(rows.map(row => "looked_at" in row ? row.looked_at : null), now),
     sourceAccess: app.sourceAccess.map(source => ({
       ...source,
       last_read_at: latest(sourceReads.filter(read => matchesSource(read, source, app.sourceAccess)).map(read => read.last_at), now),
