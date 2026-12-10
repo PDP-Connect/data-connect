@@ -380,7 +380,7 @@ export interface MountRefProviderAuthContext {
    */
   requestIsFromThisDevice: (req: unknown) => boolean;
   /** Whether remote access is on right now, from the server's own reachability state, never from a request. */
-  remoteAccessIsOn: () => boolean;
+  remoteAccessIsOn: () => Promise<boolean>;
   requireOwnerSession: MiddlewareHandler;
   resolveCallbackBaseUrl: (req: unknown) => string;
   /**
@@ -870,7 +870,7 @@ async function relateSession(
   }
   // Nothing is proven about where the request came from, and the message does not need it: while remote access is
   // on in any form, the refusal says so and says what to do.
-  return ctx.remoteAccessIsOn() ? "remote_access" : "other";
+  return (await ctx.remoteAccessIsOn()) ? "remote_access" : "other";
 }
 
 async function rejectWithStateExpired(
@@ -1360,7 +1360,7 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
         const held = ctx.pendingAuthStore.takeHeld({ connectorId, now, ownerSessionIdHash });
         if (!held) {
           const marked = ctx.pendingAuthStore.takeRefusedForRemoteAccess({ connectorId, now, ownerSessionIdHash });
-          const blocked = marked && ctx.remoteAccessIsOn();
+          const blocked = marked && (await ctx.remoteAccessIsOn());
           res.status(200).json({
             claimed: false,
             connector_id: connectorId,

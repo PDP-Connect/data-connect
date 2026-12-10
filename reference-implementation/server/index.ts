@@ -117,7 +117,7 @@ import { createFileLocalConnectorSourceStore } from "./connector-install/local-s
 import { attendedBrowserHostAvailable } from "../runtime/scheduler-readiness.ts";
 import { createBrowserEnrollmentReadinessResolver } from "./connector-readiness.ts";
 import { isCredentialEncryptionConfigured } from "./stores/credential-encryption.ts";
-import { remoteAccessConfigPath, remoteAccessPostureOnReader } from "./remote-access-store.ts";
+import { createRemoteAccessConfigStore, remoteAccessConfigPath, remoteAccessPostureOnReader } from "./remote-access-store.ts";
 import type { OwnerPasswordCheck } from "./owner-password-check.ts";
 import { ownerPasswordManagedByDesktop } from "./owner-password-owner-set.ts";
 import { appConfigPath, createAppConfigStore } from "./app-config-store.ts";
@@ -993,6 +993,15 @@ interface ServerOpts {
    * reachability service's answer.
    */
   reachableFromOutside?: () => boolean;
+  /**
+   * Whether the owner's own remote-access setting is on in any form (a relay, a tunnel, a public URL or the
+   * my-devices-only bind), read fresh. Only words depend on it, such as a provider sign-in refusal that tells the
+   * owner to turn remote access off; it proves nothing about a request. `startServer` supplies it from the saved
+   * setting; defaults to `reachableFromOutside`.
+   */
+  remoteAccessIsOn?: () => boolean | Promise<boolean>;
+  /** Whether a public address is configured for this server (`asPublicUrl` or `AS_PUBLIC_URL`); a test sets it. */
+  publicAddressConfigured?: () => boolean;
   /** Which host row to start when no desktop supervisor is present. The CLI asks for "server". */
   reachabilityProfile?: "server";
   acceptedCollectorProtocolVersions?: readonly string[];
@@ -7161,7 +7170,13 @@ export function buildAsApp(opts: ServerOpts = {}) {
       forwardedPublicOrigin(req as Parameters<typeof forwardedPublicOrigin>[0]) !== null,
     pdppError,
     pendingAuthStore,
-    remoteAccessIsOn: reachableFromOutside,
+    remoteAccessIsOn: async () => {
+      // A configured public address is remote access too, whatever the saved setting says.
+      const publicAddress =
+        opts.publicAddressConfigured?.() ??
+        Boolean(opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL));
+      return publicAddress || (await (opts.remoteAccessIsOn ?? reachableFromOutside)());
+    },
     requestIsFromThisDevice,
     requireOwnerSession: ownerAuth.requireOwnerSession,
     // The callback URL lives on the AS app (/_ref/provider-auth/callback).
@@ -10146,10 +10161,22 @@ async function startServerOwned(
         settled: reachabilitySettled,
         unhostedRouteMayRemain: !reachability?.service && unhostedRouteMayRemainAtStart,
       }));
+  const remoteAccessConfigStore = createRemoteAccessConfigStore(runtimeDataDir);
   const asApp = buildAsApp({
     instanceIdentity,
     publishedOrigins,
     reachableFromOutside,
+    publicAddressConfigured: opts.publicAddressConfigured,
+    remoteAccessIsOn:
+      opts.remoteAccessIsOn ??
+      (async () => {
+        try {
+          return (await remoteAccessConfigStore.load()).posture !== "off";
+        } catch {
+          // A setting that cannot be read is not known to be off.
+          return true;
+        }
+      }),
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
     pairwiseBindingProducer,
     acceptedCollectorProtocolVersions: opts.acceptedCollectorProtocolVersions,

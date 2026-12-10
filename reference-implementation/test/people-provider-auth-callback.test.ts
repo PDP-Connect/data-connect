@@ -88,6 +88,7 @@ const ENV = { TEST_PROVIDER_CLIENT_ID: "test-provider-client-id", TEST_PROVIDER_
 const previousEnv = new Map(Object.keys(ENV).map((key) => [key, process.env[key]]));
 let world: PeopleWorld;
 let remoteAccessOn = false;
+let publicAddress = false;
 let uninstall: () => void = () => undefined;
 before(async () => {
   Object.assign(process.env, ENV);
@@ -95,7 +96,8 @@ before(async () => {
   uninstall = await installReleasesForServer([MANIFEST as Record<string, unknown>]);
   world = await startPeopleWorld({
     providerAuth: { configuredConnectorKeys: ["test-provider"], exchanger: exchanger as never },
-    reachableFromOutside: () => remoteAccessOn,
+    publicAddressConfigured: () => publicAddress,
+    remoteAccessIsOn: () => remoteAccessOn,
   });
   await registerConnector(MANIFEST);
 });
@@ -405,6 +407,48 @@ test("a provider return with no session is refused with the remote-access reason
   assert.equal(finished.status, 201, JSON.stringify(finished.body));
   assert.deepEqual(exchangedCodes.slice(exchangedBefore), ["codeAfterRemote"]);
   assert.ok((await connectionsOf("A")).some((connection) => connection.includes("acct_after_remote_for_A")));
+});
+
+test("the remote-access words follow the owner's setting now: a public address counts, and turning it off stops them", async () => {
+  const state = await authorizationFor("A");
+  const claim = () =>
+    json("/_ref/connectors/test-provider/provider-auth-claim", {
+      headers: { Cookie: world.people.A.sessionCookie },
+      method: "POST",
+    });
+  const returnFrom = (headers: Record<string, string>) =>
+    json(`/_ref/provider-auth/callback?code=codeSetting&state=${state}`, { headers });
+
+  // Setting off, no public address: a return from elsewhere is the plain mismatch, and A's window is told nothing.
+  const plain = await returnFrom({ "X-Forwarded-For": "203.0.113.7" });
+  assert.equal(plain.body?.error?.code, "provider_auth_session_mismatch");
+  assert.equal((await claim()).body?.blocked, undefined);
+
+  // A public address is configured (ngrok, Cloudflare or AS_PUBLIC_URL): remote access is on in that form too.
+  publicAddress = true;
+  try {
+    const viaPublicUrl = await returnFrom({ "X-Forwarded-For": "203.0.113.7" });
+    assert.equal(viaPublicUrl.status, 403, JSON.stringify(viaPublicUrl.body));
+    assert.equal(viaPublicUrl.body?.error?.code, "provider_auth_remote_access_on");
+  } finally {
+    publicAddress = false;
+  }
+
+  // The refusal marked A's sign-in. The owner then turns remote access off: the first claim after that is not told
+  // to turn it off again, and nothing is held.
+  const afterOff = await claim();
+  assert.equal(afterOff.status, 200, JSON.stringify(afterOff.body));
+  assert.equal(afterOff.body?.claimed, false);
+  assert.equal(afterOff.body?.blocked, undefined, "a retry right after turning remote access off is not told to turn it off");
+
+  // Setting on, mark set, then the claim runs while it is still on: the window is told.
+  remoteAccessOn = true;
+  try {
+    assert.equal((await returnFrom({ "X-Pdpp-For-Remote-Request": "1" })).body?.error?.code, "provider_auth_remote_access_on");
+    assert.equal((await claim()).body?.blocked, "remote_access_on");
+  } finally {
+    remoteAccessOn = false;
+  }
 });
 
 test("a sign-in a claim already took is not found again by a late remote-access refusal", () => {
