@@ -1177,19 +1177,20 @@ async function completeSignIn(
   });
 }
 
-/** Audits and answers an error nothing above turned into its own answer. */
+/** Audits and answers an error nothing above turned into its own answer. `pending` is the sign-in it happened in. */
 async function failSignIn(
   ctx: MountRefProviderAuthContext,
   res: RouteResponse,
   err: unknown,
-  who: { connectorId: string | null; ownerSubjectId: string | null }
+  pending: PendingAuthEntry | null,
+  connectorId: string | null
 ): Promise<void> {
   await emitCallbackAudit(ctx, res, {
-    connectorId: who.connectorId,
+    connectorId: pending?.connectorId ?? connectorId,
     error: err,
     failureReason: "unexpected_error",
     outcome: "failed",
-    ownerSubjectId: who.ownerSubjectId,
+    ownerSubjectId: pending?.ownerSubjectId ?? null,
   });
   ctx.handleError(res, err);
 }
@@ -1223,7 +1224,8 @@ async function holdCode(
 export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProviderAuthContext): void {
   app.get("/_ref/provider-auth/callback", async (req: RouteRequest, res: RouteResponse) => {
     const params = parseCallbackQueryParams(req);
-    const who = { connectorId: null as string | null, ownerSubjectId: null as string | null };
+    // Read before the sign-in is consumed, so an error after that can still name whose it was.
+    const pending = params.stateToken ? ctx.pendingAuthStore.get(params.stateToken) : null;
     try {
       const validated = await validateCallbackStateAndCode(
         ctx,
@@ -1236,15 +1238,9 @@ export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProvider
       if (validated === "rejected") {
         return;
       }
-      who.connectorId = validated.connectorId;
-      who.ownerSubjectId = validated.ownerSubjectId;
       await (validated.fromOwnSession ? completeSignIn(ctx, res, validated) : holdCode(ctx, res, validated));
     } catch (err) {
-      const pending = params.stateToken ? ctx.pendingAuthStore.get(params.stateToken) : null;
-      await failSignIn(ctx, res, err, {
-        connectorId: who.connectorId ?? pending?.connectorId ?? null,
-        ownerSubjectId: who.ownerSubjectId ?? pending?.ownerSubjectId ?? null,
-      });
+      await failSignIn(ctx, res, err, pending, null);
     }
   });
 }
@@ -1265,7 +1261,7 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
     async (req: RouteRequest, res: RouteResponse) => {
       const rawConnectorId = decodeURIComponent(req.params.connectorId as string);
       const connectorId = ctx.canonicalConnectorKey(rawConnectorId) ?? rawConnectorId;
-      const who = { connectorId, ownerSubjectId: null as string | null };
+      let started: PendingAuthEntry | null = null;
       try {
         const now = ctx.now ? ctx.now() : new Date().toISOString();
         const held = ctx.pendingAuthStore.takeHeld({
@@ -1278,7 +1274,7 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
           return;
         }
         const { entry, stateToken } = held;
-        who.ownerSubjectId = entry.ownerSubjectId;
+        started = entry;
         await completeSignIn(ctx, res, {
           code: entry.heldCode ?? "",
           connectorId,
@@ -1289,7 +1285,7 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
           stateToken,
         });
       } catch (err) {
-        await failSignIn(ctx, res, err, who);
+        await failSignIn(ctx, res, err, started, connectorId);
       }
     }
   );

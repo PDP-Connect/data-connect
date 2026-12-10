@@ -1085,7 +1085,6 @@
 			"evidence": "replayed",
 			"result": "green_guard",
 			"reason": "Replayed: B answered 200 with none of A's things.",
-			"readAuthority": "function",
 			"noTwin": "the route takes no id of A's: it finishes only a sign-in held for the caller's own session, so B's session finds nothing and A's rows hash the same after it; test/people-provider-auth-callback.test.ts \"AS POST /_ref/connectors/:connectorId/provider-auth-claim\" shows A's session finishing its own and B's finishing nothing"
 		},
 		"AS POST /_ref/connectors/:connectorId/provider-auth-initiate": {
