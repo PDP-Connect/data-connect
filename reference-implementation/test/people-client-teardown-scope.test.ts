@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Through the real server: a person who deletes an app registration they own ends their own access through it and
- * nobody else's. Person A registers an app and person B, a different person, approves it; when A deletes the
- * registration, B's approval must still stand (or the delete must be refused). The client-wide security
- * revocation, which pulls an app from every person, is a separate path and is not exercised here.
+ * Through the real server: a person who deletes an app registration they own never ends another person's access
+ * through it. Person A registers an app and person B, a different person, approves it. While B's approval stands,
+ * A's delete is refused (409) and nothing of A's or B's changes. When nobody else holds access, A's delete ends A's
+ * own access and removes the registration. The client-wide security revocation, which pulls an app from every
+ * person, is a separate path and is not exercised here.
  *
  * The backend follows PDPP_TEST_POSTGRES_URL (SQLite when unset); run the file both ways.
  */
@@ -78,6 +79,19 @@ async function deleteRegistration(clientId: string, cookie: string): Promise<num
 	return response.status;
 }
 
+async function revokeAsOwner(grantId: string, bearer: string): Promise<number> {
+	const response = await fetch(`${world.asUrl}/grants/${encodeURIComponent(grantId)}/revoke`, {
+		headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` },
+		method: "POST",
+	});
+	await response.arrayBuffer();
+	return response.status;
+}
+
+async function registrationExists(clientId: string): Promise<boolean> {
+	return (await sqlAll("SELECT 1 FROM oauth_clients WHERE client_id = ?", [clientId])).length > 0;
+}
+
 test("deleting an app registration leaves another person's approval of that app standing", async () => {
 	const { A, B } = world.people;
 	const clientId = await registerAppFor("A");
@@ -86,8 +100,39 @@ test("deleting an app registration leaves another person's approval of that app 
 	assert.equal(await statusOf(grantA), "active", "control: A's own approval is live");
 	assert.equal(await statusOf(grantB), "active", "control: B's approval is live");
 
-	await deleteRegistration(clientId, A.sessionCookie);
+	const response = await fetch(`${world.asUrl}/oauth/register/${encodeURIComponent(clientId)}`, {
+		headers: { Cookie: A.sessionCookie },
+		method: "DELETE",
+	});
+	const body = (await response.json()) as { error: { code: string; message: string } };
 
+	assert.equal(response.status, 409, JSON.stringify(body));
+	assert.equal(body.error.code, "client_in_use");
+	assert.equal(JSON.stringify(body).includes(B.subject), false, "the refusal names no one");
 	assert.equal(await statusOf(grantB), "active", "B's approval survives A's delete");
-	assert.equal(B.subject === A.subject, false, "control: two different people");
+	assert.equal(await statusOf(grantA), "active", "a refused delete ends none of A's approvals either");
+	assert.equal(await registrationExists(clientId), true, "the registration stays");
+});
+
+test("once nobody else holds access, the person who owns the registration deletes it and ends their own approval", async () => {
+	const { A, B } = world.people;
+	const clientId = await registerAppFor("A");
+	const grantA = await approveAppFor("A", clientId);
+	const grantB = await approveAppFor("B", clientId);
+	assert.equal(await deleteRegistration(clientId, A.sessionCookie), 409, "control: refused while B's approval stands");
+
+	assert.equal(await revokeAsOwner(grantB, B.ownerToken), 200, "B ends their own approval");
+	assert.equal(await deleteRegistration(clientId, A.sessionCookie), 204);
+
+	assert.equal(await statusOf(grantA), "revoked", "A's own approval ended with the registration");
+	assert.equal(await registrationExists(clientId), false);
+});
+
+test("a registration only its owner has approved is deleted as before", async () => {
+	const { A } = world.people;
+	const clientId = await registerAppFor("A");
+	const grantA = await approveAppFor("A", clientId);
+	assert.equal(await deleteRegistration(clientId, A.sessionCookie), 204);
+	assert.equal(await statusOf(grantA), "revoked");
+	assert.equal(await registrationExists(clientId), false);
 });

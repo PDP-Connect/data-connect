@@ -781,6 +781,7 @@ interface RegisteredClientStore {
   getByClientId: (clientId: string) => MaybePromise<RegisteredClientRow | null>;
   getByClientIdForOwner: (clientId: string, subjectId: string) => MaybePromise<RegisteredClientRow | null>;
   listByIssuerSubject: (subjectId: string) => MaybePromise<readonly RegisteredClientRow[]>;
+  otherPeopleHoldAccess: (clientId: string, subjectId: string, nowIso: string) => MaybePromise<DbRow | null>;
   upsert: (input: {
     clientId: string;
     registrationMode: string;
@@ -3691,6 +3692,18 @@ const postgresRegisteredClientStore: RegisteredClientStore = {
         [subjectId]
       )
     ).rows,
+  otherPeopleHoldAccess: (clientId, subjectId, nowIso) =>
+    pgOne(
+      `SELECT 1 AS held FROM (
+         SELECT 1 FROM grants WHERE client_id = $1 AND status = 'active' AND subject_id <> $2
+         UNION ALL
+         SELECT 1 FROM grant_packages WHERE client_id = $1 AND status = 'active' AND subject_id <> $2
+         UNION ALL
+         SELECT 1 FROM tokens WHERE client_id = $1 AND revoked = FALSE AND subject_id <> $2
+           AND (expires_at IS NULL OR expires_at > $3)
+       ) held LIMIT 1`,
+      [clientId, subjectId, nowIso]
+    ),
   upsert: ({ clientId, registrationMode, tokenEndpointAuthMethod, clientSecret, persistedMetadataJson, timestamp }) =>
     pgExec(
       `INSERT INTO oauth_clients(
@@ -3719,6 +3732,16 @@ const sqliteRegisteredClientStore: RegisteredClientStore = {
     allowUnboundedReadAcknowledged<RegisteredClientRow>(referenceQueries.authOauthClientsListByIssuerSubject, [
       subjectId,
     ]),
+  otherPeopleHoldAccess: (clientId, subjectId, nowIso) =>
+    getOne(referenceQueries.authOauthClientsOtherPeopleHoldAccess, [
+      clientId,
+      subjectId,
+      clientId,
+      subjectId,
+      clientId,
+      subjectId,
+      nowIso,
+    ]),
   upsert: ({ clientId, registrationMode, tokenEndpointAuthMethod, clientSecret, persistedMetadataJson, timestamp }) =>
     exec(referenceQueries.authOauthClientsUpsert, [
       clientId,
@@ -3733,6 +3756,19 @@ const sqliteRegisteredClientStore: RegisteredClientStore = {
 
 function getRegisteredClientStore() {
   return isPostgresStorageBackend() ? postgresRegisteredClientStore : sqliteRegisteredClientStore;
+}
+
+/**
+ * A client is shared when another person still holds access through it. Deleting it would end that person's access,
+ * which the person deleting it has no standing to do, so the delete is refused until nobody else holds access. The
+ * message names no one and gives no count.
+ */
+async function refuseDeleteWhileOtherPeopleHoldAccess(clientId: string, actingSubjectId: string): Promise<void> {
+  if (await getRegisteredClientStore().otherPeopleHoldAccess(clientId, actingSubjectId, new Date().toISOString())) {
+    const err: AuthError = new Error("Other people still use this app, so it cannot be deleted yet");
+    err.code = "client_in_use";
+    throw err;
+  }
 }
 
 const postgresCimdStore: CimdStore = {
@@ -5862,6 +5898,7 @@ export async function deleteCimdDocument(
   }
   let revokeResult: ClientAccessRevocationResult | null = null;
   if (clientId) {
+    await refuseDeleteWhileOtherPeopleHoldAccess(clientId, requirePersonScope(scope).personId);
     revokeResult = await revokeClientAccessArtifacts(clientId, {
       requestId,
       subscriptionDisableReason: "client_deleted",
@@ -6278,6 +6315,7 @@ export async function deleteRegisteredClient(
   }
 
   await requireOwnerClient(clientId, actingSubjectId);
+  await refuseDeleteWhileOtherPeopleHoldAccess(clientId, actingSubjectId ?? "");
 
   const { revokedGrantIds, revokedPackageIds, revokedOwnerTokenCount, disabledSubscriptionCount } =
     await revokeClientAccessArtifacts(clientId, {

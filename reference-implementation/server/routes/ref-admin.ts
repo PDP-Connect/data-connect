@@ -654,6 +654,10 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
           ctx.pdppError(res, 404, "not_found", err instanceof Error ? err.message : "CIMD document not found");
           return;
         }
+        if ((err as { code?: unknown })?.code === "client_in_use") {
+          ctx.pdppError(res, 409, "client_in_use", err instanceof Error ? err.message : "Other people still use this app");
+          return;
+        }
         ctx.handleError(res, err);
       }
     }
