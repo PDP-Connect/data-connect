@@ -521,3 +521,26 @@ test("hosted-ui: Allow on the request page is refused without the tick and appro
     assert.match(await ticked.text(), /name="approval_review_revision"/);
   });
 });
+
+test("hosted-ui: a client that sends JSON without an Accept header stages the review; a form post is refused whatever it accepts", async () => {
+  await withServer({}, async ({ asUrl }) => {
+    const requestUri = await startPendingConsent(asUrl);
+    const staged = await fetch(`${asUrl}/consent/review`, {
+      body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(staged.status, 200, "a JSON body with no Accept header is a client call, not a form post");
+    assert.match(JSON.stringify(await staged.json()), /approval_review_revision/);
+
+    const secondUri = await startPendingConsent(asUrl);
+    const formAskingForJson = await fetch(`${asUrl}/consent/review`, {
+      body: new URLSearchParams({ request_uri: secondUri }).toString(),
+      headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+    assert.equal(formAskingForJson.status, approvalNotConfirmed.status, "a form body needs the tick even when it asks for JSON");
+    const page = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(secondUri)}`)).text();
+    assert.doesNotMatch(page, /name="approval_review_revision"/, "the refused form post staged no review");
+  });
+});
