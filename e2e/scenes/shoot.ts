@@ -162,6 +162,14 @@ export async function captureExpectation(page: Page, text: string, scenePage: Sc
     const inside = await section.innerText({ timeout: 2_000 }).catch(() => "")
     if (!inside.includes(sentence.text)) problems.push(`Expected text "${sentence.text}" under the heading "${sentence.in}"`)
   }
+  if (checkPositive && scenePage.heardOnce?.length) {
+    const heard = await page.locator("body").ariaSnapshot().catch(() => null)
+    if (heard === null) problems.push("Could not read the page the way a screen reader does")
+    else for (const sentence of scenePage.heardOnce) {
+      const times = heard.split(sentence).length - 1
+      if (times !== 1) problems.push(`"${sentence}" is read out ${times} times; a screen reader must hear it once`)
+    }
+  }
   for (const sentence of scenePage.absent ?? [])
     if (text.includes(sentence)) problems.push(`"${sentence}" must not be shown`)
   if (scenePage.absent?.length) {

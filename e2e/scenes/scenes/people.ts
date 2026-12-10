@@ -282,10 +282,9 @@ export const peopleScenes = [
       name: "intro-open",
       path: inviteLink("maya"),
       signedOut: true,
-      // The fold is a button with a marker, as the approval page's "What happens to data it has read".
-      actions: [{ role: "button", name: "What that means" }],
-      expect: "DataConnect gives Sam Rivera no page for reading your data.",
-      also: ["The sign-in service you use to get in could also get at what is stored here."],
+      actions: [{ name: "What that means", role: "button" }],
+      expect: "The sign-in service you use to get in could also get at what is stored here.",
+      also: ["It can unlock the saved sign-ins for everyone’s sources here."],
     }],
   }),
   defineScene({
@@ -335,15 +334,15 @@ export const peopleScenes = [
     id: "accept-other-person",
     title: "Joining: the admin opens Maya's invitation while signed in",
     steps: [admin, invite("maya", "Maya Rivera")],
-    pages: [{ name: "other-person", path: inviteLink("maya"), expect: "You’re already signed in." }],
+    pages: [{ name: "other-person", path: inviteLink("maya"), expect: "Sign out to accept this invite." }],
   }),
   defineScene({
     id: "accept-invalid",
     title: "Joining: an invitation that expired, and one already used",
     steps: [admin, invite("maya", "Maya Rivera"), invite("jo", "Jo Park"), join("jo", "jo", JO_PASSWORD), { clock: "+8d" }],
     pages: [
-      { path: inviteLink("maya"), name: "expired", signedOut: true, expect: "This invite can’t be used any more." },
-      { path: inviteLink("jo"), name: "used", signedOut: true, expect: "This invite can’t be used any more." },
+      { path: inviteLink("maya"), name: "expired", signedOut: true, expect: "Ask the person who invited you for a new one.", heading: "This invite can’t be used any more" },
+      { path: inviteLink("jo"), name: "used", signedOut: true, expect: "Ask the person who invited you for a new one.", heading: "This invite can’t be used any more" },
     ],
   }),
   defineScene({
@@ -378,7 +377,7 @@ export const peopleScenes = [
     id: "signin-several",
     title: "Sign in: several people on this server",
     steps: household,
-    pages: [{ path: "/owner/login", signedOut: true, expect: "Sign-in name", also: ["Need an invite? Ask an admin."], absent: ["person who manages", "whoever installed"] }],
+    pages: [{ path: "/owner/login", signedOut: true, expect: "Sign-in name", also: ["Password", "Need an invite? Ask an admin."], absent: ["person who manages", "whoever installed"] }],
   }),
   defineScene({
     id: "signin-away",
@@ -449,8 +448,8 @@ export const peopleScenes = [
       path: "/settings/how-people-sign-in",
       actions: [
         { fill: "Provider address", text: "https://sign-in.hearth.invalid" },
-        { fill: "App ID", text: "dataconnect" },
-        { fill: "App secret", text: "scene-app-secret-0001" },
+        { fill: "Client ID", text: "dataconnect" },
+        { fill: "Client secret", text: "scene-app-secret-0001" },
         { fill: "Name on the button", text: SERVICE.label },
         { role: "button", name: "Test sign-in" },
         { fill: "Current password", text: "{password}" },
@@ -473,9 +472,8 @@ export const peopleScenes = [
   defineScene({
     id: "provider-admission",
     title: "How people sign in: who gets in (only people invited, or a group at the service)",
-    notReached: "No setting for who gets in exists: integration only says 'Only people you invite can join.' (shown).",
     steps: [steam("a", steamRun(2)), admin, serviceOn([])],
-    pages: [{ path: "/settings/how-people-sign-in", expect: "Only people you invite can join." }],
+    pages: [{ path: "/settings/how-people-sign-in", expect: "Who can join", also: ["Only people I invite", "People in a group at Hearth Sign-in"] }],
   }),
 
   // Settings
@@ -647,7 +645,7 @@ export const peopleScenes = [
       ...memberWithSource,
       { request: { as: "r", client: "Practice Assistant", review: true, source: "steam", streams: ["owned_games"] } },
     ],
-    pages: [{ path: "/apps/approvals/{approval:r}", signedInAs: "maya", expect: "Practice Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", signedInAs: "maya", expect: "An app wants to read Steam", also: ["Says it is Practice Assistant."] }],
   }),
   defineScene({
     id: "approval-shared",
@@ -658,7 +656,7 @@ export const peopleScenes = [
       ...memberWithSource,
       { request: { as: "r", client: "Practice Assistant", review: true, source: "steam", streams: ["owned_games"] } },
     ],
-    pages: [{ path: "/apps/approvals/{approval:r}", signedInAs: "maya", expect: "Practice Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", signedInAs: "maya", expect: "An app wants to read Steam", also: ["Says it is Practice Assistant."] }],
   }),
 
 ]
