@@ -25,11 +25,12 @@ test("declining the approval opens nothing and leaves remote access off", async 
   expect(plan.mode).toBe("unknown")
   const surface = await openRemoteAccess(page)
   await turnOnWay(surface, plan).click()
+  // A first turn-on is a plain confirmation: Turn on or Cancel.
   const approval = stepCard(surface)
   await expect(
-    approval.getByRole("button", { name: "Don't allow", exact: true })
+    approval.getByRole("button", { name: "Cancel", exact: true })
   ).toBeVisible({ timeout: ROUTE_ROUND_TRIP_MS })
-  await approval.getByRole("button", { name: "Don't allow", exact: true }).click()
+  await approval.getByRole("button", { name: "Cancel", exact: true }).click()
   await expect(offState(surface)).toBeVisible({ timeout: ROUTE_ROUND_TRIP_MS })
   await expect(onCard(surface)).toHaveCount(0)
   await expect(stepCard(surface)).toHaveCount(0)
@@ -53,7 +54,7 @@ test("an update that changes what the way states asks for approval again, and sh
   const surface = await openRemoteAccess(page)
   await turnOnWay(surface, plan).click()
   await stepCard(surface)
-    .getByRole("button", { name: "Allow", exact: true })
+    .getByRole("button", { name: "Turn on", exact: true })
     .click({ timeout: ROUTE_ROUND_TRIP_MS })
   await expect(onCard(surface)).toBeVisible({ timeout: ROUTE_ROUND_TRIP_MS })
 
@@ -82,7 +83,7 @@ test("the provider failing to give an address says so in words and does not turn
   await turnOnWay(surface, plan).click()
   // The earlier journey approved this way, so it is not asked again; a first start would ask.
   const allow = stepCard(surface).getByRole("button", {
-    name: "Allow",
+    name: "Turn on",
     exact: true,
   })
   const notice = surface.getByText(

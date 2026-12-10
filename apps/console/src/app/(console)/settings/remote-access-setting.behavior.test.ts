@@ -147,30 +147,24 @@ test("Off lists the ways as the server gave them, and Turn on sends the chosen w
   );
 });
 
-test("who can read traffic is visible before the owner turns on a way", async () => {
-  const reader = "The recipient organization managing this connection and the systems it uses";
-  const metadataReader = "The relay operator handling connection details";
-  const disclosure = {
-    address: { canChange: true, conditions: [], ports: null, scope: "public", stability: "ephemeral" },
-    cost: { kind: "free", summary: "Free" },
-    reach: "internet",
-    tlsEndsAt: "unknown",
-    transport: "https",
-  } satisfies Omit<NonNullable<ReturnType<typeof way>["disclosures"]>, "readers">;
+test("each way says, before the owner turns it on, what it gives, what it costs, what it needs and who can read it", async () => {
+  const words = (name: string) => ({
+    name,
+    address: `${name} gives an address that changes.`,
+    cost: `${name} is free and needs no account.`,
+    needs: `${name} needs nothing more.`,
+    readers: `${name} can read what passes through.`,
+    confirm: null,
+    support: `${name} technical details`,
+  });
   await withScreen({
     "/state": stateOf(null),
-    "/ways": waysOf(
-      way("first:session", "First", { disclosures: { ...disclosure, readers: { provider: true, others: [reader], metadata: [metadataReader] } } }),
-      way("second:session", "Second", { disclosures: { ...disclosure, readers: { provider: null, others: [], metadata: [] } } }),
-      way("third:session", "Third", { disclosures: { ...disclosure, readers: { provider: false, others: [], metadata: [] } } })
-    ),
+    "/ways": waysOf(way("first:session", "First", { words: words("First") }), way("second:session", "Second", { words: words("Second") })),
   }, async ({ container, count }) => {
     const rows = [...container.querySelectorAll("fieldset [aria-label^='Turn on']")].map((button) => button.parentElement?.textContent ?? "");
-    assert.match(rows[0]!, /Who can read your traffic: First;/u, "the way's own service is named");
-    assert.ok(rows[0]!.includes(reader));
-    assert.ok(rows[0]!.includes(metadataReader), "declared connection-detail readers remain visible too");
-    assert.match(rows[1]!, /Who can read your traffic: Not known/u);
-    assert.match(rows[2]!, /Who can read your traffic: No one else/u);
+    assert.ok(rows[0]!.includes("First gives an address that changes. First is free and needs no account. First needs nothing more. First can read what passes through."));
+    assert.ok(rows[1]!.includes("Second can read what passes through."));
+    assert.ok(!container.textContent!.includes("technical details"), "the technical text is only copied, never shown");
     assert.equal(count("/start"), 0);
   });
 });
@@ -286,6 +280,30 @@ test("an approval shows what it covers, and only Allow answers approve true", as
   });
   assert.deepEqual(answers.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: true }]);
   const declined = await answered(route, async ({ press }) => press("Don't allow"));
+  assert.deepEqual(declined.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: false }]);
+});
+
+test("a first turn-on asks its own question, and Turn on or Cancel answers it", async () => {
+  const route = needsYou({
+    kind: "approve",
+    reason: "first-time",
+    disclosures: {} as never,
+    words: { title: "Turn on a temporary address?", body: "DataConnect will get a public web address.", help: null, support: "Sends to the local app" },
+    facts: [{ id: "cost", label: "Cost", value: "Free", group: "g", affectsConsent: true, source: "s", asOf: null, known: true }],
+    target: "127.0.0.1:37807",
+    reach: "internet",
+    check: { vantage: "public" },
+  });
+  const answers = await answered(route, async ({ text, press, has, count }) => {
+    assert.match(text(), /Turn on a temporary address\?/u);
+    assert.match(text(), /DataConnect will get a public web address\./u);
+    assert.doesNotMatch(text(), /Cost: Free|Sends to|127\.0\.0\.1|Needs you|again/u);
+    assert.ok(has("Copy details for support") && !has("Allow"));
+    assert.equal(count("/answer"), 0, "nothing is approved without a click");
+    await press("Turn on");
+  });
+  assert.deepEqual(answers.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: true }]);
+  const declined = await answered(route, async ({ press }) => press("Cancel"));
   assert.deepEqual(declined.map((call) => call.body), [{ stepId: "step_1", stepRevision: "rev_1", generation: 3, approve: false }]);
 });
 

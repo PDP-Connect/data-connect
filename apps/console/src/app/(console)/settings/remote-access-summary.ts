@@ -6,7 +6,7 @@ import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import type { RouteSnapshot } from "@tnunamak/gozar";
 import type { LocalTimeOptions } from "./plain-text.ts";
 import { ERROR_MESSAGES, GENERIC_ERROR } from "./reachability-errors.ts";
-import { HEADLINE_DOWN, POSSIBLY_LIVE, remoteAccessView, type StateAnswer } from "./remote-access-view.ts";
+import { HEADLINE_DOWN, HEADLINE_TURNING_ON, POSSIBLY_LIVE, remoteAccessView, type StateAnswer } from "./remote-access-view.ts";
 import { type StayOnState, stayOnForDisplay, stayOnRowWords, stayOnWords } from "./stay-on-status.ts";
 
 const UTC_ENGLISH: LocalTimeOptions = { language: "en", zone: 0 };
@@ -31,6 +31,9 @@ export function remoteAccessWords(state: RemoteAccessSummaryState, now = Date.no
       return view.headline;
     case "on":
       return `${view.headline} · ${view.where}`;
+    case "needs-you":
+      // A first turn-on's confirmation is headed by its own question on the page; the row says Turning on.
+      return view.headline ?? HEADLINE_TURNING_ON;
     default:
       return view.headline;
   }

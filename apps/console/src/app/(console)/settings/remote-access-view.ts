@@ -8,8 +8,9 @@
 // Two rules live here and nowhere else:
 //   1. The library writes the words for a step, its progress and a route that is down (`words`); they are
 //      shown as given. This file adds words only for what the library does not say.
-//   2. Only an approval shows what an action will do (`facts`, the listener, who can reach it). A value,
-//      secret, choice, open or wait step shows its own words and nothing operational, whatever its facts hold.
+//   2. A way and its first turn-on show the library's plain words only; their technical text goes to "Copy details
+//      for support". A setup approval shows what it will do (`facts`); a value, secret, choice, open or wait step
+//      shows its own words and nothing operational, whatever its facts hold.
 import type { RouteExposure, RouteSnapshot, RouteStep, RouteWay } from "@tnunamak/gozar";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
 import { relativeTime } from "@pdpp/display/relative-time";
@@ -37,6 +38,8 @@ export const TURN_ON = "Turn on";
 export const TURN_OFF = "Turn off";
 export const ALLOW = "Allow";
 export const DONT_ALLOW = "Don't allow";
+export const CANCEL = "Cancel";
+export const COPY_DETAILS = "Copy details for support";
 export const OPEN_STEP_DONE = "Done";
 export const CONTINUE = "Continue";
 export const SAVE_SECRET = "Save";
@@ -83,9 +86,13 @@ export type WayRow = {
   /** Where the way reaches from, as a heading over the ways that share it. */
   heading: string;
   name: string;
-  description: string | null;
-  needs: string | null;
-  readers: string;
+  /**
+   * The way in the library's sentences, in this order: what you get, what it costs and whether it needs an account,
+   * what must already be on this computer, who can read what passes through. Shown as given; missing ones are left out.
+   */
+  sentences: string[];
+  /** The way's technical text, for "Copy details for support"; never shown on the page. */
+  support: string | null;
   /** Said under a way whose address can change, for an assistant that keeps the address it was given. */
   note: string | null;
 };
@@ -94,6 +101,14 @@ export type FactRow = { label: string; value: string };
 
 export type StepView = {
   kind: RouteStep["kind"];
+  /**
+   * The route's own approval, which turns the way on: a plain confirmation, answered with Turn on or Cancel. Its title
+   * and body are the library's words for a person; its facts are not shown. Not for an approval asked again because
+   * what the way states changed: that one shows its facts and is answered with Allow or Don't allow.
+   */
+  confirm: boolean;
+  /** The step's technical text, for "Copy details for support". */
+  support: string | null;
   title: string | null;
   body: string | null;
   help: string | null;
@@ -105,7 +120,7 @@ export type StepView = {
   link: string | null;
   /** The secret store was unavailable: nothing was saved. */
   blockedNote: string | null;
-  /** The next four are filled for an approval only. */
+  /** The next four are filled for a setup approval only. */
   facts: FactRow[];
   target: string | null;
   reach: string | null;
@@ -116,7 +131,8 @@ export type RemoteAccessView =
   | { screen: "unknown" }
   | { screen: "off"; headline: string; passwordMissing: boolean; possiblyLive: boolean; notice: string | null; guidance: string | null; ways: WayRow[]; turnOnLabel: string }
   | { screen: "starting"; headline: string; words: string | null }
-  | { screen: "needs-you"; headline: string; step: StepView | null }
+  /** `headline` is null while the step's own title heads the screen: a first turn-on's confirmation. */
+  | { screen: "needs-you"; headline: string | null; step: StepView | null }
   | {
       screen: "on";
       headline: string;
@@ -152,24 +168,17 @@ function factValue(fact: RouteStep["facts"][number]): string {
   return typeof value === "boolean" ? (value ? "Yes" : "No") : value === null ? "None" : String(value);
 }
 
-/** Who can read the traffic. `service` is the name of the way's own service, as the library gives it. */
-function trafficReaders(disclosures: RouteWay["disclosures"] | undefined, service: string | null): string {
-  const readers = disclosures?.readers;
-  if (!readers) return "Not known";
-  const names = [...(readers.provider === true ? [service ?? "The service that carries your address"] : []), ...readers.others];
-  const traffic = readers.provider === null
-    ? (names.length ? `${names.join("; ")}. Whether ${service ?? "the service that carries your address"} can read it is not known.` : "Not known")
-    : (names.length ? names.join("; ") : "No one else");
-  return readers.metadata.length
-    ? `${traffic}${traffic.endsWith(".") ? "" : "."} Connection details can be seen by: ${readers.metadata.join("; ")}`
-    : traffic;
-}
-
-/** One step, as the page draws it. Operational detail reaches the page only through an approval. `service`: the way's name. */
-export function stepView(step: RouteStep, service: string | null = null): StepView {
-  const approval = step.kind === "approve";
+/** One step, as the page draws it. Operational detail reaches the page only through a setup approval. */
+export function stepView(step: RouteStep): StepView {
+  // The route's own approval is the only step that carries what it discloses (`disclosures`); a setup approval never does.
+  // It is a plain confirmation, except when what the way states has changed since the owner approved it: then it shows
+  // the facts, so the owner can see what changed.
+  const confirm = step.kind === "approve" && step.disclosures !== undefined && step.reason !== "changed";
+  const approval = step.kind === "approve" && !confirm;
   return {
     kind: step.kind,
+    confirm,
+    support: text(step.words.support),
     title: text(step.words.title),
     body: text(step.words.body),
     help: text(step.words.help),
@@ -178,12 +187,7 @@ export function stepView(step: RouteStep, service: string | null = null): StepVi
     options: step.kind === "choice" ? (step.options ?? []).map(({ value, label }) => ({ value, label })) : [],
     link: safeLink(step.link),
     blockedNote: step.kind === "secret" && step.blocked ? ERROR_MESSAGES.secret_backend_unavailable! : null,
-    facts: approval
-      ? [
-          ...step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })),
-          ...(step.disclosures !== undefined ? [{ label: "Who can read your traffic", value: trafficReaders(step.disclosures, service) }] : []),
-        ]
-      : [],
+    facts: approval ? step.facts.map((fact) => ({ label: fact.label, value: factValue(fact) })) : [],
     target: approval ? text(step.target) : null,
     reach: approval ? place(step.reach) : null,
     checkedFrom: approval ? place(step.check?.vantage) : null,
@@ -219,9 +223,8 @@ function wayRow(way: ListedWay, assistant: ViewInput["assistant"]): WayRow {
     key: `${way.id}/${way.need}`,
     heading: way.need === "internet" ? WORKS_FROM_INTERNET : way.need === "tailnet" ? WORKS_ON_DEVICES : WORKS_ON_NETWORK,
     name: way.words.name,
-    description: text(way.words.description),
-    needs: text(way.words.needs),
-    readers: trafficReaders(way.disclosures, way.words.name),
+    sentences: [way.words.address, way.words.cost, way.words.needs, way.words.readers].flatMap((sentence) => text(sentence) ?? []),
+    support: text(way.words.support),
     note: forAssistant ? newAddressNote(assistant.name!) : null,
   };
 }
@@ -265,8 +268,13 @@ export function remoteAccessView(input: ViewInput): RemoteAccessView {
   switch (route?.status) {
     case "starting":
       return { screen: "starting", headline: HEADLINE_TURNING_ON, words: text(route.progress?.words) };
-    case "needs-you":
-      return { screen: "needs-you", headline: NEEDS_YOU, step: route.step ? stepView(route.step, route.way?.words.name ?? null) : null };
+    case "needs-you": {
+      const step = route.step ? stepView(route.step) : null;
+      // "Needs you" is for an address that was on and stopped; a first turn-on is still Turning on, and its
+      // confirmation is headed by its own question.
+      const headline = stayOnForDisplay(state)?.state === "needs-you" ? NEEDS_YOU : step?.confirm && step.title ? null : HEADLINE_TURNING_ON;
+      return { screen: "needs-you", headline, step };
+    }
     case "on": {
       const address = provenAddress(state, input.now);
       if (!address) {

@@ -120,24 +120,15 @@ async function bringUp(registryDir, facts) {
 		...(setupActions ? { setupActions } : {}),
 		embedding,
 		registryLineage: lineage,
+		// This host runs routes in the server itself (an attached route), as the server row of the real host does,
+		// and offers no session route: that one needs a detached controller process.
+		kinds: ["attached"],
 		acknowledge: async (request) => {
 			if (!route) throw new Error("not up yet");
 			return route.acknowledgeOrigin(request);
 		},
 	});
-	// This host runs routes in the server itself (an attached route), as the server row of the real host does,
-	// and offers no session route: that one needs a detached controller process.
-	const library = {
-		...world.library,
-		plan: Object.assign(
-			async (request) =>
-				(await world.library.plan(request)).filter(
-					(way) => way.kind === "attached",
-				),
-			{ diagnostics: world.library.plan.diagnostics },
-		),
-	};
-	route = new RemoteAccessRoute(library, {
+	route = new RemoteAccessRoute(world.library, {
 		gate: {
 			prepare: async () => {},
 			currentTarget: async () => `127.0.0.1:${rsPort}`,

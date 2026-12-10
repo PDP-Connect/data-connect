@@ -65,6 +65,7 @@ test("Turn on asks the library for the chosen way, with sign-in required, on the
   await world.route.start({ need: "internet", way: WAY });
   assert.deepEqual(world.last()!.request, {
     app: "dataconnect",
+    appName: "DataConnect",
     needs: { reach: "internet" },
     owner: "fixture-owner",
     port: 8765,
@@ -470,7 +471,8 @@ test("the one stay-on status, from the library's status object", () => {
     ["starting", snapshotOf({ intent: "on", status: "starting" }), { routeId: null, since: null, state: "returning" }],
     ["unconfirmed removal", snapshotOf({ status: "cleanup-unconfirmed" }), { routeId: null, state: "cleanup-unconfirmed" }],
     [
-      "a first approval",
+      // The address was on and stopped: it needs the owner before it can come back.
+      "a step for an address that was on",
       snapshotOf({ intent: "on", status: "needs-you", step: { kind: "approve", reason: "first-time" } as never }),
       { reason: "setup", routeId: null, state: "needs-you" },
     ],
@@ -502,6 +504,20 @@ test("the one stay-on status, from the library's status object", () => {
     ],
   ];
   for (const [label, snapshot, expected] of cases) assert.deepEqual(stayOnStatus(snapshot, memory), expected, label);
+  // A first turn-on that asks a step is the owner's own Turn on: nothing was on, so nothing "needs you" again.
+  const neverOn = { ...memory, lastOn: null };
+  for (const kind of ["approve", "value"] as const) {
+    assert.deepEqual(
+      stayOnStatus(snapshotOf({ intent: "on", status: "needs-you", step: { kind, reason: "first-time" } as never }), neverOn),
+      { routeId: null, state: "off" },
+      `a first turn-on's ${kind} step`
+    );
+  }
+  assert.deepEqual(
+    stayOnStatus(snapshotOf({ intent: "on", status: "needs-you", step: { kind: "approve", reason: "changed" } as never }), neverOn),
+    { reason: "approval-changed", routeId: null, state: "needs-you" },
+    "an approval asked again says so even before an address was seen"
+  );
   // Off since is never said while what may be reachable is unknown: the address may still work.
   for (const [label, snapshot] of [
     ["stopped retrying", snapshotOf({ down: { cause: "provider", retrying: false, since: "2026-12-09T01:00:00.000Z", words: "" }, exposure: "unknown", intent: "on", status: "down" })],
@@ -770,7 +786,7 @@ test("the address of the owner's own way answers the challenge from the moment t
 });
 
 test("what other programs are given is an https origin only, and the ways and steps pass through unchanged", async (t) => {
-  const listed = wayOf(WAY, { facts: [{ id: "cost", label: "Cost", value: "paid" }], words: { description: "A way with a cost.", name: "Paid way", needs: "An account" } });
+  const listed = wayOf(WAY, { facts: [{ id: "cost", label: "Cost", value: "paid" }], words: { name: "Paid way", address: "You get an address that stays the same.", cost: "It costs money.", needs: "An account", readers: "The paid service can read it.", confirm: null, support: "Paid way details" } });
   const world = routeOver(t, { ways: (reach) => (reach === "internet" ? [listed] : []) });
   await world.route.boot();
   assert.deepEqual((await world.route.ways()).ways, [{ ...listed, need: "internet" }], "every fact the library lists reaches the page as it is");

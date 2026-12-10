@@ -15,7 +15,7 @@ import {
 // expect timeout is a scheduling guess that fails on a loaded machine.
 const ROUTE_ROUND_TRIP_MS = 30_000
 
-test("a way that needs a value asks for it, shows what Allow does, then turns on and off", async ({
+test("a way that needs a value asks for it, asks to turn on, then turns on and off", async ({
   page,
 }) => {
   const { plan } = await ownedReachabilityPlan()
@@ -37,25 +37,18 @@ test("a way that needs a value asks for it, shows what Allow does, then turns on
   await value.getByLabel("Label", { exact: true }).fill("Workshop")
   await value.getByRole("button", { name: "Continue", exact: true }).click()
 
-  // Then the approval: what it will do, before anything is opened. Nothing is on yet.
+  // Then the first turn-on: a plain confirmation, Turn on or Cancel, with its technical text one copy away. Nothing
+  // is on yet.
   const approval = stepCard(surface)
   await expect(
-    approval.getByText(
-      `Publish dataconnect at a public HTTPS address through ${plan.wayName}`,
-      { exact: true }
-    )
+    approval.getByRole("button", { name: "Cancel", exact: true })
   ).toBeVisible({ timeout: ROUTE_ROUND_TRIP_MS })
-  await expect(approval.getByRole("term").filter({ hasText: "Sends to:" })).toBeVisible()
-  await expect(approval.getByText(/^127\.0\.0\.1:\d+$/)).toBeVisible()
-  await expect(approval.getByText("Reachable from:")).toBeVisible()
-  await expect(approval.getByText("The internet", { exact: true })).toBeVisible()
-  await expect(approval.getByText("Checked from:")).toBeVisible()
-  await expect(approval.getByText("This computer", { exact: true })).toBeVisible()
   await expect(
-    approval.getByRole("button", { name: "Don't allow", exact: true })
+    approval.getByRole("button", { name: "Copy details for support", exact: true })
   ).toBeVisible()
+  await expect(approval.getByText(/127\.0\.0\.1/)).toHaveCount(0)
   await expect(onCard(surface)).toHaveCount(0)
-  await approval.getByRole("button", { name: "Allow", exact: true }).click()
+  await approval.getByRole("button", { name: "Turn on", exact: true }).click()
 
   // On, with the address. The fixture checks it from this computer, and the page says so.
   const on = onCard(surface)

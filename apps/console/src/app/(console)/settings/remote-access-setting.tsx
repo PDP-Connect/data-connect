@@ -22,6 +22,7 @@ import { usePersonDate } from "../history/person-date-context.tsx";
 import { enumLabel } from "../lib/enum-labels.ts";
 import { readSameWifiPauseReason } from "../lib/same-wifi-paused.ts";
 import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.ts";
+import { CopyButton } from "./diagnostics.tsx";
 import {
   Diagnostics,
   DiagnosticsContext,
@@ -45,6 +46,7 @@ import { type GivenAnswer, StepCard } from "./remote-access-step-card.tsx";
 import {
   answerFor,
   CHECK_AGAIN,
+  COPY_DETAILS,
   CHOOSE_A_WAY,
   NO_WAYS,
   pollDelay,
@@ -115,10 +117,13 @@ function WaysList({ ways, label, disabled, onTurnOn, onCheckAgain }: { ways: Way
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="grid gap-1">
               <p className="rr-g-text-body font-medium">{way.name}</p>
-              {way.description ? <p className="rr-g-text-body text-muted-foreground">{way.description}</p> : null}
-              {way.needs ? <p className="rr-g-text-body text-muted-foreground">{way.needs}</p> : null}
-              <p className="rr-g-text-body text-muted-foreground [overflow-wrap:anywhere]">Who can read your traffic: {way.readers}</p>
+              {way.sentences.length ? <p className="rr-g-text-body text-muted-foreground">{way.sentences.join(" ")}</p> : null}
               {way.note ? <p className="rr-g-text-body text-muted-foreground">{way.note}</p> : null}
+              {way.support ? (
+                <div>
+                  <CopyButton label={COPY_DETAILS} text={way.support} />
+                </div>
+              ) : null}
             </div>
             <Button aria-label={`${label} ${way.name}`} disabled={disabled} onClick={() => onTurnOn(way)} tone="filled" type="button">
               {label}
@@ -464,8 +469,8 @@ export function RemoteAccessSetting({
         );
       case "needs-you":
         return (
-          <section aria-label={NEEDS_YOU} className="grid gap-3">
-            <StatusRow headline={view.headline} />
+          <section aria-label={view.headline ?? view.step?.title ?? NEEDS_YOU} className="grid gap-3">
+            {view.headline ? <StatusRow headline={view.headline} /> : null}
             {view.step && step ? (
               <StepCard busy={waiting} key={step.id} onAnswer={(given) => answerStep(step, given)} step={view.step} />
             ) : null}

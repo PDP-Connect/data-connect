@@ -30,10 +30,12 @@ export async function stayOnWorld(input: {
   pollMs?: number;
   /** Who keeps this registry's configuration: two releases of one app share it, so the later one may remove what the earlier left. */
   registryLineage?: { id: string; replaces: string[] };
+  /** How the fake provider can run a route. The library lists one way per provider, so a host that runs only one kind asks for that kind. */
+  kinds?: ("attached" | "session")[];
 }) {
   const registry = await fakeRegistry({
     id: FIXTURE_WAY,
-    kinds: ["attached", "session"],
+    kinds: input.kinds ?? ["attached", "session"],
     reach: "internet",
     transport: "https",
     protocols: [],

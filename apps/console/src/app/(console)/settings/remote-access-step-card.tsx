@@ -4,21 +4,25 @@
 //
 // The one step the relay library asks the owner for, drawn from its view (remote-access-view.ts). One
 // card per kind of step. Nothing here decides what a step may show: the view hands over operational detail
-// for an approval only, and this card draws what it is given. The card answers only when the owner presses
-// a button, and an approval is answered `approve: true` by Allow alone.
+// for a setup approval only, and this card draws what it is given. The card answers only when the owner presses
+// a button, and an approval is answered `approve: true` by Allow, or by Turn on for the route's own confirmation, alone.
 import { Input } from "@pdpp/operator-ui/ui/input";
 import { useRef, useState } from "react";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Field } from "../components/field.tsx";
 import { OpenExternalLink } from "../components/open-external-link.tsx";
+import { CopyButton } from "./diagnostics.tsx";
 import {
   ALLOW,
+  CANCEL,
   CONTINUE,
+  COPY_DETAILS,
   DONT_ALLOW,
   OPEN_STEP_DONE,
   SAVE_SECRET,
   PASTE_HINT,
   type StepView,
+  TURN_ON,
   VALUE_PLACEHOLDER,
   valueProblem,
 } from "./remote-access-view.ts";
@@ -59,7 +63,7 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
   const typed = input.trim() !== "";
   return (
     <section aria-label="Remote access step" className="rr-g-stack">
-      {step.title ? <h3 className="pdpp-label">{step.title}</h3> : null}
+      {step.title ? step.confirm ? <h2 className="rr-g-text-body font-medium">{step.title}</h2> : <h3 className="pdpp-label">{step.title}</h3> : null}
       {step.body ? <p className="rr-g-text-body">{step.body}</p> : null}
       {step.help ? <p className="rr-g-text-body text-muted-foreground">{step.help}</p> : null}
       {step.blockedNote && !step.help ? (
@@ -67,7 +71,17 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
           {step.blockedNote}
         </p>
       ) : null}
-      {step.kind === "approve" ? (
+      {step.confirm ? (
+        <div className="rr-g-buttons">
+          <Button disabled={busy} onClick={() => void send({ approve: true })} tone="filled" type="button">
+            {TURN_ON}
+          </Button>
+          <Button disabled={busy} onClick={() => void send({ approve: false })} tone="outlined" type="button">
+            {CANCEL}
+          </Button>
+        </div>
+      ) : null}
+      {step.kind === "approve" && !step.confirm ? (
         <>
           <Disclosure rows={step.facts} />
           <Disclosure
@@ -139,6 +153,11 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
             </Button>
           </div>
         </>
+      ) : null}
+      {step.support ? (
+        <div>
+          <CopyButton label={COPY_DETAILS} text={step.support} />
+        </div>
       ) : null}
       {step.kind === "open" ? (
         <div className="rr-g-buttons">
