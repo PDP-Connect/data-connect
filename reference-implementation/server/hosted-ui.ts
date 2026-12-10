@@ -21,7 +21,7 @@
 
 import { readFileSync } from "node:fs";
 import { NEW_PASSWORD_HINT, NEW_PASSWORD_MIN_LENGTH } from "@pdpp/display/new-password";
-import { HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
+import { HOSTED_UI_FONTS, HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
 
 import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
 import { NAV_BRAND_MARK } from "../vendor/brand-react/src/approval-marks.ts";
@@ -1477,6 +1477,7 @@ export function renderHostedDocument({
 }: HostedDocumentArgs): string {
   const safeTitle = escapeHtml(title);
   const safeThemeChoice = normalizeHostedThemeChoice(themeChoice);
+  const regularFont = HOSTED_UI_FONTS.find(font => font.style === "normal");
   // The mark is an inline SVG with hardcoded fills, not CSS-token-driven, so
   // it can't react to `system` at paint time the way the token sheet does.
   // Only an explicit `dark` choice gets the night palette; `system` and
@@ -1490,6 +1491,7 @@ export function renderHostedDocument({
 <meta name="robots" content="noindex" />
 <title>${safeTitle}</title>
 <link rel="stylesheet" href="${HOSTED_UI_CSS_PATH}" />
+${regularFont ? `<link rel="preload" href="${regularFont.url}" as="font" type="font/ttf" crossorigin="anonymous" />` : ""}
 </head>
 <body ${HOSTED_UI_BRAND_MARKER}>
 <main class="hosted-ui-page${consoleStyle ? " hosted-ui-console-page" : ""}" aria-labelledby="hosted-ui-page-title">
