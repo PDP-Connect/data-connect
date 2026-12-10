@@ -106,7 +106,7 @@ test("an approval names who can read the traffic, with the way's own name; no ot
   assert.equal(value.facts.some((fact) => fact.label === "Who can read your traffic"), false, "only an approval shows who can read");
 });
 
-test("a way's row says who can read in the library's words for a person, and names the way once", () => {
+test("a way's row says who can read in the library's words for a person, and shows the name and description the library gives", () => {
   const disclosures = {
     address: { canChange: false, conditions: [], ports: null, scope: "the owner-managed origin", stability: "stable" as const },
     cost: { kind: "free" as const, summary: "Free here." },

@@ -8,7 +8,7 @@
  * `person`; the server passes them on unchanged.
  */
 export const approvedWayWords = {
-  "localhost-run": { title: "Temporary address", line: "Free. No account. For a quick test only: the address can stop working within minutes.", sentenceName: "the temporary address", reader: "The service that provides the temporary address" },
+  "localhost-run": { title: "Temporary address", line: "Free. No account. For a quick test only: pages load slowly, and the address can change or stop working within minutes.", sentenceName: "the temporary address", reader: "The service that provides the temporary address" },
   "tailscale-funnel": { title: "Tailscale · public address", line: "Free account. Keeps the same address.", sentenceName: "Tailscale", reader: "Only this computer" },
   "own-address": { title: "Your own address", line: "Needs a web address you already use.", sentenceName: "your own address", reader: "The server behind your address" },
   "cloudflare-named": { title: "Cloudflare", line: "Needs a domain you own, set up with Cloudflare.", sentenceName: "Cloudflare", reader: "Cloudflare" },
