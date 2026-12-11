@@ -2932,15 +2932,52 @@ async function maintainRecordIndexesWithinPermit(
         assertCurrentStorageGeneration(generation);
         // Match repair's instance -> publication -> derived DML order, including deletes.
         await lockConnectorManifestPublication(client, connectorId);
-        const current = await client.query<{ version: string | number; deleted: boolean }>(
-          `SELECT version, deleted FROM records
-          WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
-          FOR UPDATE`,
-          [connectorInstanceId, stream, recordKey]
+        // Reuse the existing locked read to capture an exact next prefix.
+        // The ordered lane can publish that prefix even if later, distinct
+        // canonical records committed already; startup still sees their debt.
+        const current = await client.query<{
+          version: string;
+          deleted: boolean;
+          verifiedVersion: string | null;
+          verifiedDirtyRevision: string | null;
+          scopeVersion: string | null;
+          scopeDirtyRevision: string | null;
+        }>(
+          `SELECT r.version::text AS version, r.deleted, carry.*
+             FROM records r
+             LEFT JOIN LATERAL (
+               SELECT r.version::text AS "verifiedVersion",
+                      (m.verified_dirty_revision + 1)::text AS "verifiedDirtyRevision",
+                      v.max_version::text AS "scopeVersion", d.revision::text AS "scopeDirtyRevision"
+                 FROM semantic_search_meta m
+                 JOIN version_counter v USING (connector_instance_id, stream)
+                 JOIN search_index_dirty d USING (connector_instance_id, stream)
+                WHERE $4::boolean AND m.connector_instance_id = r.connector_instance_id AND m.stream = r.stream
+                  AND m.verified_through_version = r.version - 1
+                  AND m.verified_dirty_revision >= 0 AND m.verified_dirty_revision < d.revision
+                  AND v.max_version >= r.version AND d.needs_full_check = 0
+                  AND d.revision - m.verified_dirty_revision = v.max_version - m.verified_through_version
+                  AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress s
+                                  WHERE s.connector_instance_id = r.connector_instance_id AND s.stream = r.stream)
+                FOR UPDATE OF m
+             ) carry ON TRUE
+            WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.record_key = $3
+            FOR UPDATE OF r`,
+          [connectorInstanceId, stream, recordKey, op !== "delete" && !!computedSemantic && Number.isSafeInteger(expectedVersion)]
         );
-        if (!isRecordStillCurrent(current.rows[0], expectedVersion, op)) {
+        const selected = current.rows[0];
+        if (!isRecordStillCurrent(selected, expectedVersion, op)) {
           return;
         }
+        const startupProof = selected?.verifiedVersion === String(expectedVersion) &&
+          selected.verifiedDirtyRevision !== null && selected.scopeVersion !== null && selected.scopeDirtyRevision !== null
+          ? {
+              verifiedVersion: selected.verifiedVersion,
+              verifiedDirtyRevision: selected.verifiedDirtyRevision,
+              scopeVersion: selected.scopeVersion,
+              scopeDirtyRevision: selected.scopeDirtyRevision,
+            }
+          : undefined;
         if (op === "delete") {
           await lexicalModule.applyLexicalDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
           await semanticModule.applySemanticDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
@@ -2962,6 +2999,7 @@ async function maintainRecordIndexesWithinPermit(
             connectorInstanceId,
             recordKey,
             stream,
+            startupProof,
           });
         }
       },
