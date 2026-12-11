@@ -362,42 +362,6 @@ function isSemanticHnswIndexUsable(shape: SemanticHnswIndexShape | null, expecte
   );
 }
 
-/**
- * Name the first field that makes an existing index unusable, so the drop log
- * says why the index is being rebuilt instead of only that it was.
- */
-function describeSemanticHnswIndexMismatch(shape: SemanticHnswIndexShape, expectedPredicate: string): string {
-  if (!shape.valid) {
-    return "not valid";
-  }
-  if (!shape.ready) {
-    return "not ready";
-  }
-  if (shape.accessMethod !== "hnsw") {
-    return `access method ${shape.accessMethod || "unknown"}, expected hnsw`;
-  }
-  if (shape.tableName !== "semantic_search_blob") {
-    return `table ${shape.tableName || "unknown"}, expected semantic_search_blob`;
-  }
-  if (shape.keyColumnCount !== 1 || shape.totalColumnCount !== 1) {
-    return `${shape.totalColumnCount} indexed columns, expected 1`;
-  }
-  if (shape.operatorClass !== SEMANTIC_HNSW_CANONICAL_OPERATOR_CLASS) {
-    return `operator class ${shape.operatorClass ?? "none"}, expected ${SEMANTIC_HNSW_CANONICAL_OPERATOR_CLASS}`;
-  }
-  if (shape.indexExpression !== SEMANTIC_HNSW_CANONICAL_EXPRESSION) {
-    return `expression ${shape.indexExpression ?? "none"}, expected ${SEMANTIC_HNSW_CANONICAL_EXPRESSION}`;
-  }
-  if (shape.indexPredicate !== expectedPredicate) {
-    return `predicate ${shape.indexPredicate ?? "none"}, expected ${expectedPredicate}`;
-  }
-  return "definition mismatch";
-}
-
-/** Required partial predicate for the global (all-connectors) HNSW index. */
-function semanticGlobalHnswPredicate(): string {
-  return SEMANTIC_HNSW_DIMENSION_PREDICATE;
-}
 
 /**
  * Required partial predicate for one hot-source HNSW index. `pg_get_expr`
@@ -560,7 +524,7 @@ const POSTGRES_SEMANTIC_HNSW_BUILD_LOCK_TIMEOUT_MS = 15_000;
 const RECORDS_BLOB_SEARCH_INDEX_LOCK_ID = "8022352479012001";
 const POSTGRES_DIRECT_PRIORITY_IN = /^CHECK \(\(?priority_class IN \([^)]*\)\)?\)$/i;
 const POSTGRES_DIRECT_PRIORITY_ANY = /^CHECK \(\(?priority_class = ANY \(ARRAY\[[^\]]*\]\)\)?\)$/i;
-const POSTGRES_WORK_MEM_LITERAL = /^\d+(kB|MB|GB)$/;
+
 const POSTGRES_INDEX_NAME = /^[a-z][a-z0-9_]*$/;
 
 export function resolvePostgresSemanticHnswBuildTimeoutMs({ env = process.env }: { env?: NodeJS.ProcessEnv } = {}) {
@@ -2046,7 +2010,7 @@ export async function closePostgresStorage() {
   semanticIterativeScanSupported = false;
   // The verified-index cache describes the database being closed, not whatever
   // database a later initPostgresStorage() attaches.
-  semanticGlobalHnswVerifiedUsable = false;
+  semanticInstanceHnswVerifiedUsable.clear();
   readPathIndexValidity.clear();
   resetReadPathIndexProbe();
   lexicalPgSearchAvailability = "unavailable";
@@ -5480,56 +5444,48 @@ async function setSemanticHnswStatementTimeout(client: PoolClient, deadline: num
   await client.query(`SET statement_timeout = ${remainingMs}`);
 }
 
-async function ensureSemanticEmbeddingHnswIndex(client: PoolClient, log: StorageLog, deadline: number): Promise<void> {
-  const existing = await client.query(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [SEMANTIC_HNSW_INDEX_NAME]);
-  const shape = readSemanticHnswIndexShape(existing.rows[0]);
-  if (isSemanticHnswIndexUsable(shape, semanticGlobalHnswPredicate())) {
+async function retireGlobalSemanticEmbeddingHnswIndex(client: PoolClient, log: StorageLog, deadline: number): Promise<void> {
+  await setSemanticHnswStatementTimeout(client, deadline);
+  const current = await client.query(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [SEMANTIC_HNSW_INDEX_NAME]);
+  const global = readSemanticHnswIndexShape(current.rows[0]);
+  if (!global) return; // A fresh database never builds the global index, or pays for this inventory.
+  if (global.tableName !== "semantic_search_blob") {
+    throw new Error("global semantic index name belongs to another table; left unchanged");
+  }
+  if (process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS?.trim() === "0") {
+    log("[PDPP] Semantic index maintenance: kept global index because the per-connection builder is disabled");
     return;
   }
-  // The index is about to be absent or replaced; searches must fall back to
-  // the exact scoped scan until a rebuilt index is verified canonical again.
-  semanticGlobalHnswVerifiedUsable = false;
-  if (shape !== null) {
-    log(
-      `[PDPP] Semantic index maintenance: dropping unusable HNSW index ${SEMANTIC_HNSW_INDEX_NAME} (${describeSemanticHnswIndexMismatch(shape, semanticGlobalHnswPredicate())})`
-    );
+
+  const inventory = () => client.query<{ connector_instance_id: string }>(
+    `SELECT connector_instance_id FROM semantic_search_blob
+      WHERE vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}
+      GROUP BY connector_instance_id HAVING COUNT(*) >= $1::bigint
+      ORDER BY connector_instance_id`,
+    [semanticHotHnswMinRows()]
+  );
+  // The builder uses a retention estimate. Retire only after an exact vector
+  // inventory check, not because the estimate and build receipts looked good.
+  await setSemanticHnswStatementTimeout(client, deadline);
+  const before = (await inventory()).rows.map((row) => row.connector_instance_id);
+  await before.reduce(async (previous, instance) => {
+    await previous;
     await setSemanticHnswStatementTimeout(client, deadline);
-    await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(SEMANTIC_HNSW_INDEX_NAME)}`);
+    const predicate = semanticHotHnswPredicate(instance);
+    const indexes = await client.query(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
+    if (!indexes.rows.some((row) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(row), predicate))) {
+      throw new Error("kept global semantic index because an eligible connection lacks a verified partial");
+    }
+  }, Promise.resolve());
+  await setSemanticHnswStatementTimeout(client, deadline);
+  const after = (await inventory()).rows.map((row) => row.connector_instance_id);
+  if (before.length !== after.length || before.some((instance, offset) => instance !== after[offset])) {
+    throw new Error("kept global semantic index because eligible connections changed during verification");
   }
 
-  // HNSW builds want the graph in maintenance_work_mem; the Postgres default
-  // (64MB) forces a much slower build at the live table size. SET values
-  // cannot be bound parameters; the value is validated against a strict
-  // size-literal pattern before interpolation.
-  const workMem = process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM || "256MB";
-  const workMemValid = POSTGRES_WORK_MEM_LITERAL.test(workMem);
-  try {
-    if (workMemValid) {
-      await client.query(`SET maintenance_work_mem = '${workMem}'`);
-    }
-    // Parallel HNSW builds allocate dynamic shared memory proportional to
-    // maintenance_work_mem; containerized Postgres commonly runs with the 64MB
-    // /dev/shm default. Build serially so this optional job is safe in the
-    // smallest supported container.
-    await client.query("SET max_parallel_maintenance_workers = 0");
-    log(
-      `[PDPP] Semantic index maintenance: building HNSW index ${SEMANTIC_HNSW_INDEX_NAME} (cosine, ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS} dims${workMemValid ? `, maintenance_work_mem=${workMem}` : ""}, serial build)`
-    );
-    const startedAt = Date.now();
-    await setSemanticHnswStatementTimeout(client, deadline);
-    await client.query(
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${SEMANTIC_HNSW_INDEX_NAME}
-         ON semantic_search_blob
-         USING hnsw ((embedding::vector(${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})) vector_cosine_ops)
-         WHERE (vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})`
-    );
-    log(`[PDPP] Semantic index maintenance: HNSW index ready in ${Math.round((Date.now() - startedAt) / 1000)}s`);
-  } finally {
-    await client.query("RESET max_parallel_maintenance_workers").catch(() => undefined);
-    if (workMemValid) {
-      await client.query("RESET maintenance_work_mem").catch(() => undefined);
-    }
-  }
+  await setSemanticHnswStatementTimeout(client, deadline);
+  await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(SEMANTIC_HNSW_INDEX_NAME)}`);
+  log(`[PDPP] Semantic index maintenance: retired the global index after verifying ${after.length} connection indexes`);
 }
 
 function sqlIdentifier(value: string): string {
@@ -5743,8 +5699,10 @@ export async function runPostgresSemanticHnswMaintenance({
     await client.query(`SET statement_timeout = ${timeoutMs}`);
     sessionSettingsApplied = true;
     await client.query(`SET lock_timeout = ${POSTGRES_SEMANTIC_HNSW_BUILD_LOCK_TIMEOUT_MS}`);
-    await ensureSemanticEmbeddingHnswIndex(client, log, deadline);
+    const vectorTable = await client.query("SELECT to_regclass('semantic_search_blob') IS NOT NULL AS available");
+    if (vectorTable.rows[0]?.available !== true) throw new Error("relation semantic_search_blob does not exist");
     await ensureSemanticHotHnswIndexes(scope, client, log, deadline);
+    await retireGlobalSemanticEmbeddingHnswIndex(client, log, deadline);
     await updateSemanticHnswBuildState(client, {
       completedAt: new Date().toISOString(),
       lastError: null,
@@ -5772,47 +5730,15 @@ export async function runPostgresSemanticHnswMaintenance({
 }
 
 /**
- * Whether the global semantic HNSW index is present in the catalog with the
- * canonical shape. The search path uses this to decide whether it may take the
- * bounded ANN candidate window; while the answer is false it must stay on the
- * exact scoped scan, which is slower but cannot under-return.
- *
- * Only the positive answer is cached. A verified-canonical index is dropped
- * only by this module's own maintenance (which clears the cache), so caching
- * `true` cannot outlive the index. A negative answer is never cached, so a
- * search issued while the builder is still running picks the index up on the
- * first call after the build commits.
+ * Positive cache for isPostgresSemanticInstanceHnswUsable. A verified partial
+ * is dropped only by this module's maintenance, so caching `true` cannot
+ * outlive the index; a negative answer is never cached, so a search issued
+ * while the builder runs picks the index up after the build commits.
  */
-let semanticGlobalHnswVerifiedUsable = false;
-
-// Like the global flag: once a connection's partial is verified usable it stays so for this process.
 const semanticInstanceHnswVerifiedUsable = new Set<string>();
 
 export function __resetPostgresSemanticHnswReadinessCacheForTest(): void {
-  semanticGlobalHnswVerifiedUsable = false;
   semanticInstanceHnswVerifiedUsable.clear();
-}
-
-export async function isPostgresSemanticGlobalHnswUsable(): Promise<boolean> {
-  if (!isPostgresStorageBackend()) {
-    return false;
-  }
-  if (semanticGlobalHnswVerifiedUsable) {
-    return true;
-  }
-  try {
-    const existing = await postgresQuery(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [SEMANTIC_HNSW_INDEX_NAME]);
-    const usable = isSemanticHnswIndexUsable(
-      readSemanticHnswIndexShape(existing.rows[0] as Record<string, unknown> | undefined),
-      semanticGlobalHnswPredicate()
-    );
-    semanticGlobalHnswVerifiedUsable = usable;
-    return usable;
-  } catch {
-    // A catalog read failure must not upgrade the read path to the
-    // possibly-truncating candidate window.
-    return false;
-  }
 }
 
 /** A same-dimension, ready partial for this exact connection, even with no global index. */
