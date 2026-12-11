@@ -636,7 +636,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     viewerCanSeeServerChecks: input.viewerCanSeeServerChecks === true,
     olderNeeds: olderSourceCount + olderApprovalCount > 0
       ? [
-          ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0, language) }] : []),
+          ...(olderSourceCount > 0 ? [{ href: `${input.hrefs.sources}#older-source-needs`, line: homeWaitingLongLine(olderSourceCount, 0, language) }] : []),
           ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount, language) }] : []),
         ]
       : null,

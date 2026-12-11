@@ -49,6 +49,13 @@ test("single-colour SVG marks are masked while multi-colour marks stay full colo
   assert.match(tiledMark, /fill="#fff"/i);
 });
 
+test("one connector tile distinguishes the subject from a compact list", () => {
+  const subject = renderToStaticMarkup(createElement(ConnectorMark, { connectorId: "tile-test", name: "Subject", tileSize: "subject" }));
+  const list = renderToStaticMarkup(createElement(ConnectorMark, { connectorId: "tile-test", name: "List" }));
+  assert.match(subject, /pdpp-connector-icon--subject/);
+  assert.match(list, /pdpp-connector-icon--list/);
+});
+
 test("a mark whose artwork reaches its edge is drawn whole, not cut by the mark's own box", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../../../../../../reference-implementation/vendor/brand-react/src/connector-icon.css", import.meta.url), "utf8");

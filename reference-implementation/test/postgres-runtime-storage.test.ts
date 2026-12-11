@@ -2456,6 +2456,7 @@ if (POSTGRES_URL) {
     const list = (instance: string, limit: number) =>
       postgresListSpineCorrelations("run", { connectorInstanceId: instance, limit, sourceId: connectorId, sourceKind: "connector", subjectId: "owner_local" });
     const listStatements: string[] = [];
+    const scans: { sql: string; params: unknown[] }[] = [];
     const original = pool.query.bind(pool);
 
     try {
@@ -2474,7 +2475,10 @@ if (POSTGRES_URL) {
 
       let capturing = false;
       (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
-        if (capturing && typeof args[0] === "string" && /^(WITH batch AS|SELECT run_id AS id)/.test(args[0].trim())) listStatements.push(args[0]);
+        if (capturing && typeof args[0] === "string" && /^(WITH batch AS|SELECT run_id AS id)/.test(args[0].trim())) {
+          listStatements.push(args[0]);
+          if (args[0].trim().startsWith("WITH batch AS")) scans.push({ params: args[1] as unknown[], sql: args[0] });
+        }
         return (original as (...a: unknown[]) => unknown)(...args);
       };
       for (const limit of [1, 5]) {
@@ -2494,6 +2498,24 @@ if (POSTGRES_URL) {
         listStatements.every((sql) => !sql.includes("people viewer")),
         "the connection's runs are read without the owner predicate on each row"
       );
+      // The scan reads newest-first inside the connection, so a wider scan costs its width, not the connection's whole
+      // history or every other connection of the same connector.
+      await postgresQuery("ANALYZE spine_events", []);
+      const scan = scans[0];
+      assert.ok(scan, "the connection's newest runs came from a newest-first scan");
+      // The test table is small enough that reading it whole always wins; rule that out so the plan shows the index choice.
+      const client = await pool.connect();
+      let plan: string;
+      try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL enable_seqscan = off");
+        await client.query("SET LOCAL enable_bitmapscan = off");
+        plan = JSON.stringify((await client.query(`EXPLAIN (FORMAT JSON) ${scan.sql}`, scan.params)).rows);
+        await client.query("ROLLBACK");
+      } finally {
+        client.release();
+      }
+      assert.match(plan, /idx_pg_spine_events_instance_run_recent/, `the scan walks the connection's newest-first index: ${plan.replace(/\s+/g, " ").slice(0, 1500)}`);
 
       // Another person's connection: no runs, as the full aggregate says.
       assert.deepEqual(await oracle(theirs, 5), []);

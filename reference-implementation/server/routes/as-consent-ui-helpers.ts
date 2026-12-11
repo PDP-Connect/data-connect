@@ -77,7 +77,6 @@ import {
   approvalSourceMatchWords,
   approvalSourceSearchFrom,
   approvalSourceWords,
-  approvalTypeCount,
   approvalTypeCountWords,
   approvalTypePreview,
   dataSourceIcon,

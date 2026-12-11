@@ -56,7 +56,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
         action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}
         className={!isSimpleLink && action ? "rr-g-add-way" : undefined}
         href={isSimpleLink ? action.href : undefined}
-        mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
+        mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} tileSize="subject" />}
         name={shownName}
         prefetch={false}
         second={way || method || matchedWay || extraLabel || accountCount > 0 || isUncheckedDefinition(row.definition?.origin) ? (

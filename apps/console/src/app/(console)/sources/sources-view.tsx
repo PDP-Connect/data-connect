@@ -3,6 +3,7 @@
 
 "use client";
 
+import { formatRelative } from "@pdpp/display";
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { recordsKept } from "@pdpp/display/standing-words";
 import { usePersonDate } from "../history/person-date-context.tsx";
@@ -16,7 +17,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, useActionState, useCallback, useState, useTransition } from "react";
+import { Suspense, useActionState, useCallback, useEffect, useState, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RevokeConnectionFailure } from "./[connector]/actions.ts";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
@@ -27,7 +28,7 @@ import { CONTINUE_SETUP_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_LABEL } from "./sour
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
-import { buildDuplicateSourceReview, filterSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems } from "./sources-view-model.ts";
+import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, type SourceListSort } from "./sources-view-model.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
 import "./sources-view.css";
@@ -70,6 +71,14 @@ export function SourcesView({
 }: SourcesViewProps) {
   const { language } = usePersonDate();
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState<SourceListSort>("name");
+  useEffect(() => {
+    try { if (localStorage.getItem("data-sources-sort") === "last-synced") setSort("last-synced"); } catch { /* a blocked preference does not block the list */ }
+  }, []);
+  const changeSort = (value: SourceListSort) => {
+    setSort(value);
+    try { localStorage.setItem("data-sources-sort", value); } catch { /* the choice still works in this session */ }
+  };
   const instances = incomingInstances.filter((instance) => !instance.setupFailed);
   const setupAttempts = instances.filter((instance) => instance.setupUnfinished && !instance.archived);
   const archived = instances.filter((instance) => instance.archived && !instance.setupUnfinished);
@@ -91,8 +100,9 @@ export function SourcesView({
   }
 
   const rowProps: RowProps = { interactive, reactivateAction, resumeAction, resumeScheduleAction, revokeAction, runNowAction };
-  const needsRows = filteredRows.filter(instance => instance.statusWords.needsYou);
-  const otherRows = filteredRows.filter(instance => !instance.statusWords.needsYou);
+  const groups = groupSourcesForList(filteredRows, sort);
+  const older = groups.needs.filter((instance) => instance.listSync?.olderNeed);
+  const recent = groups.needs.filter((instance) => !instance.listSync?.olderNeed);
 
   return (
     <>
@@ -117,22 +127,32 @@ export function SourcesView({
         ) : null}
 
 
-        {needsRows.length > 0 ? (
-          <NeedsYou entries={sourceNeedsEntries(needsRows, !!query, rowProps)} label={sourcesNeedsLabel(pagingInPlay ? null : needsRows.length)} />
-        ) : null}
-        {otherRows.length > 0 || (needsRows.length === 0 && (setupAttempts.length === 0 || !!query) && !(onlyDisconnected && !query)) ? (
-          <RowGroup>
-            <ul className="rr-s-list">
-              {otherRows.map((instance) => (
-                <SourceRow instance={instance} key={instance.id} {...rowProps} />
-              ))}
-              {otherRows.length === 0 && needsRows.length === 0 && (setupAttempts.length === 0 || !!query) ? (
-                <li className="rr-s-no-results">
-                  {query ? "No data sources match. Clear the filter to see them." : "No data sources on this page."}
-                </li>
-              ) : null}
-            </ul>
-          </RowGroup>
+        {recent.length > 0 ? <NeedsYou entries={sourceNeedsEntries(recent, !!query, rowProps)} label={sourcesNeedsLabel(pagingInPlay ? null : recent.length)} /> : null}
+        <div id="older-source-needs">
+          {older.length > 0 ? <NeedsYou
+            entries={sourceNeedsEntries(older, !!query, rowProps)}
+            label={recent.length > 0 ? "Waiting more than a week" : sourcesNeedsLabel(pagingInPlay ? null : older.length)}
+          /> : null}
+        </div>
+          {groups.running.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
+        </ul></RowGroup> : null}
+        {groups.manual.length > 0 ? <RowGroup label="You sync these yourself"><ul className="rr-s-list">
+          {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
+        </ul></RowGroup> : null}
+        {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={
+          <label>Sort: <select aria-label="Sort scheduled sources" value={sort} onChange={(event) => changeSort(event.target.value === "last-synced" ? "last-synced" : "name")}>
+            <option value="name">Name</option><option value="last-synced">Last synced</option>
+          </select></label>
+        }><ul className="rr-s-list">
+          {groups.scheduled.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
+        </ul></RowGroup> : null}
+        {groups.device.length > 0 ? <RowGroup label="From your devices"><ul className="rr-s-list">
+          {groups.device.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
+        </ul></RowGroup> : null}
+        {filteredRows.length === 0 && (setupAttempts.length === 0 || !!query) && !(onlyDisconnected && !query) ? (
+          <RowGroup><ul className="rr-s-list"><li className="rr-s-no-results">
+            {query ? "No data sources match. Clear the filter to see them." : "No data sources on this page."}
+          </li></ul></RowGroup>
         ) : null}
 
       <SourceGroup {...rowProps} instances={setupAttempts} label="Setup unfinished" note="Continue setting up these data sources." continueSetup />
@@ -202,8 +222,10 @@ function SourceRow({
   runNowAction,
   continueSetup = false,
   statusShown = true,
+  manual = false,
 }: {
   continueSetup?: boolean;
+  manual?: boolean;
   /** False where the group's own label already says the state (the Disconnected group). */
   statusShown?: boolean;
   instance: SourceInstanceView;
@@ -215,7 +237,9 @@ function SourceRow({
   runNowAction: RunNowAction;
 }) {
   const router = useRouter();
-  const { language } = usePersonDate();
+  const dates = usePersonDate();
+  const { language } = dates;
+  const [now] = useState(() => Date.now());
   const [pending, startTransition] = useTransition();
   const [toast, setToast] = useState<ToastState>({ kind: "none" });
   const startSync = useCallback((reprocess = false, retryOlderItems?: true) => {
@@ -243,14 +267,19 @@ function SourceRow({
       }
     });
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
+  const last = instance.listSync?.at;
+  const syncAge = last && Number.isFinite(Date.parse(last)) ? <time className="rr-s-row__last-sync" data-overdue={instance.listSync?.overdue || undefined} dateTime={last}>Last synced {formatRelative(Date.parse(last), now, dates)}</time> : undefined;
+  const count = instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? null : countWords(instance.totalRecords, { one: "record", other: "records" }, language);
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle} timeInDetails
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} /> : null}</>}
-        time={instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? undefined : countWords(instance.totalRecords, { one: "record", other: "records" }, language)} />
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
+        time={syncAge} />
+      {manual && sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync") ?
+        <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync()} tone="outlined" type="button">Sync now</Button> : null}
       {continueSetup ? <Link className={`${buttonClass({ tone: "outlined" })} rr-g-need-action`} href={instance.detailHref}>{CONTINUE_SETUP_LABEL}</Link> : instance.statusWords.needsYou || rowOffersWayBack(instance) || (instance.statusWords.row === 16 && instance.statusWords.action?.label === RETRY_AFTER_FAILURE_LABEL) ? <RowAction
         instance={instance}
         interactive={interactive}

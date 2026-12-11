@@ -34,16 +34,7 @@ import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain
 const SECOND_LINE = "rr-g-text-small text-muted-foreground";
 
 function LogoTile({ iconId, name, size = "small" }: { iconId: string; name: string; size?: "large" | "small" }) {
-  const dimensions = size === "large" ? "size-10" : "size-8";
-
-  return (
-    <span
-      aria-hidden="true"
-      className={`${dimensions} inline-flex shrink-0 items-center justify-center rounded-[26%] border border-border bg-muted`}
-    >
-      <ConnectorMark connectorId={iconId} name={name} />
-    </span>
-  );
+  return <ConnectorMark connectorId={iconId} name={name} tileSize={size === "large" ? "subject" : "list"} />;
 }
 
 

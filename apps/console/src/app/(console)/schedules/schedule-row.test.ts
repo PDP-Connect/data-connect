@@ -122,9 +122,15 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     await act(async () => root.render(createElement(ScheduleRow, {
       key: "plain", presentation: "plain", runsHref: "/sync-history", summary: makeSummary({ schedule: makeSchedule() }),
     })));
-    await act(async () => button("Change").click());
-    await act(async () => button("Only when you choose Sync now").click());
-    await act(async () => button("Stop automatic syncs").click());
+    const cadence = container.querySelector<HTMLSelectElement>('select[aria-label="How often Example source syncs"]');
+    assert.ok(cadence, "the frequency menu is visible without clicking Change");
+    assert.ok([...cadence.options].some((option) => option.textContent === "Only when I press Sync now"));
+    assert.equal(deleteCalls.length, 1, "opening the row never changes the schedule");
+    await act(async () => {
+      cadence.value = "manual";
+      cadence.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(cadence.value, "manual", "the acknowledged stop remains selected with the old server summary");
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"], ["sample", "source-test-id"]]);
     assert.match(container.textContent ?? "", /Automatic sync is off/);
     assert.equal(container.querySelector('[role="alertdialog"]'), null);
