@@ -40,6 +40,8 @@ import {
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-words.ts";
+import { scheduledOwnerWaitConnections } from "../../lib/ref-client.ts";
+import { WaitRecommendation } from "../../schedules/wait-recommendation.tsx";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { listConnectionsByConnector } from "../../lib/ref-client.ts";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
@@ -1062,6 +1064,9 @@ export function ConnectorPageView({
           ) : null}
           <SourceManage neverConnected={neverConnected}>
       {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} overdueStatedAbove={stateSentence.overdueScheduleStated === true} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}
+      {!practiceState && !neverConnected && !archived && !oneTime && schedule?.enabled && connectorInstanceId ? <Suspense fallback={null}>
+        <SourceWaitRecommendation connectorId={connectorId} connectionId={connectorInstanceId} displayName={displayName} />
+      </Suspense> : null}
             {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name="Recent syncs" href="/sync-history" /> : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
@@ -1155,6 +1160,11 @@ function SourceRecords({ action, children, language, model, now, zone }: { actio
     {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
     {children}
   </RowGroup>;
+}
+
+async function SourceWaitRecommendation(props: { connectorId: string; connectionId: string; displayName: string }) {
+  const ready = await scheduledOwnerWaitConnections([props.connectionId]).catch((): readonly string[] => []);
+  return ready.includes(props.connectionId) ? <WaitRecommendation {...props} /> : null;
 }
 
 async function OtherAccounts({ connectionId, connectorInstanceId, connectorId }: { connectionId: string; connectorInstanceId: string | null; connectorId: string }) {
