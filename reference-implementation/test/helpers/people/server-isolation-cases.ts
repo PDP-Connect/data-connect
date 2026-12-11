@@ -556,7 +556,7 @@ function request(
   if (template === "/consent") {
     query.set("request_uri", select(p.pendingConsent.requestUri));
   }
-  if (template === "/owner/me/name") {
+  if (template === "/owner/me/name" && method === "POST") {
     // The name is not a selector: whoever sends it, only the sender's own row may take it.
     body = { name: OWN_NAME_SENT };
   }
