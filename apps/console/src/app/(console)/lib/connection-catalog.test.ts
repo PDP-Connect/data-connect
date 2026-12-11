@@ -46,7 +46,7 @@ import {
   connectorInstallRowModel,
   connectorLookupKey,
 } from "./connector-install-presentation.ts";
-import { filterCatalogForDevelopmentVisibility } from "./source-setup-development.ts";
+import { filterCatalogForDevelopmentVisibility, isEarlyConnectorTier } from "./source-setup-development.ts";
 import {
   browserBoundWithStoredCredentials,
   isRunnableAddOffer,
@@ -1689,7 +1689,9 @@ test("an install-catalog entry published without a tier carries an unknown tier,
   assert.equal(entry.publicTier, "unknown");
   assert.notEqual(sourceSetupStatus(entry).label, "In development");
   assert.notEqual(publicTierLabel(entry.publicTier), "In development");
-  assert.equal(filterCatalogForDevelopmentVisibility([entry], false).length, 1, "unknown is not hidden as development");
+  assert.equal(isEarlyConnectorTier(entry.publicTier), false, "an unknown tier is not evidence of Early or development");
+  assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], false), [], "unknown is not offered as Supported");
+  assert.deepEqual(filterCatalogForDevelopmentVisibility([entry], true), [], "Early only adds a known preview or development tier");
 });
 
 test("the catalog retains a template whose settings could not be checked", () => {

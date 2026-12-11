@@ -7,7 +7,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import { amazon } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
-import { AddSourceList } from "./add-source-list.tsx";
+// The inventory assertions are independent of maturity; Amazon is an Early fixture.
+mock.module(new URL("./use-developer-mode.ts", import.meta.url).href, { exports: { useDeveloperMode: () => true } });
+const { AddSourceList } = await import("./add-source-list.tsx");
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 let includeRetired = true;

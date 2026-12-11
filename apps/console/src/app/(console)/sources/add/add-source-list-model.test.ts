@@ -539,7 +539,7 @@ test("development tier is absent from ordinary search and named in Developer mod
 test("View accounts opens the account list when more than one account is saved", () => {
   const model = build({ whoop: ["cin_a", "cin_b"] }, [whoop]);
   assert.equal(model.rows[0]?.accountCount, 2);
-  assert.deepEqual(model.rows[0]?.action, { href: "/data-sources", label: "View accounts" });
+  assert.deepEqual(model.rows[0]?.action, { href: "/data-sources?source_connector=whoop", label: "View accounts" });
 });
 
 test("known missing key storage blocks a key service before its package downloads", () => {
