@@ -10,9 +10,9 @@ export type EarlyFeature = typeof EARLY_FEATURES[number];
 export type EarlyFlags = Record<EarlyFeature, boolean>;
 type SavedFlags = Partial<EarlyFlags>;
 
-// Device collectors were always shown before these switches existed, so they stay on until an admin turns them off.
+// Chat keeps a server that set PDPP_ENABLE_CHAT=1 on; every other early feature starts off.
 export function earlyFlags(saved: SavedFlags, chatDefault = process.env.PDPP_ENABLE_CHAT === "1"): EarlyFlags {
-  return {chat: saved.chat ?? chatDefault, developmentSources: saved.developmentSources ?? false, deviceSources: saved.deviceSources ?? true};
+  return {chat: saved.chat ?? chatDefault, developmentSources: saved.developmentSources ?? false, deviceSources: saved.deviceSources ?? false};
 }
 
 export function parseEarlyFeatureChange(input: unknown): { feature: EarlyFeature; enabled: boolean } | null {
