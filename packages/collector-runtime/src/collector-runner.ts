@@ -1737,24 +1737,34 @@ async function streamConnectorIntoOutbox(
     }
   };
 
-  const abortListener = input.abortSignal
-    ? () => {
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          // ignore — child already exited
+  // One bounded stop for every path that ends the child early: cancel, scan
+  // budget and unreadable output. SIGTERM first; SIGKILL after a grace period
+  // if the process has still not exited (child.killed only says a signal was
+  // sent, not that the process ended).
+  let stopRequested = false;
+  const stopChild = () => {
+    if (stopRequested) {
+      return;
+    }
+    stopRequested = true;
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // ignore — child already exited
+    }
+    const escalate = setTimeout(() => {
+      try {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
         }
-        setTimeout(() => {
-          try {
-            if (!child.killed) {
-              child.kill("SIGKILL");
-            }
-          } catch {
-            // ignore
-          }
-        }, 1000).unref?.();
+      } catch {
+        // ignore
       }
-    : null;
+    }, 1000);
+    escalate.unref?.();
+    child.once("exit", () => clearTimeout(escalate));
+  };
+  const abortListener = input.abortSignal ? stopChild : null;
   if (input.abortSignal && abortListener) {
     input.abortSignal.addEventListener("abort", abortListener, { once: true });
   }
@@ -1762,6 +1772,12 @@ async function streamConnectorIntoOutbox(
   const exitPromise = new Promise<number | null>((resolve, reject) => {
     child.once("error", reject);
     child.once("close", resolve);
+  });
+  // Settles when the direct child is gone (or never started), so a failed run
+  // can wait out the bounded stop before it reports the failure.
+  const childGone = new Promise<void>((resolve) => {
+    child.once("exit", () => resolve());
+    child.once("error", () => resolve());
   });
   const outputPromise = (async () => {
     const lines = createInterface({ input: child.stdout, terminal: false });
@@ -1777,11 +1793,7 @@ async function streamConnectorIntoOutbox(
       }
       handleMessage(message);
       if (scanBudgetExceeded) {
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          // ignore — child already exited
-        }
+        stopChild();
         break;
       }
     }
@@ -1801,6 +1813,11 @@ async function streamConnectorIntoOutbox(
     if (input.abortSignal && abortListener) {
       input.abortSignal.removeEventListener("abort", abortListener);
     }
+    // Unreadable output ends the run but not the process; stop it so it does
+    // not keep running unsupervised, and do not report the failure until it
+    // has exited.
+    stopChild();
+    await childGone;
     // Records already parsed and accepted before the failure must reach the
     // durable outbox; the next runner pass will drain them. State stays
     // buffered-only so the checkpoint cannot advance past acknowledged work.

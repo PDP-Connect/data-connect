@@ -29,7 +29,13 @@ if (process.env[FLAG] === "stdin") {
     // Use the server's own SIGTERM handling for a clean shutdown, and exit
     // anyway if it does not finish.
     setTimeout(() => process.exit(1), HARD_EXIT_AFTER_MS).unref()
-    process.kill(process.pid, "SIGTERM")
+    if (process.platform === "win32") {
+      // On Windows, process.kill(pid, "SIGTERM") ends the process at once and
+      // never runs SIGTERM listeners, so call them directly.
+      if (!process.emit("SIGTERM", "SIGTERM")) process.exit(1)
+    } else {
+      process.kill(process.pid, "SIGTERM")
+    }
   }
 
   // A read error destroys the stream and emits close; do not crash on it.

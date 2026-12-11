@@ -149,7 +149,7 @@ pub(crate) fn process_start_ticks(pid: i32) -> Option<u64> {
 /// to the process this lease was written for.
 #[cfg(target_os = "macos")]
 pub(crate) fn process_start_ticks(pid: i32) -> Option<u64> {
-    let system = sysinfo::System::new_all();
+    let system = sysinfo::System::new_all().ok()?;
     let process = system.process(sysinfo::Pid::from_u32(pid.try_into().ok()?))?;
     Some(process.start_time())
 }

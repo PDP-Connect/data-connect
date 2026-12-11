@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { FilterField } from "./client-request-filters.ts";
 import { resolveConfiguredExpandLimits } from "./record-expand-helpers.ts";
 
 /**
@@ -56,6 +57,7 @@ interface ExpandCapability {
 }
 interface StreamGrant {
   fields?: string[];
+  filter_fields?: Record<string, FilterField>;
   grantStreams?: Array<{ name: string }>;
 }
 interface CapabilityContext {
@@ -160,11 +162,48 @@ function buildFieldAggregationCapabilities(
 // presentation type/role, and the exact/range/lexical/semantic/aggregation
 // capability flags are all derived here byte-for-byte as before. Separated from the
 // Object.entries traversal so the per-field shape has a single-entry surface.
+// Filter capabilities come from the current declaration for an owner read,
+// from the grant's frozen `filter_fields` for a 0.2.0 client grant, and are
+// absent for any other client grant, whose reads reject filters.
+type FilterCapabilitySource = "declared" | Record<string, FilterField> | null;
+
+function buildFilterCapabilities(
+  field: string,
+  schema: Schema,
+  rangeOperators: string[] | null,
+  granted: boolean,
+  source: FilterCapabilitySource
+): Record<string, unknown> {
+  if (source === null) {
+    return {};
+  }
+  if (source === "declared") {
+    return {
+      exact_filter: buildFieldCapabilityFlag({ declared: isExactFilterableSchema(schema), granted }),
+      range_filter: buildFieldCapabilityFlag({
+        declared: Boolean(rangeOperators),
+        granted,
+        operators: rangeOperators || undefined,
+      }),
+    };
+  }
+  const frozen = Object.hasOwn(source, field) ? source[field] : undefined;
+  return {
+    ...(frozen ? { filter_type: frozen.type } : {}),
+    exact_filter: buildFieldCapabilityFlag({ declared: Boolean(frozen), granted }),
+    range_filter: buildFieldCapabilityFlag({
+      declared: Boolean(frozen?.range.length),
+      granted,
+      operators: frozen?.range ?? [],
+    }),
+  };
+}
+
 function buildFieldCapabilityEntry(
   field: string,
   schema: Schema,
   ctx: CapabilityContext,
-  advertiseFilterCapabilities: boolean
+  filterSource: FilterCapabilitySource
 ): [string, Record<string, unknown>] {
   const { grantedFields, rangeFilters, fieldDeclarations, lexicalFields, semanticFields, aggregations } = ctx;
   const granted = !grantedFields || grantedFields.has(field);
@@ -205,19 +244,7 @@ function buildFieldCapabilityEntry(
         declared: semanticFields.has(field),
         granted,
       }),
-      ...(advertiseFilterCapabilities
-        ? {
-            exact_filter: buildFieldCapabilityFlag({
-              declared: isExactFilterableSchema(schema),
-              granted,
-            }),
-            range_filter: buildFieldCapabilityFlag({
-              declared: Boolean(rangeOperators),
-              granted,
-              operators: rangeOperators || undefined,
-            }),
-          }
-        : {}),
+      ...buildFilterCapabilities(field, schema, rangeOperators, granted, filterSource),
     },
   ];
 }
@@ -266,10 +293,10 @@ export function buildFieldCapabilities(
     rangeFilters,
     semanticFields,
   };
-  const advertiseFilterCapabilities = streamGrant === null;
+  const filterSource: FilterCapabilitySource = streamGrant === null ? "declared" : (streamGrant.filter_fields ?? null);
   return Object.fromEntries(
     Object.entries(properties).map(([field, schema]) =>
-      buildFieldCapabilityEntry(field, schema, fieldCapabilityContext, advertiseFilterCapabilities)
+      buildFieldCapabilityEntry(field, schema, fieldCapabilityContext, filterSource)
     )
   );
 }

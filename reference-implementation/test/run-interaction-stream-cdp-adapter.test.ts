@@ -442,6 +442,62 @@ test("cdp adapter maps wire input events through mapInputEventToCdp", async () =
   await answerInOrder(sock.peer, "Input.dispatchKeyEvent");
   await keyPromise;
 
+  // The viewer sends Remote Surface keyboard payloads unchanged: a physical
+  // key with a modifier-name list, and a soft-keyboard special key as a bare
+  // X11 keysym. Each reaches CDP as one key event with the CDP modifier mask.
+  const keyEvents = () => peer.messages.filter((m) => m.method === "Input.dispatchKeyEvent");
+  async function dispatchKey(event: Record<string, unknown>): Promise<Record<string, unknown> | undefined> {
+    const sent = companion.dispatch(event);
+    const msg = await waitForMessage(peer, "Input.dispatchKeyEvent");
+    msg.__answered = true;
+    peer.deliver({ id: msg.id, result: {} });
+    await sent;
+    return msg.params;
+  }
+  const desktopKey = await dispatchKey({
+    action: "keydown",
+    code: "KeyA",
+    key: "A",
+    modifiers: ["Shift"],
+    type: "keyboard",
+  });
+  assert.equal(desktopKey?.key, "A");
+  assert.equal(desktopKey?.modifiers, 8);
+  const softBackspace = await dispatchKey({
+    action: "keydown",
+    keysym: 0xff_08,
+    modifiers: ["Control", "Shift"],
+    type: "keyboard",
+  });
+  assert.equal(softBackspace?.key, "Backspace");
+  assert.equal(softBackspace?.code, "Backspace");
+  assert.equal(softBackspace?.windowsVirtualKeyCode, 8);
+  assert.equal(softBackspace?.modifiers, 10);
+  const space = await dispatchKey({ action: "keydown", code: "Space", key: " ", modifiers: [], type: "keyboard" });
+  assert.equal(space?.key, " ");
+  assert.equal(space?.code, "Space");
+  assert.equal(space?.modifiers, 0);
+  // The viewer also sends keypress events: one dispatch must reach CDP as
+  // one key event, not fail after passing the schema.
+  const keyEventsBeforeKeypress = keyEvents().length;
+  const keypress = await dispatchKey({
+    action: "keypress",
+    code: "Enter",
+    key: "Enter",
+    keysym: 0xff_0d,
+    modifiers: ["Control", "Meta"],
+    timestamp: 1.5,
+    type: "keyboard",
+  });
+  assert.equal(keyEvents().length, keyEventsBeforeKeypress + 1, "keypress reaches CDP exactly once");
+  assert.equal(keypress?.key, "Enter");
+  assert.equal(keypress?.modifiers, 6);
+  const keyEventsBeforeBlank = keyEvents().length;
+  await assert.rejects(companion.dispatch({ action: "keydown", key: "  ", type: "keyboard" }), {
+    code: "invalid_input",
+  });
+  assert.equal(keyEvents().length, keyEventsBeforeBlank, "a blank key never reaches CDP");
+
   // Viewport resize updates CDP device metrics and restarts the screencast so
   // maxWidth/maxHeight track the operator's current frame.
   const viewportPromise = companion.dispatch({

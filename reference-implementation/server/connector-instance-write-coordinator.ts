@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 const DEFAULT_ACTIVE_LIMIT = 4;
 const DEFAULT_QUEUE_LIMIT = 16;
 const DEFAULT_LOCK_WAIT_MS = 2000;
+const DEFAULT_SLOW_HOLD_LOG_MS = 1000;
 
 export class ConnectorInstanceAdmissionError extends Error {
   readonly code = "connector_instance_busy";
@@ -81,6 +82,20 @@ function queueLimit(): number {
  */
 export function connectorInstanceLockWaitMs(): number {
   return configuredPositiveInteger("PDPP_INGEST_LOCK_WAIT_MS", DEFAULT_LOCK_WAIT_MS);
+}
+
+/**
+ * A holder that keeps the slot longer than the lock wait makes the next caller
+ * fail with the admission error. Logging long holds (connection id, phase and
+ * hold time; never record contents) says who held it.
+ */
+function logSlowHold(connectorInstanceId: string, phase: string, heldSince: number): void {
+  const holdMs = Date.now() - heldSince;
+  if (holdMs >= configuredPositiveInteger("PDPP_INGEST_SLOW_HOLD_LOG_MS", DEFAULT_SLOW_HOLD_LOG_MS)) {
+    console.warn(
+      `[connector-instance-write] slow hold ${JSON.stringify({ connector_instance_id: connectorInstanceId, hold_ms: holdMs, phase })}`
+    );
+  }
 }
 
 function removeWaiter(waiters: Waiter[], waiter: Waiter): void {
@@ -218,7 +233,8 @@ function createOwnership(connectorInstanceId: string): ConnectorInstanceWriteOwn
 export async function withConnectorInstanceWrite<T>(
   connectorInstanceId: string,
   operation: (ownership: ConnectorInstanceWriteOwnership) => Promise<T>,
-  ownership?: ConnectorInstanceWriteOwnership
+  ownership?: ConnectorInstanceWriteOwnership,
+  options: { readonly phase?: string } = {}
 ): Promise<T> {
   if (ownership) {
     if (!validOwnership(connectorInstanceId, ownership)) {
@@ -234,11 +250,13 @@ export async function withConnectorInstanceWrite<T>(
   let releaseKey: (() => void) | null = null;
   let admitted = false;
   let nextOwnership: ConnectorInstanceWriteOwnership | null = null;
+  let heldSince = 0;
   try {
     if (writePhaseHookForTest) {
       await writePhaseHookForTest("before_key_acquire", { connectorInstanceId });
     }
     releaseKey = await acquireKey(connectorInstanceId);
+    heldSince = Date.now();
     await acquireAdmission();
     admitted = true;
     nextOwnership = createOwnership(connectorInstanceId);
@@ -253,7 +271,10 @@ export async function withConnectorInstanceWrite<T>(
     if (admitted) {
       releaseAdmission();
     }
-    releaseKey?.();
+    if (releaseKey) {
+      logSlowHold(connectorInstanceId, options.phase ?? "unlabelled", heldSince);
+      releaseKey();
+    }
   }
 }
 

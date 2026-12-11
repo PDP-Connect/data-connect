@@ -25,7 +25,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { load as loadSqliteVec } from "sqlite-vec";
-import { describeConnectorIdRename, migrateRenamedConnectorIdsSqlite } from "./connector-id-rename-migration.ts";
+import {
+  CONNECTOR_ID_RENAME_MIGRATION_ID,
+  describeConnectorIdRename,
+  migrateRenamedConnectorIdsSqlite,
+} from "./connector-id-rename-migration.ts";
 import {
   makeConnectorInstanceId as canonicalConnectorInstanceId,
   makeConnectorInstanceSourceBindingKey as canonicalSourceBindingKey,
@@ -2655,8 +2659,8 @@ CREATE TABLE IF NOT EXISTS search_index_dirty (
   last_error            TEXT,
   attempts              INTEGER NOT NULL DEFAULT 0,
   next_attempt_at       TEXT,
-  -- 0 automatic retry state; 1 explicit operator park; NULL legacy delay
-  -- whose provenance cannot be inferred safely.
+  -- 0 automatic retry state; 1 explicit operator park. Never NULL: a NULL
+  -- (a delay from before this column) is reclassified to 0 at every boot.
   operator_parked       INTEGER DEFAULT 0,
   PRIMARY KEY(connector_instance_id, stream)
 );
@@ -4283,7 +4287,14 @@ function migrateLocalDeviceConnectorInstances(raw: SqliteDatabase, opts: Migrati
          updated_at = CASE
            WHEN excluded.updated_at > connector_instances.updated_at THEN excluded.updated_at
            ELSE connector_instances.updated_at
-         END`
+         END
+       WHERE connector_instances.owner_subject_id IS NOT excluded.owner_subject_id
+          OR connector_instances.connector_id IS NOT excluded.connector_id
+          OR connector_instances.display_name IS NOT excluded.display_name
+          OR connector_instances.source_kind IS NOT excluded.source_kind
+          OR connector_instances.source_binding_key IS NOT excluded.source_binding_key
+          OR connector_instances.source_binding_json IS NOT excluded.source_binding_json
+          OR excluded.updated_at > connector_instances.updated_at`
     );
     const updateSourceInstance = raw.prepare(
       `UPDATE device_source_instances
@@ -6745,22 +6756,41 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // table before these columns existed on it.
   addColumnIfMissing(raw, "search_index_dirty", "attempts", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "search_index_dirty", "next_attempt_at", "TEXT");
-  // Existing delayed rows have no provenance: do not guess whether an old
-  // deadline was automatic or an intentional operator park. New rows use the
-  // default (0) on both fresh and upgraded tables; legacy delayed rows remain
-  // NULL until an automatic failure or explicit control action classifies them.
+  // Monotonic per-scope CAS generation (see the CREATE TABLE comment above):
+  // a pre-existing reference DB created the table before this column
+  // existed. Pre-existing rows seed with 0; any subsequent mark-dirty write
+  // bumps it, so a reconcile that read revision=0 before this migration ran
+  // still correctly fails its clear CAS if a mark landed in between. It must
+  // exist before the park-flag step below, which updates it.
+  addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
+  // Before this flag existed nothing could park a scope on purpose, so every
+  // delayed row from before it is an automatic failure backoff. A first boot
+  // leaves such rows NULL and the reclassification below turns them into
+  // ordinary retry state, the same as a database that already ran an older
+  // migration that left them NULL.
   raw.transaction(() => {
     if (addColumnIfMissing(raw, "search_index_dirty", "operator_parked", "INTEGER DEFAULT 0")) {
       raw.exec(`UPDATE search_index_dirty
                 SET operator_parked = CASE WHEN next_attempt_at IS NULL THEN 0 ELSE NULL END`);
     }
+    // Every eligibility query reads `operator_parked = 0`, so a NULL row is
+    // never retried. Idempotent: no row is NULL after the first boot, and no
+    // writer produces NULL (inserts set the flag or take the default).
+    // `revision + 1` makes any in-flight attempt on the old state lose its
+    // clear, the same effect as a rearm.
+    raw.exec(`UPDATE search_index_dirty
+              SET operator_parked = 0, attempts = 0, next_attempt_at = NULL, revision = revision + 1
+              WHERE operator_parked IS NULL`);
+    // SQLite cannot add NOT NULL to an existing column without rebuilding the
+    // table, so triggers make the flag as strict as the PostgreSQL column:
+    // a NULL written between boots is refused instead of stranding the scope.
+    raw.exec(`CREATE TRIGGER IF NOT EXISTS search_index_dirty_operator_parked_not_null_insert
+              BEFORE INSERT ON search_index_dirty WHEN NEW.operator_parked IS NULL
+              BEGIN SELECT RAISE(ABORT, 'search_index_dirty.operator_parked must not be NULL'); END`);
+    raw.exec(`CREATE TRIGGER IF NOT EXISTS search_index_dirty_operator_parked_not_null_update
+              BEFORE UPDATE OF operator_parked ON search_index_dirty WHEN NEW.operator_parked IS NULL
+              BEGIN SELECT RAISE(ABORT, 'search_index_dirty.operator_parked must not be NULL'); END`);
   }).immediate();
-  // Monotonic per-scope CAS generation (see the CREATE TABLE comment above):
-  // a pre-existing reference DB created the table before this column
-  // existed. Pre-existing rows seed with 0; any subsequent mark-dirty write
-  // bumps it, so a reconcile that read revision=0 before this migration ran
-  // still correctly fails its clear CAS if a mark landed in between.
-  addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
   ensureRecordResetGenerationColumn(raw);
   ensureRecordIdentityGenerationColumn(raw);
   // Incremental add-source linkage: a later same-client ceremony records the
@@ -6838,6 +6868,14 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   migrateLexicalSearchInstanceColumns(raw, opts);
   // Rename ids that older collectors spelled with underscores before any
   // migration below derives identity from a connector id.
+  addColumnIfMissing(raw, "acquisition_batches", "superseded_by_batch_id", "TEXT REFERENCES acquisition_batches(batch_id) ON DELETE SET NULL");
+  const batchIndex = raw.prepare("SELECT sql FROM sqlite_master WHERE name = 'idx_acquisition_batches_owner_connector_artifact'").get<{ sql: string }>();
+  if (!batchIndex?.sql.includes("superseded_by_batch_id")) {
+    raw.exec(`DROP INDEX IF EXISTS idx_acquisition_batches_owner_connector_artifact;
+      CREATE UNIQUE INDEX idx_acquisition_batches_owner_connector_artifact
+      ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
+      WHERE artifact_sha256 IS NOT NULL AND superseded_by_batch_id IS NULL`);
+  }
   const connectorIdRename = migrateRenamedConnectorIdsSqlite(raw);
   const connectorIdRenameSummary = describeConnectorIdRename(connectorIdRename);
   if (connectorIdRenameSummary) {
@@ -7214,6 +7252,9 @@ export function initDb(path = ":memory:", opts: InitDbOptions = {}): DatabaseHan
       raw.close();
     } catch {
       /* best-effort: report the bootstrap error, not the close error */
+    }
+    if (error instanceof Error && error.message.startsWith(`Migration ${CONNECTOR_ID_RENAME_MIGRATION_ID} failed`)) {
+      throw new Error(`Failed to initialize store ${path}: ${error.message}`, { cause: error });
     }
     throw error;
   }
