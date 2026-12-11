@@ -1,15 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import test, { mock } from "node:test";
+import test, { before, mock } from "node:test";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import { amazon } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
 // The inventory assertions are independent of maturity; Amazon is an Early fixture.
-mock.module(new URL("./use-developer-mode.ts", import.meta.url).href, { exports: { useDeveloperMode: () => true } });
-const { AddSourceList } = await import("./add-source-list.tsx");
+// Console tests load as CommonJS, so the mocked import runs in a hook, not at top level.
+let AddSourceList: typeof import("./add-source-list.tsx").AddSourceList;
+before(async () => {
+  mock.module(new URL("./use-developer-mode.ts", import.meta.url).href, { exports: { useDeveloperMode: () => true } });
+  ({ AddSourceList } = await import("./add-source-list.tsx"));
+});
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
 let includeRetired = true;

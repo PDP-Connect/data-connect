@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test, { mock } from "node:test";
+import test, { before, mock } from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { JSDOM } from "jsdom";
 import React from "react";
@@ -15,12 +15,16 @@ import { amazon, chase, claudeCode, installed, ynab } from "./add-flow-fixtures.
 import { buildAddSourceList } from "./add-source-list-model.ts";
 // Keep browser-backed behavior for all normal renders; only the explicitly
 // Early SSR fixtures override the switch's initial value.
-const developerModeModule = await import("./use-developer-mode.ts");
+// Console tests load as CommonJS, so the mocked import runs in a hook, not at top level.
 let fixtureEarly = false;
-mock.module(new URL("./use-developer-mode.ts", import.meta.url).href, {
-  exports: { useDeveloperMode: () => developerModeModule.useDeveloperMode() || fixtureEarly },
+let AddSourceList: typeof import("./add-source-list.tsx").AddSourceList;
+before(async () => {
+  const developerModeModule = await import("./use-developer-mode.ts");
+  mock.module(new URL("./use-developer-mode.ts", import.meta.url).href, {
+    exports: { useDeveloperMode: () => developerModeModule.useDeveloperMode() || fixtureEarly },
+  });
+  ({ AddSourceList } = await import("./add-source-list.tsx"));
 });
-const { AddSourceList } = await import("./add-source-list.tsx");
 
 function renderWithEarly(element: React.ReactElement): string {
   fixtureEarly = true;
