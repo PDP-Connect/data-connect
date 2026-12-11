@@ -4178,6 +4178,43 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         PRIMARY KEY(connector_instance_id, stream)
       );
 
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_through_version BIGINT;
+      ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_dirty_revision BIGINT;
+
+      -- Invalidate every stream of an affected instance in the same transaction
+      -- as a derived-vector mutation, including noncanonical legacy scope keys.
+      CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$
+      BEGIN
+        IF TG_OP = 'INSERT' THEN
+          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL
+           WHERE connector_instance_id IN (SELECT connector_instance_id FROM semantic_new_rows);
+        ELSIF TG_OP = 'UPDATE' THEN
+          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL
+           WHERE connector_instance_id IN (SELECT connector_instance_id FROM semantic_new_rows
+                                          UNION SELECT connector_instance_id FROM semantic_old_rows);
+        ELSIF TG_OP = 'DELETE' THEN
+          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL
+           WHERE connector_instance_id IN (SELECT connector_instance_id FROM semantic_old_rows);
+        ELSE
+          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL;
+        END IF;
+        RETURN NULL;
+      END;
+      $$ LANGUAGE plpgsql;
+      DROP TRIGGER IF EXISTS semantic_proof_after_insert ON semantic_search_blob;
+      CREATE TRIGGER semantic_proof_after_insert AFTER INSERT ON semantic_search_blob
+        REFERENCING NEW TABLE AS semantic_new_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof();
+      DROP TRIGGER IF EXISTS semantic_proof_after_update ON semantic_search_blob;
+      CREATE TRIGGER semantic_proof_after_update AFTER UPDATE ON semantic_search_blob
+        REFERENCING OLD TABLE AS semantic_old_rows NEW TABLE AS semantic_new_rows
+        FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof();
+      DROP TRIGGER IF EXISTS semantic_proof_after_delete ON semantic_search_blob;
+      CREATE TRIGGER semantic_proof_after_delete AFTER DELETE ON semantic_search_blob
+        REFERENCING OLD TABLE AS semantic_old_rows FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof();
+      DROP TRIGGER IF EXISTS semantic_proof_after_truncate ON semantic_search_blob;
+      CREATE TRIGGER semantic_proof_after_truncate AFTER TRUNCATE ON semantic_search_blob
+        FOR EACH STATEMENT EXECUTE FUNCTION pdpp_invalidate_semantic_proof();
+
       -- One durable optional-maintenance job for the global and hot-source
       -- HNSW catalog indexes. The row is scheduling/diagnostic state only;
       -- vector reads remain correct while the state is pending or failed.
