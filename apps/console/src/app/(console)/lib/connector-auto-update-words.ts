@@ -17,7 +17,7 @@ export const AUTO_UPDATE_SWITCH_FAILED = "Couldn’t change this setting. Try ag
 export const HELD_UPDATE_BUTTON = "Update";
 export const UPDATE_NEEDS_REVIEW = "This update couldn’t finish automatically. Review it before updating.";
 
-/** "Updated 7 Dec": Settings and the source's technical details, for any update that installed. */
+/** "Last updated 7 Dec": Settings and the source's technical details, for any update that installed. */
 export const updatedOn = (date: string): string => `Last updated ${date}`;
 
 /** Settings row for a release that stopped a sync and was rolled back (the older version synced fine). */
