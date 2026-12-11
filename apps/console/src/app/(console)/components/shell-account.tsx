@@ -13,6 +13,7 @@ import styles from "./shell-account.module.css";
 import { BoundedLoading } from "./bounded-loading.tsx";
 import { Button, buttonClass } from "./button.tsx";
 import { FailureNotice } from "./failure-notice.tsx";
+import { PersonMark } from "./person-mark.tsx";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
@@ -421,29 +422,9 @@ function FittedName({ name, className }: { name: string; className: string | und
     return () => window.removeEventListener("resize", remeasure);
   }, []);
   const first = /^\S+/u.exec(name.trim())?.[0] ?? name;
-  return <span aria-label={firstOnly ? name : undefined} className={className} ref={element}>{firstOnly ? first : name}</span>;
+  return <span aria-label={firstOnly ? name : undefined} className={className} data-account-name="" ref={element}>{firstOnly ? first : name}</span>;
 }
 
-const nameParts = /\s+/;
-
-/** The signed-in person's picture when one is stored, else nothing; a picture that fails to load falls back to their initials. */
-function AccountAvatar({ account, name }: { account: SignedInOwnerAccount; name: string }) {
-  const [pictureFailed, setPictureFailed] = useState(false);
-  if (!account.hasPicture || !account.personId) return null;
-  if (pictureFailed) {
-    const letters = name.split(nameParts).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("");
-    return <span aria-hidden="true" className={styles.avatar}>{letters}</span>;
-  }
-  return (
-    // Served by this install from the stored bytes, never hotlinked from the service.
-    <img
-      alt={name}
-      className={styles.avatarPicture}
-      onError={() => setPictureFailed(true)}
-      src={`/owner/people/${encodeURIComponent(account.personId)}/picture`}
-    />
-  );
-}
 
 function AccountDetails({ account, header = false }: { account: OwnerAccount; header?: boolean }) {
   const name = account.name ?? UNNAMED_ACCOUNT_LABEL;
@@ -453,7 +434,13 @@ function AccountDetails({ account, header = false }: { account: OwnerAccount; he
   // The scene checks allow this fold, and only this one, outside Technical details (e2e/scenes/checks.ts).
   return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account} data-account-menu="">
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
-      <AccountAvatar account={account} name={name} />
+      <PersonMark
+        hasPicture={account.hasPicture}
+        initialsClassName={styles.avatar}
+        name={name}
+        personId={account.personId}
+        pictureClassName={styles.avatarPicture}
+      />
       <FittedName className={styles.name} key={name} name={name} />
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>
