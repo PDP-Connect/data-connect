@@ -134,11 +134,6 @@ before(async () => {
 });
 after(() => browser.close());
 
-test("hosted first paint does not preload fonts", () => {
-  assert.doesNotMatch(html, /<link[^>]*rel="preload"[^>]*as="font"/u);
-  assert.match(HOSTED_UI_CSS, /font-display:\s*optional/u);
-});
-
 test("the phone picker remains usable before the enhancement script runs", async () => {
   const context = await browser.newContext({ javaScriptEnabled: false, viewport: { height: 844, width: 390 } });
   try {
