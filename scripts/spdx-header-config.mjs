@@ -42,42 +42,6 @@ export const EXCLUDED_FILES = new Set([
   "src-tauri/tests/fixtures/chatgpt-pdpp-browser.fixture.mjs",
   "src-tauri/tests/fixtures/pdpp-connector-fixture.mjs",
 
-  // -- third-party platform/brand icon SVGs (not DataConnect/Vana marks) --
-  "src/components/icons/icon-discord.tsx",
-  "src/components/icons/icon-instagram.tsx",
-  "src/components/icons/icon-x.tsx",
-  "src/components/icons/platform-apple.tsx",
-  "src/components/icons/platform-chatgpt.tsx",
-  "src/components/icons/platform-github.tsx",
-  "src/components/icons/platform-google-drive.tsx",
-  "src/components/icons/platform-google-play.tsx",
-  "src/components/icons/platform-instagram-glyph.tsx",
-  "src/components/icons/platform-instagram.tsx",
-  "src/components/icons/platform-linkedin.tsx",
-  "src/components/icons/platform-netflix-black.tsx",
-  "src/components/icons/platform-netflix.tsx",
-  "src/components/icons/platform-shop.tsx",
-  "src/components/icons/platform-spotify.tsx",
-
-  // -- shadcn/radix UI primitives (vendored scaffolding, not app logic) --
-  "src/components/ui/alert-dialog.tsx",
-  "src/components/ui/badge.tsx",
-  "src/components/ui/button.tsx",
-  "src/components/ui/card.tsx",
-  "src/components/ui/combobox.tsx",
-  "src/components/ui/dropdown-menu.tsx",
-  "src/components/ui/field.tsx",
-  "src/components/ui/input-group.tsx",
-  "src/components/ui/input.tsx",
-  "src/components/ui/label.tsx",
-  "src/components/ui/select.tsx",
-  "src/components/ui/separator.tsx",
-  "src/components/ui/sonner.tsx",
-  "src/components/ui/switch.tsx",
-  "src/components/ui/tabs.tsx",
-  "src/components/ui/textarea.tsx",
-  "src/components/ui/tooltip.tsx",
-
   // -- generated file --
   "src/lib/platform/registry.generated.ts",
 

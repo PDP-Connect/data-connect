@@ -1,6 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 fn main() {
+    // The desktop console is the only app interface.
+    if matches!(
+        std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("android" | "ios")
+    ) {
+        eprintln!("error: DataConnect has no interface on non-desktop targets.");
+        std::process::exit(1);
+    }
+
     stage_development_node_sidecar();
     tauri_build::build()
 }

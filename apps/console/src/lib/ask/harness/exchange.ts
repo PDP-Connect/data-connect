@@ -60,7 +60,8 @@ export interface RunDetails {
 
 export interface Exchange {
 	details: RunDetails;
-	/** Technical failure text, shown only in Details and never copied into the report. */
+	diagnostic?: string;
+	/** Technical failure text for Details; model failures also copy it under the report's Detail line. */
 	detail?: string;
 	failureCode?: FailureCode;
 	failureStatus?: number;

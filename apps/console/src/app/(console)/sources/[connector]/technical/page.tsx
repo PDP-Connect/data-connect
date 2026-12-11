@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { StreamManifestEntry } from "@pdpp/display";
+import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { navTrail } from "../../../components/navigation-trail.ts";
 import { TechnicalPage } from "../../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../../components/row.tsx";
@@ -36,11 +38,13 @@ export default async function SourceTechnicalRoute({
 				trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(model.connectionId)}`, label: model.displayName }, { href: `/sources/${encodeURIComponent(model.connectionId)}/technical`, label: "Technical details" })}
 			>
 				<RowGroup>
-					<Row href="/sources/technical/history" name="Data sources technical overview" />
+					<Row href="/sources/technical/history" name="Technical details for data sources" />
 				</RowGroup>
-				<RowGroup label="Kinds with no declared place">
-          {(model.manifest.streams as Array<{name: string; display?: {feed_role?: string}}>).filter(stream => !stream.display?.feed_role).map(stream => <Row key={stream.name} name={stream.name} href={`/explore?connection=${encodeURIComponent(model.connectionId)}&stream=${encodeURIComponent(stream.name)}`} />)}
-        </RowGroup>
+				<RowGroup label="Kinds of records">
+					{(model.manifest.streams as StreamManifestEntry[]).map((stream) => (
+						<Row href={`/explore?connection=${encodeURIComponent(model.connectionId)}&stream=${encodeURIComponent(stream.name)}`} key={stream.name} name={sourceRecordLabel(stream.name, model.manifest.streams as StreamManifestEntry[])} />
+					))}
+				</RowGroup>
         <SourceTechnicalDetails
 					model={model}
 					now={new Date().toISOString()}

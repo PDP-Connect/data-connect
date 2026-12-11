@@ -11,6 +11,9 @@ const CSS_FILE = `${HERE}sources-view.css`;
 const VIEW_FILE = `${HERE}sources-view.tsx`;
 const SOURCE_PAGE_FILE = `${HERE}[connector]/source-page.tsx`;
 const STREAM_FACTS_FILE = `${HERE}[connector]/stream-collection-facts.tsx`;
+const NEEDS_YOU_ROWS = /const needsRows = filteredRows\.filter\(instance => instance\.statusWords\.needsYou\)/;
+const OTHER_ROWS = /const otherRows = filteredRows\.filter\(instance => !instance\.statusWords\.needsYou\)/;
+const BOTH_GROUPS_RENDER = /<NeedsYou entries=\{sourceNeedsEntries\(needsRows,[\s\S]*?otherRows\.map\([\s\S]*?<SourceRow/;
 
 // DIRECTION.md, “Data sources /sources”: every screen uses one list, and each row opens its data source page.
 test("the sources page renders one list and no selected-source panel", async () => {
@@ -27,7 +30,7 @@ test("desktop rows use the data, status, records, schedule, action, and menu col
   assert.match(css, /\.rr-s\s*\{[^}]*max-width:\s*1040px/);
   // Lead decision (list-pictures 2): header and rows share fixed tracks; the row link is a subgrid of them.
   // DIRECTION.md, “Data sources /sources”: the desktop row has data, status, records, schedule, action, and menu tracks.
-  assert.match(css, /--rr-s-tracks:\s*minmax\(0,\s*1fr\)\s+minmax\(240px,\s*1\.2fr\)\s+90px\s+120px\s+120px\s+40px/);
+  assert.match(css, /--rr-s-tracks:\s*minmax\(0,\s*1fr\)\s+minmax\(240px,\s*1\.2fr\)\s+90px\s+120px\s+120px\s+var\(--scale-40\)/);
   assert.match(css, /\.rr-s-columns,\s*\.rr-s-row\s*\{[^}]*grid-template-columns:\s*var\(--rr-s-tracks\)/);
   assert.match(css, /\.rr-s-row__link\s*\{[^}]*grid-column:\s*1 \/ 5;[^}]*grid-template-columns:\s*subgrid/);
   assert.match(css, /\.rr-s-row__records\s*\{[^}]*text-align:\s*right/);
@@ -82,9 +85,11 @@ test("duplicate sources are not collapsed out of the list", async () => {
   ]);
   assert.match(view, /buildDuplicateSourceReview/);
   // message-order-3 partitions the same rows by whether they need the person.
-  assert.match(view, /filteredRows\.filter\(instance => instance.statusWords.needsYou === needsYou\)\.map\([\s\S]*?<SourceRow/);
+  assert.match(view, NEEDS_YOU_ROWS);
+  assert.match(view, OTHER_ROWS);
+  assert.match(view, BOTH_GROUPS_RENDER);
   assert.doesNotMatch(view, /collapseDuplicateFallbackSources/);
-  assert.match(model, /return visibleSummaries\.map\(/);
+  assert.match(model, /return summaries\.map\(/);
 });
 
 // DIRECTION.md, “Data sources /sources”: the status action owns the row action; other labels open the safe detail address.

@@ -11,13 +11,14 @@ import { closeDb, initDb } from "../../../server/db.ts";
 import { closePostgresStorage, initPostgresStorage } from "../../../server/postgres-storage.ts";
 import { deleteAllRecordsForConnector } from "../../../server/records.ts";
 import { armCrashPoints } from "../../helpers/crash-harness.ts";
+import { configuredPostgresTestUrl } from "../../helpers/postgres-test-urls.ts";
 
 armCrashPoints();
 
 const [backend, sqlitePath, connectorId] = process.argv.slice(2) as [string, string, string];
 
 if (backend === "postgres") {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   if (!databaseUrl) throw new Error("postgres teardown child requires PDPP_TEST_POSTGRES_URL");
   initDb(":memory:");
   const attachment = process.env.TEARDOWN_CHILD_ATTACHMENT;

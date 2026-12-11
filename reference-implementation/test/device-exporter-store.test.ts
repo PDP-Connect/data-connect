@@ -15,6 +15,7 @@ import {
   createSqliteDeviceExporterStore,
   DeviceBatchConflictError,
 } from "../server/stores/device-exporter-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-04-30T12:00:00.000Z";
 const LATER = "2026-04-30T12:01:00.000Z";
@@ -72,7 +73,7 @@ function mustRow<T extends Record<string, unknown>>(value: T | undefined, descri
 }
 
 function configuredPostgresUrl(): string {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "PDPP_TEST_POSTGRES_URL is required for this test");
   return databaseUrl;
 }
@@ -307,6 +308,10 @@ async function runConformance(
     })
   );
   assert.equal(byOtherInstance.length, 0);
+
+  // A collector can authenticate or ingest after the console listed it for cleanup.
+  assert.equal(await driver.call("revokeDevice", "dev_1", LATER, true), false);
+  assert.equal(asRecord(await driver.call("getDevice", "dev_1")).status, "active");
 
   await driver.call("revokeDevice", "dev_1", LATER);
   assert.equal(asRecord(await driver.call("getDevice", "dev_1")).status, "revoked");
@@ -574,7 +579,7 @@ test("SQLite revokeDevice spares connector_instance shared with another active d
 });
 
 test("Postgres revokeDevice cascades revoked status when PDPP_TEST_POSTGRES_URL is set", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresUrl() });
   const cleanup = async () => {
@@ -606,7 +611,7 @@ test("Postgres revokeDevice cascades revoked status when PDPP_TEST_POSTGRES_URL 
 });
 
 test("Postgres revokeDevice spares shared connector_instance when PDPP_TEST_POSTGRES_URL is set", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresUrl() });
   const cleanup = async () => {
@@ -636,7 +641,7 @@ test("Postgres revokeDevice spares shared connector_instance when PDPP_TEST_POST
 });
 
 test("Postgres DeviceExporterStore conforms when PDPP_TEST_POSTGRES_URL is set", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   await initPostgresStorage({ backend: "postgres", databaseUrl: configuredPostgresUrl() });
   try {

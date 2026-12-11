@@ -53,8 +53,9 @@ import {
   createSqliteConnectorInstanceStore,
 } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 // Every writer-path case here deliberately holds a connector-instance gate
 // (see `holdInstance`) while a second writer queues behind it, then does real

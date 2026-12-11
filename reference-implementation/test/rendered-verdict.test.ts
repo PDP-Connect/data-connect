@@ -528,7 +528,7 @@ test("tone: an active run does not mask genuine open owner attention — attenti
   assert.equal(v.pill.label, "Missing data");
   assert.equal(v.channel, "attention");
   assert.equal(v.required_actions[0]?.kind, "add_info");
-  assert.equal(v.forward_statement, "Complete the requested action and collection resumes.");
+  assert.equal(v.forward_statement, "Finish this step to sync again.");
 });
 
 test("connection-level terminal disposition is not erased by a retryable stream row", () => {
@@ -2755,7 +2755,7 @@ test("reattach_schedule: paused schedule + credential failure — reauth stays p
   assert.equal(primary.kind, "reauth");
   assert.equal(v.trace.primary_action_kind, "reauth");
   assert.equal(v.channel, "attention");
-  assert.equal(v.forward_statement, "Reconnect this account and collection resumes.");
+  assert.equal(v.forward_statement, "Reconnect this account to sync again.");
   assert.ok(
     !v.required_actions.some((a) => a.kind === "reattach_schedule"),
     "reattach_schedule must not fire alongside a real credential defect"

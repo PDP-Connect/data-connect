@@ -7,7 +7,7 @@ import { act } from "react";
 import { JSDOM } from "jsdom";
 import { buildWebhookPractice } from "./webhook-model.ts";
 mock.module(new URL("./disable-action.ts", import.meta.url).href, { namedExports: { disableSubscriptionAction: async () => {} } });
-test("support copy includes only the displayed delivery facts", async () => {
+test("support copy carries a fixed failure code and none of the delivery data", async () => {
   const dom = new JSDOM("<!doctype html><body><div id='root'></div></body>", { url: "https://console.example/event-subscriptions/sub-1" });
   let copied = "";
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
@@ -27,10 +27,8 @@ test("support copy includes only the displayed delivery facts", async () => {
     const copy = [...container.querySelectorAll("button")].find(button => button.textContent === "Copy details for support");
     assert.ok(copy);
     await act(async () => copy.click());
-    assert.deepEqual(JSON.parse(JSON.parse(copied).details), {
-      attempt_id: attempt.attempt_id, attempted_at: attempt.attempted_at, ok: false,
-    });
-    assert.doesNotMatch(copied, /extra-fixture-diagnostic|internal_note/);
+    assert.equal(JSON.parse(copied).code, "action_failed");
+    assert.doesNotMatch(copied, /extra-fixture-diagnostic|internal_note|event-1|records\.changed|updates\.example/);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

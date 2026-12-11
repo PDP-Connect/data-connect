@@ -42,10 +42,11 @@ export function syncDayPractice(state: string, offset: number, now = Date.now(),
   const total=historyDay ? daily?.records ?? 0 : 28;
   const failed=historyDay ? daily?.failed ?? 0 : 1;
   const successful=Math.max(1,count-failed);
-  const data:SyncEntry[]=Array.from({length:count},(_,index)=>{
-    const outcome=index<failed?"failed":"finished";
+  const couldNotStart = historyDay ? daily?.could_not_start ?? 0 : 0;
+  const data:SyncEntry[]=Array.from({length: count + couldNotStart},(_,index)=>{
+    const outcome=index >= count ? "could_not_start" : index<failed?"failed":"finished";
     const number=index-failed;
-    const records=outcome==="failed"?0:Math.floor(total/successful)+(number<total%successful?1:0);
+    const records=outcome==="finished"?Math.floor(total/successful)+(number<total%successful?1:0):0;
     return {id:`practice-sync-${index}`,history_id:String(index),connection_id:connection,connector_id:historyPracticeSources().find(row=>row.id===connection)?.connector ?? "northwind",at:practiceTime(now,index,offset),started_at:new Date(Date.parse(practiceTime(now,index,offset))-120_000).toISOString(),completed_at:practiceTime(now,index,offset),outcome,records,trigger:daily?.manual?"manual":"scheduled",cause:outcome==="failed"?daily?.cause ?? "auth_failed":null,evidence:outcome==="failed"?daily?.evidence:undefined,missing:outcome==="finished"?daily?.missing:[]};
   });
   return {mode:"syncs",data,has_more:false,next_cursor:null};

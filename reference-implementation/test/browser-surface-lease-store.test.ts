@@ -20,6 +20,7 @@ import {
   createPostgresBrowserSurfaceLeaseStore,
   createSqliteBrowserSurfaceLeaseStore,
 } from "../server/stores/browser-surface-lease-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_SCOPED_IDENTITY_PREDICATE =
   /WHERE \(connector_id = \$1 AND profile_key = \$2 AND surface_subject_id IS NOT DISTINCT FROM \$3\)/;
@@ -183,7 +184,7 @@ async function assertProfileProvenanceCompatibility(
   assert.equal(replaced.profile_volume, "neko-profile-connection-c");
 }
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK = [482_571, 150];
 const POSTGRES_LEASE_PRIORITY_MIGRATION_LOCK = [482_571, 151];
 
@@ -197,7 +198,8 @@ function runIsolatedPostgresBootstrap(databaseUrl: string): Promise<void> {
         "--input-type=module",
         "--eval",
         `import { closePostgresStorage, initPostgresStorage } from './server/postgres-storage.ts';
-       await initPostgresStorage({ backend: 'postgres', databaseUrl: process.env.PDPP_TEST_POSTGRES_URL });
+       import { configuredPostgresTestUrl } from './test/helpers/postgres-test-urls.ts';
+       await initPostgresStorage({ backend: 'postgres', databaseUrl: configuredPostgresTestUrl });
        await closePostgresStorage();`,
       ],
       {

@@ -32,8 +32,9 @@ import { configureSemanticBackend, makeStubBackend, SemanticWorkAdmissionError }
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 let usingPostgres = false;
 const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const CONNECTOR_ID = "reconcile-not-the-scopes-fault";

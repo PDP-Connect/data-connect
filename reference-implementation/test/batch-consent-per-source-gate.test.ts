@@ -752,14 +752,12 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
     const firstRequestUri = unwrapBody(first).request_uri;
     assert.ok(firstRequestUri);
     const { html: firstPage } = await consentPage(asUrl, firstRequestUri);
-    const detailsIndex = firstPage.indexOf("<summary>Details</summary>");
+    const detailsIndex = firstPage.indexOf("<summary>Allow every data source</summary>");
     const approveAllIndex = firstPage.indexOf("I confirm allowing all");
     const detailsEnd = firstPage.indexOf("</details>", detailsIndex);
-    // server-consent.md #1: the primary page has two visible choices; approve-all remains available in Details.
     assert.ok(detailsIndex >= 0 && detailsIndex < approveAllIndex && approveAllIndex < detailsEnd);
     const pairStart = firstPage.indexOf('<div class="hosted-ui-consent-pair">');
-    const pairEnd = firstPage.indexOf('<p class="hosted-ui-client-policy-links"', pairStart);
-    const pair = firstPage.slice(pairStart, pairEnd);
+    const pair = firstPage.slice(pairStart, detailsIndex);
     assert.equal((pair.match(/<button\b/g) || []).length, 2);
     // RAISE-RULES 3: one filled button per page; approve-all in Details names what it does.
     assert.match(firstPage, /data-variant="default">Allow every data source<\/button>/);

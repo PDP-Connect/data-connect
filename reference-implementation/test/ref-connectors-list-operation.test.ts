@@ -316,7 +316,7 @@ test("connector summaries cache key separates reopened SQLite stores", () => {
 
 test("ref.connectors.list carries one owner-only runtime status when supplied", async () => {
   const runtime: RefConnectorsRuntimeStatus = {
-    label: "Collection runtime unavailable",
+    label: "Syncing is unavailable",
     message: "Collection is paused until the reference runtime is back.",
     object: "ref_runtime_status",
     ok: false,

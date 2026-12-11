@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import "./configured-console-origin.ts";
 import { createHash, randomBytes } from "node:crypto"
 import { readFileSync, writeFileSync } from "node:fs"
 import { startServer } from "../../server/index.ts"
@@ -1825,7 +1826,7 @@ export async function captureExistingClientContract(
     quiet: true,
     rsPort: 0,
   })
-  const asUrl = `http://localhost:${server.asPort}`
+  const asUrl = `http://127.0.0.1:${server.asPort}`
   const rsUrl = `http://localhost:${server.rsPort}`
   try {
     await seedFixture(asUrl)

@@ -28,9 +28,10 @@ import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { deriveDeviceAuditId } from "../lib/postgres-spine.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CLIENT_ID = "owner_device_atomicity_client";
-const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const FORCED_AFTER_TOKEN_INSERT_RE = /forced after_token_insert/;
 const FORCED_BEFORE_TOKEN_INSERT_RE = /forced before_token_insert/;
 const FORCED_DENIAL_EVENT_RE = /forced denial event rollback/;

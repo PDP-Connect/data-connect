@@ -50,9 +50,10 @@ import {
   sanitizeIdentifierToken,
   truncateKey,
 } from "../scripts/repair/record-current-projection-repair.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const { Pool } = pg;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // Fixture builder for MismatchPreview literals used only to exercise
 // isRepairable/countByKind, which read `kind` alone. The other fields are

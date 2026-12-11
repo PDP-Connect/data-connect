@@ -3,14 +3,7 @@
 
 import { describe, expect, it } from "vitest"
 
-import rootConfigExport from "../../vite.config.ts"
-
-const rootConfig = rootConfigExport({
-  command: "serve",
-  mode: "test",
-  isSsrBuild: false,
-  isPreview: false,
-})
+import rootConfig from "../../vite.config.ts"
 
 describe("client mutation runner configuration", () => {
   it("pairs corrected test identities with ordered coverage setup", async () => {

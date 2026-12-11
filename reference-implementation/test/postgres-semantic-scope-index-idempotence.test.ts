@@ -4,8 +4,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+const databaseUrl = configuredPostgresTestUrl;
 
 async function indexIdentity() {
   const result = await postgresQuery<{ definition: string; oid: string; relfilenode: string }>(

@@ -9,9 +9,11 @@ on:
       - "src-tauri/**"
       - "connectors/**"
       - "pdpp-runtime/**"
+      - "public/startup.html"
       - "reference-implementation/vendor/**"
       - "reference-implementation/server/**"
       - "reference-implementation/test/fixtures/desktop-recovery-ri-driver.ts"
+      - "reference-implementation/test/fixtures/assistance-message-cases.json"
       - "reference-implementation/package.json"
       - "packages/connector-protocol/**"
       - "packages/collector-runtime/**"
@@ -191,3 +193,11 @@ jobs:
             echo "::error::WebKitGTK cookie test failed (exit $code)"
             exit 1
           }
+          for test in \
+            a_failed_first_console_navigation_allows_a_clean_retry \
+            a_failed_restart_reopens_a_closed_startup_window \
+            retry_after_restart_failure_restores_the_existing_console; do
+            timeout --signal=TERM --kill-after=5s 60s xvfb-run -a dbus-run-session -- \
+              "$test_bin" --ignored --exact "unified::tests::$test" | tee "$test_tmp/startup-window-test.log"
+            grep -Fq "test unified::tests::$test ... ok" "$test_tmp/startup-window-test.log"
+          done

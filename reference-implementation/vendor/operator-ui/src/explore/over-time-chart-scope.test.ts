@@ -147,11 +147,24 @@ function chartDs(opts?: {
   };
 }
 
+test("default browse has no chart; selecting a source requests the last 30 days", async () => {
+  const unscoped = await assembleExplorerData({}, chartDs(), "https://rs.test");
+  assert.equal(unscoped.bucketRequest, null);
+  const before = Date.now();
+  const selected = await assembleExplorerData({ connection: "cin_ynab" }, chartDs(), "https://rs.test");
+  const after = Date.now();
+  assert.ok(selected.bucketRequest);
+  const request = selected.bucketRequest;
+  assert.equal(request.defaultRange, true);
+  assert.ok(Date.parse(request.until) >= before && Date.parse(request.until) <= after);
+  assert.equal(Date.parse(request.until) - Date.parse(request.since), 30 * 86_400_000);
+});
+
 // ── The decouple: the assembler NEVER awaits the bucket aggregate inline ──────
 
 test("DECOUPLE: assembleExplorerData never calls listExploreRecordBuckets inline (it returns a bucketRequest instead)", async () => {
   const inlineBucketCallCount = { value: 0 };
-  const result = await assembleExplorerData({}, chartDs({ inlineBucketCallCount }), "https://rs.test");
+  const result = await assembleExplorerData({ connection: "cin_ynab" }, chartDs({ inlineBucketCallCount }), "https://rs.test");
 
   assert.equal(
     inlineBucketCallCount.value,
@@ -166,7 +179,7 @@ test("DECOUPLE: assembleExplorerData never calls listExploreRecordBuckets inline
 // ── (b) Non-search browse feed: bucketRequest carries the STRUCTURAL scope ──
 
 test("BROWSE feed: bucketRequest carries the in-scope (connection, stream) targets the feed shows", async () => {
-  const result = await assembleExplorerData({}, chartDs(), "https://rs.test");
+  const result = await assembleExplorerData({ connection: ["cin_ynab", "cin_chase"] }, chartDs(), "https://rs.test");
 
   assert.equal(result.fromSearch, false, "this is the browse lens, not search");
   const request = result.bucketRequest;
@@ -183,7 +196,7 @@ test("BROWSE feed: bucketRequest carries the in-scope (connection, stream) targe
 });
 
 test("BROWSE feed: bucketRequest is computed on default complete_chronological browse even when manifests are unavailable", async () => {
-  const result = await assembleExplorerData({}, chartDs({ manifests: [] }), "https://rs.test");
+  const result = await assembleExplorerData({ connection: ["cin_ynab", "cin_chase"] }, chartDs({ manifests: [] }), "https://rs.test");
 
   assert.equal(result.fromSearch, false);
   assert.equal(result.descriptor.kind, "complete_chronological");
@@ -211,11 +224,12 @@ test("DATE-FILTERED feed: bucketRequest is computed and carries the window (kind
   // A date window (since/until) only picks granularity; it does NOT scope the
   // aggregate. So the request is the broader structural distribution you brush —
   // and the descriptor must NOT be relevance_bounded.
-  const result = await assembleExplorerData({ since: "2026-06-01", until: "2026-06-10" }, chartDs(), "https://rs.test");
+  const result = await assembleExplorerData({ connection: "cin_ynab", since: "2026-06-01", until: "2026-06-10" }, chartDs(), "https://rs.test");
   const request = result.bucketRequest;
   assert.ok(request, "request computed on a date-filtered (filtered_exact) feed");
   assert.equal(request.since, "2026-06-01", "the request carries the since window");
   assert.equal(request.until, "2026-06-10", "the request carries the until window");
+  assert.equal(request.defaultRange, false);
   assert.notEqual(result.descriptor.kind, "relevance_bounded");
 });
 
@@ -250,7 +264,7 @@ test("SEARCH feed: the chart is SUPPRESSED (bucketRequest null) — no request c
 test("NEGATIVE CONTROL: the SAME data source WITHOUT a query computes the bucketRequest", async () => {
   // Proves the suppression is caused by the SEARCH lens, not by a broken fixture:
   // dropping `q` (same ds shape) flips bucketRequest from null to a real request.
-  const result = await assembleExplorerData({}, chartDs({ searchHits: SEARCH_HITS }), "https://rs.test");
+  const result = await assembleExplorerData({ connection: "cin_ynab" }, chartDs({ searchHits: SEARCH_HITS }), "https://rs.test");
 
   assert.equal(result.fromSearch, false);
   assert.ok(result.bucketRequest, "without a query the chart request is computed");

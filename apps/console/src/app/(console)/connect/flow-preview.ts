@@ -55,6 +55,7 @@ export function previewFacts(state: string): FirstSyncFacts {
     kinds: state === "copying" || state === "never-started" ? null : flowPreview.kinds,
     schedule: null,
     signedIn: state === "copying",
+    timelineComplete: true,
     runStatus: state === "never-started" ? "surface_failed" : state === "busy" ? "deferred" : undefined,
     failureReason: state === "timed-out" ? "assistance_timed_out" : state === "stopped" ? "owner_cancelled" : null,
     gaps: state === "connected-missing-some" ? [{ kind: "skip_result", stream: "returns", reason: "unavailable", message: "Northwind could not send returns.", recovery_hint: { retryable: true } }] : [],

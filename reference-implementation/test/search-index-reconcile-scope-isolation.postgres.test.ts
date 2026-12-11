@@ -40,8 +40,9 @@ import {
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const OPERATOR_MIGRATION_FAILURE = /forced operator classification migration failure/;
 const OPERATOR_OWNER_PASSWORD = "scope-isolation-owner-password";
 

@@ -44,8 +44,9 @@ import {
   seedMigratedGmail as seedGmail,
 } from "./helpers/connector-install-gmail-fixture.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
 const INSTANCES = ["cin_gmail_primary", "cin_gmail_work"] as const;
 const RECORDS_PER_STREAM = 40;
@@ -171,6 +172,42 @@ function installFenceIsFree(dataDir: string): boolean {
     return false;
   }
 }
+
+test("PostgreSQL: repeating Add preserves the single registration and completed repair", { skip: POSTGRES_SKIP }, async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-install-pg-"));
+  try {
+    await withPostgres("add_repeat", async () => {
+      await seedGmail({ instances: INSTANCES, recordsPerStream: 0 });
+      let repair: Promise<unknown> | undefined;
+      const service = gmailInstallService(dataDir, { onRepair: (started) => { repair = started; } });
+      const installed = await service.install(CONNECTOR_ID, digest, "add");
+      assert.ok(repair);
+      await repair;
+
+      const registration = () => postgresQuery<{ version: string; registrations: string }>(
+        `SELECT manifest->>'version' AS version,
+            (SELECT count(*) FROM connector_accepted_declarations WHERE connector_id = $1 AND declaration_version = $2)::text AS registrations
+           FROM connectors WHERE connector_id = $1`,
+        [CONNECTOR_ID, GMAIL_INSTALL_VERSION]
+      ).then(({ rows }) => rows);
+      const repairs = () => postgresQuery(
+        `SELECT
+           (SELECT count(*) FROM record_derived_repair_pending WHERE connector_id = $1)::text AS pending,
+           (SELECT sum(revision) FROM search_index_dirty WHERE connector_id = $1)::text AS index_revision,
+           (SELECT sum(manifest_generation) FROM connector_instances WHERE connector_id = $1)::text AS generation`,
+        [CONNECTOR_ID]
+      ).then(({ rows }) => rows);
+      const repairState = await repairs();
+      assert.equal(repairState[0]?.pending, "0");
+
+      assert.deepEqual(await service.install(CONNECTOR_ID, digest, "add"), installed);
+      assert.deepEqual(await registration(), [{ registrations: "1", version: GMAIL_INSTALL_VERSION }]);
+      assert.deepEqual(await repairs(), repairState);
+    });
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
 
 /** Requests for the advisory lock `key` (a signed bigint) that wait for another session. */
 async function advisoryLockWaiters(key: string): Promise<number> {

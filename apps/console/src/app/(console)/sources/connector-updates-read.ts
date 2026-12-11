@@ -1,9 +1,18 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ConnectorInstallSnapshot } from "../lib/connector-install-contract.ts";
 import { ServerReadTimeoutError } from "../lib/server-read.ts";
 import { existingSourcesByConnectorCatalog } from "../components/existing-sources-by-connector.ts";
 import { getConnectorInstallSnapshot } from "../lib/connector-install-client.ts";
+
+export interface ConnectorUpdatesRead {
+  existingSources: {
+    byConnector: Readonly<Record<string, readonly { displayName: string }[]>>;
+    truncated: boolean;
+  };
+  snapshot: ConnectorInstallSnapshot | null;
+}
 
 /** These reads also power the Add page's install and existing-source view. */
 export { existingSourcesByConnectorCatalog, getConnectorInstallSnapshot };

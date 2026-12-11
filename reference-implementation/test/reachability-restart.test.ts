@@ -1016,6 +1016,18 @@ for (const strong of ["recovered", "absent"] as const) {
   });
 }
 
+test("/state distinguishes an empty address history from an unreadable journal", async () => {
+  const f = await crashedProcess([], confirm);
+  try {
+    const call = await ownerApi(f);
+    assert.equal((await call("GET", "/state")).data.hasAddressHistory, false);
+    f.operations.scan = async () => ({ records: [], unreadable: 1 });
+    assert.equal((await call("GET", "/state")).data.hasAddressHistory, null);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("/state answers degraded, never all-clear, when the journal listing fails or never answers", async () => {
   const f = await crashedProcess([attachedOwned], confirm);
   try {
@@ -1023,18 +1035,20 @@ test("/state answers degraded, never all-clear, when the journal listing fails o
     const healthy = (await call("GET", "/state")).data;
     assert.equal(healthy.journalScan, "ok");
     assert.equal(healthy.operationsAvailable, true);
-    f.operations.list = async () => {
+    assert.equal(healthy.hasAddressHistory, true);
+    f.operations.scan = async () => {
       throw new Error("disk");
     };
     const rejected = await settleWithin(call("GET", "/state"), 2000);
     assert.notEqual(rejected, "hung");
     assert.equal((rejected as { data?: { journalScan: string } }).data?.journalScan, "unavailable", JSON.stringify(rejected));
     assert.equal((rejected as { data: { operationsAvailable: boolean } }).data.operationsAvailable, false);
-    f.operations.list = () => new Promise<never>(() => {});
+    f.operations.scan = () => new Promise<never>(() => {});
     const stalled = await settleWithin(call("GET", "/state"), 2000);
     assert.notEqual(stalled, "hung");
     assert.equal((stalled as { data?: { journalScan: string } }).data?.journalScan, "unavailable", JSON.stringify(stalled));
     assert.equal((stalled as { data: { operationsAvailable: boolean } }).data.operationsAvailable, false);
+    assert.equal((stalled as { data: { hasAddressHistory: boolean | null } }).data.hasAddressHistory, null);
     // An in-memory route the service still tracks must not make the degraded
     // answer await a per-route journal read: the bounded list is /state's only
     // journal source, so its attribution and stop intent stay unknown.

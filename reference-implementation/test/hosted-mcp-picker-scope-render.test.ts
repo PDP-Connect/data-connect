@@ -162,7 +162,7 @@ test("consent falls back honestly when display metadata is absent or blank", asy
   });
   const model = await buildHostedMcpConsentChallengeModel("challenge", "owner_local", caps, ui, null);
   const stream = model.sources[0]?.streams[0];
-  assert.equal(stream?.label, "Messages");
+  assert.equal(stream?.label, "Your conversations");
   assert.equal(stream?.sentence, "Your conversations");
   assert.deepEqual(stream?.fields.find((field) => field.name === "author"), { name: "author", required: false });
 });

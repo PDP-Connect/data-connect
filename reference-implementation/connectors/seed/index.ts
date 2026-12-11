@@ -12,8 +12,8 @@
  * infers which fixture family to emit from the requested stream names.
  */
 
-import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
+import { JsonlLineReader, stringifyForJsonl } from "@pdpp/connector-protocol";
 
 type JsonPrimitive = boolean | null | number | string;
 type JsonValue = JsonPrimitive | JsonObject | JsonValue[];
@@ -33,7 +33,7 @@ interface StartStream {
 }
 
 function emit(msg: JsonObject): void {
-  process.stdout.write(`${JSON.stringify(msg)}\n`);
+  process.stdout.write(stringifyForJsonl(msg));
 }
 
 function isoDate(daysAgo: number, hoursAgo = 0): string {
@@ -630,7 +630,7 @@ export const SUPPORTED_SEED_CONNECTOR_KEYS: readonly string[] = Object.freeze(
 // ─── Protocol ─────────────────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
-  const rl = createInterface({ input: process.stdin, terminal: false });
+  const rl = new JsonlLineReader(process.stdin);
   const startMsg = await new Promise<StartMessage>((resolve, reject) => {
     rl.once("line", (line) => {
       try {

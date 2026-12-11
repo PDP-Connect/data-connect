@@ -30,12 +30,14 @@
  */
 
 import assert from "node:assert/strict";
+import "./helpers/configured-console-origin.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { getGrantPackageAccess, introspect } from "../server/auth.ts";
 import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { getDb } from "../server/db.ts";
 import { parseHostedMcpSelection } from "../server/hosted-mcp-selection.ts";
@@ -587,9 +589,20 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     assert.ok(brokenChild?.grant_id);
     assert.ok(healthyChild?.grant_id);
 
-    getDb()
-      .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
-      .run('{"not":"a valid persisted grant"}', brokenChild.grant_id);
+    const beforeAccess = await getGrantPackageAccess(packageId);
+    assert.ok(beforeAccess && Array.isArray(beforeAccess.members));
+    const healthyToken = beforeAccess.members.find((member) => member.grant_id === healthyChild.grant_id)?.token;
+    const brokenToken = beforeAccess.members.find((member) => member.grant_id === brokenChild.grant_id)?.token;
+    assert.equal(typeof healthyToken, "string");
+    assert.equal(typeof brokenToken, "string");
+
+    // Fail the real storage transaction for one child, after its token
+    // updates, so the test also checks rollback and partial-result reporting.
+    const quotedId = getDb().prepare("SELECT quote(?) AS id").get<{ id: string }>(brokenChild.grant_id);
+    assert.ok(quotedId);
+    getDb().exec(`CREATE TRIGGER fail_one_child_revoke BEFORE UPDATE OF status ON grants
+      WHEN OLD.grant_id = ${quotedId.id} AND NEW.status = 'revoked'
+      BEGIN SELECT RAISE(ABORT, 'injected child revoke failure'); END`);
 
     const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
       body: "{}",
@@ -608,7 +621,7 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     const [notRevokedChild] = revokeResult.not_revoked_child_grants;
     assert.ok(notRevokedChild);
     assert.equal(notRevokedChild.grant_id, brokenChild.grant_id);
-    assert.equal(notRevokedChild.error.code, "grant_invalid");
+    assert.equal(notRevokedChild.error.code, "SQLITE_CONSTRAINT_TRIGGER");
     assertNoSecretMaterial(revokeResult);
 
     const detail = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}`);
@@ -624,6 +637,69 @@ test("POST /_ref/grant-packages/:id/revoke surfaces partial child failure withou
     assert.equal(healthyChildRow.member_status, "revoked");
     assert.equal(brokenChildRow.grant_status, "active");
     assert.equal(brokenChildRow.member_status, "active");
+    const access = await getGrantPackageAccess(packageId);
+    assert.ok(access && Array.isArray(access.members));
+    assert.deepEqual(
+      access.members.map((member) => member.grant_id),
+      [brokenChild.grant_id]
+    );
+    assert.equal((await introspect(healthyToken)).active, false);
+    assert.equal((await introspect(brokenToken)).active, true);
+    const healthyTokens = getDb()
+      .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
+      .get<{ total: number; revoked: number }>(healthyChild.grant_id);
+    assert.ok(healthyTokens && healthyTokens.total > 0);
+    assert.equal(healthyTokens.revoked, healthyTokens.total);
+    const tokenCounts = getDb()
+      .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
+      .get<{ total: number; revoked: number }>(brokenChild.grant_id);
+    assert.ok(tokenCounts && tokenCounts.total > 0);
+    assert.equal(tokenCounts.revoked, 0, "the failed child transaction rolls back token revocation");
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("package revoke still revokes an invalid stored child grant", async () => {
+  const server = await startTestServer();
+  const asUrl = `http://localhost:${server.asPort}`;
+  try {
+    const spotify = await registerConnector(asUrl, "spotify");
+    const github = await registerConnector(asUrl, "github");
+    const client = await registerAuthCodeClient(asUrl);
+    const { packageId } = await completeMultiSourcePackageFlow({
+      asUrl,
+      client,
+      connectorIds: [spotify.connector_id, github.connector_id],
+    });
+    const detail = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}`);
+    const [child] = (detail.body as GrantPackageDetail).children;
+    assert.ok(child);
+    const beforeAccess = await getGrantPackageAccess(packageId);
+    assert.ok(beforeAccess && Array.isArray(beforeAccess.members));
+    const token = beforeAccess.members.find((member) => member.grant_id === child.grant_id)?.token;
+    assert.equal(typeof token, "string");
+    assert.equal((await introspect(token)).active, true);
+    getDb()
+      .prepare("UPDATE grants SET grant_json = ? WHERE grant_id = ?")
+      .run('{"not":"a valid persisted grant"}', child.grant_id);
+    const revoke = await fetchJson(`${asUrl}/_ref/grant-packages/${encodeURIComponent(packageId)}/revoke`, {
+      body: "{}",
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(revoke.status, 200);
+    const result = revoke.body as RevokeResult;
+    assert.equal(result.status, "revoked");
+    assert.ok(result.revoked_child_grants.includes(child.grant_id));
+    assert.deepEqual(result.not_revoked_child_grants, []);
+    assert.equal((await introspect(token)).active, false);
+    const tokens = getDb()
+      .prepare("SELECT COUNT(*) AS total, SUM(revoked) AS revoked FROM tokens WHERE grant_id = ?")
+      .get<{ total: number; revoked: number }>(child.grant_id);
+    assert.ok(tokens && tokens.total > 0);
+    assert.equal(tokens.revoked, tokens.total);
+    assert.equal(await getGrantPackageAccess(packageId), null);
   } finally {
     await closeServer(server);
   }

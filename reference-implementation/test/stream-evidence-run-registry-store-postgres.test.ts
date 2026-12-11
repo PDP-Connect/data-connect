@@ -25,8 +25,9 @@ import {
   streamEvidenceTerminalEventId,
 } from "../server/stores/stream-evidence-run-registry-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const DIGEST_MISMATCH_PATTERN = /digest mismatch/i;
 const LEGACY_CLAIM_PATTERN = /no recoverable normalized payload/;
 const TERMINAL_EVENT_ID_PATTERN = /terminal event identity mismatch/;

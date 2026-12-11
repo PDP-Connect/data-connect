@@ -15,6 +15,7 @@ import {
 } from "../server/postgres-derived-index-maintenance.ts";
 import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/postgres-test-database-guard.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Env gate: PDPP_TEST_POSTGRES_URL must be set, matching
 // postgres-orphan-blob-reclaim.test.ts. No hardcoded fallback URL — one makes
@@ -22,7 +23,7 @@ import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.
 // (and in CI, which runs no PostgreSQL for that profile) and fail on
 // ECONNREFUSED, which reads as a broken maintenance path rather than an
 // unavailable database.
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 let databaseCounter = 0;
 
 interface MaintenanceProcess {

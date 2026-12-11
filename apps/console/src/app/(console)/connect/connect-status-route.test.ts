@@ -23,7 +23,7 @@ mock.module("../lib/ref-client.ts", {
       calls.push("approvals");
       return Promise.resolve({
         data: [
-          ...Array.from({ length: extraRequests }, (_, index) => ({ approval_id: `extra-${index}`, client_id: `extra-${index}`, kind: "consent", object: "approval", batch: false, created_at: "2026-11-28" })),
+          ...Array.from({ length: extraRequests }, (_, index) => ({ approval_id: `extra-${index}`, client_id: `extra-${index}`, kind: "consent", object: "approval", batch: false, created_at: `2026-11-${String(index + 1).padStart(2, "0")}` })),
           {
             approval_id: "ours",
             client: verifiedDomain ? { display_name: "ChatGPT", verified_domain: "real.example", return_host: null, registered_at: null } : null,
@@ -140,5 +140,18 @@ test("only twelve requests are returned with the remaining count", async () => {
     assert.equal(status.moreApprovals, 3);
     assert.equal(Object.keys(status.approvalClients).length, 12);
     assert.equal(Object.keys(status.approvalNames).length, 12);
+  } finally { extraRequests = 0; }
+});
+
+test("newest requests precede the limit and the requested ID is retained", async () => {
+  const { GET } = await route;
+  extraRequests = 13;
+  try {
+    const status = await (await GET(new Request("https://public.example/api/connect-status?app=chatgpt&request=extra-0"))).json();
+    const ids = status.approvals.map((row: { approval_id: string }) => row.approval_id);
+    assert.equal(ids.length, 12);
+    assert.deepEqual(ids.slice(0, 3), ["ours", "other", "extra-12"]);
+    assert.ok(ids.includes("extra-0"));
+    assert.ok(!ids.includes("extra-3"));
   } finally { extraRequests = 0; }
 });

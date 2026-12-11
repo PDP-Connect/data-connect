@@ -70,3 +70,18 @@ test("other refusals keep the generic after-server error, even when the prose me
     reason: "error",
   });
 });
+
+test("a managed install verification failure returns a repair action for that connector", async () => {
+  const { runConnectorNowAction } = await actions;
+  nextError = rejection("Active connector install is invalid for chase: hash mismatch", "connector_install_invalid");
+  const result = await runConnectorNowAction("chase", "cin_chase");
+  assert.equal(!result.ok && result.reason, "connector_install_invalid");
+  assert.equal(!result.ok && "connector_id" in result && result.connector_id, "chase");
+});
+
+test("a developer-local verification failure does not offer catalog reinstall", async () => {
+  const { runConnectorNowAction } = await actions;
+  nextError = rejection("Active developer-local connector source is invalid for chase: hash mismatch", "connector_install_invalid");
+  const result = await runConnectorNowAction("chase", "cin_chase");
+  assert.equal(!result.ok && result.reason, "error");
+});

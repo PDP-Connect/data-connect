@@ -20,6 +20,7 @@ import { createSqliteAcceptedSourceDeclarationRevisionStore } from "../server/so
 import { retrieveAndAcceptProviderNativeDeclaration } from "../server/source-declaration-trust/service.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CLIENT_ID = "accepted_revision_consent_client";
 const POINTER = "https://declarations.example.test/northstar/current.json";
@@ -290,7 +291,7 @@ test("HTTP consent consumes one accepted provider-native revision without discov
   }
 });
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 if (POSTGRES_URL) {
   test("PostgreSQL HTTP consent persists accepted revision review and audit evidence", async () => {

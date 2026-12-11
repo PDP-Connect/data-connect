@@ -149,3 +149,17 @@ test("valid CPU budget retains the existing allocation", () => {
   });
   assert.equal(intraOpNumThreadsForWorkLimit(2, 6), 3);
 });
+
+test("the shared CPU-budget helper floors fractional counts and never drops below one core", () => {
+  // 2.9 cores behave as 2: workLimit snaps to 2, one thread each.
+  assert.deepEqual(resolveEmbeddingConcurrency(2.9, 8 * 1024 ** 3), {
+    workLimit: 2, intraOpNumThreads: 1,
+  });
+  // The standalone helper divides the same floored budget: 7.9 -> 7, so 3 each (a ceiling would give 4).
+  assert.equal(intraOpNumThreadsForWorkLimit(2, 7.9), 3);
+  // A sub-1-core quota floors to one worker and one thread on both paths.
+  assert.deepEqual(resolveEmbeddingConcurrency(0.5, 8 * 1024 ** 3), {
+    workLimit: 1, intraOpNumThreads: 1,
+  });
+  assert.equal(intraOpNumThreadsForWorkLimit(4, 0.5), 1);
+});

@@ -20,6 +20,7 @@ import { createPdppMcpServer } from "../vendor/mcp-server/src/server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface Body {
   approval_review_revision: string;
@@ -44,7 +45,7 @@ function origin(server: unknown): string {
 
 for (const backend of ["sqlite", "postgres"] as const) {
   test(`client filters over HTTP: issuance, errors, pages, metadata, aggregates and changes (${backend})`, {
-    skip: backend === "postgres" && !process.env.PDPP_TEST_POSTGRES_URL ? "PDPP_TEST_POSTGRES_URL unset" : false,
+    skip: backend === "postgres" && !configuredPostgresTestUrl ? "PDPP_TEST_POSTGRES_URL unset" : false,
   }, async () => {
     const native = JSON.parse(
       readFileSync(new URL("../fixtures/seed-manifests/northstar-hr.json", import.meta.url), "utf8")
@@ -89,7 +90,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       nativeManifest: native,
       rsPort: 0,
       ...(backend === "postgres"
-        ? { databaseUrl: process.env.PDPP_TEST_POSTGRES_URL ?? "", storageBackend: "postgres" as const }
+        ? { databaseUrl: configuredPostgresTestUrl ?? "", storageBackend: "postgres" as const }
         : {}),
       preRegisteredPublicClients: TEST_PRE_REGISTERED_PUBLIC_CLIENTS,
       quiet: true,

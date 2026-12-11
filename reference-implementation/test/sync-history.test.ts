@@ -7,6 +7,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { readSyncHistory } from "../lib/sync-history.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Write = (sql: string, values: unknown[]) => Promise<unknown>;
 async function fixture(write: Write) {
@@ -80,9 +81,9 @@ test("SQLite sync days use the person's UTC distance and keep attempts separate"
     await check("sqlite");
   } finally { closeDb(); }
 });
-test("Postgres sync days and paging match the SQLite fixture", { skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+test("Postgres sync days and paging match the SQLite fixture", { skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   await withTemporaryPostgresDatabase({
-    connectionString: process.env.PDPP_TEST_POSTGRES_URL as string,
+    connectionString: configuredPostgresTestUrl as string,
     databaseName: `dc_hist_test_${randomUUID().replaceAll("-", "")}`,
     closeConnections: closePostgresStorage,
   }, async (databaseUrl) => {

@@ -9,8 +9,9 @@ import { createResumableConnectorMaintenanceSweep } from "../server/connector-ma
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { createConnectorMaintenanceCursorStore } from "../server/stores/connector-maintenance-cursor-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const T0 = "2026-07-30T00:00:00.000Z";
 const T1 = "2026-07-30T00:00:01.000Z";
 const T2 = "2026-07-30T00:00:02.000Z";

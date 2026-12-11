@@ -132,6 +132,13 @@ function blockNote(verdict: ReturnType<typeof readiness>): string {
   return note;
 }
 
+test("an unknown blocking reason gives neutral owner copy", () => {
+  assert.equal(
+    readinessBlockNote(readiness("retry", "future_reason" as ConnectorReadiness["reason"])),
+    "DataConnect couldn't check whether this source can be added."
+  );
+});
+
 test("blocking reasons have fixed owner copy that never carries the server's detail; others have none", () => {
   const configure = blockNote(readiness("configure", "host_requirement_unmet", "No display at /srv/run."));
   assert.match(configure, /not set up to run this connector yet\./);

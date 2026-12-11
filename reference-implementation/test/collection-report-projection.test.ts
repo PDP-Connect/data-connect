@@ -9,7 +9,7 @@ import {
   buildCollectionReport,
   type CollectionReportEntry,
   type ConnectorDetailGapStoreLike,
-  getUnfillableAccountedByStreamForInstanceIds,
+  getTerminalGapEvidenceForInstanceIds,
   projectCollectionReport,
   type RuntimeCollectionFact,
   rollupCollectionReportCoverageOverride,
@@ -2328,7 +2328,7 @@ test("proof-predicate parity: a stored `disabled` checkpoint proves durable cove
   assert.equal(entry.evidence_as_of, "2026-07-10T00:00:00.000Z");
 });
 
-// ─── getUnfillableAccountedByStreamForInstanceIds (batch list-page reader) ────
+// ─── getTerminalGapEvidenceForInstanceIds (batch list-page reader) ────
 //
 // The list page's per-stream unfillable verdict comes from a batched
 // terminal-gap ROW read. These pin the reader's refusals directly, against a
@@ -2355,7 +2355,7 @@ const PROVEN_GAP = { last_error: { message: "attachment exceeds max size: 292091
 const UNPROVEN_GAP = { last_error: null };
 
 test("batch unfillable read proves a stream whose terminal gaps all carry size-vs-cap evidence", async () => {
-  const verdicts = await getUnfillableAccountedByStreamForInstanceIds(
+  const verdicts = await getTerminalGapEvidenceForInstanceIds(
     batchGapStore({
       gapsByConnectorInstanceId: new Map([
         [
@@ -2370,11 +2370,11 @@ test("batch unfillable read proves a stream whose terminal gaps all carry size-v
     }),
     ["cin_a"]
   );
-  assert.equal(verdicts?.get("cin_a")?.get("attachments"), true);
+  assert.equal(verdicts?.get("cin_a")?.get("attachments")?.unfillableAccounted, true);
 });
 
 test("batch unfillable read refuses a stream holding even one unproven terminal gap", async () => {
-  const verdicts = await getUnfillableAccountedByStreamForInstanceIds(
+  const verdicts = await getTerminalGapEvidenceForInstanceIds(
     batchGapStore({
       gapsByConnectorInstanceId: new Map([
         [
@@ -2391,15 +2391,15 @@ test("batch unfillable read refuses a stream holding even one unproven terminal 
     ["cin_a"]
   );
   assert.equal(
-    verdicts?.get("cin_a")?.get("attachments"),
+    verdicts?.get("cin_a")?.get("attachments")?.unfillableAccounted,
     false,
     "partial proof is not proof — one unproven gap sinks the stream"
   );
-  assert.equal(verdicts?.get("cin_a")?.get("labels"), true, "a sibling stream is judged on its own gaps");
+  assert.equal(verdicts?.get("cin_a")?.get("labels")?.unfillableAccounted, true, "a sibling stream is judged on its own gaps");
 });
 
 test("batch unfillable read leaves a truncated instance unmeasured even when every returned row is proven", async () => {
-  const verdicts = await getUnfillableAccountedByStreamForInstanceIds(
+  const verdicts = await getTerminalGapEvidenceForInstanceIds(
     batchGapStore({
       // The store withholds a truncated instance's rows; assert the reader
       // refuses even if a future store regression hands them over anyway.
@@ -2416,17 +2416,17 @@ test("batch unfillable read leaves a truncated instance unmeasured even when eve
     undefined,
     "a truncated read is unmeasured, never a `true` fabricated from the rows that happened to fit"
   );
-  assert.equal(verdicts?.get("cin_complete")?.get("attachments"), true, "the complete sibling is still decided");
+  assert.equal(verdicts?.get("cin_complete")?.get("attachments")?.unfillableAccounted, true, "the complete sibling is still decided");
 });
 
 test("batch unfillable read is null (unmeasured) when the store does not implement it or the read throws", async () => {
   assert.equal(
-    await getUnfillableAccountedByStreamForInstanceIds({ listPendingGaps: () => [] }, ["cin_a"]),
+    await getTerminalGapEvidenceForInstanceIds({ listPendingGaps: () => [] }, ["cin_a"]),
     null,
     "a store without the batch read yields unmeasured, never a verdict derived from counts"
   );
   assert.equal(
-    await getUnfillableAccountedByStreamForInstanceIds(
+    await getTerminalGapEvidenceForInstanceIds(
       batchGapStore(() => {
         throw new Error("detail gap store unavailable");
       }),
@@ -2557,4 +2557,41 @@ test("B9: excluding runner gaps does NOT suppress real stream gaps on the same c
   const messages = entryFor(entries, "messages");
   assert.equal(messages.pending_detail_gaps, 1, "the real gap is counted, and the runner condition is not counted into it");
   assert.equal(messages.coverage_condition, "retryable_gap");
+});
+
+
+test("collection reports distinguish a queued retry, exhausted retries and permanent loss", async () => {
+  const connection = "cin_test";
+  const terminalGapEvidence = await getTerminalGapEvidenceForInstanceIds(
+    batchGapStore({
+      gapsByConnectorInstanceId: new Map([[connection, [
+        { stream: "parked", status: "terminal", reason: "quarantined", retryable: true, attempt_count: 8 },
+        { stream: "exhausted", status: "terminal", reason: "retry_exhausted", retryable: true },
+        { stream: "gone", status: "terminal", reason: "not_found", retryable: false },
+      ]]]),
+      truncatedConnectorInstanceIds: new Set(),
+    }),
+    [connection]
+  );
+  const entries = projectCollectionReport({
+    connectionHealth: makeHealth({ attention: "none", freshness: "fresh" }),
+    lastRun: null,
+    manifestStreams: [],
+    pendingDetailGaps: [
+      { stream: "queued", status: "pending", reason: "temporary_unavailable", retryable: true, attempt_count: 2 },
+      { stream: "legacy", status: "pending" },
+      { stream: "permanent", status: "pending", retryable: false },
+    ],
+    refreshPolicy: SCHEDULABLE_REFRESH,
+    schedule: { enabled: true },
+    terminalDetailGapsByStream: new Map([["parked", 1], ["exhausted", 1], ["gone", 1]]),
+    terminalGapEvidence: terminalGapEvidence?.get(connection) ?? null,
+  });
+
+  assert.equal(entryFor(entries, "queued").detail_gap_retry, "pending");
+  assert.equal(entryFor(entries, "parked").detail_gap_retry, "exhausted");
+  assert.equal(entryFor(entries, "exhausted").detail_gap_retry, "exhausted");
+  assert.equal(entryFor(entries, "gone").detail_gap_retry, undefined);
+  assert.equal(entryFor(entries, "legacy").detail_gap_retry, "pending");
+  assert.equal(entryFor(entries, "permanent").detail_gap_retry, undefined);
 });

@@ -1,4 +1,5 @@
 "use client";
+import { labelOwnerSession } from "@pdpp/display";
 
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -371,9 +372,11 @@ function deviceStatus({
   };
 }
 
+const SERVER_NOTIFICATION_SETUP = "Notifications need to be set up on this server. Contact the person who runs it.";
+
 export function unavailableSentence(reason: string, serverNotReady = false): string {
   if (serverNotReady) {
-    return "This server needs its notification keys set in its environment.";
+    return SERVER_NOTIFICATION_SETUP;
   }
   const normalized = reason.toLowerCase();
   if (normalized.includes("https") || normalized.includes("localhost")) return "Notifications need a secure address. Turn on remote access in Settings to get one.";
@@ -381,14 +384,15 @@ export function unavailableSentence(reason: string, serverNotReady = false): str
     return "Notifications are blocked in your browser or device settings; allow them there, then return here.";
   }
   if (normalized.includes("vapid") || normalized.includes("key") || normalized.includes("server")) {
-    return "This server needs its notification keys set in its environment.";
+    return SERVER_NOTIFICATION_SETUP;
   }
   return "This browser can’t receive notifications. Use Chrome, Edge or Firefox, or on an iPhone add DataConnect to the Home Screen first.";
 }
 
-export function receivingDeviceLabel(subscription: WebPushSubscriptionSummary, currentEndpoint: string | null): string {
+export function receivingDeviceLabel(subscription: Pick<WebPushSubscriptionSummary, "endpoint" | "device_label" | "user_agent">, currentEndpoint: string | null): string {
   if (subscription.endpoint === currentEndpoint) return "This device";
-  return subscription.device_label?.trim() || "Another device";
+  const label = subscription.device_label?.trim() || "Another device";
+  return subscription.user_agent ? `${label} · ${labelOwnerSession(subscription.user_agent)}` : label;
 }
 
 export function isCurrentBrowserSubscriptionRegistered(
@@ -848,11 +852,12 @@ export function WebPushSettings({
     const blocked = !insecure && (practice ? practice === "blocked" : permission === "denied");
     const unsupported = practice ? ["unsupported", "insecure"].includes(practice) : Boolean(unavailable) && !blocked;
     const on = practice ? ["on", "devices"].includes(practice) : enabled;
-    const otherDevices = practice === "devices" ? [{ endpoint: "practice-phone", device_label: "Phone" }, { endpoint: "practice-tablet", device_label: "Tablet" }] : receivingDevices.filter((row) => row.endpoint !== endpoint);
+    const otherDevices = practice === "devices" ? [{ endpoint: "practice-phone", device_label: "Phone", user_agent: null }, { endpoint: "practice-tablet", device_label: "Tablet", user_agent: null }] : receivingDevices.filter((row) => row.endpoint !== endpoint);
+    const setupNotice = config.enabled && config.public_key ? null : <p>{SERVER_NOTIFICATION_SETUP}</p>;
     return <section aria-label="Notification settings" className="grid gap-4">
-      {!config.enabled ? <p>Notifications are not available on this install yet.</p> : blocked ? <>
+      {setupNotice ?? (blocked ? <>
         <p>This browser is blocking notifications from DataConnect.</p>
-        <p className="text-sm text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
+        <p className="rr-g-text-body text-muted-foreground">{notificationSettingsSteps(browserAgent)[0]}<br />{notificationSettingsSteps(browserAgent)[1]}</p>
         <Button tone="outlined" disabled={Boolean(practice)} onClick={() => window.location.reload()}>Check again</Button>
       </> : unsupported ? <>
         <p>This browser can’t receive notifications.</p>
@@ -863,9 +868,9 @@ export function WebPushSettings({
       </> : <>
         <p>Only when a data source needs you to sign in or approve something. The message never contains your data.</p>
         <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
-      </>}
+      </>)}
       {cleanupNotice}
-      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{row.device_label || "Another device"}</span><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
+      {otherDevices.length ? <div className="grid gap-2"><h2>Other devices that get notifications</h2><ul className="divide-y divide-border">{otherDevices.map((row) => <li className="flex items-center justify-between gap-3 py-3" key={row.endpoint}><span>{receivingDeviceLabel(row, endpoint)}</span><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => setConfirmingEndpoint(row.endpoint)}>Turn off</Button></li>)}</ul></div> : null}
       {confirmingEndpoint ? <div role="alertdialog" aria-label="Turn off notifications" className="grid gap-2"><p>Turn off notifications for this device? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>Turn off</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
       {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable in this browser" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
@@ -876,11 +881,11 @@ export function WebPushSettings({
     <section aria-label="Notification settings" className="grid gap-4">
       {cleanupNotice}
       {unavailable ? (
-        <p className="text-[15px] text-muted-foreground">
+        <p className="rr-g-text-body text-muted-foreground">
           {unavailableSentence(unavailable, !(config.enabled && config.public_key))}
         </p>
       ) : checking ? (
-        <p aria-live="polite" className="text-[15px] text-muted-foreground" role="status">Checking this device…</p>
+        <p aria-live="polite" className="rr-g-text-body text-muted-foreground" role="status">Checking this device…</p>
       ) : null}
 
       {!unavailable && !checking && !enabled ? (
@@ -901,10 +906,10 @@ export function WebPushSettings({
             const confirming = confirmingEndpoint === subscription.endpoint;
             return (
               <li className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center" key={subscription.endpoint}>
-                <p className="text-[15px] text-foreground">{label}</p>
+                <p className="rr-g-text-body text-foreground">{label}</p>
                 {confirming ? (
                   <div aria-label={`Turn off notifications for ${label}`} className="grid gap-2 sm:col-span-2" role="alertdialog">
-                    <p className="text-[13px] text-muted-foreground">Turn off notifications for {label}? This device will stop receiving them.</p>
+                    <p className="rr-g-text-small text-muted-foreground">Turn off notifications for {label}? This device will stop receiving them.</p>
                     <div className="flex flex-wrap gap-2">
                       <Button tone="danger" disabled={busy} onClick={() => void disable(subscription.endpoint)} type="button">Turn off</Button>
                       <Button tone="outlined" onClick={() => setConfirmingEndpoint(null)} type="button">Cancel</Button>
@@ -925,7 +930,7 @@ export function WebPushSettings({
           if (event.currentTarget.open) void refreshSubscriptionState();
         }}
       >
-        <summary className="min-h-11 cursor-pointer py-3 text-[13px] text-muted-foreground">Details</summary>
+        <summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics</summary>
         <WebPushSetupDetails
           busy={busy}
           caveat={caveat}
@@ -1014,7 +1019,7 @@ function WebPushSetupDetails({
           Server environment: <code>PDPP_WEB_PUSH_VAPID_PUBLIC_KEY</code> and <code>PDPP_WEB_PUSH_VAPID_PRIVATE_KEY</code>.
         </p>
       ) : null}
-      <div className="mt-4 grid gap-3 text-[13px] text-muted-foreground md:grid-cols-3">
+      <div className="rr-g-text-small mt-4 grid gap-3 text-muted-foreground md:grid-cols-3">
         <p><strong className="text-foreground">Only owner-action alerts.</strong> Notifications are for sign-ins and syncs that need your attention.</p>
         <p><strong className="text-foreground">Headline only.</strong> The message does not contain private data and brings you back to the console for details.</p>
         <p><strong className="text-foreground">Per device.</strong> Each phone, computer, and app must be enabled separately.</p>
@@ -1023,7 +1028,7 @@ function WebPushSetupDetails({
         <div className="mt-4 grid gap-2 border-border/60 border-t pt-3">
           {confirmingEndpoint === endpoint ? (
             <div aria-label="Remove this browser's old subscription" className="grid gap-2" role="alertdialog">
-              <p className="text-[13px] text-muted-foreground">Remove this browser&apos;s old subscription?</p>
+              <p className="rr-g-text-small text-muted-foreground">Remove this browser&apos;s old subscription?</p>
               <div className="flex gap-2">
                 <Button tone="danger" disabled={busy} onClick={() => onDisable(endpoint)} type="button">Remove subscription</Button>
                 <Button tone="outlined" onClick={onCancelRemoval} type="button">Cancel</Button>

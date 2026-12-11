@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
-import type { SourceStatusRow } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, type SourceStatusRow } from "../../lib/source-status-words.ts";
 import type { RefConnectorSummary, RefRequiredAction } from "../../lib/ref-client.ts";
 
 const SHAPES: Record<string,{row:SourceStatusRow;failed?:boolean;gap?:boolean;off?:boolean;device?:boolean;bare?:boolean;held?:number;canonical?:number;copied?:number;reason?:string;stream?:string}> = {
@@ -50,7 +50,7 @@ export function agreementPractice(state:string) {
     source.source_kind="local_device";
     source.local_device_progress={last_heartbeat_at:null,last_heartbeat_status:null,last_ingest_at:null,source_count:1,records_pending:4959,device_name:"Practice computer",source_instance_id:"practice-instance"};
     source.owner_state={evidence_as_of:null,owner_of_state:"owner",posture:"observed",resolver:"needs_owner"};
-    actions=shape.bare ? [] : [{...maintainer,audience:"owner",kind:"add_info",cta:"See what to do on that computer",surface:{kind:"local_device"},terminal:false,remediation:buildRecoveryDemoModel(16).connectionRenderedVerdict?.required_actions[0]?.remediation}];
+    actions=shape.bare ? [] : [{...maintainer,audience:"owner",kind:"add_info",cta:DEVICE_STEPS_LABEL,surface:{kind:"local_device"},terminal:false,remediation:buildRecoveryDemoModel(16).connectionRenderedVerdict?.required_actions[0]?.remediation}];
     if(shape.bare) {source.connection_health={...source.connection_health,conditions:[{id:"outbox",type:"outbox",origin:"collector",message:"Records could not be sent.",severity:"error",sensitivity:"owner",expires_at:null,observed_at:null,status:"false",reason:"dead_lettered",remediation:{action:"clear_backlog",label:"Inspect the local collector backlog",retryable:false,target:null}}]};}
   }
   if(source.rendered_verdict) {source.rendered_verdict={...source.rendered_verdict,required_actions:actions};}

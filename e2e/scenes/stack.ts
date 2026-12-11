@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url"
 import { type DelayProxy, startDelayProxy } from "./delay-proxy.ts"
 import { claimPort, releasePort } from "./claims.ts"
 import { startFakeCdp } from "./fake-cdp.ts"
+import { publish } from "./world/registry.ts"
 import { bootEnvironment, DEFAULT_DIALS, type Dials, writeDials } from "./world/dials.ts"
 
 export const sceneDir = fileURLToPath(new URL(".", import.meta.url))
@@ -42,6 +43,7 @@ export interface Stack {
   readonly dataDir: string
   readonly dbPath: string
   readonly password: string
+  readonly localRevealProof?: string
   readonly clockFile: string
   readonly codeRoot: string
   /** Dials, the call log and the published registry of this world. */
@@ -113,7 +115,7 @@ export function consoleBuildId(codeRoot: string): string | null {
   return existsSync(file) ? readFileSync(file, "utf8").trim() : null
 }
 
-type StackOptions = { root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials }
+type StackOptions = { advertisedOrigin?: string; root: string; launch: Launch; signal: AbortSignal; deployedImage?: boolean; dials?: Dials; catalogueWithdrawn?: readonly string[]; localDesktop?: boolean }
 type StartedStack = Stack & { ports: number[]; proxies: DelayProxy[]; diagnostic: () => string }
 
 export async function startStack(options: StackOptions, codeRoot = repoRoot): Promise<StartedStack> {
@@ -131,18 +133,22 @@ export async function startStack(options: StackOptions, codeRoot = repoRoot): Pr
 
 async function startStackOn(
   ports: number[],
-  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS }: StackOptions,
+  { root, launch, signal, deployedImage, dials = DEFAULT_DIALS, catalogueWithdrawn = [], localDesktop, advertisedOrigin }: StackOptions,
   codeRoot: string
 ): Promise<StartedStack> {
   const [asPort, rsPort, webPort, asProxyPort, rsProxyPort, cdpPort] = ports
   const dataDir = join(root, "data")
   await mkdir(dataDir, { mode: 0o700, recursive: true })
   const password = randomBytes(24).toString("hex")
+  const localRevealProof = localDesktop ? randomBytes(24).toString("hex") : undefined
   const clockFile = join(dataDir, "clock.json")
   await writeFile(clockFile, JSON.stringify({ offsetMs: 0 }))
   const baseUrl = `http://127.0.0.1:${webPort}`
   const worldDir = join(dataDir, "world")
   writeDials(worldDir, dials)
+  if (catalogueWithdrawn.length) {
+    publish(worldDir, Object.fromEntries(catalogueWithdrawn.map(connector => [connector, { versions: [] }])))
+  }
   if (dials.password === "desktop-chosen") {
     // What the desktop app records when the owner picks their own password.
     const { ownerPasswordOwnerSetMarkerPath } = await import(join(codeRoot, "reference-implementation/server/owner-password-owner-set.ts"))
@@ -158,10 +164,13 @@ async function startStackOn(
     PDPP_DATA_DIR: dataDir,
     PDPP_DB_PATH: join(dataDir, "scene.sqlite"),
     PDPP_EMBEDDING_DOWNLOAD_ALLOWED: "0",
-    PDPP_MANAGED_DESKTOP_HOST: "1",
+    // SCENES_SELF_HOSTED=1 photographs the same scene as a server someone else runs: no desktop app.
+    ...(process.env.SCENES_SELF_HOSTED === "1" ? {} : { PDPP_MANAGED_DESKTOP_HOST: "1", CONSOLE_PUBLIC_URL: baseUrl }),
     PDPP_OWNER_PASSWORD: password,
+    ...(localRevealProof ? { PDPP_OWNER_CREDENTIAL_REVEAL_PROOF: localRevealProof } : {}),
     PDPP_REFERENCE_MODE: "composed",
-    PDPP_REFERENCE_ORIGIN: baseUrl,
+    PDPP_REFERENCE_ORIGIN: advertisedOrigin ?? baseUrl,
+    ...(advertisedOrigin ? { PDPP_TRUSTED_HOSTS: `localhost,127.0.0.1,${new URL(advertisedOrigin).hostname}` } : {}),
     PDPP_RS_URL: `http://127.0.0.1:${rsPort}`,
     PDPP_SEMANTIC_EMBEDDING_BACKEND: "stub",
     RS_PORT: String(rsPort),
@@ -219,6 +228,7 @@ async function startStackOn(
       cwd: consoleCwd,
       extraEnv: {
         ...shared,
+        ...(process.env.SCENES_CONSOLE_TIMEZONE ? { TZ: process.env.SCENES_CONSOLE_TIMEZONE } : {}),
         NEXT_TELEMETRY_DISABLED: "1",
         PDPP_AS_URL: `http://127.0.0.1:${asProxyPort}`,
         PDPP_RS_URL: `http://127.0.0.1:${rsProxyPort}`,
@@ -235,6 +245,7 @@ async function startStackOn(
     dbPath: shared.PDPP_DB_PATH,
     diagnostic: () => `server:\n${server.diagnostic()}\nconsole:\n${web.diagnostic()}`,
     password,
+    ...(localRevealProof ? { localRevealProof } : {}),
     ports,
     proxies,
     restart,

@@ -23,6 +23,7 @@ import { closeDb, initDb } from "../../../server/db.ts";
 import { closePostgresStorage, initPostgresStorage } from "../../../server/postgres-storage.ts";
 import { ingestRecord } from "../../../server/records.ts";
 import { armCrashPoints } from "../../helpers/crash-harness.ts";
+import { configuredPostgresTestUrl } from "../../helpers/postgres-test-urls.ts";
 
 armCrashPoints();
 
@@ -33,7 +34,7 @@ const [backend, sqlitePath, writerId, writesArg] = process.argv.slice(2) as [str
 const writes = Number(writesArg);
 
 if (backend === "postgres") {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   if (!databaseUrl) throw new Error("postgres contention child requires PDPP_TEST_POSTGRES_URL");
   initDb(":memory:");
   const attachment = process.env.CONTENTION_CHILD_ATTACHMENT;

@@ -15,13 +15,14 @@
  * is set. The Docker n.eko SLVP overlay enables it explicitly; hardened
  * deployments leave it disabled.
  */
-import type { Viewport } from "next";
+import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "../lib/owner-token.ts";
 import { StreamSurface } from "../syncs/[runId]/stream/stream-viewer.tsx";
 
 export const dynamic = "force-dynamic";
+export const metadata: Metadata = { title: "Browser stream test" };
 export const viewport: Viewport = {
   initialScale: 1,
   interactiveWidget: "overlays-content",
@@ -31,12 +32,11 @@ export const viewport: Viewport = {
 
 const PLAYGROUND_CONNECTOR = {
   connectorId: "playground:dev",
-  displayName: "Stream Playground",
+  displayName: "Browser stream test",
 };
 
 const PLAYGROUND_MESSAGE =
-  "Open the playground browser below. " +
-  "Inside, click, type, scroll, and paste — each input is logged on the page so you can see it land.";
+  "Open the browser to test the stream. Click, type, scroll, or paste to see each action on the test page.";
 
 type PlaygroundBackend = "cdp" | "neko" | "neko-remote-cdp";
 

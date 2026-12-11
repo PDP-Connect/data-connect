@@ -67,7 +67,7 @@ export interface AcquisitionBatch {
 export interface AcquisitionBatchInsert {
   acceptedCount?: number | null;
   acquisitionMethod?: string;
-  artifactSha256: string;
+  artifactSha256: string | null;
   batchId?: string;
   connectorId: string;
   connectorInstanceId: string;
@@ -112,16 +112,18 @@ interface MarkCommittedOptions {
   acceptedCount?: number;
   failedCount?: number;
   updatedAt?: string;
+  batchId?: string;
 }
 interface ListOptions {
   limit?: number;
+  legacyOnly?: boolean;
 }
 
 /** Normalized insert payload (all columns resolved, JSON serialized). */
 interface NormalizedInsert {
   acceptedCount: number;
   acquisitionMethod: string;
-  artifactSha256: string;
+  artifactSha256: string | null;
   batchId: string;
   connectorId: string;
   connectorInstanceId: string;
@@ -266,7 +268,7 @@ function batchMap(rows: readonly AcquisitionBatchRow[]): Map<string, Acquisition
 }
 
 interface RequiredInsertFields {
-  artifactSha256: string;
+  artifactSha256: string | null;
   connectorId: string;
   connectorInstanceId: string;
   ownerSubjectId: string;
@@ -284,7 +286,7 @@ function assertRequiredInsertFields(record: AcquisitionBatchInsert): RequiredIns
   if (!record.connectorInstanceId) {
     throw new Error("connectorInstanceId is required.");
   }
-  if (!record.artifactSha256) {
+  if (!record.artifactSha256 && !record.batchId) {
     throw new Error("artifactSha256 is required for owner-artifact batches.");
   }
   return {
@@ -302,7 +304,7 @@ function normalizeInsert(record: AcquisitionBatchInsert): NormalizedInsert {
     acceptedCount: record.acceptedCount ?? 0,
     acquisitionMethod: record.acquisitionMethod ?? "owner_artifact",
     artifactSha256,
-    batchId: record.batchId ?? makeAcquisitionBatchId(ownerSubjectId, connectorId, artifactSha256),
+    batchId: record.batchId ?? makeAcquisitionBatchId(ownerSubjectId, connectorId, artifactSha256 ?? ""),
     connectorId,
     connectorInstanceId,
     createdAt: record.createdAt ?? now,
@@ -393,13 +395,14 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
 
     listByConnection(
       connectorInstanceId: string,
-      { limit = DEFAULT_LIST_LIMIT }: ListOptions = {}
+      { limit = DEFAULT_LIST_LIMIT, legacyOnly = false }: ListOptions = {}
     ): (AcquisitionBatch | null)[] {
       // REVIEWED-DYNAMIC: bounded listing for the store-owned table.
       const rows = sqliteList(
         `SELECT *
            FROM acquisition_batches
           WHERE connector_instance_id = ?
+            ${legacyOnly ? "AND batch_id NOT IN (SELECT set_id FROM manual_import_sets)" : ""}
           ORDER BY created_at DESC, batch_id DESC
           LIMIT ?`,
         [connectorInstanceId, limit]
@@ -435,7 +438,7 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
 
     markCommittedForConnection(
       connectorInstanceId: string,
-      { acceptedCount = 0, failedCount = 0, updatedAt }: MarkCommittedOptions = {}
+      { acceptedCount = 0, failedCount = 0, updatedAt, batchId }: MarkCommittedOptions = {}
     ): AcquisitionBatch | null {
       const now = updatedAt ?? new Date().toISOString();
       // REVIEWED-DYNAMIC: store-owned mutation that targets the latest active
@@ -451,12 +454,13 @@ export function createSqliteAcquisitionBatchStore(): SqliteAcquisitionBatchStore
               FROM acquisition_batches
              WHERE connector_instance_id = ?
                AND status IN ('validated', 'committed')
+               ${batchId ? "AND batch_id = ?" : ""}
              ORDER BY created_at DESC, batch_id DESC
              LIMIT 1
           )`,
-        [acceptedCount, failedCount, now, connectorInstanceId]
+        [acceptedCount, failedCount, now, connectorInstanceId, ...(batchId ? [batchId] : [])]
       );
-      return this.listByConnection(connectorInstanceId, { limit: 1 })[0] ?? null;
+      return batchId ? this.get(batchId) : (this.listByConnection(connectorInstanceId, { limit: 1 })[0] ?? null);
     },
 
     recordRecordProvenance({
@@ -553,12 +557,13 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
 
     async listByConnection(
       connectorInstanceId: string,
-      { limit = DEFAULT_LIST_LIMIT }: ListOptions = {}
+      { limit = DEFAULT_LIST_LIMIT, legacyOnly = false }: ListOptions = {}
     ): Promise<(AcquisitionBatch | null)[]> {
       const result = await postgresQuery<AcquisitionBatchRow>(
         `SELECT *
            FROM acquisition_batches
           WHERE connector_instance_id = $1
+            ${legacyOnly ? "AND batch_id NOT IN (SELECT set_id FROM manual_import_sets)" : ""}
           ORDER BY created_at DESC, batch_id DESC
           LIMIT $2`,
         [connectorInstanceId, limit]
@@ -590,7 +595,7 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
 
     async markCommittedForConnection(
       connectorInstanceId: string,
-      { acceptedCount = 0, failedCount = 0, updatedAt }: MarkCommittedOptions = {}
+      { acceptedCount = 0, failedCount = 0, updatedAt, batchId }: MarkCommittedOptions = {}
     ): Promise<AcquisitionBatch | null> {
       const now = updatedAt ?? new Date().toISOString();
       await postgresQuery(
@@ -604,11 +609,13 @@ export function createPostgresAcquisitionBatchStore(): PostgresAcquisitionBatchS
               FROM acquisition_batches
              WHERE connector_instance_id = $4
                AND status IN ('validated', 'committed')
+               ${batchId ? "AND batch_id = $5" : ""}
              ORDER BY created_at DESC, batch_id DESC
              LIMIT 1
           )`,
-        [acceptedCount, failedCount, now, connectorInstanceId]
+        [acceptedCount, failedCount, now, connectorInstanceId, ...(batchId ? [batchId] : [])]
       );
+      if (batchId) return await this.get(batchId);
       const rows = await this.listByConnection(connectorInstanceId, { limit: 1 });
       return rows[0] ?? null;
     },

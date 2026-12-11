@@ -17,6 +17,7 @@ import {
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const NOW = "2026-06-17T12:00:00.000Z";
@@ -569,12 +570,12 @@ function markConnectorSummaryEvidenceDirtySync(connectorInstanceId: string, reas
 
 // ── Postgres parity test (gated on PDPP_TEST_POSTGRES_URL) ───────────────────
 
-const POSTGRES_SKIP = process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
+const POSTGRES_SKIP = configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset";
 
 test("Postgres connector-summary evidence reaches the same rebuild/dirty/reconcile shape", {
   skip: POSTGRES_SKIP,
 }, async () => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres URL is configured when this test runs");
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   const connectorId = "pg_summary_connector";

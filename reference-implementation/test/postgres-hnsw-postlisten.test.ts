@@ -15,8 +15,9 @@ import {
   runPostgresSemanticHnswMaintenance,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const RE_HNSW_FAILURE = /semantic_search_blob|relation|does not exist/i;
 const RE_HNSW_TIMEOUT = /statement timeout|canceling statement/i;
 const RE_BOOTSTRAP_TIMEOUT = /Timed out waiting for PostgreSQL bootstrap serialization lock/;

@@ -257,7 +257,7 @@ export function DesktopSettingsSetting({
 
       {error ? (
         <p
-          className="text-[13px] text-destructive"
+          className="rr-g-text-small text-destructive"
           role="alert"
         >
           {error}

@@ -42,7 +42,7 @@ export default async function AppTechnicalPage({
         {app.grantIds.map((id) => (
           <li key={id}>
             <Link
-              className="text-[13px] underline"
+              className="rr-g-text-body underline"
               href={`/grants/${encodeURIComponent(grantId)}/technical?${new URLSearchParams({ record: id, ...(practice ? { demo: query.demo || "one" } : {}) })}`}
             >
               {id}

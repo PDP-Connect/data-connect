@@ -138,6 +138,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
   mountAsAuthorize(app, {
     asPublicUrl: null,
     consentChallengeStore: {
+      saveNativeReview: async () => true,
       create: async () => undefined,
       expireDue: async () => 0,
       readPending: async () => ({

@@ -1,6 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { parseTimestampValue, type DeclaredFieldRoles } from "@pdpp/display";
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
 export interface SearchTimestampMetadata {
   consent_time_field?: string | null;
   cursor_field?: string | null;
@@ -102,4 +106,23 @@ export function pickSearchDisplayTimestamp({
     };
   }
   return { emittedAt, isSemantic: false, label: "emitted", value: emittedAt };
+}
+
+/** The declared event time is more precise than a calendar-only index value. */
+export function recordEventTime(
+  semanticTime: string,
+  data: Record<string, unknown>,
+  roles: DeclaredFieldRoles | undefined
+): string {
+  if (!DATE_ONLY.test(semanticTime) || !roles) {
+    return semanticTime;
+  }
+  for (const [field, role] of Object.entries(roles)) {
+    if (role !== "event-time") continue;
+    const value = coerceTimestampValue(data[field]);
+    if (value && parseTimestampValue(value)?.kind === "instant") {
+      return value;
+    }
+  }
+  return semanticTime;
 }

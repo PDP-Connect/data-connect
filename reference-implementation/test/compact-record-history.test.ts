@@ -45,6 +45,7 @@ import {
   recordFingerprint,
   selectRemovableVersions,
 } from "../scripts/compact-record-history.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const REGEXP_1 = /Registered policies/;
 const REGEXP_2 = /no compaction policy registered/;
@@ -61,7 +62,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT_PATH = path.resolve(__dirname, "..", "scripts", "compact-record-history.ts");
 
 const { Pool } = pg;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // Reference-fixture manifests are read directly from disk (test-only
 // static-file access — the same pattern connector-key.test.ts already uses —

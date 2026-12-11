@@ -36,6 +36,10 @@
  * second surface ever needs them.
  */
 
+import { readKindTotal } from "./explore-kind-total.ts";
+import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../sources/connection-route.ts";
+import { DayCut } from "../history/day-cut-client.tsx";
+import { readPersonOffset } from "../history/server-day.ts";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { assembleExplorerData } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
@@ -44,7 +48,8 @@ import { ServerUnreachable } from "../components/server-unreachable.tsx";
 import { buildConnectorIconMap } from "../lib/connector-icon-map.ts";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
 import { getRsInternalUrl, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import { listConnectorManifests } from "../lib/rs-client.ts";
+import { getStreamMetadata, listConnectorManifests } from "../lib/rs-client.ts";
+import { optionalServerData } from "../lib/server-read.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
 import { ExploreCanvas } from "./explore-canvas.tsx";
 import { ExploreClock } from "./explore-clock.tsx";
@@ -143,6 +148,28 @@ export default async function RecordsExplorerPage({
     const data = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl());
     const manifests = await listConnectorManifests();
     const connectorIcons = await buildConnectorIconMap(manifests, []);
+    // One kind of one data source, nothing else narrowing: say how many records that kind holds.
+    // The count is the stream's own (the read the kind's page uses); anything else has no true total here.
+    const onlyConnection = data.selectedConnectionIds.length === 1 ? data.connections.find((c) => c.connectionId === data.selectedConnectionIds[0]) : undefined;
+    const onlyStream = data.selectedStreams.length === 1 ? data.selectedStreams[0] : undefined;
+    const narrowed = Boolean(data.query.trim() || data.since || data.until || data.excludeConnectionIds.length || data.excludeStreams.length);
+    // The same two reads the kind's own page makes. They run apart from the feed and are not awaited:
+    // the count may arrive late or not at all, the rows never wait for it.
+    const kindTotal =
+      onlyConnection && onlyStream && !narrowed
+        ? readKindTotal({
+            metadata: (connection) =>
+              optionalServerData(
+                getStreamMetadata(connection.connector_id, onlyStream, {
+                  connectionId: connection.connection_id,
+                  connectorInstanceId: connectorInstanceIdForConnection(connection),
+                })
+              ),
+            resolve: () => optionalServerData(resolveConnectionForRecordsRoute(onlyConnection.connectionId)),
+            summaryTotal: (connection) => connection.stream_records?.find((row) => row.stream === onlyStream)?.record_count,
+          })
+        : null;
+    const dayOffset = await readPersonOffset();
     const order = data.supportsTimelineDirection && requestedOrder === "oldest" ? "oldest" : "newest";
     // Relationships for the inspected record come from declared metadata via the
     // SAME `records/lib/relationships.ts` helpers the records detail page uses —
@@ -164,11 +191,14 @@ export default async function RecordsExplorerPage({
     return (
       <RecordroomShellWithPalette host="this server">
         <ListPage title="Explore" wide>
+          <DayCut />
           <ExploreClock now={Date.now()}>
             <ExploreCanvas
               connectorIcons={connectorIcons}
               data={data}
+              dayOffset={dayOffset}
               explorePath={dashboardRoutes.section.explore}
+              kindTotal={kindTotal}
               order={order}
               peekRelationships={peekRelationships}
               recordsBasePath={dashboardRoutes.section.records}

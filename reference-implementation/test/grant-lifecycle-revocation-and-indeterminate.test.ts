@@ -128,8 +128,8 @@ test("classifyGrantDeadline: distinguishes none / valid / unparsable", () => {
 	assert.equal(classifyGrantDeadline(undefined, PAST), "none");
 	assert.equal(classifyGrantDeadline(DEADLINE, PAST), "expired");
 	assert.equal(classifyGrantDeadline(DEADLINE, DEADLINE_MS - 1), "active");
-	// The boundary stays exclusive, matching introspect().
-	assert.equal(classifyGrantDeadline(DEADLINE, DEADLINE_MS), "active");
+	// The end time is the first instant the grant is not valid (RFC 7519 4.1.4).
+	assert.equal(classifyGrantDeadline(DEADLINE, DEADLINE_MS), "expired");
 	// The defect: these used to be indistinguishable from "none".
 	assert.equal(classifyGrantDeadline("not-a-date", PAST), "indeterminate");
 	assert.equal(

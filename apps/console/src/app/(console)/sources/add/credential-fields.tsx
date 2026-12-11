@@ -5,9 +5,29 @@
 
 import { fieldLabelWords, splitHelpText } from "./credential-help.ts";
 import { IcInput } from "@pdpp/brand-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { signInCopy } from "./connect-copy.ts";
+import type { DataHome } from "./data-home.ts";
 import { Field } from "../../components/field.tsx";
+import { OpenExternalLink } from "../../components/open-external-link.tsx";
+
+const HELP_URL = /https:\/\/[^\s<>"'()[\]]+/g;
+
+function helpWithLinks(text: string): ReactNode {
+  const parts: ReactNode[] = [];
+  let end = 0;
+  for (const match of text.matchAll(HELP_URL)) {
+    const href = match[0].replace(/[.,;:!?]+$/, "");
+    parts.push(text.slice(end, match.index));
+    parts.push(
+      <OpenExternalLink className="rr-g-inline underline" href={href} key={match.index} rel="noopener noreferrer" target="_blank">
+        this page
+      </OpenExternalLink>,
+    );
+    end = match.index + href.length;
+  }
+  return parts.length ? [...parts, text.slice(end)] : text;
+}
 
 /** One field the service names, as the server describes it. */
 export interface CredentialFieldSpec {
@@ -45,13 +65,10 @@ export function CredentialFields({
           <Field
             help={help ? (
               <>
-                <span id={`${idPrefix}-${field.name}-help`}>{help.short}</span>
-                {help.more ? (
-                  <details>
-                    <summary className="rr-g-inline">More help</summary>
-                    <span className="rr-g-second">{help.more}</span>
-                  </details>
-                ) : null}
+                <span id={`${idPrefix}-${field.name}-help`}>
+                  {helpWithLinks(help.short)}
+                  {help.more ? <span className="rr-g-second"> {helpWithLinks(help.more)}</span> : null}
+                </span>
               </>
             ) : undefined}
             id={`${idPrefix}-${field.name}`}
@@ -84,6 +101,7 @@ export function OptionalSignIn({
   checkboxName,
   errorId,
   fields,
+  home,
   initiallySaving = false,
   name,
 }: {
@@ -91,6 +109,8 @@ export function OptionalSignIn({
   /** Set when the form was rejected: the id of the alert that says why. */
   errorId?: string | undefined;
   fields: readonly CredentialFieldSpec[];
+  /** Where the saved sign-in lives, in the same words as the top of the page. */
+  home: DataHome;
   initiallySaving?: boolean;
   name: string;
 }) {
@@ -111,7 +131,7 @@ export function OptionalSignIn({
       {saving ? (
         <>
           <CredentialFields errorId={errorId} fields={fields} idPrefix="sign-in" required={false} />
-          <p className="rr-g-second">{signInCopy.storage(name)}</p>
+          <p className="rr-g-second">{signInCopy.storage(name, home)}</p>
         </>
       ) : null}
     </div>

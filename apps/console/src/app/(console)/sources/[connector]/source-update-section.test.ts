@@ -6,7 +6,7 @@ import { mock, test } from "node:test";
 import * as React from "react";
 import { createElement, Suspense } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ConnectorUpdatesRead } from "../updates-ready-model.ts";
+import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
 import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contract.ts";
 import { buildSourceUpdateModel } from "./source-update-view-model.ts";
 

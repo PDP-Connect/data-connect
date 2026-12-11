@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { setupHref } from "./status/[connectionId]/connect-status-links.ts";
 
 const CREDENTIAL_FIELDS_FILE = fileURLToPath(new URL("../sources/add/credential-fields.tsx", import.meta.url));
 const BODIES_FILE = fileURLToPath(new URL("../sources/add/connect-bodies.tsx", import.meta.url));
@@ -45,8 +46,9 @@ const CONNECTION_NAME_FIELD = /<AccountNameField accounts=\{accounts\} fieldName
 const HELP_URL = /field\.help_url/;
 const OPENS_VIA_SYSTEM_BROWSER = /<OpenExternalLink/;
 const OPEN_HELP_COPY = /keyCopy\.whereToFind/;
-const SECRET_BOUNDARY_COPY = /keyCopy\.storage\(name\)/;
-const STORAGE_NOT_READY_COPY = /keyCopy\.storageNotReady/;
+const CREDENTIAL_COPY = /const copy = isKey \? keyCopy : savedSignInCopy/;
+const SECRET_BOUNDARY_COPY = /copy\.storage\(name, dataHome\(\)\)/;
+const STORAGE_NOT_READY_COPY = /copy\.storageNotReady/;
 const RECONNECT_REPAIR_TITLE = /`Reconnect \$\{name\}`/;
 const RECONNECT_REPAIR_SUBMIT = /reconnecting \? `Reconnect/;
 const STALE_REPAIR_TITLE = /Update \$\{setup\.display_name\} credential/;
@@ -82,7 +84,7 @@ const STATUS_FAILED_STATE = /first_sync_failed/;
 const STATUS_ZERO_YIELD_STATE = /first_sync_zero_yield/;
 const STATUS_LAST_ERROR = /last_error/;
 const STATUS_NOT_FOUND = /notFound\(\)/;
-const STATUS_LIVE_POLLER = /<LivePoller enabled=\{status\.pending \|\| status\.running \|\| outcome\.kind === "running" \|\| outcome\.kind === "needs-you"\} \/>/;
+const STATUS_LIVE_POLLER = /<LivePoller enabled=\{\s*outcome\.kind === "running" \|\| outcome\.kind === "needs-you"\s*(?:\|\||\})/;
 const STATUS_NO_PASSWORD_INPUT = /type="password"/;
 const STATUS_NO_SECRET_INPUT = /name="secret"/;
 const NO_UNPROVEN_FIRST_SYNC_COPY = /The first sync accepted records/;
@@ -93,7 +95,6 @@ const LEGACY_REDIRECT = /\/connect\/status\/\$\{encodeURIComponent/;
 // the generic static-secret "Setup material needed" / "Re-enter credential"
 // path (see reference-implementation's setupKindForConnection).
 const BROWSER_LAUNCH_HREF_PATH = /\/connect\/browser-session\/\$\{encoded\}\/launch/;
-const BROWSER_LAUNCH_CONNECTION_ID_PARAM = /connection_id:\s*status\.connection_id/;
 const BROWSER_LAUNCH_DRAFT_PARAM = /draft:\s*status\.status\s*===\s*"draft"\s*\?\s*"1"\s*:\s*"0"/;
 const NO_GENERIC_BROWSER_COPY = /Setup material needed|Re-enter credential and retry|provider credential/i;
 const NO_BROWSER_STATIC_SECRET_ROUTE = /\/connect\/static-secret\//;
@@ -145,6 +146,7 @@ test("static-secret page is an owner-session capture form, not an agent secret p
   assert.doesNotMatch(src, NO_CONNECTOR_BRANCH);
   // Repair brief 2 links to the repository's install guide; a URL is not provider-specific page copy.
   assert.doesNotMatch(src.replace(/href="[^"]*"/g, ""), NO_PROVIDER_COPY);
+  assert.match(src, CREDENTIAL_COPY);
   assert.match(src, SECRET_BOUNDARY_COPY);
   assert.match(src, STORAGE_NOT_READY_COPY);
   assert.match(src, RECONNECT_REPAIR_TITLE);
@@ -216,17 +218,24 @@ test("durable setup-status page reads the connection-scoped status route and sur
 test("durable setup-status page carries a browser-session branch with a launch-path retry CTA", async () => {
   const outcome = await readFile(STATUS_OUTCOME_FILE, "utf8");
   const linksSrc = await readFile(STATUS_LINKS_FILE, "utf8");
-  const setupHref = sourceBlock(linksSrc, SETUP_HREF_START, SETUP_HREF_END);
-  const browserHref = sourceBlock(setupHref, BROWSER_HREF_START, BROWSER_HREF_END);
+  const setupHrefSource = sourceBlock(linksSrc, SETUP_HREF_START, SETUP_HREF_END);
+  const browserHref = sourceBlock(setupHrefSource, BROWSER_HREF_START, BROWSER_HREF_END);
   assert.match(outcome, /awaiting_browser_login/);
-  assert.match(outcome, /needsYouHeadline/);
+  assert.ok(outcome.includes("words.finishSignIn(name)"));
   assert.match(browserHref, BROWSER_LAUNCH_HREF_PATH);
-  assert.match(browserHref, BROWSER_LAUNCH_CONNECTION_ID_PARAM);
+  const launch = setupHref({
+    connection_id: "cin_existing",
+    connector_id: "sample",
+    setup_kind: "browser_session",
+    status: "draft",
+  });
+  const launchUrl = new URL(launch, "https://console.example");
+  assert.equal(launchUrl.searchParams.get("connection_id"), "cin_existing");
   assert.match(browserHref, BROWSER_LAUNCH_DRAFT_PARAM);
   assert.doesNotMatch(browserHref, NO_BROWSER_STATIC_SECRET_ROUTE);
   assert.doesNotMatch(outcome, NO_GENERIC_BROWSER_COPY);
-  assert.match(setupHref, STATIC_SECRET_HREF_CONNECTION_ID_PARAM);
-  assert.match(setupHref, STATIC_SECRET_HREF_RETURN);
+  assert.match(setupHrefSource, STATIC_SECRET_HREF_CONNECTION_ID_PARAM);
+  assert.match(setupHrefSource, STATIC_SECRET_HREF_RETURN);
 });
 
 test("legacy static-secret setup-status URL redirects to the generic setup-status surface", async () => {

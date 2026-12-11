@@ -41,6 +41,7 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { DEFAULT_PRE_REGISTERED_PUBLIC_CLIENTS } from "../server/reference-local-defaults.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TEST_PASSWORD = "placeholder-test-password";
 const SUBJECT = "owner_local";
@@ -574,7 +575,7 @@ test(
   })
 );
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 if (POSTGRES_URL) {
   test("Postgres: approvals reuse the live product bearer", async () => {

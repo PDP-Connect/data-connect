@@ -1,6 +1,8 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import type { DataHome } from "../sources/add/data-home.ts";
+import { Text } from "@pdpp/brand-react";
 import { CheckPage, type Crumb, TaskPage } from "../components/page-kinds.tsx";
 import type { HostSettings } from "pdpp-reference-implementation/reachability-host-settings";
 import type {
@@ -18,7 +20,7 @@ import { familyName, type ServiceEntry, setupCards } from "./setup-services.ts";
 import { requestReachability } from "./reachability-client.ts";
 import { OnCard } from "./on-card.tsx";
 import { type CheckOutcome, createRecheckLoop } from "./recheck-loop.ts";
-import { type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
+import { hasCurrentRouteProof, type Attention, attentionSentence, journalUnreadableWarning, listedRoutes, recheckDelay, routeAttention, routeCardProofLine, routeHeadline, routeSentence } from "./route-display.ts";
 import {
   type DisplayError,
   Diagnostics,
@@ -59,6 +61,9 @@ import {
 } from "./choose-way.ts";
 import { AllowCard, TurnOnCard, TurningOnChecklist, checklistStep } from "./turn-on.tsx";
 import { Button } from "../components/button.tsx";
+import { canRestartDesktop, type DesktopRestartOffer } from "./desktop-restart.ts";
+import { restartDataConnect } from "./failure-recovery.ts";
+import { passwordStatus, usePasswordWindow } from "./password-gate.ts";
 
 type Inventory = ReturnType<typeof projectInventory>;
 type Route = ReturnType<typeof projectRoute> & { stopRequested?: boolean };
@@ -73,6 +78,7 @@ type Operation = {
 };
 type State = {
   evidenceSource?: "synthetic" | null;
+  hasAddressHistory?: boolean | null;
   recovery?: { pending: boolean; blockedBy: string | null; actions: string[] };
   journalScan?: "ok" | "unavailable";
   journalUnreadable?: number;
@@ -123,7 +129,7 @@ const catalogRefreshAfter = (tookMs: number) =>
  */
 function OffStatusRow({ possiblyLive, framed = false, localOnly = true }: { possiblyLive: boolean; framed?: boolean; localOnly?: boolean }) {
   return (
-    <p className={`text-sm font-medium ${framed ? "border-b px-4 py-3" : ""}`} role="status">
+    <p className={`rr-g-text-body font-medium ${framed ? "border-b px-4 py-3" : ""}`} role="status">
       <span aria-hidden="true" className="mr-2 inline-block size-2.5 rounded-full bg-muted-foreground/50 align-middle" />
       {possiblyLive ? "Unknown, possibly live " : "Off "}
       {possiblyLive || !localOnly ? null : <span className="font-normal text-muted-foreground">· Only this computer can open DataConnect.</span>}
@@ -131,21 +137,25 @@ function OffStatusRow({ possiblyLive, framed = false, localOnly = true }: { poss
   );
 }
 
-// The fragment Set password leaves for the desktop to carry across its restart.
-const PASSWORD_SET_FRAGMENT = "#remote-access-password-set";
-
 export function RemoteAccessSetting({
+  assistantName,
+  home = "desktop",
   request = requestReachability,
   appVersion,
   technical = false,
+  restart = null,
   canOpenPasswordWindow = canOpenOwnerPasswordWindowAction,
   openPasswordWindow = requestOwnerPasswordWindowAction,
   migrateReservations = migrateLegacySetupReservations,
   frame,
 }: {
+  assistantName?: string;
+  home?: DataHome;
   request?: typeof requestReachability;
   appVersion?: string;
   technical?: boolean;
+  /** The desktop host's restart offer; null where DataConnect is not run by the desktop app. */
+  restart?: DesktopRestartOffer | null;
   /**
    * The page's head. Given, the setting draws the page kind its state calls for (GRAMMAR, round 2):
    * a Task while remote access is set up or on, a Check when something is wrong (an error, a
@@ -480,7 +490,7 @@ export function RemoteAccessSetting({
   const wayId = way?.providerId ?? null;
   const wayLabel = way ? plain(familyName(way.providerId, way.label)) : undefined;
   // The selected way's card title, as the Turn on card's caption reads it.
-  const wayTitle = way ? plain(wayRow(way, capabilities, blocks).title) : null;
+  const wayTitle = way ? plain(wayRow(way, capabilities, blocks, home).title) : null;
   // Read by a sign-in step already under way: it must not show or open for a way the owner has left.
   const wayIdNow = useRef<string | null>(null);
   wayIdNow.current = wayId;
@@ -488,7 +498,7 @@ export function RemoteAccessSetting({
   const mutationBlocked = busy || stale || state.starting;
   // The password is the only gate on an address reachable from the internet,
   // so nothing can be turned on until the owner has chosen one.
-  const passwordMissing = state.passwordSet === false;
+  const passwordMissing = passwordStatus(state) === "missing";
   const [canSetPasswordHere, setCanSetPasswordHere] = useState<boolean | null>(null);
   useEffect(() => {
     if (!passwordMissing) return;
@@ -568,14 +578,9 @@ export function RemoteAccessSetting({
   const recheckId = recheckTarget && !busy ? recheckTarget.route.handle.id : null;
   const recheckPending = (route: Route) => recheckId === route.handle.id;
   const recheckUnderWay = (route: Route) => rechecking.has(route.handle.id) || recheckPending(route);
-  const hasCurrentProof = (route: Route) => {
-    const until = route.verification.validUntil;
-    return route.verification.status === "verified" && Boolean(route.published) &&
-      until?.known === true && Date.parse(until.value) > Date.now();
-  };
   const shownPhase = (route: Route) => {
     const phase = phaseOf(route);
-    return hasCurrentProof(route) && recheckUnderWay(route) && (phase === "checking" || phase === "stale") ? "verified" : phase;
+    return hasCurrentRouteProof(route) && recheckUnderWay(route) && (phase === "checking" || phase === "stale") ? "verified" : phase;
   };
   const attentionOf = (route: Route): Attention | null =>
     routeAttention(route, {
@@ -593,7 +598,7 @@ export function RemoteAccessSetting({
     });
   const headlineOf = (route: Route) => {
     const headline = routeHeadline(route, shownPhase(route), unsupportedOf(route), attentionOf(route));
-    return headline === "On" && !hasCurrentProof(route) ? "Turning on" : headline;
+    return headline === "On" && !hasCurrentRouteProof(route) ? "Turning on" : headline;
   };
   const routesOff = state.routes.every((route) => headlineOf(route) === "Off");
   const outcome = operation ? operationOutcome(operation) : null;
@@ -607,7 +612,9 @@ export function RemoteAccessSetting({
     (!operation ||
       outcome === "did-not-turn-on" ||
       (outcome === "done" && state.routes.length > 0 && operation.kind !== "start"));
-  const readyToPrepare = idle && !passwordMissing && wayId !== null && wayUsage !== null && declined !== wayId;
+  const recoveryPending = state.recovery?.pending === true;
+  const recoveryBlocked = Boolean(state.recovery?.blockedBy);
+  const readyToPrepare = idle && !recoveryPending && !recoveryBlocked && !passwordMissing && wayId !== null && wayUsage !== null && declined !== wayId;
 
   // Preparation for a way pins it. If that replaces a way the owner was on,
   // the old way could no longer be used: say why.
@@ -615,17 +622,17 @@ export function RemoteAccessSetting({
   useEffect(() => {
     if (!wayId && pinnedWay && wayUnusable(pinnedWay, capabilities, blocks)) {
       selection.current += 1;
-      const from = wayRow(pinnedWay, capabilities, blocks);
+      const from = wayRow(pinnedWay, capabilities, blocks, home);
       setSwitchNote(`${from.title} can\'t be used now: ${from.missing?.text ?? "No usable way is available."}`);
       return;
     }
     if (!readyToPrepare || !way || !wayId || pinned === wayId) return;
     if (pinned !== null) {
       selection.current += 1;
-      const from = pinnedWay ? wayRow(pinnedWay, capabilities, blocks) : null;
+      const from = pinnedWay ? wayRow(pinnedWay, capabilities, blocks, home) : null;
       setSwitchNote(
         from
-          ? `${from.title} can't be used now${from.missing ? `: ${from.missing.text}` : "."} Using ${plain(wayRow(way, capabilities, blocks).title)} instead.`
+          ? `${from.title} can't be used now${from.missing ? `: ${from.missing.text}` : "."} Using ${plain(wayRow(way, capabilities, blocks, home).title)} instead.`
           : null
       );
     }
@@ -1014,23 +1021,16 @@ export function RemoteAccessSetting({
   }
 
   // After the desktop restarts for a new password it reopens this page with
-  // PASSWORD_SET_FRAGMENT. Read it after mount (the server render cannot see it),
+  // the password fragment. Read it after mount (the server render cannot see it),
   // bring the card into view, remember it once, then clear the fragment. A plain
   // #remote-access link only scrolls here; it does not mean a password was saved.
-  const [returnedFromPassword, setReturnedFromPassword] = useState(false);
   const sectionRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (window.location.hash !== PASSWORD_SET_FRAGMENT) return;
-    setReturnedFromPassword(true);
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    sectionRef.current?.scrollIntoView?.();
-  }, []);
+  const { returned: returnedFromPassword, openWindow } = usePasswordWindow(openPasswordWindow, () => sectionRef.current?.scrollIntoView?.());
   async function setPassword() {
     // The native shell reads this address before it restarts, so the card is
     // reopened afterwards.
-    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${PASSWORD_SET_FRAGMENT}`);
     await change(async () => {
-      const result = await openPasswordWindow();
+      const result = await openWindow();
       if (!result.ok) throw new ReachabilityFailure(publicError("owner_password_required", result.message, "change"));
     }, "change");
   }
@@ -1094,6 +1094,7 @@ export function RemoteAccessSetting({
     request,
     onTryAgain: refresh,
     onRefresh: refresh,
+    ...(restart && canRestartDesktop(restart) ? { onRestart: () => restartDataConnect(restart.launchId) } : {}),
     onTryAnotherWay: () => {
       setError(null);
       setPrepError(null);
@@ -1103,12 +1104,23 @@ export function RemoteAccessSetting({
   const desktopControlsAbsent = !host.known && host.reason === "host-supervisor-unavailable";
   const hostReasonShown = !host.known && host.reason !== "loading" && !desktopControlsAbsent;
   const localOnly = !desktopControlsAbsent && !(state.lifecycle?.confinement?.known && state.lifecycle.confinement.value === false);
-  const journalWarning = state.recovery?.pending
-    ? "Checking addresses from before the restart. An earlier address may still work."
-    : state.recovery?.blockedBy
-      ? "An earlier address may still work. Check remote access before starting another route."
+  const firstAddress = desktopControlsAbsent && state.hasAddressHistory === false && !state.starting && !operation;
+  const earlierAddress = state.hasAddressHistory === true;
+  const addressWarning = recoveryPending
+    ? earlierAddress
+      ? "Checking addresses from before the restart. An earlier address may still work."
+      : "Checking whether remote access can start."
+    : recoveryBlocked
+      ? earlierAddress
+        ? "An earlier address may still work. Check remote access before starting another route."
+        : "DataConnect couldn't check remote access. Check again before setting up an address."
       : journalUnreadableWarning(state.journalUnreadable, state.journalScan);
-  const possiblyLive = Boolean(journalWarning) || state.lifecycle?.cleanup === "unconfirmed";
+  const cleanupUnconfirmed = state.lifecycle?.cleanup === "unconfirmed" &&
+    (state.lifecycle.reason !== "unknown-possibly-live" || state.lifecycle.handle !== null);
+  const possiblyLive = cleanupUnconfirmed || (earlierAddress && Boolean(addressWarning)) ||
+    (state.journalUnreadable ?? 0) > 0;
+  const permissionsBlocked = (error ?? prepError)?.code === "unsafe_state_path";
+  const showOffStatus = !firstAddress && (possiblyLive || !addressWarning);
   const serviceLabel = wayLabel ?? "the service";
   const done = prep.status === "done" && prep.providerId === wayId ? prep.result : null;
   const content = (
@@ -1118,7 +1130,7 @@ export function RemoteAccessSetting({
       {technical ? null : <>
       {confirmStop ? (
         <div aria-label="Turn off remote access" aria-modal="true" className="grid gap-3 rounded-xl border p-4" role="alertdialog">
-          <p className="text-sm font-medium">
+          <p className="rr-g-text-body font-medium">
             {isOpenThroughRoute(window.location.origin, confirmStop.route.origin)
               ? "You're using this address now. Turning it off will close this page."
               : "Turning off remote access will make this address stop working."}
@@ -1142,7 +1154,7 @@ export function RemoteAccessSetting({
       ) : null}
       {confirmTurnOn ? (
         <div aria-label="Turn on remote access" aria-modal="true" className="grid gap-3 rounded-xl border p-4" role="alertdialog">
-          <p className="text-sm">Turning on remote access may interrupt this page while DataConnect updates the address.</p>
+          <p className="rr-g-text-body">Turning on remote access may interrupt this page while DataConnect updates the address.</p>
           <div className="flex flex-wrap gap-3">
             <Button tone="filled"
               disabled={busy}
@@ -1161,10 +1173,10 @@ export function RemoteAccessSetting({
           </div>
         </div>
       ) : null}
-      {closingPage ? <p className="text-sm" role="status">Turning off… this page will stop working in a moment.</p> : null}
+      {closingPage ? <p className="rr-g-text-body" role="status">Turning off… this page will stop working in a moment.</p> : null}
       {stopUnconfirmed && state.routes.some((item) => item.handle.id === stopUnconfirmed.routeId && headlineOf(item) !== "Off") ? (
         <div className="grid gap-2 rounded-xl border p-4" role="status">
-          <p className="text-sm">
+          <p className="rr-g-text-body">
             {stopUnconfirmed.checked === "still-on"
               ? "Checked just now: remote access is still on. Turn it off again below."
               : stopUnconfirmed.checked === "no-answer"
@@ -1181,7 +1193,7 @@ export function RemoteAccessSetting({
       {passwordMissing && canSetPasswordHere === true ? (
         <div className="grid gap-2 border-y border-border/70 py-3">
           <h3 className="pdpp-label">Choose your own password for remote access</h3>
-          <p className="max-w-prose text-sm">
+          <p className="rr-g-text-body max-w-prose">
             DataConnect made a password for you. To turn on remote access, choose your own password first.
           </p>
           <div className="flex flex-wrap gap-3">
@@ -1191,14 +1203,14 @@ export function RemoteAccessSetting({
           </div>
         </div>
       ) : passwordMissing && canSetPasswordHere === false ? (
-        <p className="text-sm">Set a password from the DataConnect app on the computer that runs it.</p>
+        <p className="rr-g-text-body">Set a password from the DataConnect app on the computer that runs it.</p>
       ) : passwordMissing ? (
-        <p className="text-sm text-muted-foreground" role="status">Checking where you can set a password…</p>
+        <p className="rr-g-text-body text-muted-foreground" role="status">Checking where you can set a password…</p>
       ) : returnedFromPassword ? (
-        <p className="text-sm" role="status">Password saved ✓ Step 2: turn on.</p>
+        <p className="rr-g-text-body" role="status">Password saved ✓ Step 2: turn on.</p>
       ) : null}
       {way?.detection ? <p role="status">
-        {way.detection.checkedAt ? `Provider checked ${formatLocalTime(way.detection.checkedAt)}${way.detection.fresh ? "" : " (stale)"}.` : "Provider has not been checked."}
+        {way.detection.checkedAt ? `Checked at ${formatLocalTime(way.detection.checkedAt)}.${way.detection.fresh ? "" : " Check again."}` : "Not checked yet."}
       </p> : null}
       <RecoveryContext.Provider value={recover}>
         {error ? <ErrorNotice error={noAnswer ? { ...error, serverMessage: [error.serverMessage, diagnosticsText(noAnswer, appVersion)].filter(Boolean).join("\n") } : error} /> : null}
@@ -1206,7 +1218,7 @@ export function RemoteAccessSetting({
       </RecoveryContext.Provider>
       {stale && !error ? (
         <div className="grid gap-1" role="status">
-          <p className="text-sm text-muted-foreground">
+          <p className="rr-g-text-body text-muted-foreground">
             {noAnswer
               ? "Can't reach DataConnect's background service. Changes are paused."
               : "Changes are paused until remote access can be checked."}
@@ -1218,31 +1230,32 @@ export function RemoteAccessSetting({
           ) : null}
         </div>
       ) : null}
-      {hostReasonShown && !error ? <p className="text-sm text-muted-foreground" role="status">{ERROR_MESSAGES.host_supervisor_unavailable}</p> : null}
-      {state.lifecycle?.cleanup === "unconfirmed" && visibleRoutes.length === 0 ? (
-        <p className="text-sm text-muted-foreground" role="status">{CLEANUP_UNCONFIRMED}</p>
+      {hostReasonShown && !error ? <p className="rr-g-text-body text-muted-foreground" role="status">{ERROR_MESSAGES.host_supervisor_unavailable}</p> : null}
+      {cleanupUnconfirmed && visibleRoutes.length === 0 ? (
+        <p className="rr-g-text-body text-muted-foreground" role="status">{CLEANUP_UNCONFIRMED}</p>
       ) : null}
       {inventory || error ? null : (
-        <p className="text-sm text-muted-foreground" role="status">{stale ? "Remote access can't start on this computer." : "Checking this computer…"}</p>
+        <p className="rr-g-text-body text-muted-foreground" role="status">{stale ? "Remote access can't start on this computer." : "Checking this computer…"}</p>
       )}
       {inventory?.providers.map(provider => provider.configuration.known === false ? (
         <EarlierSetupCard key={provider.providerId} provider={provider} migration={provider.configuration.migration} request={request} disabled={mutationBlocked} onChange={refresh} />
       ) : null)}
-      {journalWarning ? <p className="text-sm text-muted-foreground" role="status">{journalWarning}</p> : null}
-      {state.recovery?.actions.includes("check") ? (
-        <Button tone="filled" disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>Check earlier addresses</Button>
+      {firstAddress ? <Text as="p" role="status" size="small" weight="medium">This server has no address yet.</Text> : null}
+      {addressWarning && (!permissionsBlocked || possiblyLive) ? <p className="rr-g-text-body text-muted-foreground" role="status">{addressWarning}</p> : null}
+      {!permissionsBlocked && state.recovery?.actions.includes("check") ? (
+        <Button tone="filled" disabled={checkingEarlier || busy} onClick={() => void checkEarlierAddresses()}>{earlierAddress ? "Check earlier addresses" : "Check remote access"}</Button>
       ) : null}
-      {idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
+      {showOffStatus && idle && passwordMissing && visibleRoutes.length === 0 && !operation ? (
         <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} />
       ) : null}
       {idle && !passwordMissing && !(operation && outcome === "did-not-turn-on") ? (
         <section aria-label="Turn on remote access" className="grid gap-4">
-          {visibleRoutes.length === 0 && !operation && reservations.length === 0 ? <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} /> : null}
+          {showOffStatus && visibleRoutes.length === 0 && !operation && reservations.length === 0 ? <OffStatusRow localOnly={localOnly} possiblyLive={possiblyLive} /> : null}
           <div className="grid gap-4">
-            <p className="text-sm text-muted-foreground">Choose whether to use DataConnect from your phone or with ChatGPT.</p>
-            {inventory ? <WaysList inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked} pickedId={wayId} onPick={pickWay} /> : null}
-            {switchNote ? <p className="text-sm text-muted-foreground" role="status">{switchNote}</p> : null}
-            {prep.status === "preparing" ? <p className="text-sm text-muted-foreground" role="status">Checking this computer…</p> : null}
+            <p className="rr-g-text-body text-muted-foreground">Choose whether to use DataConnect from your phone or with {assistantName ?? "an app"}.</p>
+            {inventory ? <WaysList home={home} inventory={inventory} capabilities={capabilities} blocks={blocks} disabled={mutationBlocked || recoveryPending || recoveryBlocked} pickedId={wayId} onPick={pickWay} /> : null}
+            {switchNote ? <p className="rr-g-text-body text-muted-foreground" role="status">{switchNote}</p> : null}
+            {prep.status === "preparing" ? <p className="rr-g-text-body text-muted-foreground" role="status">Checking this computer…</p> : null}
             {done?.kind === "allow" && declined !== wayId ? (
               <AllowCard
                 action={done.action}
@@ -1255,7 +1268,7 @@ export function RemoteAccessSetting({
             {done?.kind === "sign-in" && !reservations.some((item) => item.providerId === wayId) ? (
               // A step the page cannot show as a sign-in: never a blank card.
               <section aria-label="Turn on" className="grid gap-3 border-y border-border/70 py-3">
-                <p className="text-sm" role="status">{SERVICE_DETAILS}</p>
+                <p className="rr-g-text-body" role="status">{SERVICE_DETAILS}</p>
                 <div className="flex flex-wrap gap-3">
                   <Button tone="filled" disabled={busy} onClick={refresh} type="button">
                     Try again
@@ -1275,7 +1288,7 @@ export function RemoteAccessSetting({
               />
             ) : null}
             {wayId && wayUsage === null ? (
-              <p className="text-sm text-muted-foreground" role="status">Remote access can't start with this way on this computer.</p>
+              <p className="rr-g-text-body text-muted-foreground" role="status">Remote access can't start with this way on this computer.</p>
             ) : null}
           </div>
         </section>
@@ -1312,9 +1325,9 @@ export function RemoteAccessSetting({
         />
       ))}
       {operation && operation.kind === "stop" && outcome === "turning-on" ? (
-        <p className="text-sm" role="status">Turning off…</p>
+        <p className="rr-g-text-body" role="status">Turning off…</p>
       ) : null}
-      {operation && operation.kind !== "stop" && cancel === "stopping" ? <p className="text-sm" role="status">Turning off…</p> : null}
+      {operation && operation.kind !== "stop" && cancel === "stopping" ? <p className="rr-g-text-body" role="status">Turning off…</p> : null}
       {operation && operation.kind !== "stop" && cancel === null && outcome === "turning-on" ? (
         <TurningOnChecklist
           busy={busy}
@@ -1325,16 +1338,16 @@ export function RemoteAccessSetting({
       ) : null}
       {operation && (cancel === "unconfirmed" || (cancel === null && outcome === "needs-action")) ? (
         <section aria-label="Needs your action" className="grid gap-3 border-y border-border/70 py-3">
-          <h3 className="text-[13px] font-medium text-attention">
+          <h3 className="pdpp-label text-attention">
             Needs your action
           </h3>
-          <p className="text-sm" role="status">
+          <p className="rr-g-text-body" role="status">
             {cancel === "unconfirmed"
               ? "Couldn't confirm remote access is off. This address may still work."
               : "We lost track of the address. It may still be on."}
           </p>
-          {cancel === null && operation.failureCode ? <p className="text-sm">{publicError(operation.failureCode).message}</p> : null}
-          {cancel === null && operation.recovery ? <p className="text-sm">{publicError(operation.recovery.reason).message}</p> : null}
+          {cancel === null && operation.failureCode ? <p className="rr-g-text-body">{publicError(operation.failureCode).message}</p> : null}
+          {cancel === null && operation.recovery ? <p className="rr-g-text-body">{publicError(operation.recovery.reason).message}</p> : null}
           <div className="flex flex-wrap gap-3">
             <Button tone="filled"
               disabled={busy || (cancel === null && operation.recovery !== null && !operation.recovery.available)}
@@ -1359,8 +1372,8 @@ export function RemoteAccessSetting({
       ) : null}
       {operation && operation.kind !== "stop" && cancel === null && outcome === "did-not-turn-on" ? (
         <section aria-label="Did not turn on" className="grid gap-3 border-y border-border/70 py-3">
-          <h3 className="text-[13px] font-medium">Remote access did not turn on</h3>
-          {operation.failureCode ? <p className="text-sm text-destructive" role="status">{publicError(operation.failureCode).message}</p> : null}
+          <h3 className="pdpp-label">Remote access did not turn on</h3>
+          {operation.failureCode ? <p className="rr-g-text-body text-destructive" role="status">{publicError(operation.failureCode).message}</p> : null}
           <div className="flex flex-wrap gap-3">
             <Button tone="filled" disabled={busy} onClick={startOver} type="button">
               Try again
@@ -1461,7 +1474,7 @@ export function RemoteAccessSetting({
                 way={onWay}
               >
                 {extras}
-                <Diagnostics technicalOnly={!hostReasonShown} label="Details" note={`What we checked, and everything ${routeProvider ? plain(routeProvider.label) : serviceLabel} reports`}>
+                <Diagnostics technicalOnly={!hostReasonShown} label="Connection diagnostics" note={`What we checked, and everything ${routeProvider ? plain(routeProvider.label) : serviceLabel} reports`}>
                   {detailsBody}
                 </Diagnostics>
               </OnCard>
@@ -1471,12 +1484,12 @@ export function RemoteAccessSetting({
           const needsOwner = headline === "Needs your action";
           return (
           <div className="grid gap-2 border-y border-border/70 py-3" key={route.handle.id}>
-            <h3 className={`text-sm font-medium ${needsOwner ? "text-attention" : "text-foreground"}`}>
+            <h3 className={`rr-g-text-body font-medium ${needsOwner ? "text-attention" : "text-foreground"}`}>
               {headline}
             </h3>
-            {sentence ? <p className="text-sm" role="status">{sentence}</p> : null}
-            {attention ? <p className="text-sm text-muted-foreground" role="status">{attentionSentence(attention, route, serviceLabel)}</p> : null}
-            {unsupportedRefresh ? <p className="text-sm text-muted-foreground" role="status">{ERROR_MESSAGES.proof_refresh_unsupported}</p> : null}
+            {sentence ? <p className="rr-g-text-body" role="status">{sentence}</p> : null}
+            {attention ? <p className="rr-g-text-body text-muted-foreground" role="status">{attentionSentence(attention, route, serviceLabel)}</p> : null}
+            {unsupportedRefresh ? <p className="rr-g-text-body text-muted-foreground" role="status">{ERROR_MESSAGES.proof_refresh_unsupported}</p> : null}
             <p className="pdpp-caption break-words">Your address: {route.origin ?? "Not available yet"}</p>
             {cardProof ? <p className="pdpp-caption">{cardProof}</p> : null}
             {extras}
@@ -1561,7 +1574,7 @@ export function RemoteAccessSetting({
               <div className="flex flex-wrap gap-3">
                 {confirmPortSave ? (
                   <div aria-label="Save port" aria-modal="true" className="grid basis-full gap-3 rounded-lg border border-border p-3" role="alertdialog">
-                    <p className="text-sm">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
+                    <p className="rr-g-text-body">Saving this port will stop existing remote access addresses while DataConnect applies the change.</p>
                     <div className="flex flex-wrap gap-3">
                       <Button tone="filled" disabled={busy} onClick={() => void savePort()} type="button">Save port</Button>
                       <Button tone="outlined" disabled={busy} onClick={() => setConfirmPortSave(false)} type="button">Cancel</Button>

@@ -16,7 +16,7 @@ import {
 test("classifyHeartbeatFreshness preserves never, stale, and fresh states", () => {
   assert.equal(classifyHeartbeatFreshness(null, false), "never");
   assert.equal(classifyHeartbeatFreshness("2026-04-30T12:00:00.000Z", true), "stale");
-  assert.equal(classifyHeartbeatFreshness("2026-04-30T12:00:00.000Z", false), "fresh");
+  assert.equal(classifyHeartbeatFreshness("2026-04-30T12:00:00.000Z", false, Date.parse("2026-04-30T12:00:00.000Z")), "fresh");
 });
 
 test("summarizeIngestCounts totals source-instance accepted and rejected counts", () => {

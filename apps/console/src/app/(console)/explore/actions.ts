@@ -17,13 +17,12 @@ import { verifyDashboardSession } from "../lib/verify-session.ts";
  * aggregate on the server-component critical path — the feed (~860ms) renders
  * immediately. Instead it returns the computed `ExploreBucketRequest` and the
  * canvas calls THIS action post-mount to fill the chart band in
- * (Linear/Vercel "list instant, chart fills in"). The bucket aggregate counts the
- * full corpus by month — a scan that cannot be indexed away at all-scope — so
- * moving it off first paint is the whole win.
+ * (Linear/Vercel "list instant, chart fills in"). The default request covers the
+ * last 30 days of the selected source; an explicit date filter selects its range.
  *
  * HONESTY (preserved exactly):
- *   - count == reachability: `total` is the server's exact reachable
- *     `extent.count`, mapped by the SAME `mapBucketsResponseToSeries` the old
+ *   - `total` is the server's exact `extent.count` for the chart's date range,
+ *     mapped by the SAME `mapBucketsResponseToSeries` the old
  *     inline `loadBucketSeries` used. Deferring changes only WHEN it loads.
  *   - search suppression: the assembler returns a null `bucketRequest` for
  *     search / relevance_bounded / no-targets (so the canvas never calls this),
@@ -33,16 +32,16 @@ import { verifyDashboardSession } from "../lib/verify-session.ts";
  *     structural targets the feed shows, computed in the assembler.
  *
  * Owner-gated like every other dashboard action (`verifyDashboardSession` +
- * `getOwnerToken`). A read fault degrades the CHART to null — the feed is already
+ * `getOwnerToken`). A read fault returns a failure for the chart — the feed is already
  * painted and unaffected — so this never throws into a route error boundary.
  */
-export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<BucketSeries | null> {
+export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<{ ok: true; series: BucketSeries | null } | { ok: false }> {
   // Re-assert the suppression gate server-side. The assembler already nulls the
   // request for search / relevance_bounded, but the action is independently
   // callable, so never let a forged request scope the all-corpus aggregate under
   // a search lens (the bars would lie against the matched feed).
   if (!chartIsVisible(req.descriptorKind, req.fromSearch)) {
-    return null;
+    return { ok: true, series: null };
   }
   try {
     await verifyDashboardSession();
@@ -55,19 +54,18 @@ export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<Buc
       // only place the exclusion is applied to the bucket scan.
       excludeConnections: req.excludeConnections,
       excludeStreams: req.excludeStreams,
-      granularity: "auto",
+      granularity: req.defaultRange ? "day" : "auto",
       since: req.since || undefined,
       streams: req.streams,
       timeZone: BUCKET_TIME_ZONE,
       until: req.until || undefined,
     });
-    // `partial` is false here exactly as the old inline load reported it: the
-    // single index-backed call either counts the in-scope set exactly or fails
-    // (→ null), so a returned series is never a silent undercount.
-    return mapBucketsResponseToSeries(response, false);
+    // The single call either counts the requested range exactly or fails
+    // (→ failure), so a returned series is never a silent undercount.
+    return { ok: true, series: mapBucketsResponseToSeries(response, false) };
   } catch (error) {
       if (!(error instanceof ReferenceServerUnreachableError)) throw error;
-    // Chart degrades to null; the feed (already rendered) is untouched.
-    return null;
+    // The feed (already rendered) is untouched.
+    return { ok: false };
   }
 }

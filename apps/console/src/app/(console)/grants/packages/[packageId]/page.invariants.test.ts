@@ -39,6 +39,7 @@ const CONFIRM_FIELD_RE = /name="confirm_revoke"/;
 const CHILD_HREF_RE = /\/grants\/\$\{encodeURIComponent\(child\.grant_id\)\}/;
 const FORBIDDEN_FIELDS_RE = /\b(access_token|refresh_token|token_hash|package_secret|client_secret)\b/;
 const PACKAGE_ID_DECODE_RE = /decodeURIComponent\(raw\)/;
+const PACKAGE_SOURCE_NAMES = /appSourceName\(child\.source, sourceNames\)/g;
 
 const SERVER_DIRECTIVE_RE = /^"use server"/;
 const REQUIRE_ACCESS_RE = /requireDashboardAccess\(/;
@@ -62,8 +63,9 @@ const PARENT_FIELD_RE = /parent_package_id: string \| null/;
 
 test("package detail page wires its revoke form to the server action with a confirm_revoke field", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
+  const confirmation = await readFile(new URL("../../remove-access-confirmation.tsx", import.meta.url), "utf8");
   assert.match(src, FORM_ACTION_RE);
-  assert.match(src, CONFIRM_FIELD_RE);
+  assert.match(confirmation, CONFIRM_FIELD_RE);
 });
 
 test("package detail presents app facts and confirms the effect in plain words", async () => {
@@ -109,7 +111,7 @@ test("package detail page never renders secret-shaped fields", async () => {
 test("package access uses shared source names without connection identifiers", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // DIRECTION.md, PAGE-RULES 6: Apps pages use data source names and keep raw IDs out of visible copy.
-  assert.match(src, /appSourceName\(child\.source\)/);
+  assert.equal((src.match(PACKAGE_SOURCE_NAMES) ?? []).length, 2);
   assert.doesNotMatch(src, /formatSourceWithConnectionForDisplay/);
 });
 

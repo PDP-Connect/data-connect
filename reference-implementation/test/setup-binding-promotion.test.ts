@@ -24,6 +24,7 @@ import {
   createSqliteConnectorInstanceStore,
   isOwnerVisibleConnectorInstance,
 } from "../server/stores/connector-instance-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Every RETIRED_SETUP_SHELL_BINDING_KINDS member (browser_enrollment_shell,
 // static_secret_draft, manual_upload_draft) must promote to its durable
@@ -462,9 +463,9 @@ test("SQLite: every setup-binding kind promotes on success, stays hidden on aban
 });
 
 test("Postgres: every setup-binding kind promotes on success, stays hidden on abandon, survives its revoke path", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL as string;
+  const databaseUrl = configuredPostgresTestUrl as string;
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   const ownerSubjectId = "owner_postgres";
   try {

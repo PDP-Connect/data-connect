@@ -541,13 +541,18 @@ try {
     process.stdout.write(
       `PDPP_TEST_DB_TEMPLATE ${JSON.stringify({ database: deriveDedicatedPostgresTemplateName(templateRunnerId) })}\n`
     );
+    let createdOid: string | undefined;
     const template = await createOwnedTestResource({
       registry: activeTemplates,
-      create: (onCreated) => ensurePostgresTestTemplate(dedicatedBasePostgresTestUrl, templateRunnerId, onCreated),
+      create: (onCreated) => ensurePostgresTestTemplate(dedicatedBasePostgresTestUrl, templateRunnerId, (oid) => {
+        createdOid = oid;
+        onCreated();
+      }),
       destroy: async () => {
         await dropPostgresTestTemplate(
           dedicatedBasePostgresTestUrl,
-          deriveDedicatedPostgresTemplateName(templateRunnerId)
+          deriveDedicatedPostgresTemplateName(templateRunnerId),
+          createdOid
         );
       },
     });

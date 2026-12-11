@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { labelOwnerSession } from "@pdpp/display";
+
 /**
  * Reference-only owner-auth placeholder.
  *
@@ -294,7 +296,7 @@ function renderLoginPage({ error, returnTo, csrfToken, themeChoice, credentialSo
     <input id="hosted-ui-password" type="password" name="password" autofocus autocomplete="current-password" required />
     ${errorBlock}
     <p class="hosted-ui-muted">${credentialSource === "desktop"
-      ? "Forgot it? Open DataConnect on the computer that runs it. Settings can show or change the password."
+      ? "Forgot it, or never set one? Open DataConnect on this computer, then Settings, then Password and sign-in."
       : "Forgot it? Ask whoever installed DataConnect to set a new one."}</p>
   </div>
   <div class="hosted-ui-actions">
@@ -618,30 +620,6 @@ function buildSessionHelpers(controller: OwnerSessionController): SessionHelpers
   };
 }
 
-function labelOwnerSession(userAgent: string | null): string {
-  if (!userAgent) return "Unknown browser";
-  const browser = /Firefox\//u.test(userAgent)
-    ? "Firefox"
-    : /Edg\//u.test(userAgent)
-      ? "Edge"
-      : /Chrome\//u.test(userAgent)
-        ? "Chrome"
-        : /Safari\//u.test(userAgent)
-          ? "Safari"
-          : "Browser";
-  const platform = /Windows/u.test(userAgent)
-    ? "Windows"
-    : /Android/u.test(userAgent)
-      ? "Android"
-      : /iPhone|iPad|iPod/u.test(userAgent)
-        ? "iOS"
-        : /Macintosh|Mac OS X/u.test(userAgent)
-          ? "macOS"
-          : /Linux/u.test(userAgent)
-            ? "Linux"
-            : null;
-  return platform ? `${browser} on ${platform}` : browser;
-}
 
 interface OwnerAuthRouteContext {
   readonly csrfPairValid: (req: AuthRequest) => boolean;

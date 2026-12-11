@@ -3,15 +3,23 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { DAY_COOKIE } from "./day-cut.ts";
+import { DAY_COOKIE, TIME_ZONE_COOKIE } from "./day-cut.ts";
 export function useDayCut() {
   const router = useRouter();
   useEffect(() => {
-    const offset = String(-new Date().getTimezoneOffset());
-    const current = document.cookie.split("; ").find(value => value.startsWith(`${DAY_COOKIE}=`))?.split("=")[1];
-    if (current !== offset) {
-      document.cookie = `${DAY_COOKIE}=${offset}; Path=/; Max-Age=31536000; SameSite=Lax`;
-      router.refresh();
+    const readings = [
+      [DAY_COOKIE, String(-new Date().getTimezoneOffset())],
+      [TIME_ZONE_COOKIE, Intl.DateTimeFormat().resolvedOptions().timeZone],
+    ] as const;
+    let changed = false;
+    const cookies = document.cookie.split("; ");
+    for (const [name, value] of readings) {
+      if (!value) continue;
+      const encoded = encodeURIComponent(value);
+      if (cookies.includes(`${name}=${encoded}`)) continue;
+      document.cookie = `${name}=${encoded}; Path=/; Max-Age=31536000; SameSite=Lax`;
+      changed = true;
     }
+    if (changed) router.refresh();
   }, [router]);
 }

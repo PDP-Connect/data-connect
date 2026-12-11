@@ -1,0 +1,9 @@
+[
+  ["large-account","/","desktop-light","duplicate-neighbour","section:nth-of-type(1) > div > div > div:nth-of-type(3) > a"],
+  ["large-account","/","desktop-light","duplicate-neighbour","section:nth-of-type(1) > div > div > div:nth-of-type(4) > a"],
+  ["large-account","/","desktop-light","one-filled-button","section:nth-of-type(1) > div > div > div:nth-of-type(2) > a",["count",4]],
+  ["large-account","/","phone-dark","one-filled-button","section:nth-of-type(1) > div > div > div:nth-of-type(2) > a",["count",4]],
+  ["routes-app-request","/consent?request_uri={request:reviewed}","desktop-light","contrast","main > section:nth-of-type(1) > p:nth-of-type(3)",["ratio",0.16]],
+  ["routes-app-request","/consent?request_uri={request:reviewed}","desktop-light","fold-outside-technical","main > details"],
+  ["routes-app-request","/consent?request_uri={request:reviewed}","phone-dark","fold-outside-technical","main > details"]
+]

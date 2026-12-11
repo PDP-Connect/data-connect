@@ -91,14 +91,6 @@ Keep local overlay metadata in `src/lib/platform/registry.overlay.json` for:
 - local `id` override when needed
 - app-specific alias or scope overrides
 
-## Local icon component: optional
-
-You only need `src/lib/platform/icons.ts` and a custom icon component when you want a hand-authored local icon instead of provider-backed logos.
-
-This is optional.
-
-Provider-backed logos should be the default path for new platforms.
-
 ## What should work with no extra human icon step
 
 For a normal new platform, the intended happy path is:
@@ -118,7 +110,6 @@ That means "add a valid connector scope" should be enough for `/apps` card sourc
 - `/apps` shows the required-source logos you expect
 - if the source needs a canonical domain, alias, or default scope, it is published upstream in `data-connectors`
 - if the runtime connector needs an app-specific id or visibility rule, `src/lib/platform/registry.overlay.json` has that override
-- if you want a handcrafted icon instead of Logo.dev, add an icon component mapping
 
 ## Decision rule
 

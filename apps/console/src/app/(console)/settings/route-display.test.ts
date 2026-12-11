@@ -95,7 +95,7 @@ test("a whole-scan failure warns even when no record count is reported", () => {
   assert.equal(journalUnreadableWarning(0, "ok"), null);
   assert.equal(
     journalUnreadableWarning(0, "unavailable"),
-    "Remote-access records could not be read after a restart. An earlier address may still work; check your provider."
+    "DataConnect couldn’t check its remote access records. Check your provider before setting up an address."
   );
 });
 

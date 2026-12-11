@@ -14,6 +14,8 @@ let uninstallCalls = 0;
 let refreshCalls = 0;
 let confirmResult = false;
 let updateCalls = 0;
+const attempts: string[] = [];
+let failMail = false;
 
 const components = (async () => {
   Object.assign(globalThis, { React });
@@ -25,6 +27,7 @@ const components = (async () => {
     IS_REACT_ACT_ENVIRONMENT: true,
     MouseEvent: dom.window.MouseEvent,
     Node: dom.window.Node,
+    self: dom.window,
     window: dom.window,
   });
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: dom.window.navigator });
@@ -76,9 +79,11 @@ const components = (async () => {
         uninstallCalls += 1;
         return uninstallResult;
       },
-      updateConnectorAction: async () => {
+      updateConnectorAction: async (connectorId: string) => {
         updateCalls += 1;
-        return { ok: true };
+        attempts.push(connectorId);
+        if (connectorId === "mail" && failMail) return { ok: false, reason: "registry", message: "raw details" };
+        return { ok: true, version: "2.1.0" };
       },
     },
   });
@@ -108,10 +113,14 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
 
 const row: PackageRow = {
   canUninstall: true,
+  upToDate: false,
+  canUpdate: false,
   connectorId: "github",
   connectorKey: "github",
   displayName: "GitHub",
   icon: null,
+  uninstallBlock: null,
+  updateBlock: null,
   updateTo: null,
   version: "1.0.0",
 };
@@ -123,6 +132,12 @@ test("package table confirms uninstall and displays refusal or success without o
   refreshCalls = 0;
   confirmResult = false;
   await mounted(createElement(PackageTable, { rows: [row] }), async (container) => {
+    const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
+    assert.equal(detailsButton?.getAttribute("aria-expanded"), "false");
+    assert.doesNotMatch(container.textContent ?? "", /Uninstall/);
+    await act(async () => detailsButton?.click());
+    assert.equal(detailsButton?.getAttribute("aria-expanded"), "true");
+    assert.match(container.textContent ?? "", /Uninstalling keeps your records/);
     const uninstall = button(container, "Uninstall");
     await act(async () => uninstall.click());
     assert.equal(uninstallCalls, 0);
@@ -131,8 +146,7 @@ test("package table confirms uninstall and displays refusal or success without o
     uninstallResult = { message: "Connector still has sources.", ok: false };
     await act(async () => uninstall.click());
     assert.equal(uninstallCalls, 1);
-    assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't complete this\. Try again\./);
-    assert.ok([...container.querySelectorAll("details")].some((details) => details.textContent?.includes("Something went wrong.")));
+    assert.match(container.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't uninstall GitHub\./);
     assert.doesNotMatch(container.textContent ?? "", /Connector still has sources/);
     assert.ok(container.querySelector('[data-testid="package-row-github"]'));
 
@@ -146,16 +160,55 @@ test("package table confirms uninstall and displays refusal or success without o
 test("package table offers Update only when a newer version exists, and it calls the update action", async () => {
   const { PackageTable } = await components;
   updateCalls = 0;
-  await mounted(createElement(PackageTable, { rows: [{ ...row, updateTo: "2.0.0" }] }), async (container) => {
-    // GRAMMAR.md 3: with both Update and Uninstall, the package's row opens its two actions.
-    await act(async () => container.querySelector<HTMLButtonElement>('button[data-row="package"]')!.click());
+  await mounted(createElement(PackageTable, { rows: [{ ...row, canUpdate: true, updateTo: "2.0.0" }] }), async (container) => {
+    const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
+    assert.ok(detailsButton);
+    assert.equal(detailsButton.getAttribute("aria-expanded"), "false");
+    assert.equal(container.querySelector('button[aria-label="Uninstall GitHub"]'), null);
+    await act(async () => detailsButton.click());
+    assert.ok(button(container, "Uninstall"));
+    await act(async () => detailsButton.click());
+    assert.equal(container.querySelector('button[aria-label="Uninstall GitHub"]'), null);
     await act(async () => button(container, "Update").click());
     assert.equal(updateCalls, 1);
   });
   await mounted(createElement(PackageTable, { rows: [row] }), async (container) => {
     assert.equal([...container.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Update"), false);
   });
-  await mounted(createElement(PackageTable, { rows: [{ ...row, canUninstall: false }] }), async (container) => {
-    assert.equal([...container.querySelectorAll("button")].some((item) => item.textContent?.trim() === "Uninstall"), false);
+  const blocked = { ...row, canUninstall: false, uninstallBlock: "Can't uninstall while 2 accounts use it." };
+  await mounted(createElement(PackageTable, { rows: [blocked] }), async (container) => {
+    const detailsButton = container.querySelector<HTMLButtonElement>('button[data-row="package"]');
+    assert.equal(detailsButton?.getAttribute("aria-expanded"), "false");
+    assert.doesNotMatch(container.textContent ?? "", /Can't uninstall/);
+    await act(async () => detailsButton?.click());
+    assert.equal(detailsButton?.getAttribute("aria-expanded"), "true");
+    assert.match(container.textContent ?? "", /Can't uninstall while 2 accounts use it\./);
+    assert.equal(container.querySelector('button[aria-label="Uninstall GitHub"]'), null);
+  });
+});
+
+
+test("Update all retains success and retries only the failed service", async () => {
+  const { PackageTable } = await components;
+  attempts.length = 0;
+  failMail = true;
+  const updating = { ...row, canUninstall: false, canUpdate: true, updateTo: "2.0.0" };
+  const mail = { ...updating, connectorId: "mail", connectorKey: "mail", displayName: "Mail" };
+  await mounted(createElement(PackageTable, { rows: [updating, mail] }), async (container) => {
+    await act(async () => button(container, "Update all").click());
+    const github = container.querySelector('[data-testid="package-row-github"]');
+    const mailRow = container.querySelector<HTMLElement>('[data-testid="package-row-mail"]');
+    assert.ok(mailRow);
+    assert.deepEqual(attempts, ["github", "mail"]);
+    assert.match(github?.textContent ?? "", /2\.1\.0.*Updated GitHub\./);
+    assert.match(mailRow.textContent ?? "", /1\.0\.0 → 2\.0\.0.*Couldn't update Mail\./);
+    assert.ok(mailRow.querySelector('a[href="/deployment"]'));
+    assert.doesNotMatch(mailRow.textContent ?? "", /raw details/);
+
+    failMail = false;
+    await act(async () => button(mailRow, "Retry update").click());
+    assert.deepEqual(attempts, ["github", "mail", "mail"]);
+    assert.match(github?.textContent ?? "", /Updated GitHub\./);
+    assert.match(mailRow.textContent ?? "", /2\.1\.0.*Updated Mail\./);
   });
 });

@@ -22,8 +22,9 @@ import { closeDb, initDb } from "../server/db.ts";
 import { postgresIngestRecord, postgresListStreams } from "../server/postgres-records.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const CONNECTOR_ID = "pg_stream_summary_grant";
 const INSTANCE_ID = "cin_pg_stream_summary_grant";

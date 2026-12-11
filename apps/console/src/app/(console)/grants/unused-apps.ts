@@ -21,5 +21,6 @@ export async function removeUnusedApps(
 
 /** Count the actual data sources behind an all-accounts row. */
 export function appSourceCount(app: AppAccess): number {
+  if (app.sourceCount !== undefined) return app.sourceCount;
   return new Set(app.sourceAccess.filter(source=>source.in_force).flatMap(source=>source.connection_ids?.length ? source.connection_ids : [source.source.connection_id ?? JSON.stringify(source.source)])).size;
 }

@@ -5,14 +5,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   type ConnectorManifestStorageContext,
-  assertExclusiveLegacySourceOwnershipPostgres,
-  assertExclusiveLegacySourceOwnershipSqlite,
-  assertRetainedSourceIdentities,
   moveSourceIdentityPostgres,
   moveSourceIdentitySqlite,
   normalizeConnectorManifestForStorage,
   normalizeIncomingConnectorManifest,
-  retainSourceIdentityFacts,
+  retainDeclaredSourceIdentity,
   retainedSourceIdentityChange,
   retainedStorageContext,
 } from "../auth.ts";
@@ -78,7 +75,6 @@ function activationValues(
   record: ConnectorInstallRecord,
   context: ConnectorManifestStorageContext = {},
   previousManifest?: unknown,
-  movedFrom?: string
 ): ActivationValues {
   const { connectorId, storedManifest: normalizedManifest } = normalizeConnectorManifestForStorage(
     record.manifest,
@@ -87,11 +83,7 @@ function activationValues(
   if (connectorId !== record.connectorId) {
     throw new Error("Connector activation manifest identity mismatch");
   }
-  const storedManifestJson = retainSourceIdentityFacts(
-    JSON.stringify(normalizedManifest),
-    previousManifest,
-    movedFrom
-  );
+  const storedManifestJson = retainDeclaredSourceIdentity(JSON.stringify(normalizedManifest), previousManifest);
   const storedManifest = JSON.parse(storedManifestJson) as Record<string, unknown>;
   const canonicalManifestJson = canonicalJson(storedManifest);
   const manifestRevision = sha256(canonicalManifestJson);
@@ -159,12 +151,10 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
       const previous = registry.rows[0]?.manifest;
       const initial = activationValues(record, retainedStorageContext(previous));
       const identityMove = retainedSourceIdentityChange(id, previous, initial.canonicalManifestJson, identityOptions);
-      const derived = activationValues(record, retainedStorageContext(previous), previous, identityMove?.from);
-      assertRetainedSourceIdentities(previous, JSON.parse(derived.canonicalManifestJson) as Record<string, unknown>);
+      const derived = activationValues(record, retainedStorageContext(previous), previous);
       if (identityMove) {
         await moveSourceIdentityPostgres(client, identityMove);
       }
-      await assertExclusiveLegacySourceOwnershipPostgres(client, id, JSON.parse(derived.canonicalManifestJson));
       const changed = await client.query(
         `INSERT INTO connectors(connector_id, manifest) VALUES($1, $2::jsonb)
          ON CONFLICT(connector_id) DO UPDATE SET manifest = EXCLUDED.manifest
@@ -215,12 +205,10 @@ export async function publishConnectorActivation(record: ConnectorInstallRecord)
           initial.canonicalManifestJson,
           identityOptions
         );
-        const derived = activationValues(record, retainedStorageContext(old?.manifest), old?.manifest, identityMove?.from);
-        assertRetainedSourceIdentities(old?.manifest, JSON.parse(derived.canonicalManifestJson) as Record<string, unknown>);
+        const derived = activationValues(record, retainedStorageContext(old?.manifest), old?.manifest);
         if (identityMove) {
           moveSourceIdentitySqlite(identityMove);
         }
-        assertExclusiveLegacySourceOwnershipSqlite(id, JSON.parse(derived.canonicalManifestJson));
         if (!old || canonicalJson(JSON.parse(old.manifest)) !== derived.canonicalManifestJson) {
           db.prepare(
             "INSERT INTO connectors(connector_id,manifest) VALUES(?,?) ON CONFLICT(connector_id) DO UPDATE SET manifest=excluded.manifest"

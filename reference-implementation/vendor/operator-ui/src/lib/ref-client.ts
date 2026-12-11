@@ -320,6 +320,7 @@ export interface RefConnectorSummary {
  */
 export interface RefConnectorIdentitySummary {
   connection_id: string;
+  connection_account_label?: string | undefined;
   connector_display_name: string;
   connector_id: string;
   connector_instance_id: string;

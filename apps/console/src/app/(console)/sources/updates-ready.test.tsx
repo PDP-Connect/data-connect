@@ -14,7 +14,12 @@ import { buildUpdatesReadyDemo, readUpdatesReadySafely, type UpdatesReadyModel }
 
 Object.assign(globalThis, { React });
 
-function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">) {
+// The updates line shows only when a data source cannot sync until it is installed again.
+function needingInstall(instances: ReturnType<typeof toSourcesView>) {
+  return instances.map((instance, at) => at === 0 ? { ...instance, needKind: "install" as const, statusWords: { ...instance.statusWords, needsYou: true } } : instance);
+}
+
+function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">, installNeeded = true) {
   const router = { back() {}, forward() {}, push() {}, replace() {}, refresh() {}, prefetch: async () => {}, hmrRefresh() {} };
   const noopFormAction = async () => {};
   const noopRunNowAction = async () => ({
@@ -25,12 +30,11 @@ function listElement(updates: Promise<UpdatesReadyModel | null | "unavailable">)
   return (
     createElement(AppRouterContext.Provider, { value: router as never },
       createElement(SourcesView, {
-        instances: toSourcesView(buildSourcesDemoSummaries("healthy")),
+        instances: installNeeded ? needingInstall(toSourcesView(buildSourcesDemoSummaries("healthy"))) : toSourcesView(buildSourcesDemoSummaries("healthy")),
         interactive: false,
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
         resumeScheduleAction: noopFormAction,
-        resumeSetupAction: noopFormAction,
         revokeAction: noopFormAction,
         runNowAction: noopRunNowAction,
         updatesReady: updates,
@@ -44,8 +48,8 @@ function renderList(updates: Promise<UpdatesReadyModel | null | "unavailable">):
 }
 
 /** Waits for every Suspense boundary, so the update line has really settled. */
-async function prerenderList(updates: Promise<UpdatesReadyModel | null | "unavailable">): Promise<string> {
-  const { prelude } = await prerender(listElement(updates));
+async function prerenderList(updates: Promise<UpdatesReadyModel | null | "unavailable">, installNeeded = true): Promise<string> {
+  const { prelude } = await prerender(listElement(updates, installNeeded));
   return new Response(prelude).text();
 }
 
@@ -56,26 +60,33 @@ test("failed update reads remain unavailable while partial inventories make no u
     throw Object.assign(new Error("thrown before a promise"), { name: "ReferenceServerUnreachableError" });
   }), "unavailable");
   assert.equal(await readUpdatesReadySafely(() => Promise.resolve({
-    existingSources: { byConnector: { calendar: [{ displayName: "Calendar" }] }, truncated: true },
-    snapshot: null,
+    catalog: [],
+    existingConnectionCounts: {},
+    lifecycleFor: () => null,
+    packageInventoryIncomplete: true,
   })), "unavailable");
 });
 
 // DIRECTION.md, “Data sources /sources”: a settled update read places its line above the list (positive control for the tests below).
 test("a settled update read shows its line above the list", async () => {
-  const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-two").model));
-  assert.match(markup, /Updates are ready/);
-  assert.ok(markup.indexOf("Updates are ready") < markup.indexOf('data-testid="sources-list"'));
-  // Lead decision (list-pictures 6): the update button is outlined; only "Add a data source" is filled.
-  assert.match(markup, /<button[^>]*class="[^"]*pdpp-btn--ghost[^"]*"[^>]*>Update both<\/button>/);
+  const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-two")));
+  assert.match(markup, /Updates are ready for 2 data sources\./);
+  assert.ok(markup.indexOf("Data source updates") < markup.indexOf('data-testid="sources-list"'));
+  assert.match(markup, /href="\/settings\/packages"[^>]*>View updates</);
+});
+
+test("no update line shows while no data source needs an update to sync", async () => {
+  const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-two")), false);
+  assert.match(markup, /data-testid="sources-list"/);
+  assert.doesNotMatch(markup, /Updates are ready/);
 });
 
 // DIRECTION.md, “Data sources /sources”: a rejected update read never replaces or blocks the list.
 test("list renders when the separate updates read rejects", async () => {
   const markup = await prerenderList(readUpdatesReadySafely(() => Promise.reject(Object.assign(new Error("unavailable"), { name: "ReferenceServerUnreachableError" }))));
   assert.match(markup, /data-testid="sources-list"/);
-  assert.match(markup, /Could not check for data source updates/);
-  assert.doesNotMatch(markup, /Updates are ready/);
+  assert.match(markup, /Couldn&#x27;t check for data source updates/);
+  assert.doesNotMatch(markup, /View updates<\/a><\/span>/);
 });
 
 // DIRECTION.md, “Data sources /sources”: a read that never resolves leaves an empty update boundary and renders the list.
@@ -83,29 +94,19 @@ test("list renders while the separate updates read never resolves", () => {
   const never = readUpdatesReadySafely(() => new Promise(() => {}));
   const markup = renderList(never);
   assert.match(markup, /data-testid="sources-list"/);
-  assert.doesNotMatch(markup, /Updates are ready/);
+  assert.doesNotMatch(markup, /View updates<\/a><\/span>/);
 });
 
 // DIRECTION.md, “Data sources /sources”: the page starts the update read apart from the list read and only through the safe wrapper.
 test("the list page passes the update read through the safe wrapper", async () => {
   const { readFile } = await import("node:fs/promises");
   const page = await readFile(new URL("./page.tsx", import.meta.url), "utf8");
-  assert.match(page, /const updatesReady = readUpdatesReadySafely\(readConnectorUpdates\);/);
-  assert.doesNotMatch(page, /await readConnectorUpdates/);
+  assert.match(page, /const updatesReady = readUpdatesReadySafely\(\(\) => withinDeadline\(readAddSourceCatalog\(\{ withAccounts: false \}\), UPDATES_READ_DEADLINE_MS\)\);/);
+  assert.doesNotMatch(page, /await readAddSourceCatalog/);
 });
 
-// Review: a count alone hides the names, so the notice lists every affected source under "Show them".
-test("a counted notice lists every affected source under Show them / Hide them", async () => {
-  const { model } = buildUpdatesReadyDemo("update-four");
-  const long = { ...model, counted: true, names: ["Amazon · account 1", "Amazon · account 2", "Chase", "Mail", "Photos"], namesText: "5 data sources" };
-  const markup = await prerenderList(Promise.resolve(long));
-  assert.match(markup, /Updates are ready<\/strong> for (?:<!-- -->)?5 data sources/);
-  assert.match(markup, /<details[^>]*>[\s\S]*Show them[\s\S]*Hide them[\s\S]*<li>Amazon · account 1<\/li>[\s\S]*<li>Amazon · account 2<\/li>[\s\S]*<li>Photos<\/li>/);
-  assert.match(markup, /See what changes/);
-  assert.match(markup, /Update all/);
-});
-
-test("a short named notice has no disclosure", async () => {
-  const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-two").model));
-  assert.doesNotMatch(markup, /Show them/);
+test("the update notice has one action and no disclosure", async () => {
+  const markup = await prerenderList(Promise.resolve(buildUpdatesReadyDemo("update-four")));
+  assert.match(markup, /Updates are ready for 4 data sources\./);
+  assert.doesNotMatch(markup, /Show them|See what changes|Update all/);
 });

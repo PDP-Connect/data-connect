@@ -27,13 +27,14 @@ import { createRequestConnectorInstanceStore } from "../server/request-store-fac
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REFERENCE_IMPL_DIR = join(__dirname, "..");
 const CLIENT_ID = "approval_review_fixture_client";
 const INSTANCE_ID = "cin_approval_review_spotify";
 const SOURCE_ID = "https://sources.example.test/approval-review/spotify";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 type Backend = "sqlite" | "postgres";
 

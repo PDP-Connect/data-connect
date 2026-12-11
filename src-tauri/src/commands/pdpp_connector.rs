@@ -431,6 +431,16 @@ fn interaction_timeout(timeout_seconds: Option<u64>) -> Result<Duration, String>
     Ok(timeout)
 }
 
+/// Serialize one JSON line for a connector's stdin. serde_json writes U+2028 and
+/// U+2029 raw (legal in JSON), but a connector reading with a line reader treats
+/// them as line ends and cuts the message in two. They occur only inside strings,
+/// so the escape keeps the JSON equal.
+fn json_line<T: Serialize>(value: &T) -> Result<String, serde_json::Error> {
+    Ok(serde_json::to_string(value)?
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029"))
+}
+
 fn write_interaction_response<W: Write>(
     writer: &mut W,
     response: &PdppInteractionResponse,
@@ -439,7 +449,7 @@ fn write_interaction_response<W: Write>(
     writeln!(
         writer,
         "{}",
-        serde_json::to_string(response)
+        json_line(response)
             .map_err(|error| format!("Failed to serialize PDPP INTERACTION_RESPONSE: {error}"))?
     )
     .map_err(|error| format!("Failed to send PDPP INTERACTION_RESPONSE: {error}"))?;
@@ -503,7 +513,7 @@ pub fn supervise_pdpp_connector(
             .as_mut()
             .expect("PDPP connector stdin was initialized"),
         "{}",
-        serde_json::to_string(start).map_err(|e| e.to_string())?
+        json_line(start).map_err(|e| e.to_string())?
     )
     .map_err(|e| format!("Failed to send PDPP START: {e}"))?;
     stdin
@@ -1692,6 +1702,29 @@ readline.createInterface({{ input: process.stdin }}).on('line', line => {{
         };
         assert!(interaction_deadline_elapsed(&expired, now));
         assert!(!interaction_deadline_elapsed(&active, now));
+    }
+
+    #[test]
+    fn json_lines_to_the_connector_carry_no_raw_line_separator() {
+        // U+2028 / U+2029 are legal raw inside a JSON string, but a connector that
+        // reads its stdin with a line reader treats them as line ends and cuts the line.
+        let response = PdppInteractionResponse::new(
+            "request-1",
+            PdppInteractionResponseStatus::Success,
+            Some(json!({"password": "pass\u{2028}word\u{2029}tail"})),
+        )
+        .unwrap();
+        let mut wire = Vec::new();
+        write_interaction_response(&mut wire, &response).unwrap();
+        let line = String::from_utf8(wire).unwrap();
+        assert!(!line.contains('\u{2028}') && !line.contains('\u{2029}'));
+        assert_eq!(line.matches('\n').count(), 1);
+        let parsed: Value = serde_json::from_str(line.trim_end()).unwrap();
+        assert_eq!(parsed["data"]["password"], "pass\u{2028}word\u{2029}tail");
+
+        let start = start(json!({"streams":[{"name":"items","resources":["a\u{2028}b"]}]}));
+        let line = json_line(&start).unwrap();
+        assert!(!line.contains('\u{2028}') && !line.contains('\u{2029}'));
     }
 
     #[test]

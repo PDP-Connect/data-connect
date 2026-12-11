@@ -95,8 +95,11 @@ diagnostics tree:
   The inventory test (`test/postgres-template-eligibility-inventory.test.ts`) fails if it is not.
 - Run every test command through `test-sandbox` or `test-receipt` on a shared host. The `npm`
   scripts above already do.
-- Never point a test at a shared or production database. The PostgreSQL tests accept only a database
-  the runner made and stamped with the guard sentinel.
+- The PostgreSQL tests require the dedicated loopback listener, a test database name, and the
+  sentinel stamped by test provisioning. Import the admitted URLs from
+  `test/helpers/postgres-test-urls.ts` before writing to a configured database. This applies when
+  running a file directly too. The private CI cluster provisions its primary and restore databases
+  before starting the runner.
 - No automatic retries. A flaky test is a bug: find the cause and fix it.
 
 ## Regression tests for correctness gaps

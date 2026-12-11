@@ -89,7 +89,7 @@ export function pickUsage(provider: Inventory["providers"][number], capabilities
   for (const kind of usageOrder) {
     const available = provider.availability[kind];
     if (!available || !(available.state === "available" || available.state === "action-required")) continue;
-    if (kind === "durable" && capabilities["runtime.durable"]?.value === false) continue;
+    if (capabilities[`runtime.${kind}`]?.value === false) continue;
     return kind;
   }
   return null;

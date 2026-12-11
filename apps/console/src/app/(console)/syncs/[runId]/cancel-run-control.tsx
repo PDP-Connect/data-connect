@@ -54,7 +54,7 @@ export function CancelRunControl({ runId }: { runId: string }) {
   return (
     <Callout
       className="mb-6"
-      description="Cancelling stops only the current run. Already-collected records, this connection's schedule, grants, and configuration are preserved. This is not the same as revoking the connection (which stops future collection) or deleting it (which erases the data already collected)."
+      description="Stopping this sync keeps the records saved so far, the source’s schedule and settings, and app access. Scheduled syncs will still happen."
       surface="neutral"
       title="Cancel run"
     >

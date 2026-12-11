@@ -37,9 +37,10 @@ import {
   getDefaultConnectorAttentionStore,
   resetDefaultConnectorAttentionStoreCache,
 } from "../server/stores/connector-attention-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const REGEXP_1 = /terminal/;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 function withTempDb(fn: (dir: string) => Promise<void>): () => Promise<void> {
   return async () => {

@@ -30,7 +30,7 @@ const ROOT_TIER_TRIGGERS = new Set([
 const CONSOLE_CONFIG =
   /^apps\/console\/(package\.json|tsconfig[^/]*\.json|next\.config\.[^/]+|biome\.jsonc|postcss\.config\.[^/]+|tailwind\.config\.[^/]+|components\.json)$/
 const CONSOLE_CODE = /\.(ts|tsx|mts|js|mjs|cjs)$/
-const CONSOLE_TEST = /\.test\.(ts|mjs)$/
+const CONSOLE_TEST = /\.test\.(ts|tsx|mjs)$/
 const NO_TESTS = file =>
   /\.md$/.test(file) ||
   file.startsWith("docs/") ||
@@ -237,6 +237,7 @@ function consoleTestFiles(changed) {
   const tracked = gitLines(
     "ls-files",
     `${CONSOLE}*.test.ts`,
+    `${CONSOLE}*.test.tsx`,
     `${CONSOLE}*.test.mjs`
   )
   const paths = new Set([

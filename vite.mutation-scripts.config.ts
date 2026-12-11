@@ -41,15 +41,8 @@ import { defineConfig, mergeConfig } from "vitest/config"
 
 import rootConfig from "./vite.config.ts"
 
-const rootTestConfig = rootConfig({
-  command: "serve",
-  mode: "test",
-  isSsrBuild: false,
-  isPreview: false,
-})
-
 export default mergeConfig(
-  rootTestConfig,
+  rootConfig,
   defineConfig({
     test: {
       setupFiles: ["./scripts/mutation-falsification/test-identity-setup.ts"],

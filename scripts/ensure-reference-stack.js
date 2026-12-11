@@ -311,8 +311,11 @@ function runNpm(nodeBinary, args, options) {
   })
 }
 
-function ensureHostDependencies(projectRoot, nodeBinary) {
+export function ensureHostDependencies(projectRoot, nodeBinary) {
   if (existsSync(join(projectRoot, "node_modules", ".bin", "tsx"))) return
+  if (process.env.CI !== "true" && process.env.CI !== "1") {
+    fail("workspace dependencies are not provisioned; run npm ci --allow-git=all --ignore-scripts --no-audit --no-fund explicitly in the worktree or container before staging the reference stack")
+  }
   console.log("[ensure-reference-stack] Installing workspace dependencies")
   runNpm(
     nodeBinary,

@@ -341,7 +341,6 @@ interface DeviceExporterStore {
   listBatchOutcomes: (options: { limit: number }) => Promise<BatchOutcomeRow[]>;
   listDevices: (ownerSubjectId: string) => Promise<DeviceRow[]>;
   listSourceInstances: (options?: { deviceId?: string | null }) => Promise<SourceInstanceRow[]>;
-  markCredentialUsed: (credentialId: string, at: string) => Promise<void>;
   markDeviceHeartbeat: (
     deviceId: string,
     params: { receivedAt: string; agentVersion: string | null; lastError: unknown }
@@ -413,7 +412,7 @@ interface DeviceExporterStore {
     collectorProtocolVersion: string | null;
     now: string;
   }) => Promise<{ deviceId: string; sourceInstanceId: string; adopted: boolean }>;
-  revokeDevice: (deviceId: string, at: string) => Promise<void>;
+  revokeDevice: (deviceId: string, at: string, onlyUnused?: boolean) => Promise<boolean>;
   revokeEnrollmentCode: (id: string, at: string) => Promise<void>;
   // Revoke every non-revoked credential for the device and install exactly one
   // fresh credential (idempotent re-enroll rotation). See
@@ -2292,26 +2291,32 @@ export function mountRefDeviceExporterDiagnostics(app: AppLike, ctx: MountRefDev
 
 // POST /_ref/device-exporters/:deviceId/revoke
 export function mountRefDeviceExporterRevoke(app: AppLike, ctx: MountRefDeviceExportersContext): void {
+  const revoke = (onlyUnused: boolean) => async (req: RouteRequest, res: RouteResponse) => {
+    try {
+      const deviceId = decodeURIComponent(req.params.deviceId as string);
+      const device = await ctx.deviceExporterStore.getDevice(deviceId);
+      if (!device || device.ownerSubjectId !== ctx.getOwnerSubjectId(req)) {
+        ctx.pdppError(res, 404, "not_found", "Device exporter not found");
+        return;
+      }
+      const revokedAt = new Date().toISOString();
+      if (!(await ctx.deviceExporterStore.revokeDevice(deviceId, revokedAt, onlyUnused))) {
+        ctx.pdppError(res, 409, "invalid_request", "This collector is no longer an unused set-up.");
+        return;
+      }
+      res.json({ device_id: deviceId, object: "device_exporter_revocation", revoked_at: revokedAt });
+    } catch (err) {
+      ctx.handleError(res, err);
+    }
+  };
   app.post(
     "/_ref/device-exporters/:deviceId/revoke",
     { contract: "refRevokeDeviceExporter" },
     ctx.requireOwnerSession,
-    async (req: RouteRequest, res: RouteResponse) => {
-      try {
-        const deviceId = decodeURIComponent(req.params.deviceId as string);
-        const device = await ctx.deviceExporterStore.getDevice(deviceId);
-        if (!device || device.ownerSubjectId !== ctx.getOwnerSubjectId(req)) {
-          ctx.pdppError(res, 404, "not_found", "Device exporter not found");
-          return;
-        }
-        const revokedAt = new Date().toISOString();
-        await ctx.deviceExporterStore.revokeDevice(deviceId, revokedAt);
-        res.json({ device_id: deviceId, object: "device_exporter_revocation", revoked_at: revokedAt });
-      } catch (err) {
-        ctx.handleError(res, err);
-      }
-    }
+    revoke(false)
   );
+  // A separate path makes the unused precondition fail closed on older servers.
+  app.post("/_ref/device-exporters/:deviceId/revoke/unused", ctx.requireOwnerSession, revoke(true));
 }
 
 // POST /_ref/device-exporters/:deviceId/self-revoke

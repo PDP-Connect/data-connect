@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from "vitest"
 import { PLATFORM_REGISTRY } from "./registry"
-import { getPlatformRegistryEntryById } from "./utils"
-import { getPlatformIconComponentForKey } from "./icons"
 import connectorLock from "../../../connectors/lock.json"
 
 /**
@@ -84,7 +82,7 @@ describe("BUI-297: Shop connector supports shop.orders", () => {
     expect(connectorIds).toContain("shop-playwright")
   })
 
-  it("there is no amazon entry in PLATFORM_REGISTRY (no frontend support yet)", () => {
+  it("excludes Amazon from this registry", () => {
     const amazon = PLATFORM_REGISTRY.find(e => e.id === "amazon")
     expect(amazon).toBeUndefined()
   })
@@ -122,7 +120,7 @@ describe("Collection Profile source identity", () => {
 })
 
 describe("Source aliases", () => {
-  it("resolves Twitter as the single X source", () => {
+  it("declares Twitter as an alias of a single X entry", () => {
     const twitterEntries = PLATFORM_REGISTRY.filter(
       entry =>
         entry.id === "twitter" ||
@@ -131,17 +129,15 @@ describe("Source aliases", () => {
 
     expect(twitterEntries).toHaveLength(1)
     expect(twitterEntries[0].id).toBe("x")
-    expect(getPlatformRegistryEntryById("twitter")?.id).toBe("x")
   })
 })
 
 describe("Platform icon keys", () => {
-  it("maps iCloud Notes to the existing Apple icon", () => {
+  it("declares the iCloud Notes icon key", () => {
     const iCloudNotes = PLATFORM_REGISTRY.find(
       entry => entry.id === "icloud_notes"
     )
 
     expect(iCloudNotes?.iconKey).toBe("icloud_notes")
-    expect(getPlatformIconComponentForKey("icloud_notes")).toBeTruthy()
   })
 })

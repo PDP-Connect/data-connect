@@ -28,6 +28,7 @@
  * browser-surface-lease sweep).
  */
 
+import { pruneExpiredSearchSnapshots } from "./search-snapshot-maintenance.ts";
 import { retireExpiredBrowserEnrollmentShellsForMaintenance } from "./ref-control.ts";
 import { runRecordDerivedRepairRound } from "./record-derived-repair.ts";
 import { runSearchIndexDirtyReconcileRound } from "./search-index-reconcile.ts";
@@ -98,6 +99,7 @@ export interface ConnectorMaintenanceSweepOptions {
       | "evidence"
       | "record_derived_repair"
       | "run_history_backfill"
+      | "search_snapshots"
       | "search_index_dirty"
       | "shells",
     err: unknown
@@ -477,6 +479,9 @@ export async function runConnectorMaintenanceSweep(options: ConnectorMaintenance
   const { onPhaseError, nowIso = () => new Date().toISOString() } = options;
 
   await Promise.all([
+    pruneExpiredSearchSnapshots(nowIso()).catch((err) => {
+      onPhaseError?.("search_snapshots", err);
+    }),
     retireExpiredBrowserEnrollmentShellsForMaintenance(nowIso(), null)
       .then((connectionIds) => {
         if (connectionIds.length > 0) {

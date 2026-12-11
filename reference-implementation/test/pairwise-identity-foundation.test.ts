@@ -33,6 +33,7 @@ import {
 	postgresQuery,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const HMAC_INSTANCE_HANDLE = /^inst_v1_[A-Za-z0-9_-]{43}$/;
 const HMAC_SUBJECT_HANDLE = /^sub_v1_[A-Za-z0-9_-]{43}$/;
@@ -1726,7 +1727,7 @@ test("identity tables, issuer config, and migration ledgers are backup-required"
 	}
 });
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 let postgresCounter = 0;
 const tempDbName = () => {
 	postgresCounter += 1;

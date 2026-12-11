@@ -43,7 +43,7 @@ export function categorizeFailure(message: string): SearchFailureCategory {
   return "unexpected";
 }
 
-/** The most recent failure across sources: its category and the time it was recorded against. */
+/** A failure category and the time it was recorded. */
 export interface SearchFailureReason {
   readonly at: string;
   readonly category: SearchFailureCategory;
@@ -65,6 +65,11 @@ export type SearchIndexHealth =
       readonly failed_groups: number;
       readonly last_reason: SearchFailureReason | null;
       readonly parked_groups: number;
+      readonly source_failures: readonly {
+        readonly connector_id: string;
+        readonly last_reason: SearchFailureReason | null;
+        readonly parked: boolean;
+      }[];
     }
   /** The search setup itself does not match: no embedding backend, or the stored index was built by another model. */
   | { readonly kind: "broken"; readonly cause: "no_backend" }
@@ -96,16 +101,17 @@ function movedRecently(value: string | null, now: Date): boolean {
   return Number.isFinite(age) && age >= 0 && age <= BACKFILL_PROGRESS_FRESH_MS;
 }
 
-/** Latest failure by recorded time across sources; ties go to the lowest connector id. Parked rows carry no reason. */
-function latestFailureReason(rows: readonly SearchIndexBacklogRow[]): SearchFailureReason | null {
-  let best: { at: string; connectorId: string; message: string } | null = null;
+/** Latest failure by recorded time across sources; ties go to the lowest connector id. */
+function latestFailureReason(rows: Extract<SearchIndexHealth, { kind: "behind" }>["source_failures"]): SearchFailureReason | null {
+  let best: (typeof rows)[number] | undefined;
   for (const row of rows) {
-    if (row.failedGroups === 0 || row.lastError === null || row.lastErrorAt === null) continue;
-    if (best === null || row.lastErrorAt > best.at || (row.lastErrorAt === best.at && row.connectorId < best.connectorId)) {
-      best = { at: row.lastErrorAt, connectorId: row.connectorId, message: row.lastError };
+    if (!row.last_reason) continue;
+    const bestAt = best?.last_reason?.at;
+    if (!bestAt || row.last_reason.at > bestAt || (row.last_reason.at === bestAt && best && row.connector_id < best.connector_id)) {
+      best = row;
     }
   }
-  return best === null ? null : { at: best.at, category: categorizeFailure(best.message) };
+  return best?.last_reason ?? null;
 }
 
 function failedOrParked(row: SearchIndexBacklogRow): boolean {
@@ -123,16 +129,24 @@ export function classifySearchIndexHealth(facts: SearchIndexHealthFacts): Search
   if (live && moving && !blocked) return { kind: "catching_up" };
   if (facts.profileMismatch !== null) return { cause: "profile_mismatch", detail: facts.profileMismatch, kind: "broken" };
   if (blocked) {
+    const sourceFailures = blockedRows.map((row) => ({
+      connector_id: row.connectorId,
+      last_reason: row.failedGroups > 0 && row.lastError !== null && row.lastErrorAt !== null
+        ? { at: row.lastErrorAt, category: categorizeFailure(row.lastError) }
+        : null,
+      parked: row.parkedGroups > 0,
+    }));
     return {
       connector_ids: blockedRows.map((row) => row.connectorId),
       failed_groups: blockedRows.reduce((sum, row) => sum + row.failedGroups, 0),
       kind: "behind",
-      last_reason: latestFailureReason(blockedRows),
+      last_reason: latestFailureReason(sourceFailures),
       parked_groups: blockedRows.reduce((sum, row) => sum + row.parkedGroups, 0),
+      source_failures: sourceFailures,
     };
   }
   if (live || facts.progressUpdatedAt !== null) {
-    return moving ? { kind: "catching_up" } : { connector_ids: [], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 0 };
+    return moving ? { kind: "catching_up" } : { connector_ids: [], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 0, source_failures: [] };
   }
   // Records written and not yet indexed, none failing: search is working through them.
   return facts.backlog.length > 0 ? { kind: "catching_up" } : { kind: "ok" };

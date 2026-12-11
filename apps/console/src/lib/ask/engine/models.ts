@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ToolDescriptionMode } from "../harness/tool-prompt.ts";
+
 /**
  * The models Ask offers: the one list. Everything else (the picker, the
  * download check, the defaults) reads it. Add a model by adding an entry; the
@@ -29,6 +31,8 @@ export interface ModelEntry {
 	sizeBytes: number;
 	/** Whether the model can switch thinking, and whether it starts on. */
 	thinking: { default: boolean; switchable: boolean };
+	/** Custom models receive the server's full tool definitions by default. */
+	toolDescriptionMode?: ToolDescriptionMode;
 	/** The weights file the engine picks from the repository. */
 	weightsFile: string;
 }
@@ -45,6 +49,7 @@ export const MODELS: readonly ModelEntry[] = [
 		sha256: "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
 		sizeBytes: 1_049_615_680,
 		thinking: { default: true, switchable: true },
+		toolDescriptionMode: "short",
 		weightsFile: "LFM3-1.7B-QAD-Q4_0.gguf",
 	},
 ];

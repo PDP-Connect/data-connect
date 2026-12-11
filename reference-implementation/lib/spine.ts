@@ -4,8 +4,9 @@
 import { randomBytes } from "node:crypto";
 import {
   type AppAccess, type AppAccessGrantRow, type AppAccessEventRow,
-  type AppAccessMemberRow, type AppAccessInstanceRow, projectAppAccess,
+  type AppAccessMemberRow, type AppAccessInstanceRow, projectAppAccess, attachGrantLastReads,
 } from "./app-access.ts";
+import { readAppReadingProjection } from "./app-history.ts";
 import { getDb } from "../server/db.ts";
 import { isPostgresStorageBackend } from "../server/postgres-storage.ts";
 import {
@@ -58,11 +59,11 @@ const SPINE_VERSION = "reference.spine.v1";
 
 export type SpineDatabase = BetterSqliteDatabase;
 
-export function listAppAccessSqlite(
+export async function listAppAccessSqlite(
   subjectId: string,
   now = new Date().toISOString(),
   db: SpineDatabase = getDb()
-): AppAccess[] {
+): Promise<AppAccess[]> {
   const grants = db
     .prepare(`SELECT g.grant_id, g.client_id, g.status, g.issued_at, g.expires_at,
     g.grant_json, g.storage_binding_json, g.trust_signal_json, c.metadata_json
@@ -70,7 +71,7 @@ export function listAppAccessSqlite(
     .all(subjectId) as AppAccessGrantRow[];
   const events = db
     .prepare(`SELECT e.grant_id, e.connector_instance_id,
-    MAX(CASE WHEN e.event_type = 'disclosure.served' THEN e.occurred_at END) AS last_read_at,
+    NULL AS last_read_at,
     MAX(CASE WHEN e.event_type = 'grant.revoked' THEN e.occurred_at END) AS revoked_at,
     SUM(CASE WHEN e.event_type = 'disclosure.served' AND e.occurred_at >= ? AND e.occurred_at <= ? THEN 1 ELSE 0 END) AS reads_last_7_days
     FROM spine_events e WHERE e.grant_id IN (SELECT grant_id FROM grants WHERE subject_id = ?)
@@ -87,7 +88,8 @@ export function listAppAccessSqlite(
     WHERE subject_id = ? AND kind = 'instance'`)
     .all(subjectId) as AppAccessInstanceRow[];
   const connections = db.prepare(`SELECT connector_id, connector_instance_id FROM connector_instances WHERE owner_subject_id = ?`).all(subjectId) as { connector_id: string; connector_instance_id: string }[];
-  return projectAppAccess(grants, events, members, instances, now, connections);
+  const reading = await readAppReadingProjection(subjectId,{first:"0001-01-01",last:"9999-12-30",offset:0},"sqlite",async(sql,values)=>({rows:db.prepare(sql).all(...values)}));
+  return projectAppAccess(grants, attachGrantLastReads(events,reading.grants), members, instances, now, connections);
 }
 
 export function listAppAccess(subjectId: string, now = new Date().toISOString()): AppAccess[] | Promise<AppAccess[]> {

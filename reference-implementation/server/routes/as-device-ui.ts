@@ -270,15 +270,16 @@ ${ui.renderKeyValueList(detailRows)}
   ${facts}
   ${appDetails}
   ${ownerBlock}
+  <p class="pdpp-body">Allowing this device lets it read and manage your data in DataConnect as you.</p>
   <div class="hosted-ui-actions">
-    <button type="submit" class="hosted-ui-button" data-variant="primary">Approve</button>
-    <button type="submit" class="hosted-ui-button" formaction="/device/deny">Deny</button>
+    <button type="submit" class="hosted-ui-button" data-variant="primary">Allow this device</button>
+    <button type="submit" class="hosted-ui-button" formaction="/device/deny">Don't allow</button>
   </div>
 </form>`;
 
     const body = [
       ui.renderPageIntro({
-        lede: "Approve only if you started this on a device you trust.",
+        lede: "Allow only if you started this on a device you trust.",
         title: "Connect a device",
       }),
       formOpen,

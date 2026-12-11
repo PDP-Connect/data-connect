@@ -23,6 +23,7 @@ import {
 } from "../server/source-declaration-trust/service.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POINTER = "https://declarations.example.test/current.json";
 const RESOURCE = "https://resource.example.test/owner/example";
@@ -862,7 +863,7 @@ test("standalone trust service rejects provider-native discovery when the declar
   }
 });
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 let postgresCounter = 0;
 
 if (POSTGRES_URL) {

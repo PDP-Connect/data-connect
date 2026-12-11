@@ -114,6 +114,7 @@ const EXPECTED_CODE_TO_STATUS = {
   provider_pressure_cooldown: 425,
   query_not_found: 404,
   resource_limit: 413,
+  resource_unconfigured: 503,
   run_already_active: 409,
   run_not_writable: 409,
   run_owner_mismatch: 403,

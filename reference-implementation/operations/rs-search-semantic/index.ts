@@ -336,7 +336,9 @@ export interface SearchSemanticDependencies {
    * Load a previously-persisted snapshot by id. Returns `null` if the
    * snapshot has expired or never existed.
    */
-  loadSnapshot: (snapshotId: string) => Promise<SearchSemanticSnapshot | null> | SearchSemanticSnapshot | null;
+  loadSnapshot: (
+    snapshotId: string, query: string, authorityKey: string
+  ) => Promise<SearchSemanticSnapshot | null> | SearchSemanticSnapshot | null;
   /**
    * Persist a freshly-built snapshot for cursor reuse.
    */
@@ -1028,7 +1030,7 @@ export async function executeSearchSemantic(
     if (!decoded) {
       throw new SearchSemanticRequestError("invalid_cursor", "Cursor is malformed");
     }
-    const loaded = await dependencies.loadSnapshot(decoded.snap);
+    const loaded = await dependencies.loadSnapshot(decoded.snap, params.q, authorityKey);
     if (!loaded) {
       throw new SearchSemanticRequestError("invalid_cursor", "Cursor refers to an expired or unknown snapshot");
     }

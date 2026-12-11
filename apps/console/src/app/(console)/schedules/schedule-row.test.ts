@@ -132,7 +132,7 @@ test("schedule editor and action errors remain visible when row details are clos
   const src = await readFile(ROW_FILE, "utf8");
   // PAGE-RULES.md #1: moving technical facts into Details must keep controls usable.
   const editorIndex = src.indexOf("{editState === \"editing\" && (");
-  const detailsIndex = src.indexOf("<details className=\"text-[13px] text-muted-foreground\">");
+  const detailsIndex = src.indexOf("<details className=\"rr-g-text-small text-muted-foreground\">");
   const toastIndex = src.indexOf("{toast && (");
   assert.ok(editorIndex >= 0 && editorIndex < detailsIndex);
   assert.ok(toastIndex >= 0 && toastIndex < detailsIndex);
@@ -256,3 +256,15 @@ for (const state of ["mixed", "paused", "none"]) {
     if (state === "paused") assert.equal(document.querySelectorAll("li").length, 32);
   });
 }
+
+test("hourly schedules say about every hour", () => {
+  assert.equal(formatIntervalWords(3600), "About every hour");
+});
+
+test("the paused state and resume instruction are separate sentences", async () => {
+  const { buildSchedulePractice } = await import("./schedule-presentation.ts");
+  const { ScheduleRow } = await import("./schedule-row.tsx");
+  const summary = { ...buildSchedulePractice("mixed")![3]!, status: "paused" as const };
+  const html = renderToStaticMarkup(createElement(ScheduleRow, { summary, runsHref: "/syncs", presentation: "plain", practice: true }));
+  assert.match(new JSDOM(html).window.document.body.textContent ?? "", /Paused\. Choose a sync frequency/);
+});

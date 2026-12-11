@@ -62,7 +62,7 @@ export type ModelEvent =
 	/** `id` is optional: families whose native format has no call ids leave it out and the harness assigns one. */
 	| { arguments: unknown; id?: string; name: string; type: "tool_call" }
 	| { type: "done"; usage: Usage }
-	| { message: string; type: "error" };
+	| { message: string; source: "diagnostic" | "provider"; type: "error"; code?: "context-length-exceeded" };
 
 export interface GenerateInput {
 	messages: readonly ModelMessage[];

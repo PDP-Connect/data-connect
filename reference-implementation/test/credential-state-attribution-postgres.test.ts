@@ -10,8 +10,9 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { createPostgresConnectorInstanceCredentialStore } from "../server/stores/connector-instance-credential-store.ts";
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const CAPTURED_AT = "2026-08-27T07:50:00.000Z";
 const REVOKED_AT = "2026-08-27T07:56:55.000Z";
 const OWNER_SUBJECT_ID = "owner_credential_attribution";

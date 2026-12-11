@@ -48,6 +48,7 @@ import {
 } from "../server/dataset-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const TOP_LEVEL_REGEX_1 = /Postgres mode/;
 const TOP_LEVEL_REGEX_2 = /getDatasetSummaryProjection/;
@@ -72,7 +73,7 @@ function isStorageBackendMismatchError(err: unknown): err is Error & { code: str
   return err instanceof Error && "code" in err && typeof (err as { code: unknown }).code === "string";
 }
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   test("SQLite dataset-summary read model throws storage_backend_mismatch in Postgres mode", async () => {

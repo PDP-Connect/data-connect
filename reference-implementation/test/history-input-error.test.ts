@@ -47,7 +47,10 @@ for (const [name, read, id] of [
 }
 async function noStorage(): Promise<{ rows: unknown[] }> { assert.fail("invalid cursor reached storage"); }
 
-for (const mount of [mountRefSyncHistory, mountRefAppHistory]) {
+for (const [route, mount] of [
+  ["/_ref/sync-history", mountRefSyncHistory],
+  ["/_ref/app-history", mountRefAppHistory],
+] as const) {
   test(`${mount.name} answers 400 for impossible dates and malformed cursors`, async () => {
     let handler!: HistoryHandler;
     const ctx: HistoryRouteContext & { ownerSubjectId: () => string } = {
@@ -56,7 +59,11 @@ for (const mount of [mountRefSyncHistory, mountRefAppHistory]) {
       pdppError: (_res, status, code) => ({ status, code }),
       handleError: () => { throw new Error("invalid history input reached the server-error handler"); },
     };
-    mount({ get: (_path, ...handlers) => { handler = handlers.at(-1) as HistoryHandler; } }, ctx);
+    mount({ get: (path, ...handlers) => {
+      if (path === route) {
+        handler = handlers.at(-1) as HistoryHandler;
+      }
+    } }, ctx);
     const res = { json: () => assert.fail("invalid input produced a success response") };
     for (const field of ["first", "last", "day", "before"]) {
       assert.deepEqual(await handler({ query: { ...valid, [field]: "2026-13-45" } }, res), { status: 400, code: "invalid_request" });
@@ -64,5 +71,36 @@ for (const mount of [mountRefSyncHistory, mountRefAppHistory]) {
     for (const fields of badCursors) {
       assert.deepEqual(await handler({ query: { ...valid, day: "2026-11-25", connection_id: "account", client_ids: "app", cursor: encode(fields) } }, res), { status: 400, code: "invalid_request" });
     }
+  });
+}
+
+const invalidRecordScopes = [
+  ["grant_ids", { grant_ids: "grant", cursor: "bad" }],
+  ["client_ids", { client_ids: "app," }],
+  ["repeated grant_ids", { grant_ids: ["grant", "other"] }],
+  ["repeated client_ids", { client_ids: ["app", "other"] }],
+  ["both scopes", { grant_ids: "grant", client_ids: "app" }],
+  ["both scopes with an empty client ID", { grant_ids: "grant", client_ids: "" }],
+  ["missing scope", {}],
+] as const;
+
+for (const [name, query] of invalidRecordScopes) {
+  test(`recent app records answer 400 for invalid ${name}`, async () => {
+    let handler: HistoryHandler | undefined;
+    mountRefAppHistory({
+      get: (path, ...handlers) => {
+        if (path === "/_ref/app-history/records") {
+          handler = handlers.at(-1) as HistoryHandler;
+        }
+      },
+    }, {
+      requireOwnerSession: () => undefined,
+      ownerSubjectId: () => "owner",
+      pdppError: (_res, status, code) => ({ status, code }),
+      handleError: () => assert.fail("invalid record scope reached the server-error handler"),
+    });
+    assert.ok(handler);
+    const response = await handler({ query }, { json: () => assert.fail("invalid scope returned records") });
+    assert.deepEqual(response, { status: 400, code: "invalid_request" });
   });
 }

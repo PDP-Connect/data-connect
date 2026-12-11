@@ -29,7 +29,7 @@ export function CopyButton({
         {outcome === "copied" ? "Copied" : label}
       </Button>
       {failure ? (
-        <span className="text-sm" role="status">
+        <span className="rr-g-text-body" role="status">
           {failure}
         </span>
       ) : null}
@@ -40,7 +40,7 @@ export function CopyButton({
 /** One fact line under the address: an icon, then the sentence. */
 function FactLine({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
-    <li className="flex items-start gap-2.5 text-sm">
+    <li className="rr-g-text-body flex items-start gap-2.5">
       <span aria-hidden="true" className="w-4 flex-none text-center text-muted-foreground">
         {icon}
       </span>
@@ -131,11 +131,11 @@ function ReachStatus({ label, access }: { label: string; access: AccessStatus })
 
   return (
     <div className="grid gap-0.5 border-b border-border/70 py-2 last:border-b-0">
-      <p className="text-[13px]">
+      <p className="rr-g-text-body">
         <span className={tone}>{access.status}</span>
         <span className="text-muted-foreground"> · {label}</span>
       </p>
-      <p className="text-[13px] text-muted-foreground">{access.sentence}</p>
+      <p className="rr-g-text-small text-muted-foreground">{access.sentence}</p>
     </div>
   );
 }
@@ -179,20 +179,20 @@ export function OnCard({
   const access = accessStatuses(route, way?.reach);
   return (
     <section aria-label="On" className="grid">
-      <p className="border-b border-border/70 py-3 text-sm" role="status">
+      <p className="rr-g-text-body border-border/70 border-b py-3" role="status">
         <span className="text-primary">On</span>
         <span className="text-muted-foreground"> · {way?.reach === "tailnet" ? "Works on your devices" : proofLine(route, now, { synthetic })}</span>
       </p>
       <div className="grid gap-3 py-3">
         {addressChanged ? (
-          <p className="text-sm text-attention" role="status">
+          <p className="rr-g-text-body text-attention" role="status">
             Your address changed. Update it wherever you pasted the old one, like ChatGPT.
           </p>
         ) : null}
         {route.origin ? (
           <div className="grid gap-2">
-            <span className="text-[13px] text-muted-foreground">Your address</span>
-            <p className="break-all text-sm">{route.origin}</p>
+            <span className="rr-g-text-small text-muted-foreground">Your address</span>
+            <p className="rr-g-text-body break-all">{route.origin}</p>
             <div className="flex flex-wrap items-center gap-3">
               <CopyButton label="Copy address" text={route.origin} variant="default" />
             </div>
@@ -211,10 +211,10 @@ export function OnCard({
         </section>
         {route.verification.status === "verified" && route.verification.vantage === "public" ? <div className="flex flex-wrap items-center justify-between gap-3 border-y border-border/70 py-3">
           <div className="grid gap-0.5">
-            <span className="text-sm font-medium">Next: connect ChatGPT or Claude</span>
+            <span className="rr-g-text-body font-medium">Next: connect ChatGPT or Claude</span>
             <span className="pdpp-caption">Connect apps uses this address and asks you to approve each app.</span>
           </div>
-          <a className="text-sm font-medium underline-offset-4 hover:underline" href={dashboardRoutes.section.connect}>
+          <a className="rr-g-text-body font-medium underline-offset-4 hover:underline" href={dashboardRoutes.section.connect}>
             Connect apps ›
           </a>
         </div> : null}

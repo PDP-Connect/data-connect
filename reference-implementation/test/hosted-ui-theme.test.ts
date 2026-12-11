@@ -12,8 +12,9 @@ test("hosted owner UI supports CSS-only dark mode for login and approval pages",
   assert.match(HOSTED_UI_CSS, /color-scheme:\s*dark/);
   assert.match(HOSTED_UI_CSS, /html\[data-theme="dark"\]/);
   assert.match(HOSTED_UI_CSS, /html\[data-theme="system"\]/);
-  assert.match(HOSTED_UI_CSS, /--background:\s*oklch\(0\.17/);
-  assert.match(HOSTED_UI_CSS, /--card:\s*oklch\(0\.21/);
+  // The console's dark values (ink-carbon.css), carried by hosted-ui-tokens.generated.css.
+  assert.match(HOSTED_UI_CSS, /--background:\s*oklch\(0\.178/);
+  assert.match(HOSTED_UI_CSS, /--card:\s*oklch\(0\.178/);
 });
 
 test("hosted owner documents stay framework-free while loading the shared stylesheet", () => {

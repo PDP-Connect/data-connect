@@ -58,7 +58,8 @@ function renderSetupPage(
         `<form class="hosted-ui-surface" method="post" aria-label="Set up DataConnect">
   <div class="hosted-ui-field">
     <label for="setup-token">Setup code</label>
-    <input id="setup-token" name="token" value="${escapeHtml(token)}" required autocomplete="off" />
+    <input id="setup-token" name="token" value="${escapeHtml(token)}" required autocomplete="off" aria-describedby="setup-token-help" />
+    <p class="pdpp-caption" id="setup-token-help">Find the setup code in your server's log, on the line that says setupToken.</p>
     ${fieldError("token")}
   </div>
   <div class="hosted-ui-field">

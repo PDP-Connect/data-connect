@@ -9,7 +9,7 @@
 export default function SignInHelperLoading() {
   return (
     <div aria-busy="true" className="fixed inset-0 z-50 flex flex-col bg-background" role="status">
-      <div className="flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-[13px] text-muted-foreground">
+      <div className="rr-g-text-small flex shrink-0 items-center gap-2 bg-background px-3 py-1.5 text-muted-foreground">
         <span aria-hidden className="block h-3.5 w-24 animate-pulse rounded bg-muted" />
         <span>Loading the sign-in page…</span>
       </div>

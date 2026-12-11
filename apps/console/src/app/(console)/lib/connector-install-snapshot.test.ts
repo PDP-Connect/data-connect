@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -211,7 +212,7 @@ test("a busy catalog with successful status marks the list not fresh", async () 
 });
 
 
-test("a busy catalog on a fresh Core still renders installable services and the not-fresh notice", async () => {
+test("a busy catalog without saved results keeps known services and shows a failed read", async () => {
   const { getConnectorInstallSnapshot } = await client;
   statusPayload = { ...connectorInstallStatusFixture, data: [] };
   failureBody = "Another connector catalog refresh is in progress.";
@@ -226,11 +227,15 @@ test("a busy catalog on a fresh Core still renders installable services and the 
       existingConnectionIds: {},
       lifecycleFor: () => ({ catalog: null, installed: null }),
     });
-    assert.equal(model.rows.length, 2, "uninstalled services survive a busy catalog leg");
-    const html = renderToStaticMarkup(createElement(AddSourceList, { model, notFresh: snapshot.catalogNotFresh, query: "" }));
+    assert.equal(model.rows.length, 2, "services already known to the server survive a busy catalog read");
+    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh() {} } as never },
+      createElement(AddSourceList, { model, query: "" }),
+    ));
     assert.match(html, /data-testid="add-source-row-claude-code"/);
     assert.match(html, /data-testid="add-source-row-apple-health"/);
-    assert.match(html, /data-testid="add-source-not-fresh"/);
+    assert.match(html, /data-testid="add-source-load-failed"/);
+    assert.match(html, /Couldn&#x27;t check whether Apple Health can be added/);
+    assert.doesNotMatch(html, /Showing the last available list/);
   } finally {
     failingRoutes = {};
     failureBody = "not served";

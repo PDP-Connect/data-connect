@@ -88,7 +88,11 @@ export async function replayQueue(dir) {
 
   const start = await next()
   if (start.type !== "START") throw new Error(`Expected START, got ${start.type}`)
-  const emittedAt = new Date().toISOString()
+  // Each record of a run is one millisecond later than the one before, ending now, so a list sorted by
+  // time has a true order instead of a tie.
+  const recordCount = script.messages.filter(message => message.type === "RECORD").length
+  const firstAt = Date.now() - (recordCount - 1)
+  let recordIndex = 0
   let fakeBrowserMode = ""
   let failed = false
   for (let message of script.messages) {
@@ -117,7 +121,7 @@ export async function replayQueue(dir) {
             }
           : rest
     }
-    emit(message.type === "RECORD" ? { emitted_at: emittedAt, ...message } : message)
+    emit(message.type === "RECORD" ? { emitted_at: new Date(firstAt + recordIndex++).toISOString(), ...message } : message)
     if (message.type === "INTERACTION") {
       await registerFakeBrowser(dir, message, fakeBrowserMode)
       const response = await next()

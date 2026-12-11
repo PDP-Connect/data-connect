@@ -71,6 +71,20 @@ describe("planLanes", () => {
     expect(lanes[0].argv).toContain("test:files")
   })
 
+  it("runs a changed console TSX test file by itself", () => {
+    const tsxTest = {
+      path: "apps/console/src/lib/render.test.tsx",
+      source: 'import { render } from "./render"\n',
+    }
+    const { lanes } = planLanes([tsxTest.path], {
+      base,
+      consoleTests: [...consoleTests, tsxTest],
+      testedPackages: ["collector-runtime", "local-collector"],
+    })
+    expect(lanes[0].argv.at(-1)).toBe("src/lib/render.test.tsx")
+    expect(lanes[0].argv).toContain("test:files")
+  })
+
   it("falls back to the whole console suite when a source file matches no test", () => {
     const { lanes } = plan(["apps/console/src/orphan/lonely.ts"])
     expect(lanes).toHaveLength(1)

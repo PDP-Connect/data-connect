@@ -13,12 +13,13 @@ mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", 
 let manifestStatus: number | "unreachable" | "stalled" | "transport" | null = 404;
 let healthStatus: number | null = null;
 let stalledIcons = Promise.resolve();
-const health: StreamHealth = {
+const completeHealth: StreamHealth = {
   connectorId: "archive", streamName: "orders", sampled: 1, sampleLimit: 2000, totalRecords: 1,
   limited: false, cursorField: null, cursorRange: null, emittedAt: { min: null, max: null },
   fields: [{ name: "order_total", declared: true, present: true, nullCount: 0, nonNullCount: 1, distinctValues: 1, distinctCapped: false, sampleValue: "12" }],
   summary: { declared: 1, present: 1, entirelyNull: 0, constValued: 1, declaredButAbsent: 0, undeclaredPresent: 0 },
 };
+let health = completeHealth;
 const setup = (async () => {
   const owner = await import("../../../../lib/owner-token.ts");
   const rs = await import("../../../../lib/rs-client.ts");
@@ -38,9 +39,9 @@ test("a missing icon catalog keeps the exact account's successful health report"
   for (const status of [404, 410, "unreachable"] as const) {
     manifestStatus = status;
     const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
-    assert.match(html, /Every checked record has Order total/);
+    assert.ok(html.includes("Every record has all of its details."));
     assert.match(html, /Second account/);
-    assert.doesNotMatch(html, /What arrived is not available/);
+    assert.doesNotMatch(html, /Couldn’t check what arrived/);
   }
 });
 test("missing records still show the bounded unavailable health state", async () => {
@@ -48,7 +49,8 @@ test("missing records still show the bounded unavailable health state", async ()
   manifestStatus = null;
   healthStatus = 404;
   const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
-  assert.match(html, /What arrived is not available/);
+  assert.ok(html.includes("Couldn’t check what arrived for Orders"));
+  assert.ok(html.includes('href="/sources/account-2">this data source'));
 });
 
 test("icon-service 5xx responses keep healthy records visible", async () => {
@@ -57,9 +59,9 @@ test("icon-service 5xx responses keep healthy records visible", async () => {
   for (const status of [500, 502, 503]) {
     manifestStatus = status;
     const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
-    assert.match(html, /Every checked record has Order total/);
+    assert.ok(html.includes("Every record has all of its details."));
     assert.match(html, /Second account/);
-    assert.doesNotMatch(html, /What arrived is not available/);
+    assert.doesNotMatch(html, /Couldn’t check what arrived/);
   }
 });
 
@@ -79,7 +81,7 @@ test("a stalled icon read cannot hold a completed health report past half a seco
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(settled, true, "decorative icons must not hold the real report open");
     const html = renderToStaticMarkup(await completed);
-    assert.match(html, /Every checked record has Order total/);
+    assert.ok(html.includes("Every record has all of its details."));
     assert.match(html, /Second account/);
   } finally { release(); await completed; mock.timers.reset(); manifestStatus = null; }
 });
@@ -89,7 +91,7 @@ test("any other icon-only failure keeps the exact account's healthy report", asy
   healthStatus = null;
   manifestStatus = "transport";
   const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
-  assert.match(html, /Every checked record has Order total/);
+  assert.ok(html.includes("Every record has all of its details."));
   assert.match(html, /Second account/);
   manifestStatus = null;
 });
@@ -101,4 +103,43 @@ test("a records-read failure still shows as failed when icons also fail", async 
   try {
     await assert.rejects(Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }), /Unavailable/);
   } finally { healthStatus = null; manifestStatus = null; }
+});
+
+test("the report lists only missing details as rows and closes with the details in every record", async () => {
+  const { default: Page } = await setup;
+  const [orderTotal] = completeHealth.fields;
+  assert.ok(orderTotal);
+  health = {
+    ...completeHealth,
+    sampled: 3,
+    totalRecords: 3,
+    fields: [
+      { ...orderTotal, nonNullCount: 3 },
+      { ...orderTotal, name: "delivery_date", nullCount: 2, nonNullCount: 1 },
+    ],
+  };
+  try {
+    const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
+    assert.ok(html.includes("3 records checked"));
+    assert.ok(html.indexOf("The data source did not send some optional details.") > html.indexOf("3 records checked"));
+    assert.ok(html.includes("Missing from some records"));
+    assert.ok(html.includes("delivery_date"));
+    assert.ok(html.includes("Missing from 2 of 3"));
+    assert.ok(html.includes("In every record"));
+    assert.ok(html.includes("order_total"));
+    assert.ok(!html.includes("<details"));
+    assert.ok(!html.includes("Every checked record has"));
+  } finally { health = completeHealth; }
+});
+
+test("a report without records makes no claim about which details are present", async () => {
+  const { default: Page } = await setup;
+  health = { ...completeHealth, sampled: 0, totalRecords: 0 };
+  try {
+    const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ connector: "account-2", stream: "orders" }), searchParams: Promise.resolve({}) }));
+    assert.ok(html.includes("No records to check yet"));
+    for (const message of ["Every record has", "In every record", "Missing from some records"]) {
+      assert.ok(!html.includes(message));
+    }
+  } finally { health = completeHealth; }
 });

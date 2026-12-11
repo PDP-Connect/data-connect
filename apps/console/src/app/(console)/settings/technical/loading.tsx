@@ -9,7 +9,7 @@ import { NamedPageLoadingSkeleton } from "../../components/named-page-loading.ts
 export default function TechnicalDetailsLoading() {
   return (
     <RecordroomShellWithPalette>
-      <NamedPageLoadingSkeleton breadcrumbs={navTrail("/settings", { label: "Settings technical details" })} framed label="technical details" shape="text" title="Settings technical details" />
+      <NamedPageLoadingSkeleton breadcrumbs={navTrail("/settings", { label: "Technical details" })} framed label="technical details" shape="text" title="Technical details for Settings" />
     </RecordroomShellWithPalette>
   );
 }

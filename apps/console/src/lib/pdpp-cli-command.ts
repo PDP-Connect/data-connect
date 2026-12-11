@@ -113,6 +113,11 @@ export function pdppLocalCollectorSetupCommand(args: {
   return parts.join(" ");
 }
 
+/** Run using the enrollment profile already saved on the computer. */
+export function pdppEnrolledCollectorRunCommand(sourceInstanceId: string): string {
+  return ["npx", "-y", localCollectorPackageSpecifier, "run", "--connection-id", JSON.stringify(sourceInstanceId)].join(" ");
+}
+
 /**
  * Render the public `@pdpp/local-collector` run command. The device id, device
  * token, and source instance id come from a prior enrollment response and are

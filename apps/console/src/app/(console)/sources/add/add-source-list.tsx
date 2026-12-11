@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { connectedAccountCountWords } from "../../lib/source-status-words.ts";
 import { useAddSourceSearch } from "./use-add-source-search.ts";
 import { IcInput } from "@pdpp/brand-react";
 import Link from "next/link";
@@ -12,25 +13,46 @@ import {
   ADD_SOURCE_COPY,
   type AddSourceListModel,
   type AddSourceRow,
-  cannotAddCopy,
   noMatchCopy,
-  notFreshCopy,
   searchAddSourceList,
 } from "./add-source-list-model.ts";
-import { formatLocalTime } from "../../settings/plain-text.ts";
-import { Button, buttonClass } from "../../components/button.tsx";
+import { Button } from "../../components/button.tsx";
+import { EmptyRows, Row, RowGroup } from "../../components/row.tsx";
+import { RetrySourceSetup } from "./retry-source-setup.tsx";
+import { SourceSetupLink } from "./source-setup-link.tsx";
+import { useDeveloperMode } from "./use-developer-mode.ts";
 
-function Row({ row }: { row: AddSourceRow }) {
+function ServiceRow({ row }: { row: AddSourceRow }) {
+  const { action, block } = row;
+  const blockLinks = block?.links.filter((link) => link.href !== "/sources/add") ?? [];
+  const isSimpleLink = action && !block && row.accountCount === 0;
   return (
     <li className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
-      <Link className="flex min-h-11 min-w-0 items-center gap-3 rounded-md px-2 py-2 hover:bg-muted/40" href={row.href}>
-        <ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-foreground">{row.displayName}</span>
-          {row.blockedNote ? <span className="pdpp-caption block text-muted-foreground">{row.blockedNote}</span> : null}
-        </span>
-        {row.added ? <span className="pdpp-caption text-muted-foreground">Added</span> : null}
-      </Link>
+      <Row
+        action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}
+        href={isSimpleLink ? action.href : undefined}
+        mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} />}
+        name={row.displayName}
+        prefetch={false}
+        second={row.method || row.accountCount > 0 ? (
+          <>
+            {row.method ? <span className="block">{row.method}</span> : null}
+            {row.accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(row.accountCount)}</span> : null}
+          </>
+        ) : undefined}
+      >
+        {block ? (
+          <div className="rr-g-stack">
+            <p className="rr-g-second">{block.message}</p>
+            {blockLinks.length || block.checkAgain ? (
+              <div className="rr-g-stack">
+                {blockLinks.map((link) => <SourceSetupLink key={link.href} link={link} tone="plain" />)}
+                {block.checkAgain ? <RetrySourceSetup tone="plain" /> : null}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+      </Row>
     </li>
   );
 }
@@ -67,58 +89,110 @@ export function AddSourceList({
   const [searchText, update] = useAddSourceSearch(query);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
-  const result = searchAddSourceList(model, searchText);
+  const developerMode = useDeveloperMode();
+  const result = searchAddSourceList(model, searchText, developerMode);
+  const nothingToSearch = model.rows.length === 0 && model.blocked.length === 0 && !searchText.trim();
+  const computerRows = result.kind === "rows" ? result.rows.filter((row) => row.group === "computer") : [];
+  const mainRows = result.kind === "rows" ? result.rows.filter((row) => row.group !== "computer") : [];
+  const allServicesBlocked =
+    !searchText.trim() && result.kind === "rows" && result.rows.length === 0 && result.blocked.length > 0;
   return (
     <div className={`grid gap-4 ${LIST_WIDTH}`}>
-      {notFresh ? (
-        // Formatted in the browser so the time is the person's own, not the server's.
-        <p className="pdpp-caption text-muted-foreground" data-testid="add-source-not-fresh" role="status" suppressHydrationWarning>
-          {notFreshCopy(notFresh.fetchedAt ? formatLocalTime(notFresh.fetchedAt) : null)}
-        </p>
-      ) : null}
-      {model.accountsNotInCatalog || model.existingAccountsUnavailable ? <p role="status">{model.existingAccountsUnavailable ? "Some connected sources could not be checked." : "Some connected sources aren't in this catalog."} <Link href="/sources">View Sources</Link></p> : null}
-      <label className="sr-only" htmlFor="source_q">
-        {ADD_SOURCE_COPY.searchPlaceholder}
-      </label>
-      <IcInput
-        autoComplete="off"
-        className="min-w-0"
-        id="source_q"
-        name="source_q"
-        onChange={(event) => update(event.currentTarget.value)}
-        placeholder={ADD_SOURCE_COPY.searchPlaceholder}
-        ref={input}
-        type="search"
-        value={searchText}
-      />
-      {result.kind === "rows" ? (
-        <ul className="md:columns-2 md:gap-x-8" data-testid="add-source-list">
-          {result.rows.map((row) => (
-            <Row key={row.connectorKey} row={row} />
-          ))}
-        </ul>
-      ) : (
-        <div className="grid justify-items-start gap-2 py-2" data-testid="add-source-empty" role="status">
-          <p className="pdpp-caption text-muted-foreground">
-            {result.kind === "cannot-add" ? cannotAddCopy(result.name) : noMatchCopy(result.query)}
-          </p>
+      {model.catalogLoading ? (
+        <div className="rr-g-stack">
+          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.catalogLoading}</p>
+          <RetrySourceSetup autoCheck label={ADD_SOURCE_COPY.retry} />
         </div>
+      ) : notFresh ? (
+        <div className="rr-g-buttons" data-testid="add-source-not-fresh">
+          <p className="rr-g-second" role="status">{ADD_SOURCE_COPY.stale}</p>
+          <RetrySourceSetup tone="plain" />
+        </div>
+      ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed reason={model.catalogUnavailableReason} /> : null}
+      {model.existingAccountsUnavailable ? <p role="status">{ADD_SOURCE_COPY.accountsUnavailable}</p> : null}
+      {model.accountsNotInCatalog && !model.catalogLoading ? <p role="status">Some connected sources aren't in this catalog. <Link href="/sources">View Sources</Link></p> : null}
+      {nothingToSearch ? null : (
+        <>
+          <label className="sr-only" htmlFor="source_q">
+            {ADD_SOURCE_COPY.searchPlaceholder}
+          </label>
+          <IcInput
+            autoComplete="off"
+            className="min-w-0"
+            id="source_q"
+            name="source_q"
+            onChange={(event) => update(event.currentTarget.value)}
+            placeholder={ADD_SOURCE_COPY.searchPlaceholder}
+            ref={input}
+            type="search"
+            value={searchText}
+          />
+        </>
+      )}
+      {result.kind === "no-match" ? (
+        model.catalogTransientlyUnavailable ? null : (
+          <p className="rr-g-second" data-testid="add-source-empty" role="status">
+            {noMatchCopy(result.query)}
+          </p>
+        )
+      ) : (
+        <>
+          {mainRows.length ? (
+            <ul className={LIST_COLUMNS} data-testid="add-source-list">
+              {mainRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+            </ul>
+          ) : null}
+          {computerRows.length && !mainRows.length ? (
+            <>
+              <p className="rr-g-second">{ADD_SOURCE_COPY.computerSetupNote}</p>
+              <ul className={LIST_COLUMNS} data-testid="add-source-list">
+                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+              </ul>
+            </>
+          ) : null}
+          {computerRows.length && mainRows.length ? (
+            <RowGroup label={ADD_SOURCE_COPY.computerSetup} note={ADD_SOURCE_COPY.computerSetupNote}>
+              <ul className={LIST_COLUMNS} data-testid="add-source-computer">
+                {computerRows.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+              </ul>
+            </RowGroup>
+          ) : null}
+          {!result.rows.length && !result.blocked.length && !notFresh && !model.catalogTransientlyUnavailable ? (
+            <div className="rr-g-stack">
+              <EmptyRows note={ADD_SOURCE_COPY.empty} />
+              <SourceSetupLink link={ADD_SOURCE_COPY.dataSourceUpdates} tone="outlined" />
+            </div>
+          ) : null}
+          {result.blocked.length && !model.catalogLoading ? (
+            <RowGroup
+              action={allServicesBlocked ? <SourceSetupLink link={ADD_SOURCE_COPY.backToSources} tone="plain" /> : undefined}
+              label={ADD_SOURCE_COPY.unavailable}
+              note={allServicesBlocked ? ADD_SOURCE_COPY.unavailableNote : undefined}
+            >
+              <ul className={LIST_COLUMNS}>
+                {result.blocked.map((row) => <ServiceRow key={row.connectorKey} row={row} />)}
+              </ul>
+            </RowGroup>
+          ) : null}
+        </>
       )}
       {searchText.trim() ? <div>
-        <Button tone="outlined" onClick={() => update("")} type="button">{ADD_SOURCE_COPY.showAll}</Button>
+        <Button tone="outlined" onClick={() => update("")} type="button">{ADD_SOURCE_COPY.clearSearch}</Button>
       </div> : null}
     </div>
   );
 }
 
-export function AddSourceLoadFailed({ message = ADD_SOURCE_COPY.loadFailed, href = "/sources/add" }: { message?: string; href?: string }) {
+export function AddSourceLoadFailed({ onRetry, reason }: { onRetry?: () => void; reason?: AddSourceListModel["catalogUnavailableReason"] } = {}) {
+  const words = reason === "registry_unreachable" ? ADD_SOURCE_COPY.catalogUnreachable
+    : reason === "transient_busy" ? ADD_SOURCE_COPY.catalogBusy : ADD_SOURCE_COPY.loadFailed;
   return (
-    <div className="grid gap-2 py-3" data-testid="add-source-load-failed">
-      <p className="pdpp-caption text-muted-foreground" role="alert">{message}</p>
-      <div>
-        <Link className={buttonClass({ tone: "outlined" })} href={href}>
-          {ADD_SOURCE_COPY.retry}
-        </Link>
+    <div className="rr-g-stack" data-testid="add-source-load-failed">
+      <p className="rr-g-second" role="alert">{words}</p>
+      <div className="rr-g-buttons">
+        {onRetry ? (
+          <Button onClick={onRetry} tone="outlined" type="button">{ADD_SOURCE_COPY.retry}</Button>
+        ) : <RetrySourceSetup label={ADD_SOURCE_COPY.retry} />}
       </div>
     </div>
   );

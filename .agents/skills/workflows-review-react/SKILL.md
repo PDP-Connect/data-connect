@@ -19,7 +19,7 @@ Keep upstream `workflows-review` as the source of truth while adding a frontend 
 
 1. Run `workflows-review` first, unchanged.
 2. Identify changed frontend files from the review target:
-   - Prefer files in `src/pages/**`, `src/components/**`, `src/**/components/**`, `src/**/hooks/**`
+   - Prefer changed console routes, components and hooks under `apps/console/src/`
    - Limit to `*.tsx` and related `*.ts` UI logic files
 3. Explicitly invoke and run two additional review lenses:
    - `vercel-react-best-practices`

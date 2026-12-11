@@ -31,7 +31,7 @@ test("each assistant respects all four address states", () => {
   for (const app of assistants) {
     assert.equal(assistantNeedsAddress(app.id, "https://data.example.com"), false);
     for (const origin of ["http://localhost:18700", "http://192.168.2.3:18700"])
-      assert.equal(assistantNeedsAddress(app.id, origin), app.id !== "claude-code");
+      assert.equal(assistantNeedsAddress(app.id, origin), app.id !== "claude-code" && app.id !== "other");
     assert.equal(assistantNeedsAddress(app.id, "bad"), true);
   }
 });

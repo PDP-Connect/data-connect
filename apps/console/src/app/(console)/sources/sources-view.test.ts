@@ -7,6 +7,7 @@ import test from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { buttonClass } from "../components/button.tsx";
 import { sourceStatusWords } from "../lib/source-status-words.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import { buildSourcesDemoSummaries, statusSampleConnectionId } from "./sources-demo-data.ts";
@@ -152,7 +153,7 @@ test("View this device links to the data source page when the list has no device
 test("source row success toast links to the concrete sync page", async () => {
   const src = await readFile(new URL("./sources-view.tsx", import.meta.url), "utf8");
   assert.match(src, /syncHref: result\.run_id \? `\/syncs\/\$\{encodeURIComponent\(result\.run_id\)\}` : undefined/);
-  assert.match(src, /<Link href=\{toast\.syncHref\}>See this sync<\/Link>/);
+  assert.match(src, /<Link href=\{toast\.syncHref\}>\{VIEW_SYNC_LABEL\}<\/Link>/);
 });
 
 // DIRECTION.md, “Data sources /sources”: an already-running response keeps the server message and active sync link.
@@ -190,7 +191,6 @@ test("status copy rendered for every seeded scenario avoids banned words", () =>
           reactivateAction: noopFormAction,
           resumeAction: noopFormAction,
           resumeScheduleAction: noopFormAction,
-          resumeSetupAction: noopFormAction,
           revokeAction: noopFormAction,
           runNowAction: noopRunNowAction,
         })
@@ -207,7 +207,7 @@ test("sources loading placeholder uses the list skeleton shape", async () => {
   assert.doesNotMatch(loading, /rr-s-loading__panel|passport|master-detail/);
 });
 
-function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingInPlay = false): string {
+function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingInPlay = false, interactive = false): string {
   const router = {
     back() {},
     forward() {},
@@ -223,12 +223,11 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
       { value: router as never },
       createElement(SourcesView, {
         instances,
-        interactive: false,
+        interactive,
         pagingInPlay,
         reactivateAction: noopFormAction,
         resumeAction: noopFormAction,
         resumeScheduleAction: noopFormAction,
-        resumeSetupAction: noopFormAction,
         revokeAction: noopFormAction,
         runNowAction: noopRunNowAction,
       })
@@ -274,8 +273,7 @@ test("a renamed row shows the connector's name under it; an unrenamed row shows 
   assert.ok(renamed, "the mixed sample must hold a renamed row");
   assert.equal(renamed.listKind, "Signal");
   const html = renderSourcesView([renamed]);
-  // message-order-3: the second line contains state only.
-  assert.doesNotMatch(html, /Signal · /);
+  assert.match(html, /Signal/);
   const same = instances.find((instance) => instance.displayName === "Gmail (personal)");
   assert.ok(same);
   assert.doesNotMatch(renderSourcesView([same]), /rr-s-row__kind/);
@@ -365,6 +363,13 @@ test("archived and unfinished setups do not trigger the duplicate-label notice",
   assert.match(renderSourcesView(live), /sources-duplicate-review/);
 });
 
+test("unfinished setup is not shown in data sources", () => {
+  const [base] = seededViews("mixed").instances;
+  assert.ok(base);
+  const html = renderSourcesView([{ ...base, archived: false, revoked: false, setupFailed: true, setupUnfinished: false }]);
+  assert.doesNotMatch(html, /Setup unfinished|No records were collected\./);
+});
+
 test("only disconnected data sources: say so and show them, never an empty page above a closed group", () => {
   const { instances } = seededViews("mixed");
   const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));
@@ -412,6 +417,28 @@ test("attention comes first, unknown counts and list schedules stay out", () => 
   assert.doesNotMatch(html, /—|Every hour|Manual|<details/);
 });
 
+test("the first status action is filled when the first source has no action", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const status = { ...base.statusWords, needsYou: true, tone: "attention" as const };
+  const html = renderSourcesView([
+    { ...base, id: "waiting", needKind: "waiting", statusWords: { ...status, action: null } },
+    { ...base, id: "sign-in", needKind: "sign_in", statusWords: {
+      ...status, action: { kind: "repair_sign_in", label: "Sign in again", filled: true },
+    } },
+    { ...base, id: "install", needKind: "install", statusWords: {
+      ...status, action: { kind: "install", label: "Reinstall", filled: true },
+    } },
+  ]);
+  const actionlessRow = html.indexOf('data-source-row="waiting"');
+  assert.ok(actionlessRow >= 0 && actionlessRow < html.indexOf('data-source-row="sign-in"'));
+  const actions = [...html.matchAll(/<a class="([^"]*) rr-g-need-action"[^>]*>([^<]+)<\/a>/g)];
+  assert.deepEqual(actions.map(([, style, label]) => [label, style]), [
+    ["Sign in again", buttonClass({ tone: "filled" })],
+    ["Reinstall", buttonClass({ tone: "outlined" })],
+  ]);
+});
+
 test("round-4: the source menu is the row's only navigation affordance", () => {
   const {instances} = seededViews("mixed");
   assert.doesNotMatch(renderSourcesView(instances), /rr-g-row__chevron/);
@@ -422,4 +449,55 @@ test("a short page with a continuation keeps its local filter", () => {
   const html = renderSourcesView(instances.slice(0, 1), true);
   assert.match(html, /id="sources-filter"/);
   assert.match(html, /Filtering the 1 data sources on this page/);
+});
+
+test("Data sources leaves out retired setup attempts and still opens live sources", () => {
+  const [example] = buildSourcesDemoSummaries("mixed");
+  assert.ok(example);
+  const live = {
+    ...example,
+    connection_id: "live-source",
+    connector_instance_id: "live-source",
+    revoked_at: null,
+    source_visibility: "active" as const,
+    status: "active",
+  };
+  const retired = {
+    ...live,
+    connection_id: "retired-attempt",
+    connector_instance_id: "retired-attempt",
+    source_visibility: "setup_failed" as const,
+    status: "revoked",
+  };
+  const html = renderSourcesView(toSourcesView([retired, live], { now: NOW }));
+  assert.ok(!html.includes('href="/sources/retired-attempt"'), "retired setup attempt has a source detail link");
+  assert.ok(html.includes(`href="/sources/${live.connection_id}"`));
+});
+
+test("an unknown scheduled failure shows its quiet Try again action", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const instance = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
+  const html = renderSourcesView([instance]);
+  assert.match(html, /Try again/);
+  assert.doesNotMatch(html, /Needs you · 1/);
+});
+
+function tryAgainButton(html: string): string {
+  const match = html.match(/<button[^>]*>Try again<\/button>/);
+  assert.ok(match, "no Try again button rendered");
+  return match[0];
+}
+
+test("the quiet first-failure retry is outlined and the required third-failure retry is filled; both are clickable in the product", () => {
+  const [base] = seededViews("healthy").instances;
+  assert.ok(base);
+  const quiet = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing. DataConnect will try again at the next check.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
+  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00 PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
+  const quietButton = tryAgainButton(renderSourcesView([quiet], false, true));
+  assert.match(quietButton, /data-tone="outlined"/);
+  assert.doesNotMatch(quietButton, /disabled/);
+  const requiredButton = tryAgainButton(renderSourcesView([required], false, true));
+  assert.match(requiredButton, /data-tone="filled"/);
+  assert.doesNotMatch(requiredButton, /disabled/);
 });

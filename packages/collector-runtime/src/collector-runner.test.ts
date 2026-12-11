@@ -265,6 +265,85 @@ test("runCollectorConnector gives changed emitted_at records a distinct local ba
   }
 });
 
+test("runCollectorConnector reads a raw U+2029 inside a connector's RECORD line as one record", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    // Written raw, as a connector that skips the safe writer would: the
+    // collector's reader must not cut the line at U+2029.
+    const fixture = await writeFixtureConnector({
+      script: `
+        await new Promise((r) => process.stdin.once("data", r));
+        const raw = JSON.stringify({
+          type: "RECORD", stream: "messages", key: "m-1",
+          data: { id: "m-1", text: "before\\u2029after" },
+          emitted_at: "2026-11-30T00:00:00.000Z",
+        });
+        if (!raw.includes("\\u2029")) throw new Error("fixture must write a raw separator");
+        process.stdout.write(raw + "\\n");
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 1 }) + "\\n");
+      `,
+    });
+    await runCollectorConnector({
+      baseUrl: harness.url,
+      connector: {
+        args: [fixture],
+        command: "node",
+        connector_id: "fixture-raw-u2029",
+        protocol_capabilities: [],
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      executionRoot: TEST_EXECUTION_ROOT,
+      queuePath: await tempQueuePath(),
+      sourceInstanceId: "src-raw-u2029",
+    });
+    assert.equal(harness.ingestedBatches[0]?.records?.[0]?.data?.text, "before\u2029after");
+  } finally {
+    await harness.close();
+  }
+});
+
+test("runCollectorConnector delivers a START whose state holds U+2028 whole to a connector that reads with readline", async () => {
+  const harness = await startCollectorHarness({ priorState: { messages: { cursor: "a\u2028b" } } });
+  try {
+    const fixture = await writeFixtureConnector({
+      script: `
+        const { createInterface } = await import("node:readline");
+        const line = await new Promise((resolve) =>
+          createInterface({ input: process.stdin, terminal: false }).once("line", resolve));
+        const start = JSON.parse(line);
+        process.stdout.write(JSON.stringify({
+          type: "RECORD", stream: "messages", key: "m-1",
+          data: { id: "m-1", cursor: start.state.messages.cursor },
+          emitted_at: "2026-11-30T00:00:00.000Z",
+        }) + "\\n");
+        process.stdout.write(JSON.stringify({ type: "DONE", status: "succeeded", records_emitted: 1 }) + "\\n");
+      `,
+    });
+    await runCollectorConnector({
+      baseUrl: harness.url,
+      connector: {
+        args: [fixture],
+        command: "node",
+        connector_id: "fixture-start-u2028",
+        protocol_capabilities: [],
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      executionRoot: TEST_EXECUTION_ROOT,
+      queuePath: await tempQueuePath(),
+      sourceInstanceId: "src-start-u2028",
+    });
+    assert.equal(harness.ingestedBatches[0]?.records?.[0]?.data?.cursor, "a\u2028b");
+  } finally {
+    await harness.close();
+  }
+});
+
 test("runCollectorConnector commits a typed DONE coverage verdict without a diagnostics stream", async () => {
   const harness = await startCollectorHarness({ priorState: {} });
   try {

@@ -46,8 +46,9 @@ import {
 } from "../server/explore-timeline-substrate.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { ingestRecord } from "../server/records.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // Unique suffix to prevent collisions with other test runs.
 const SUFFIX = `b1b2b3_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;

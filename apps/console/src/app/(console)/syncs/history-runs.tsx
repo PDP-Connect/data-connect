@@ -12,6 +12,12 @@ import {
 import { sourceName, type HistorySource } from "../history/source-names.ts"
 import type { SyncEntry } from "../lib/ref-client.ts"
 import { copiedRecords, resolveSyncCause } from "../lib/sync-cause.ts"
+type FoldedSyncs = {
+  first: SyncEntry
+  checked: number
+  couldNotStart: number
+}
+
 export function HistoryRuns({
   rows,
   sources,
@@ -40,6 +46,12 @@ export function HistoryRuns({
   const days = [...new Set(rows.map(row => personDay(row.at, offset)))]
     .sort()
     .reverse()
+  const dayHref = (day: string, connection_id: string) =>
+    historyHref("/syncs/day", {}, {
+      day,
+      connection_id,
+      ...(demo ? { demo: "history-day", fixture: demo } : {}),
+    })
   const render = (row: SyncEntry, urgent = false) => {
     const name = sourceName(sources, row.connection_id, row.connector_id)
     const source = sources.find(source => source.id === row.connection_id)
@@ -76,14 +88,7 @@ export function HistoryRuns({
                       }
                     : {}
                 )
-              : historyHref(
-                  "/syncs/day",
-                  {},
-                  {
-                    day: personDay(row.at, offset),
-                    connection_id: row.connection_id,
-                  }
-                )
+              : dayHref(personDay(row.at, offset), row.connection_id)
         }
         mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
         name={name}
@@ -108,23 +113,63 @@ export function HistoryRuns({
           {attention.map(row => render(row, true))}
         </RowGroup>
       ) : null}
-      {days.map(day => (
-        <RowGroup key={day} label={dayLabel(day, offset)}>
-          {rows
-            .filter(row => personDay(row.at, offset) === day)
-            .sort((a, b) => b.at.localeCompare(a.at))
-            .map(row => render(row))}
-          {more
-            .filter(row => row.day === day)
-            .map(row => (
+      {days.map(day => {
+        const folded = new Map<string, FoldedSyncs>()
+        const visible = rows
+          .filter(row => personDay(row.at, offset) === day)
+          .sort((a, b) => b.at.localeCompare(a.at))
+          .filter(row => {
+            const checked = row.outcome === "finished" && !row.missing?.length
+            const couldNotStart = row.outcome === "could_not_start"
+            if (row.records !== 0 || !(checked || couldNotStart)) return true
+
+            const summary = folded.get(row.connection_id) ??
+              { first: row, checked: 0, couldNotStart: 0 }
+            if (checked) summary.checked += 1
+            if (couldNotStart) summary.couldNotStart += 1
+            folded.set(row.connection_id, summary)
+            return summary.first === row
+          })
+        const partial = new Set(more.filter(row => row.day === day).map(row => row.connection_id))
+        return (
+          <RowGroup key={day} label={dayLabel(day, offset)}>
+            {visible.map(row => {
+              const summary = folded.get(row.connection_id)
+              if (summary?.first !== row) return render(row)
+              const name = sourceName(sources, row.connection_id, row.connector_id)
+              const second = [
+                summary.checked === 1
+                  ? "Checked once · Nothing to copy"
+                  : summary.checked > 1
+                    ? `Checked ${summary.checked.toLocaleString("en-US")} times · Nothing to copy`
+                    : null,
+                summary.couldNotStart
+                  ? `${summary.couldNotStart.toLocaleString("en-US")} could not start`
+                  : null,
+                partial.has(row.connection_id) ? "Latest syncs only" : null,
+              ].filter(Boolean).join(" · ")
+              return (
+                <Row
+                  key={`summary:${row.connection_id}`}
+                  href={dayHref(day, row.connection_id)}
+                  mark={<ConnectorMark connectorId={row.connector_id} name={name} />}
+                  name={name}
+                  second={second}
+                  time={historyTime(row.at, offset)}
+                  label="sync-summary"
+                />
+              )
+            })}
+            {[...partial].filter(connection => !folded.has(connection)).map(connection => (
               <Row
-                key={row.connection_id}
-                name={`All ${sourceName(sources, row.connection_id)} syncs`}
-                href={historyHref("/syncs/day", {}, row)}
+                key={connection}
+                name={`All ${sourceName(sources, connection)} syncs`}
+                href={dayHref(day, connection)}
               />
             ))}
-        </RowGroup>
-      ))}
+          </RowGroup>
+        )
+      })}
     </>
   )
 }

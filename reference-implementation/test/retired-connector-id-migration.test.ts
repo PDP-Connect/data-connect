@@ -261,6 +261,28 @@ test(
   })
 );
 
+test("activation evidence deduplicates matching manifests and retains distinct activation ids", withDb((db) => {
+  const insert = db.prepare("INSERT INTO connector_activation_source_identity_evidence VALUES (?, ?, ?, ?)");
+  insert.run("claude_code", "same", "{\"source\":1}", NOW);
+  insert.run("claude-code", "same", "{\"source\":1}", NOW);
+  insert.run("claude_code", "different", "{\"source\":2}", NOW);
+  const result = migrateRenamedConnectorIdsSqlite(db);
+  assert.equal(result.supersededRows.connector_activation_source_identity_evidence, 1);
+  assert.deepEqual(db.prepare("SELECT connector_id, old_activation_id, canonical_manifest_json FROM connector_activation_source_identity_evidence ORDER BY old_activation_id").all(), [
+    { connector_id: "claude-code", old_activation_id: "different", canonical_manifest_json: "{\"source\":2}" },
+    { connector_id: "claude-code", old_activation_id: "same", canonical_manifest_json: "{\"source\":1}" },
+  ]);
+  assert.equal(migrateRenamedConnectorIdsSqlite(db).changedRows, 0);
+}));
+
+test("conflicting activation evidence aborts the rename without losing either row", withDb((db) => {
+  const insert = db.prepare("INSERT INTO connector_activation_source_identity_evidence VALUES (?, ?, ?, ?)");
+  insert.run("claude_code", "same", "old evidence", NOW);
+  insert.run("claude-code", "same", "new evidence", NOW);
+  assert.throws(() => migrateRenamedConnectorIdsSqlite(db), /connector_activation_source_identity_evidence/);
+  assert.deepEqual(ids(db, "connector_activation_source_identity_evidence"), ["claude-code", "claude_code"]);
+}));
+
 test(
   "every SQLite table keyed by connector id is one whose collision rule was decided",
   withDb((db) => {
@@ -278,6 +300,7 @@ test(
       keyedByConnector,
       [
         "connector_accepted_declarations",
+        "connector_activation_source_identity_evidence",
         "connector_activations",
         "connector_checkpoint_withholds",
         "connector_installs",
@@ -286,7 +309,7 @@ test(
         "connectors",
         "dataset_summary_stream_projection",
       ],
-      "a new table keyed by connector id needs a precedence decision in connector-id-rename-migration.ts: its old-id rows are deleted on a key collision"
+      "a new table keyed by connector id needs a collision decision in connector-id-rename-migration.ts"
     );
   })
 );

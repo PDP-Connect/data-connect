@@ -32,12 +32,17 @@ function effectiveManifest(manifest: Record<string, unknown>): Record<string, un
 }
 
 export const installedConnectorManifestRegistration = {
-  registerManifest: (manifest: Record<string, unknown>, provenance?: InstalledManifestProvenance): Promise<string> => {
+  registerManifest(
+    manifest: Record<string, unknown>,
+    provenance?: InstalledManifestProvenance,
+    options?: { skipIfAlreadyRegistered?: boolean }
+  ): Promise<string> {
     const effective = effectiveManifest(manifest);
     return registerConnector(effective, {
       queueDerivedRepair: true,
       replaceAcceptedDigest: true,
       skipDerivedRepair: true,
+      skipIfAlreadyRegistered: options?.skipIfAlreadyRegistered === true,
       verifiedSourceDeclaration: effective === manifest && provenance?.sourceDeclarationVerified === true,
     });
   },

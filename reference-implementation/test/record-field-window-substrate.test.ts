@@ -22,6 +22,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getRecordFieldWindow as getRecordFieldWindowUntyped, ingestRecord } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 interface QueryError extends Error {
   code?: string;
@@ -73,7 +74,7 @@ type GetRecordFieldWindowFn = (
 // not a suppression of a real error.
 const getRecordFieldWindow = getRecordFieldWindowUntyped as GetRecordFieldWindowFn;
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const CONNECTOR_ID = "field_window_demo";
 const STREAM = "emails";

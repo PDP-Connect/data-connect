@@ -155,7 +155,6 @@ function makeContext({ internalResource }: { internalResource: string | null | u
         seen.singleGrantProviderUrl = providerUrl;
         return { __fakeRsClient: true };
       },
-      explicitResource: PUBLIC_RESOURCE,
       // biome-ignore lint/suspicious/useAwait: Async callback preserves the dependency contract and rejection timing.
       async getGrantPackageAccess() {
         return {
@@ -181,6 +180,7 @@ function makeContext({ internalResource }: { internalResource: string | null | u
       referenceRevision: "test-rev",
       requireClientOrMcpPackage: (_req, _res, next) => next(),
       requireToken: (_req, _res, next) => next(),
+      resolveTrustedResourceBase: () => PUBLIC_RESOURCE,
       trustedMetadataHosts: null,
     },
     seen,

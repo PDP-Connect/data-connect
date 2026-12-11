@@ -66,9 +66,9 @@ for (const reason of ["failed day read", "partial day read"])
     readError = new Error(reason);
     try {
       const { default: Page } = await import("./page.tsx");
-      const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
-      assert.match(html, /could not be loaded/);
-      assert.match(html, /Try again/);
+      const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ connection_id: "selected" }) }));
+      assert.ok(html.includes("Couldn’t load sync history."));
+      assert.ok(html.includes('href="/syncs?connection_id=selected">Reload</a>'));
       assert.doesNotMatch(html, /Nothing has synced|no problems|0 sync|signed in/i);
     } finally {
       readError = null;

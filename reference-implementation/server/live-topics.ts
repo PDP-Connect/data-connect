@@ -7,6 +7,6 @@
  * here, and `registerDefaultLiveTopics` must give each one a revision.
  * No imports: the console loads this from client components.
  */
-export const LIVE_TOPICS = ["desktop.autostart", "desktop.app-config", "remote-access"] as const
+export const LIVE_TOPICS = ["app-reads", "desktop.autostart", "desktop.app-config", "remote-access"] as const
 
 export type LiveTopic = (typeof LIVE_TOPICS)[number]

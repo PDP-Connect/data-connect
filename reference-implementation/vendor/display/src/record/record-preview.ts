@@ -248,6 +248,7 @@ function buildMoneyPreview(
   // undeclared records).
   const title = roleValue(data, roles, "primary-title", 60);
   const body = roleValue(data, roles, "secondary", 60);
+  const author = roleValue(data, roles, "actor", 32);
   if (!(amt || title)) {
     return null;
   }
@@ -255,6 +256,7 @@ function buildMoneyPreview(
     amount: amt?.text,
     amountHasCurrency: Boolean(amountField && formatDeclaredAmount(data[amountField], fieldTypes?.[amountField], data)),
     amountPositive: amt?.positive,
+    ...(author ? { author } : {}),
     body: body && body !== title ? body : undefined,
     kind: "money",
     title,
@@ -287,6 +289,7 @@ function buildEventPreview(data: RecordData, roles?: DeclaredFieldRoles): Record
   const eventTimeField = roles ? fieldForRole(roles, "event-time") : undefined;
   const eventTime = eventTimeField ? extractEventTimeFromField(data, eventTimeField) : undefined;
   const body = roleValue(data, roles, "secondary", 80);
+  const author = roleValue(data, roles, "actor", 32);
   if (!(title || eventTime)) {
     return null;
   }
@@ -299,9 +302,9 @@ function buildEventPreview(data: RecordData, roles?: DeclaredFieldRoles): Record
   // by re-authoring every manifest.)
   if (!title && titleField) {
     const placeholder = `(no ${humanizeFieldLabel(titleField).toLowerCase()})`;
-    return { body, eventTime, kind: "event", title: placeholder };
+    return { ...(author ? { author } : {}), body, eventTime, kind: "event", title: placeholder };
   }
-  return { body, eventTime, kind: "event", title };
+  return { ...(author ? { author } : {}), body, eventTime, kind: "event", title };
 }
 
 function buildTitledPreview(data: RecordData, roles?: DeclaredFieldRoles): RecordPreview | null {

@@ -2202,6 +2202,131 @@ test("a live older build's lifecycle lock row keeps the lock busy and stays in p
   }
 });
 
+test("Add refuses a release superseded while a different install holds the lifecycle lock", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-install-"));
+  const firstDir = join(dataDir, "release-a");
+  const secondDir = join(dataDir, "release-b");
+  const store = createFileConnectorInstallStore(secondDir);
+  const nextDigest = `sha256:${"8".repeat(64)}`;
+  let catalog = [
+    { ...entry, latest: true },
+    { ...entry, digest: nextDigest, latest: false },
+  ];
+  const downloadingB = deferred();
+  const publishB = deferred();
+  const first = fixtureService(firstDir, { catalogLoader: async () => catalog, store });
+  const second = fixtureService(secondDir, {
+    catalogLoader: async () => catalog,
+    installArtifact: async (root) => {
+      downloadingB.resolve();
+      await publishB.promise;
+      writeFixture(root);
+    },
+    store,
+  });
+  // Both installs share the real lifecycle lock and active record. Give them
+  // separate directory fences so the test can reach the lifecycle queue.
+  initDb(join(dataDir, "pdpp.sqlite"));
+  let installingB: Promise<unknown> | undefined;
+  let installingA: Promise<unknown> | undefined;
+  try {
+    await first.catalog();
+    installingB = second.install("github", nextDigest);
+    await Promise.race([downloadingB.promise, installingB]);
+    installingA = first.install("github", digest, "add");
+    const refused = assert.rejects(installingA, { code: "connector_add_release_changed" });
+    void refused.catch(() => undefined);
+    await waitFor(() => !installFenceIsFree(firstDir));
+    catalog = catalog.map((release) => ({ ...release, latest: release.digest === nextDigest }));
+    publishB.resolve();
+    await installingB;
+    await refused;
+    assert.equal((await second.status())[0]?.digest, nextDigest);
+    assert.equal(existsSync(join(firstDir, "connectors", "github", digest)), false);
+    assert.ok(installFenceIsFree(firstDir));
+    withConnectorLifecycleLockSync(firstDir, "github", () => undefined);
+  } finally {
+    publishB.resolve();
+    await Promise.allSettled([installingA, installingB]);
+    closeDb();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("Add refreshes again when a catalog read started before it acquired the lifecycle lock", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-install-"));
+  const store = createFileConnectorInstallStore(dataDir);
+  const catalogReadStarted = deferred();
+  const releaseCatalogRead = deferred();
+  const installReachedLock = deferred();
+  let reads = 0;
+  const service = fixtureService(dataDir, {
+    catalogLoader: async () => {
+      if (++reads === 1) {
+        catalogReadStarted.resolve();
+        await releaseCatalogRead.promise;
+        return [{ ...entry, latest: true }];
+      }
+      return [{ ...entry, digest: `sha256:${"8".repeat(64)}`, latest: true }];
+    },
+    store: {
+      ...store,
+      getActive: (connectorId) => {
+        installReachedLock.resolve();
+        return store.getActive(connectorId);
+      },
+    },
+  });
+  const reading = service.catalog();
+  let installing: Promise<unknown> | undefined;
+  try {
+    await Promise.race([catalogReadStarted.promise, reading]);
+    installing = service.install("github", digest, "add");
+    const refused = assert.rejects(installing, { code: "connector_add_release_changed" });
+    void refused.catch(() => undefined);
+    await Promise.race([installReachedLock.promise, installing]);
+    releaseCatalogRead.resolve();
+    assert.equal((await reading)[0]?.digest, digest);
+    await refused;
+    assert.equal(await store.getActive("github"), null);
+    assert.equal(existsSync(join(dataDir, "connectors", "github", digest)), false);
+    assert.ok(installFenceIsFree(dataDir));
+  } finally {
+    releaseCatalogRead.resolve();
+    await Promise.allSettled([reading, installing]);
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("Add succeeds on an already active, verified latest release without reinstalling it", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-install-"));
+  let downloads = 0;
+  let activations = 0;
+  const store = createFileConnectorInstallStore(dataDir);
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => [{ ...entry, latest: true }],
+      installArtifact: (root) => {
+        downloads++;
+        writeFixture(root);
+      },
+      store: {
+        ...store,
+        activate: async (record) => {
+          activations++;
+          await store.activate(record);
+        },
+      },
+    });
+    const first = await service.install("github", digest, "add");
+    assert.deepEqual(await service.install("github", digest, "add"), first);
+    assert.deepEqual({ downloads, activations }, { downloads: 1, activations: 1 });
+    assert.ok(installFenceIsFree(dataDir));
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("a deadline while an install waits for the lifecycle lock releases the install fence", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
   initDb(join(dataDir, "pdpp.sqlite"));
@@ -2413,7 +2538,7 @@ test("owner connector-install routes register both guards and reject missing ins
       update: async () => assert.fail("should not update"),
     },
   });
-  assert.equal(registrations.size, 11, "the complete owner connector-install route set is registered");
+  assert.equal(registrations.size, 12, "the complete owner connector-install route set is registered");
   for (const [route, handlers] of registrations) {
     assert.equal(handlers.length, 3, `${route} registers two guards and one handler`);
     assert.equal(handlers[0], tokenGuard, `${route} requires an owner token`);
@@ -2437,6 +2562,68 @@ test("owner connector-install routes register both guards and reject missing ins
   assert.equal(status, 400);
   assert.deepEqual(body, { code: "invalid_request", message: "connector_id is required", param: "connector_id" });
 });
+
+for (const tier of ["supported", "preview", "development"] as const) {
+  test(`the Add install route enforces the current digest and the ${tier} tier`, async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "pdpp-add-install-"));
+    const oldDigest = `sha256:${"8".repeat(64)}`;
+    let downloads = 0;
+    try {
+      const service = createConnectorInstallService({
+        catalogLoader: async () => [
+          { ...entry, digest: oldDigest, latest: false, version: "0.9.0" },
+          { ...entry, latest: true, tier },
+        ],
+        dataDir,
+        installArtifact: (root) => {
+          downloads += 1;
+          writeFixture(root);
+        },
+        registerManifest: async () => undefined,
+        store: createFileConnectorInstallStore(dataDir),
+      });
+      type Route = (req: { body: object }, res: { json: () => void; status: (code: number) => unknown }) => Promise<void>;
+      const posts = new Map<string, Route>();
+      let status = 0;
+      let errorCode: string | undefined;
+      mountOwnerConnectorInstall({
+        get() {},
+        post(path: string, ...args: unknown[]) { posts.set(path, args.at(-1) as Route); },
+      } as never, {
+        handleError: (_res, error) => { throw error; },
+        pdppError: (_res, httpStatus, code) => { status = httpStatus; errorCode = code; },
+        readinessResolver: unusedReadinessResolver,
+        requireOwner: () => undefined,
+        requireToken: () => undefined,
+        service,
+      });
+      const install = posts.get("/v1/owner/connector-install/install-for-add");
+      assert.ok(install);
+      const res = {
+        json() {},
+        status(code: number) { status = code; return this; },
+      };
+      await install({ body: { connector_id: "github", digest: oldDigest } }, res);
+      assert.deepEqual({ status, errorCode, downloads }, { status: 409, errorCode: "connector_add_release_changed", downloads: 0 });
+      errorCode = undefined;
+      await install({ body: { connector_id: "github", digest } }, res);
+      if (tier === "development") {
+        assert.deepEqual({ status, errorCode, downloads }, { status: 409, errorCode: "connector_add_not_offered", downloads: 0 });
+        assert.deepEqual(await service.status(), []);
+        const installPinned = posts.get("/v1/owner/connector-install/install");
+        assert.ok(installPinned);
+        await installPinned({ body: { connector_id: "github", digest } }, res);
+        assert.equal(status, 201);
+        assert.equal((await service.status())[0]?.digest, digest);
+      } else {
+        assert.deepEqual({ status, errorCode, downloads }, { status: 201, errorCode: undefined, downloads: 1 });
+        assert.equal((await service.status())[0]?.digest, digest);
+      }
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true });
+    }
+  });
+}
 
 test("owner uninstall route calls the service and returns the completed action", async () => {
   type RegisteredHandler = (
@@ -2615,6 +2802,7 @@ test("owner catalog route returns the verified catalog projection", async () => 
     pdppError: () => assert.fail("unexpected error"),
     requireOwner: () => undefined,
     requireToken: () => undefined,
+    setupAvailability: () => ({ browser: false, credential_storage: true }),
     service: {
       inspectSelected: async () => ({ status: "none" }),
       catalog: async () => [
@@ -2659,6 +2847,7 @@ test("owner catalog route returns the verified catalog projection", async () => 
     ],
     fresh: true,
     object: "connector_install_catalog",
+    setup_availability: { browser: false, credential_storage: true },
   });
 });
 
@@ -3125,3 +3314,44 @@ for (const concurrentRead of [false, true]) {
     } finally { rmSync(dataDir, { force: true, recursive: true }); }
   });
 }
+
+test("restore transitions notify list readers while another restore remains pending", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-restore-list-"));
+  let releaseFirst: () => void = () => {};
+  let releaseSecond: () => void = () => {};
+  let firstStarted: () => void = () => {};
+  let secondStarted: () => void = () => {};
+  const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+  const firstReady = new Promise<void>((resolve) => { firstStarted = resolve; });
+  const secondReady = new Promise<void>((resolve) => { secondStarted = resolve; });
+  const first = { ...entry, latest: true };
+  const second = { ...first, connector_id: "second", connector_key: "second" };
+  const snapshots: boolean[][] = [];
+  const service = createConnectorInstallService({
+    dataDir, store: createFileConnectorInstallStore(dataDir),
+    catalogLoader: async () => [first, second],
+    registerManifest: async () => {},
+    installArtifact: async (_root, selected) => {
+      if (selected.connector_id === "github") { firstStarted(); await firstGate; }
+      else { secondStarted(); await secondGate; }
+      throw Error("offline");
+    },
+  });
+  try {
+    const work = service.reconcileMissingInstalls!(["github", "second"], () => {}, undefined, () => {
+      snapshots.push([!!service.isConnectorRestorePending?.("github"), !!service.isConnectorRestorePending?.("second")]);
+    });
+    try {
+      await firstReady;
+      assert.deepEqual(snapshots.at(-1), [true, true]);
+      releaseFirst();
+      await secondReady;
+      assert.deepEqual(snapshots.at(-1), [false, true]);
+    } finally {
+      releaseFirst(); releaseSecond(); await work;
+    }
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});

@@ -6,6 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { configuredPostgresTestUrl } from "../test/helpers/postgres-test-urls.ts";
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptsDir, "../..");
@@ -252,7 +253,7 @@ test("a consumed flag value is not re-read as a separate argument", () => {
   assert.match(result.stderr, /missing value for: --stream/);
 });
 
-const postgresUrl = process.env.PDPP_TEST_POSTGRES_URL;
+const postgresUrl = configuredPostgresTestUrl;
 if (postgresUrl) {
   test("dry-run startup does not deadlock with a concurrent live records write", async () => {
     const { closePostgresStorage, getPostgresPool, initPostgresStorage } = await import(

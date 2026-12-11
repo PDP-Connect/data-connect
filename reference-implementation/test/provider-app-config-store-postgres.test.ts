@@ -21,6 +21,7 @@ import {
   createPostgresProviderAppConfigStore,
 } from "../server/stores/provider-app-config-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const INJECTED_MID_BATCH_FAULT_RE = /injected mid-batch fault/;
 
@@ -31,7 +32,7 @@ const CLIENT_SECRET_VALUE = "gocspx-super-secret-client-value";
 const GROUP = "shared-google-oauth-app-pg";
 const OTHER_GROUP = "shared-microsoft-oauth-app-pg";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset";
 
 function postgresStorageConfig(): { backend: "postgres"; databaseUrl: string } {

@@ -37,6 +37,7 @@ import {
 import { countDirtySearchIndexScopes, listDirtySearchIndexScopes } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const connectorId = "manifest-revision-fence";
 const connectorInstanceId = "cin_manifest_revision_fence";
@@ -194,9 +195,9 @@ test("SQLite: a stale lexical page cannot overwrite the index after manifest B p
 });
 
 test("PostgreSQL: a stale lexical page cannot overwrite the index after manifest B publishes", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
@@ -228,9 +229,9 @@ test("SQLite: a stale lexical pass cannot overwrite manifest B published between
 });
 
 test("PostgreSQL: a stale lexical pass cannot overwrite manifest B published between pages", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
@@ -262,9 +263,9 @@ test("SQLite: a stale lexical pass cannot republish metadata after manifest B", 
 });
 
 test("PostgreSQL: a stale lexical pass cannot republish metadata after manifest B", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
@@ -357,9 +358,9 @@ test("SQLite: a stale semantic page cannot overwrite the index after manifest B 
 });
 
 test("PostgreSQL: a stale semantic page cannot overwrite the index after manifest B publishes", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
@@ -438,9 +439,9 @@ test("SQLite: stale record-column repair cannot overwrite manifest B", async () 
 });
 
 test("PostgreSQL: stale record-column repair cannot overwrite manifest B", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
@@ -497,9 +498,9 @@ test("SQLite: a stale derived write cannot commit after manifest B publishes", a
 });
 
 test("PostgreSQL: a stale derived write cannot commit after manifest B publishes", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
@@ -649,9 +650,9 @@ test("SQLite: delayed live lexical and semantic maintenance cannot publish after
 });
 
 test("PostgreSQL: delayed live lexical and semantic maintenance cannot publish after manifest B", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
@@ -794,9 +795,9 @@ test("SQLite: active installed connectors allow refresh-policy updates but rejec
 });
 
 test("PostgreSQL: active installed connectors allow refresh-policy updates but reject stream-shape changes", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
@@ -897,9 +898,9 @@ for (const removed of [false, true]) {
     }
   });
   test(`PostgreSQL: stale ${kind} lexical cleanup preserves a reintroduced stream`, {
-    skip: !process.env.PDPP_TEST_POSTGRES_URL,
+    skip: !configuredPostgresTestUrl,
   }, async () => {
-    const url = process.env.PDPP_TEST_POSTGRES_URL;
+    const url = configuredPostgresTestUrl;
     assert.ok(url);
     await withTemporaryPostgresDatabase(
       {
@@ -996,13 +997,13 @@ test("SQLite: lexical-only delayed live A cannot overwrite reconciled clean mani
 });
 
 test("PostgreSQL: lexical-only delayed live A cannot overwrite reconciled clean manifest B", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   await withFencePostgres(assertLexicalOnlyLivePublicationFenced);
 });
 
 async function withFencePostgres(run: () => Promise<void>): Promise<void> {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {
@@ -1025,7 +1026,7 @@ async function withFencePostgres(run: () => Promise<void>): Promise<void> {
 }
 
 test("PostgreSQL: live publication overlaps lexical repair without a tuple/publication deadlock", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
   timeout: 30_000,
 }, async () => {
   await withFencePostgres(async () => {

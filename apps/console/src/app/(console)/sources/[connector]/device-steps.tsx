@@ -5,6 +5,7 @@
 import { useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../components/button.tsx";
+import { DEVICE_STEPS_LABEL } from "../../lib/source-status-words.ts";
 
 export function DeviceSteps({ children, panelTargetId }: { children: ReactNode; panelTargetId?: string }) {
 	const [open, setOpen] = useState(false);
@@ -16,7 +17,7 @@ export function DeviceSteps({ children, panelTargetId }: { children: ReactNode; 
 	return (
 		<div className="min-w-0 max-w-full">
 			<Button tone="filled" aria-expanded={open} onClick={() => setOpen(true)} type="button">
-				See what to do on that computer
+				{DEVICE_STEPS_LABEL}
 			</Button>
 			{target ? createPortal(panel, target) : panel}
 		</div>

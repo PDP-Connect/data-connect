@@ -102,6 +102,24 @@ test("groupFeedWithBursts: single entry produces one day group with one single",
   assert.equal(groups[0]?.bursts.length, 0);
 });
 
+test("Explore keeps a written day but converts a zoned instant to the viewer’s day", () => {
+  const written = entry({ displayAt: "2026-11-25T00:30:00", recordId: "written" });
+  const zoned = entry({ displayAt: "2026-11-25T00:30:00+00:00", recordId: "instant" });
+  const groups = groupFeedDaysNoBursts([written, zoned], Date.UTC(2026, 11, 12), -360);
+  assert.deepEqual(groups.map(group => [group.day, group.singles[0]?.recordId]), [
+    ["2026-11-25", "written"],
+    ["2026-11-24", "instant"],
+  ]);
+});
+
+test("a zoned record uses Chicago’s offset on the record date", () => {
+  const winter = entry({ displayAt: "2026-11-25T05:30:00Z" });
+  const summer = entry({ displayAt: "2026-06-25T05:30:00Z" });
+  const now = Date.UTC(2026, 11, 12);
+  assert.equal(groupFeedDaysNoBursts([winter], now, "America/Chicago")[0]?.day, "2026-11-24");
+  assert.equal(groupFeedDaysNoBursts([summer], now, "America/Chicago")[0]?.day, "2026-06-25");
+});
+
 test("groupFeedWithBursts: entries across two days produce two day groups", () => {
   const e1 = entry({ displayAt: `${TODAY}T10:00:00Z`, recordId: "r1" });
   const e2 = entry({ displayAt: `${YESTERDAY}T10:00:00Z`, recordId: "r2" });
@@ -639,15 +657,18 @@ test("burst order: an undated unit sorts AFTER all dated units within the day (n
     } as ExplorerFeedEntry,
     entry({ connectionId: "cin_c", displayAt: "2026-06-19T14:41:00Z", recordId: "d2", stream: "c" }),
   ];
-  const mixedDay = groupFeedWithBursts(mixed, NOW_MS).find((g) => g.day === "2026-06-19");
-  assert.ok(mixedDay, "mixed same-day group exists");
-  const ats = unitLatestAts(mixedDay?.units);
-  // Dated units (descending) first, the undated/unparseable one last.
+  const mixedGroups = groupFeedWithBursts(mixed, NOW_MS);
+  const mixedDay = mixedGroups.find((g) => g.day === "2026-06-19");
+  assert.ok(mixedDay, "dated same-day group exists");
   assert.deepEqual(
-    ats,
-    ["2026-06-19T14:41:00Z", ago20, null],
-    "dated units order newest-first; the undated unit sorts last"
+    unitLatestAts(mixedDay?.units),
+    ["2026-06-19T14:41:00Z", ago20],
+    "dated units order newest-first"
   );
+  // A time that cannot be read has no day of its own to cut: it sits under "Undated".
+  const undatedDay = mixedGroups.find((g) => g.day === "");
+  assert.equal(undatedDay?.label, "Undated");
+  assert.deepEqual(unitLatestAts(undatedDay?.units), [null]);
 });
 
 test("burst order SCOPE GUARD: groupFeedDaysNoBursts (Upcoming path) stays FLAT + forward-chron — no newest-first re-sort", () => {
@@ -720,4 +741,28 @@ test("burst order INVARIANT: scanning units top-to-bottom, latestAt is monotonic
     }
     prevDated = at;
   }
+});
+
+// ─── The viewer's day cut (same helper as Home) ──────────────────────────────
+
+test("an evening record west of UTC sits under its local day, not the next UTC day", () => {
+  // 23:30 on 2026-06-18 in UTC-7 is 06:30 on 2026-06-19 UTC.
+  const west = -7 * 60;
+  const evening = entry({ displayAt: "2026-06-19T06:30:00Z" });
+  const nowMs = Date.parse("2026-06-19T20:00:00Z"); // 13:00 on the 19th, local
+  for (const groups of [groupFeedWithBursts([evening], nowMs, west), groupFeedDaysNoBursts([evening], nowMs, west)]) {
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0]?.day, "2026-06-18");
+    assert.equal(groups[0]?.label, "Yesterday");
+  }
+  // Cut in UTC (the old behavior) it would have been today.
+  assert.equal(groupFeedWithBursts([evening], nowMs)[0]?.day, "2026-06-19");
+});
+
+test("a record just before local midnight is not 'Tomorrow' for a viewer west of UTC", () => {
+  const west = -8 * 60;
+  const nowMs = Date.parse("2026-06-19T07:45:00Z"); // 23:45 on the 18th, local
+  const late = entry({ displayAt: "2026-06-19T07:30:00Z" }); // 23:30 local, same day as now
+  const groups = groupFeedDaysNoBursts([late], nowMs, west);
+  assert.equal(groups[0]?.label, "Today");
 });

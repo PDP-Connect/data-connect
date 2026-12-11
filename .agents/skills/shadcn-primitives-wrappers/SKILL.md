@@ -7,7 +7,7 @@ description: Establish a two-layer UI model (primitives vs product wrappers) for
 
 ## Intent
 
-Keep ShadCN primitives stable and token-normalized in `src/components/ui`, and express product typography/semantics in wrappers in `src/components/typography` or `src/components/elements`.
+Reuse the shared, token-normalized primitives from `@pdpp/operator-ui`. Keep product wrappers with their console feature, or under `apps/console/src/app/(console)/components/` when shared across console routes.
 
 ## Touch vs wrap
 
@@ -20,16 +20,16 @@ Touch the primitive when:
 Wrap the primitive when:
 
 - You need semantic intent (eyebrow, label, badge copy, product defaults).
-- Typography should be driven by `Text` or `textVariants`.
+- Typography should use the shared `Text` from `@pdpp/brand-react/text`.
 - The component is a composed pattern (Badge + Text, Button + Icon + Label).
 
 ## Workflow
 
-1. Import the ShadCN component into `src/components/ui`.
+1. Find the shared primitive or add it to the shared operator UI package.
 2. Normalize tokens using `tailwind-shadcn-adaptation` (typography/spacing/radius) and class sorting.
 3. Keep primitives agnostic: layout, shape, state, interaction only. No product semantics.
-4. Add a wrapper in `src/components/typography` or `src/components/elements`:
-   - Compose the primitive with `Text` or `textVariants`.
+4. Add a wrapper alongside its console consumers:
+   - Compose the primitive with the shared `Text` where appropriate.
    - Use `asChild`/Slot patterns to avoid coupling.
    - Provide opinionated defaults for product usage.
 
@@ -42,9 +42,8 @@ Wrap the primitive when:
 
 - Adding typography intent props to `ui` primitives.
 - Fixing typography in multiple call sites instead of a wrapper.
-- Mixing product semantics into `src/components/ui`.
+- Mixing product semantics into a shared primitive.
 
 ## Example
 
-- `Badge` normalized once in `src/components/ui/badge.tsx`.
-- `EyebrowBadge` in `src/components/typography` composes `Badge` + `Text intent="eyebrow"`.
+The console re-exports the shared `Badge` from `apps/console/src/components/ui/badge.tsx`.

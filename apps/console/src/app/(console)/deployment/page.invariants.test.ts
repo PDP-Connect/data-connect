@@ -21,7 +21,6 @@ const HERE = fileURLToPath(new URL(".", import.meta.url));
 const PAGE_FILE = `${HERE}page.tsx`;
 
 const CONNECT_AGENT_CARD_RE = /ConnectAgentCard/;
-const TOKENS_LINK_RE = /href="\/deployment\/tokens"/;
 
 test("deployment page does not repeat the connect-an-AI-app card", async () => {
   // The card is just an MCP URL with a copy button, and /connect already
@@ -31,12 +30,11 @@ test("deployment page does not repeat the connect-an-AI-app card", async () => {
   assert.doesNotMatch(src, CONNECT_AGENT_CARD_RE);
 });
 
-test("deployment page links to the tokens issuance surface", async () => {
-  // Brief settings-pages, decision 3: the server page keeps a route to Access tokens.
-  // Settings repair brief, decision 2: the route says what these script and tool tokens are for.
+test("deployment page leaves the sibling links to For developers and goes back through it", async () => {
+  // The pages for someone who runs a server are listed once, on /settings/developers.
   const src = await readFile(PAGE_FILE, "utf8");
-  assert.match(src, TOKENS_LINK_RE);
-  assert.match(src, /Tokens for scripts and tools/);
+  assert.doesNotMatch(src, /href="\/deployment\/tokens"/);
+  assert.match(src, /developersTrail\(\{ label: "Server checks" \}\)/);
 });
 
 test("server page leads with reachability and folds diagnostics under Details", async () => {

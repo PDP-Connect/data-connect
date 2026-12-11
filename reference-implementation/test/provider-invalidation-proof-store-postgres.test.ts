@@ -11,9 +11,10 @@ import {
 import { createPostgresConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { getDefaultProviderInvalidationProofStore } from "../server/stores/provider-invalidation-proof-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = dedicatedPostgresTestUrl(
-	process.env.PDPP_TEST_POSTGRES_URL,
+	configuredPostgresTestUrl,
 );
 const CONNECTOR_ID = "provider_invalidation_pg_connector";
 const INSTANCE_ID = "cin_test_provider_invalidation_pg";

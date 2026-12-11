@@ -12,6 +12,7 @@ import {
   StaticSecretValidationError,
 } from "../../../../lib/ref-client.ts";
 import { originMatchesHost, redirectToPublicPath } from "../../../../lib/same-origin-route.ts";
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../../browser-session-query.ts";
 import { type BrowserCredentialSubmission, browserCredentialSubmission } from "../browser-session-credential-form.ts";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +36,7 @@ function errorPath(
 ): string {
   const query = new URLSearchParams({ error: message });
   if (options.connectionId) {
-    query.set("connectionId", options.connectionId);
+    query.set(BROWSER_SESSION_CONNECTION_PARAM, options.connectionId);
   }
   for (const [name, value] of Object.entries(options.setupFields ?? {})) {
     query.set(`field_${name}`, value);
@@ -128,7 +129,7 @@ async function captureCredential(connectionId: string, submission: CredentialSub
 
 function launchPath(connectorId: string, connectionId: string, draft: boolean): string {
   const query = new URLSearchParams({
-    connection_id: connectionId,
+    [BROWSER_SESSION_CONNECTION_PARAM]: connectionId,
     draft: draft ? "1" : "0",
   });
   return `${pagePath(connectorId)}/launch?${query.toString()}`;

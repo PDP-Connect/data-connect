@@ -35,8 +35,8 @@ function resolvePackageRoot(resolveExport?: PackageExportResolver): string {
   throw new Error(`Unable to resolve ${CONNECTOR_PACKAGE_NAME} package root`)
 }
 
-/** Resolve the installed package's package-root manifests directory. */
-export function resolveInstalledConnectorManifestsDir(
+/** Locate optional packaged icon assets and manifest fixtures for tests. */
+export function resolvePackagedConnectorAssetDir(
   resolveExport?: PackageExportResolver
 ): string | null {
   try {
@@ -58,7 +58,7 @@ export function resolveInstalledConnectorManifestsDir(
  * silently skips its assertions is worse than one that fails loudly.
  */
 export function resolveCommittedManifestsDirForTests(): string {
-  const installedManifestsDir = resolveInstalledConnectorManifestsDir()
+  const installedManifestsDir = resolvePackagedConnectorAssetDir()
   if (installedManifestsDir) {
     return installedManifestsDir
   }

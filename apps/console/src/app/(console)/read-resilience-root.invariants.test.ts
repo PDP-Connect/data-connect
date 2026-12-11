@@ -13,17 +13,18 @@ const SHARED_BOUNDARY_FILE = `${HERE}components/read-error-boundary.tsx`;
 
 test("the root keeps the console frame and its recovery actions", async () => {
   const src = await readFile(ERROR_FILE, "utf8");
-  assert.match(src, /<RecordroomShellWithPalette>\s*<DashboardReadError \{\.\.\.props\} \/>/);
+  // The shared boundary draws the console frame (header, menu, a way back) around the failure.
+  const shared = await readFile(SHARED_BOUNDARY_FILE, "utf8");
+  assert.match(shared, /<ErrorFrame>\s*<ErrorPage/);
   assert.match(src, /<ListLoadingSkeleton label="DataConnect"/);
-  assert.match(src, /This page could not be loaded\./);
-  assert.match(src, /Try again\. If it keeps happening, check that DataConnect is running\./);
-  assert.match(src, /href="\/owner\/login\?return_to=%2F">\s*Sign in again/);
+  assert.match(src, /createReadErrorBoundary\("This page"/);
+  assert.match(src, /Nothing was changed\. Try again\./);
 });
 
-test("the root opts into folded details for operator diagnostics", async () => {
-  const root = await readFile(ERROR_FILE, "utf8");
+test("every error page copies only safe facts, never the raw exception text", async () => {
   const shared = await readFile(SHARED_BOUNDARY_FILE, "utf8");
-  assert.match(root, /showDetails: true/);
-  assert.match(shared, /<details\b[\s\S]*<summary[^>]*>Details<\/summary>[\s\S]*\{details\}[\s\S]*<\/details>/);
-  assert.equal(shared.match(/error\.message/g)?.length, 1);
+  const frame = await readFile(`${HERE}components/error-frame.tsx`, "utf8");
+  assert.doesNotMatch(shared, /error\.message/);
+  assert.match(frame, /<SupportCopy digest=\{error\.digest\}/);
+  assert.doesNotMatch(frame, /error\.message/);
 });

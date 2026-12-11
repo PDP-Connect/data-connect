@@ -271,11 +271,11 @@ test("live shell menu uses the requested five destinations and section children"
 
 test("every current shell address stays in the menu and the jump dialog", async () => {
   const nav = await readFile(fileURLToPath(new URL("../../../../../../reference-implementation/vendor/brand-react/src/navigation.ts", import.meta.url)), "utf8");
-  const menu = nav.slice(nav.indexOf("export const NAV_GROUPS"), nav.indexOf("export const NAV_ITEMS"));
+  const menu = nav.slice(nav.indexOf("export const NAV_GROUPS"), nav.indexOf("export const NAV_DESTINATIONS"));
   const commands = listDashboardCommands({ basePath: "", mode: "live", segments: CONSOLE_SEGMENTS });
   for (const href of TODAY_MENU_HREFS) {
     // DIRECTION.md "The frame and the menu": keep every current address reachable.
-    assert.match(menu, NAV_HREF_RE(href), `${href} remains in the menu data`);
+    assert.match(menu, NAV_HREF_RE(href), `${href} stays a destination: in the menu, or listed under For developers`);
     assert.ok(commands.some((command) => command.href === href), `${href} remains in the jump dialog`);
   }
 });

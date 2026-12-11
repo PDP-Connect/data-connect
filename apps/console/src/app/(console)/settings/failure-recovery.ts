@@ -1,5 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+
+import { markUnreachableLaunch } from "../components/server-unreachable-state.ts";
 // What the owner sees for each failure: a status, the plain words, and one
 // button (provider trouble also offers another way). The words live in
 // reachability-errors.ts; this table adds the status and the button.
@@ -13,6 +15,7 @@ export type ButtonKind =
   | "review"
   | "fix-permissions"
   | "copy-diagnostics"
+  | "restart"
   | "turn-off";
 export type RecoveryButton = { kind: ButtonKind; label: string };
 
@@ -22,16 +25,27 @@ const BUTTONS: Readonly<Record<ButtonKind, RecoveryButton>> = {
   "turn-off-and-on": { kind: "turn-off-and-on", label: "Turn off and on" },
   review: { kind: "review", label: "Review" },
   "fix-permissions": { kind: "fix-permissions", label: "Fix permissions" },
-  // The desktop shell has no restart command the console can call, and the server
-  // names no shorter data folder, so these two rows copy the details for support.
+  // The host handles restart requests through its console navigation policy.
   "copy-diagnostics": { kind: "copy-diagnostics", label: "Copy diagnostics" },
   "turn-off": { kind: "turn-off", label: "Turn off" },
+  restart: { kind: "restart", label: "Restart DataConnect" },
 };
+
+export const DESKTOP_RESTART_PATH = "/__desktop/restart";
+
+export function restartDataConnect(
+  launchId: string,
+  navigate: (url: string) => void = (url) => window.location.assign(url),
+): void {
+  markUnreachableLaunch(launchId);
+  navigate(new URL(DESKTOP_RESTART_PATH, window.location.origin).toString());
+}
 
 type Row = { status: FailureStatus; buttons: readonly ButtonKind[] };
 const retry: Row = { status: "off", buttons: ["try-again"] };
 const staleTry: Row = { status: "off", buttons: ["try-again"] };
-const serviceDown: Row = { status: "needs-action", buttons: ["copy-diagnostics"] };
+// "restart" is drawn only where the desktop host can restart itself; elsewhere the sentence says what to do.
+const serviceDown: Row = { status: "needs-action", buttons: ["restart", "copy-diagnostics"] };
 const changed: Row = { status: "needs-action", buttons: ["review"] };
 
 const TABLE: Readonly<Record<string, Row>> = {
@@ -45,7 +59,8 @@ const TABLE: Readonly<Record<string, Row>> = {
   configuration_stale: staleTry,
   candidate_stale: staleTry,
   unsafe_state_path: { status: "needs-action", buttons: ["fix-permissions"] },
-  host_path_too_long: serviceDown,
+  // A longer-than-allowed folder path is not fixed by restarting, so this one only offers the details.
+  host_path_too_long: { status: "needs-action", buttons: ["copy-diagnostics"] },
   host_supervisor_unavailable: serviceDown,
   host_runtime_unavailable: serviceDown,
   service_unreachable: serviceDown,

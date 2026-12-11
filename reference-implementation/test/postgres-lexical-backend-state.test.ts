@@ -10,8 +10,9 @@ import {
   initPostgresStorage,
   postgresLexicalPgSearchRequested,
 } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 test("postgres lexical BM25 backend flag is explicit and disabled by default", () => {
   assert.equal(postgresLexicalPgSearchRequested({ env: {} }), false);

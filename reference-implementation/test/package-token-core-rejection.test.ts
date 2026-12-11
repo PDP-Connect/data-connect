@@ -11,6 +11,7 @@ import { canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { startServer } from "../server/index.ts";
 import { computeHostedMcpDecisionDigest } from "../server/routes/as-consent-ui-helpers.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import "./helpers/configured-console-origin.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -189,20 +190,26 @@ async function packageToken(): Promise<{
 		rsPort: 0,
 		...TEST_INTROSPECTION_SERVER_OPTS,
 	});
-	return {
-		asUrl: `http://localhost:${server.asPort}`,
-		rsUrl: `http://localhost:${server.rsPort}`,
-		token: await createPackage(`http://localhost:${server.asPort}`),
-		close: async () => {
-			server.schedulerManager?.stop?.();
-			server.asServer.closeAllConnections?.();
-			server.rsServer.closeAllConnections?.();
-			await Promise.all([
-				new Promise<void>((resolve) => server.asServer.close(() => resolve())),
-				new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
-			]);
-		},
+	const close = async () => {
+		server.schedulerManager?.stop?.();
+		server.asServer.closeAllConnections?.();
+		server.rsServer.closeAllConnections?.();
+		await Promise.all([
+			new Promise<void>((resolve) => server.asServer.close(() => resolve())),
+			new Promise<void>((resolve) => server.rsServer.close(() => resolve())),
+		]);
 	};
+	try {
+		return {
+			asUrl: `http://localhost:${server.asPort}`,
+			rsUrl: `http://localhost:${server.rsPort}`,
+			token: await createPackage(`http://localhost:${server.asPort}`),
+			close,
+		};
+	} catch (error) {
+		await close();
+		throw error;
+	}
 }
 
 const coreProbes: Array<{

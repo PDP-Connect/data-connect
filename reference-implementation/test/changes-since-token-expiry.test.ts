@@ -37,11 +37,12 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import * as postgresRecordsModule from "../server/postgres-records.ts";
 import { deleteAllRecords, ingestRecord, queryRecords } from "../server/records.ts";
 import { applyCompaction, type CompactionPolicy, planCompaction } from "../scripts/compact-record-history.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const OWNER_SUBJECT_ID = "owner_local";
 const NOW = "2026-07-17T00:00:00.000Z";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const MANIFEST = JSON.parse(readFileSync(join(__dirname, "..", "fixtures", "seed-manifests", "spotify.json"), "utf8"));
 const CONNECTOR_KEY_RAW = canonicalConnectorKey(MANIFEST.connector_id);

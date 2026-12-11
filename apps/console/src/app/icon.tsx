@@ -1,15 +1,17 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { LAUNCH_COLORS } from "@pdpp/brand/launch-colors"
+
 export const contentType = "image/svg+xml"
 export const size = { height: 32, width: 32 }
 
 const DATACONNECT_ICON = `<svg aria-label="DataConnect" role="img" viewBox="0 0 832 832" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="dataconnect-icon-bg" x1="416" x2="416" y1="0" y2="832" gradientUnits="userSpaceOnUse">
-      <stop offset="0.100024" stop-color="#304DC0" />
-      <stop offset="0.578171" stop-color="#121265" />
-      <stop offset="0.956731" stop-color="#090939" />
+      <stop offset="0.100024" stop-color="${LAUNCH_COLORS.markStart}" />
+      <stop offset="0.578171" stop-color="${LAUNCH_COLORS.markMiddle}" />
+      <stop offset="0.956731" stop-color="${LAUNCH_COLORS.markEnd}" />
     </linearGradient>
   </defs>
   <rect fill="url(#dataconnect-icon-bg)" height="832" rx="183" width="832" />

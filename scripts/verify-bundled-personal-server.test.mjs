@@ -1037,6 +1037,7 @@ describe("DMG mount root cleanup", () => {
 
 describe("packaged connector loader startup diagnostics", () => {
   const loader = new URL("../pdpp-runtime/connector-loader.mjs", import.meta.url).href
+  const bootstrap = new URL("../pdpp-runtime/connector-loader-bootstrap.mjs", import.meta.url).href
   const checkLoader = (env) =>
     spawnSync(process.execPath, ["--input-type=module", "-e", "await import(process.argv[1])", loader], {
       env,
@@ -1060,7 +1061,17 @@ describe("packaged connector loader startup diagnostics", () => {
         name: "patchright",
         exports: { "./package.json": "./package.json", ".": { require: "./index.cjs" } },
       }))
-      const result = checkLoader({ DATACONNECT_PDPP_RUNTIME_ROOT: root })
+      // The package is validated when a connector first imports it, not at
+      // startup, so non-browser connectors still start without it.
+      const result = spawnSync(
+        process.execPath,
+        ["--import", bootstrap, "--input-type=module", "-e", 'await import("patchright")'],
+        {
+          env: { DATACONNECT_PDPP_RUNTIME_ROOT: root },
+          encoding: "utf8",
+          timeout: 5_000,
+        }
+      )
       expect(result.error).toBeUndefined()
       expect(result.status).toBe(1)
       expect(result.stderr).toContain("Packaged patchright must declare an ESM import entry")

@@ -20,7 +20,7 @@ function Bar({ className }: { className: string }) {
  */
 export function SourcesLoadingSkeleton() {
   return (
-    <LoadingRegion label="data sources">
+    <LoadingRegion label="data sources" showSlowLoad>
       <header className="rr-s-header">
         <div className="rr-s-header__title-row">
           <Text as="h1" className="rr-s-header__title" size="title" weight="semi">Data sources</Text>

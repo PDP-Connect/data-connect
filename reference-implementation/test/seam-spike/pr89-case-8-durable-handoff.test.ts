@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 import test from "node:test";
+import { configuredPostgresTestUrl } from "../helpers/postgres-test-urls.ts";
 
 const REFERENCE_ROOT = resolve(import.meta.dirname, "../..");
 
 const POSTGRES_TEST_OPTIONS = {
-  skip: process.env.PDPP_TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset",
+  skip: configuredPostgresTestUrl ? false : "PDPP_TEST_POSTGRES_URL unset",
 };
 
 function escapeRegExp(value: string): string {

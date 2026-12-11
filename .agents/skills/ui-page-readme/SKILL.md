@@ -9,12 +9,11 @@ description: Write concise README.md files for a page/route folder or co-located
 
 - User asks for a README for a page, route, or co-located component set.
 - User asks to “describe this page/section” in repo docs.
-- User asks for a README inside a `src/pages/*` directory.
 
 ## Required reads (before writing)
 
 - `docs/architecture.md` to align with runtime boundaries and system roles.
-- If the page touches grant flow, also read `docs/260325-grant-connect-flow-architecture.md`.
+- If the page touches grant flow, read `docs/260121-data-portability-protocol-spec.md` and the console consent entry in `apps/console/src/app/consent/page.tsx`.
 - If unrelated to grant flow, explicitly say so in the README.
 
 ## Placement

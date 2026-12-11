@@ -4,7 +4,7 @@
 import Link from "next/link";
 
 const overview = [
-  "DataConnect keeps a copy of the records it collects. Where that copy is stored depends on your setup.",
+  "DataConnect keeps a copy of the records it syncs. Where that copy is stored depends on your setup.",
   "Apps can read records covered by the access you approve. Removing an approval stops the app from using it to read more records. It does not delete copies an app already has.",
 ] as const;
 
@@ -13,24 +13,21 @@ const sections = [
     id: "storage",
     title: "Storage and deletion details",
     paragraphs: [
-      "DataConnect stores collected records, source connections, app approvals, and sign-in and access history.",
-      "For the built-in desktop server, DataConnect stores the database key in your operating system's secret store when it can. Otherwise it saves the key in a file in its app folder. Browser sign-in profiles and logs are separate from the encrypted records database.",
-      "A separate server can use a database file or PostgreSQL, a database service. DataConnect does not set up encryption for that database service's disks or backups. The person running it controls those protections.",
-      "Some source sign-in details are encrypted with a server key before storage. The server uses that key when it needs those details.",
-      "A tool holding your owner access token can read records as you, without app-specific approvals. Keep it private.",
-      "Disconnecting a source stops future collection; records already collected remain. A successful delete removes collected records and the schedule for that data source, but keeps activity and run history. DataConnect won't delete a source while a sync is running.",
+      "DataConnect stores synced records, source connections, app approvals, and sign-in and access history.",
+      "The desktop server uses your computer’s protected storage for the key that unlocks your records when it can. Otherwise it saves the key in its app folder. Saved browser sign-ins and logs are stored separately.",
+      "A separate server can use a database file or a database service.",
+      "DataConnect encrypts some saved sign-in details. Your server can unlock them when it needs them.",
       "After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain.",
       "The recovery kit restores keys. It does not contain a backup of your records.",
     ],
   },
   {
     id: "network",
-    title: "Network requests and optional reports",
+    title: "Other services DataConnect contacts",
     paragraphs: [
-      "Collecting records connects to the services you choose. Collection software and the web pages it opens can also contact other services.",
-      "DataConnect can fetch an app's description and approved logo from the app's website when it asks for access. Those requests do not send your collected records.",
+      "DataConnect can fetch an app's description and approved logo from the app's website when it asks for access. Those requests do not send your synced records.",
       "Webhooks notify other apps about events by sending information to the app's address. Browser notifications send encrypted notices through your browser's notification service. A notice can include a source name and a link to a sync.",
-      "Downloading collection software contacts GitHub's package service. Downloading a browser for collection contacts the browser download service.",
+      "Downloading software to sync a data source contacts GitHub's package service. Downloading a browser to sync records contacts the browser download service.",
       "The server downloads models only when the operator enables model downloads.",
     ],
   },
@@ -60,10 +57,14 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
             <p>
               If your server uses its own database, your records are stored in the database configured for your server.
               That database may run on a separate computer. Its protection depends on how it is set up.
-              PostgreSQL disk and backup encryption are managed separately.
+              The person running it manages disk and backup encryption for a database service.
             </p>
           </>
         )}
+      </section>
+      <section className="rr-g-prose" id="deleting-records">
+        <h2>Disconnecting and deleting data</h2>
+        <p>Disconnecting a data source stops future syncs and keeps the records already saved. Deleting the data source removes its records and schedule and keeps its activity and sync history. Wait for an active sync to finish before deleting.</p>
       </section>
       <section className="rr-g-prose" id="remote-access">
         <h2>Access from other devices</h2>
@@ -71,6 +72,7 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
           If you enable remote access through a service, that service carries requests to your server. Some services can
           read those requests, including the records returned.
         </p>
+        <p>An app with full access can read your records without asking for separate approval. Keep its sign-in details private.</p>
         <p>
           <Link className="underline" href="/grants">
             Manage app access
@@ -81,6 +83,10 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
             Remote access settings
           </Link>
         </p>
+      </section>
+      <section className="rr-g-prose" id="collecting-records">
+        <h2>Syncing records</h2>
+        <p>DataConnect contacts the services you choose to sync your records. The software and websites it uses can also contact other services.</p>
       </section>
       {sections.map((section) => (
         <details className="rr-g-prose" id={section.id} key={section.id}>

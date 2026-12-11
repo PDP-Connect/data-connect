@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { LiveRunStatus } from "../components/live-run-status.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
 import type { SourceInstanceView } from "./sources-view-model.ts";
 
@@ -29,10 +30,12 @@ export function SourceRowStatus({ instance }: { instance: SourceInstanceView }) 
       data-source-id={instance.connectionId ?? instance.id}
       data-status-row={instance.statusWords.row}
     >
-      <span className="rr-s-row__status-parts">
-        <SourceStatusText className="rr-s-row__status-part" status={{ tone, words: head }} />
-        {when ? <SourceStatusText className="rr-s-row__status-part rr-s-row__status-when" status={{ tone, words: when }} /> : null}
-      </span>
+      <LiveRunStatus active={instance.statusWords.row === 11}>
+        <span className="rr-s-row__status-parts">
+          <SourceStatusText className="rr-s-row__status-part" status={{ tone, words: head }} />
+          {when ? <SourceStatusText className="rr-s-row__status-part rr-s-row__status-when" status={{ tone, words: when }} /> : null}
+        </span>
+      </LiveRunStatus>
     </span>
   );
 }

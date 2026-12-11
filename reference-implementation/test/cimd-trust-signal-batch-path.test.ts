@@ -29,11 +29,12 @@ import { basicIntrospectionAuthorization } from "../server/introspection-http.ts
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts"
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts"
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "./helpers/introspection-test-credentials.ts"
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const AS_PUBLIC_URL = "https://as.cimd-batch.test"
 const SUBJECT_ID = "owner_local"
 const INTROSPECTION_AUTHORIZATION = basicIntrospectionAuthorization(TEST_RS_INTROSPECTION_CREDENTIALS)
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL
+const POSTGRES_URL = configuredPostgresTestUrl
 
 const REFERENCE_IMPL_DIR = join(dirname(fileURLToPath(import.meta.url)), "..")
 

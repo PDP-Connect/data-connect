@@ -67,6 +67,7 @@ import {
   createPostgresConnectorInstanceStore,
   makeConnectorInstanceSourceBindingKey,
 } from "../server/stores/connector-instance-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const FIXTURE_PATH = fileURLToPath(
   new URL("./fixtures/connector-instance-two-process-race-fixture.mjs", import.meta.url)
@@ -80,7 +81,7 @@ function spawnFixture() {
   const child = spawn(process.execPath, [FIXTURE_PATH], {
     env: {
       ...process.env,
-      PDPP_TEST_POSTGRES_URL: process.env.PDPP_TEST_POSTGRES_URL,
+      PDPP_TEST_POSTGRES_URL: configuredPostgresTestUrl,
       // Widens the CHILD's upsert tombstone-check-to-INSERT window so the
       // parent's concurrent delete has a real, deterministic chance to
       // commit WHILE the child is inside it — the exact race the
@@ -141,9 +142,9 @@ async function cleanupIdentity(ownerSubjectId: string, connectorId: string): Pro
 }
 
 test("two genuine OS processes racing deleteConnection and upsert for the SAME identity never resurrect a deleted connection (Postgres advisory-lock discriminator) (skipped: PDPP_TEST_POSTGRES_URL unset)", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres URL is configured when this test runs");
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   try {

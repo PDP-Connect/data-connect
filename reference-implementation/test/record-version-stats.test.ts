@@ -26,6 +26,7 @@ import {
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
 import { resetReviewedCompactionResidueCacheForTests } from "../server/version-disposition.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Real reviewed-at timestamp used by the tests below, matching the operator
 // runtime-state fixture seeded via withReviewedCompactionResidueFixture. Not
@@ -1370,9 +1371,9 @@ async function seedGroundTruthCorpusPostgres() {
 }
 
 test("Postgres ground-truth streams + for-keys produce the same shaped facts as SQLite", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres URL is configured when this test runs");
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   try {

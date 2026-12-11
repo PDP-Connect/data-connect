@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { historyDates, type HistoryInput } from "../lib/history-query.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const input = {first:"1970-01-01",last:"2026-11-29",offset:120,days:7};
 
@@ -86,11 +87,11 @@ async function writerFormats(backend: "sqlite" | "postgres", databaseUrl?: strin
 test("SQLite writers preserve supported noncanonical text and history discovers each local-day edge",async()=>{
   initDb();try{await writerFormats("sqlite");}finally{closeDb();}
 });
-test("PostgreSQL text writers and history day edges work in a non-UTC session",{skip:process.env.PDPP_TEST_POSTGRES_URL?false:"PDPP_TEST_POSTGRES_URL unset"},async()=>{
+test("PostgreSQL text writers and history day edges work in a non-UTC session",{skip:configuredPostgresTestUrl?false:"PDPP_TEST_POSTGRES_URL unset"},async()=>{
   const {randomUUID}=await import("node:crypto");
   const {withTemporaryPostgresDatabase}=await import("./helpers/postgres-temp-database.ts");
   const {initPostgresStorage,closePostgresStorage}=await import("../server/postgres-storage.ts");
-  await withTemporaryPostgresDatabase({connectionString:process.env.PDPP_TEST_POSTGRES_URL!,databaseName:`dc_followups_${randomUUID().replaceAll("-","")}`,closeConnections:closePostgresStorage},async databaseUrl=>{
+  await withTemporaryPostgresDatabase({connectionString:configuredPostgresTestUrl!,databaseName:`dc_followups_${randomUUID().replaceAll("-","")}`,closeConnections:closePostgresStorage},async databaseUrl=>{
     await initPostgresStorage({backend:"postgres",databaseUrl});
     await writerFormats("postgres",databaseUrl);
   });

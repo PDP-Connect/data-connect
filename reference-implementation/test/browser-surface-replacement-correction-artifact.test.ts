@@ -20,6 +20,7 @@ import {
 } from "../scripts/repair/apply-browser-surface-replacement-correction.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { createPostgresBrowserSurfaceReplacementReceiptStore } from "../server/stores/browser-surface-replacement-ledger-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const ARTIFACT = JSON.stringify({
   correction: {
@@ -40,7 +41,7 @@ const ARTIFACT = JSON.stringify({
 const AMBIGUOUS_ACTION_ERROR = /at most one/;
 const REVOKE_TIMESTAMP_ERROR = /requires --revoked-at/;
 const MISSING_REQUIRED_TABLE_ERROR = /missing required table\(s\)/;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const execFileAsync = promisify(execFile);
 const REFERENCE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 

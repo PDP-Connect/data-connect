@@ -11,8 +11,9 @@ import {
   initPostgresStorage,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const RE_STREAM_VERSION_BTREE = /USING btree \(stream, version\)/;
 const RE_CIN_STREAM_VERSION_BTREE = /USING btree \(connector_instance_id, stream, version\)/;

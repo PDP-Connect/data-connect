@@ -16,7 +16,7 @@ import test from "node:test";
 
 import { formatConnectorHeaderCount, formatSourceRowRecords, reactivateRecordCopy } from "./sources-view-model.ts";
 
-const COLLECTED_RECORDS_42_RE = /42 collected records are/;
+const SAVED_RECORDS_42_RE = /42 saved records are/;
 
 test("formatConnectorHeaderCount: a genuine known count renders as-is (prior-nonzero)", () => {
   const label = formatConnectorHeaderCount({
@@ -96,28 +96,28 @@ test("formatConnectorHeaderCount: pending-on-devices suffix still appends after 
 
 test("reactivateRecordCopy: a genuine known-nonzero count names the number", () => {
   const copy = reactivateRecordCopy(42, "known");
-  assert.match(copy, COLLECTED_RECORDS_42_RE);
+  assert.match(copy, SAVED_RECORDS_42_RE);
 });
 
 test("reactivateRecordCopy: a genuine known_zero count uses the generic fallback (zero is not a countable claim to name)", () => {
   const copy = reactivateRecordCopy(0, "known_zero");
-  assert.equal(copy, "collected records are");
+  assert.equal(copy, "saved records are");
 });
 
 test("reactivateRecordCopy: a stale carried-over number falls back to generic phrasing, never names an unverified count", () => {
   const copy = reactivateRecordCopy(42, "stale");
   assert.ok(!copy.includes("42 collected"), "must not state a specific number it cannot currently back");
-  assert.equal(copy, "collected records are");
+  assert.equal(copy, "saved records are");
 });
 
 test("reactivateRecordCopy: an unobserved/unknown state never names a number", () => {
-  assert.equal(reactivateRecordCopy(0, "unobserved"), "collected records are");
-  assert.equal(reactivateRecordCopy(0, "unknown"), "collected records are");
+  assert.equal(reactivateRecordCopy(0, "unobserved"), "saved records are");
+  assert.equal(reactivateRecordCopy(0, "unknown"), "saved records are");
 });
 
 test("reactivateRecordCopy: an omitted state (reference predating this field) preserves the exact prior >0 numeric behavior", () => {
   const copy = reactivateRecordCopy(42, undefined);
-  assert.match(copy, COLLECTED_RECORDS_42_RE);
+  assert.match(copy, SAVED_RECORDS_42_RE);
 });
 
 // DIRECTION.md, “Data sources /sources”: known, stale, and unknown records use distinct list labels.

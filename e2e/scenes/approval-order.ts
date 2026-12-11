@@ -1,0 +1,93 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { Page } from "playwright"
+import { approvalCopies, approvalLabels } from "../../reference-implementation/vendor/display/src/identity/approval-words.ts"
+import type { ScenePage } from "./scene-types.ts"
+
+export async function approvalOrderProblems(page: Page, expected: NonNullable<ScenePage["approvalOrder"]>) {
+  const appMarker = "\0"
+  const keepTemplate = approvalCopies(appMarker)
+  const appPosition = keepTemplate.indexOf(appMarker)
+  return page.evaluate(({ expected, labels, keepPrefix, keepSuffix }) => {
+    const visible = (element: Element) => element.getClientRects().length > 0
+    const read = (element: Element) => element.textContent?.trim() ?? ""
+    const sources = [...document.querySelectorAll(
+      "[data-account-head], .hosted-ui-consent-account-group > .hosted-ui-consent-source:first-child, [data-hosted-mcp-source] > summary",
+    )].filter(visible)
+    const duration = [...document.querySelectorAll("h2")].find(element => read(element) === labels.duration)
+    const keep = [...document.querySelectorAll("p")].find(element => {
+      const text = read(element)
+      return visible(element) && text.startsWith(keepPrefix) && text.endsWith(keepSuffix) &&
+        text.length > keepPrefix.length + keepSuffix.length
+    })
+    const buttons = [...document.querySelectorAll("button")].filter(visible)
+    const allow = buttons.find(element => read(element) === labels.allow)
+    const deny = buttons.find(element => read(element) === labels.deny)
+    const confirmation = document.querySelector('input[name="confirm_reviewed_decision"]')?.closest("label")
+    const problems: string[] = []
+
+    if (sources.length !== expected.sources) problems.push(`Expected ${expected.sources} source rows, found ${sources.length}`)
+    if (!duration || !keep || !allow || !deny || !sources[0]) {
+      return [...problems, "Missing the duration, keep sentence, source list, or a decision button"]
+    }
+
+    const before = (first: Element, second: Element) =>
+      Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && first.getBoundingClientRect().bottom <= second.getBoundingClientRect().top + 1
+    const pinned = (element: Element) => ["fixed", "sticky"].includes(getComputedStyle(element).position)
+    const pinnedAncestor = (element: Element) => {
+      for (let parent: Element | null = element; parent; parent = parent.parentElement) {
+        if (pinned(parent)) return parent
+      }
+      return null
+    }
+    const overlays = [...document.querySelectorAll("body *")].filter(element => visible(element) && pinned(element))
+    const overlap = (element: Element, overlay: Element) => {
+      if (overlay.contains(element)) return false
+      const a = element.getBoundingClientRect()
+      const b = overlay.getBoundingClientRect()
+      const left = Math.max(a.left, b.left, 0)
+      const right = Math.min(a.right, b.right, innerWidth)
+      const top = Math.max(a.top, b.top, 0)
+      const bottom = Math.min(a.bottom, b.bottom, innerHeight)
+      if (left >= right || top >= bottom) return false
+      const stack = document.elementsFromPoint((left + right) / 2, (top + bottom) / 2)
+      const overlayIndex = stack.findIndex(item => overlay.contains(item))
+      const elementIndex = stack.findIndex(item => element.contains(item))
+      return overlayIndex !== -1 && (elementIndex === -1 || overlayIndex < elementIndex)
+    }
+    const checkOverlap = (element: Element) => {
+      if (overlays.some(overlay => overlap(element, overlay))) {
+        problems.push(`A fixed or sticky element covers "${read(element)}"`)
+      }
+    }
+
+    if (!before(duration, keep)) problems.push("Put the keep sentence after the duration")
+    if (expected.mode === "picker") {
+      if (!before(keep, sources[0])) problems.push("Put the duration and keep sentence above the first source")
+      if (!pinnedAncestor(allow) || !pinnedAncestor(deny)) problems.push("Keep both picker decision buttons pinned")
+      for (const fact of [duration, keep]) {
+        const bounds = fact.getBoundingClientRect()
+        if (bounds.top < 0 || bounds.bottom > innerHeight) problems.push(`Show "${read(fact)}" on the first screen`)
+        checkOverlap(fact)
+      }
+    } else {
+      const facts = [...sources, duration, keep]
+      for (const source of sources) {
+        if (!before(source, duration)) problems.push(`Put "${read(source)}" before the duration`)
+      }
+      for (const control of [allow, deny, ...(confirmation ? [confirmation] : [])]) {
+        if (pinnedAncestor(control)) problems.push(`Put "${read(control)}" in the page flow`)
+        if (!facts.every(fact => before(fact, control))) problems.push(`Put all approval facts above "${read(control)}"`)
+      }
+      for (const fact of facts) checkOverlap(fact)
+    }
+    return problems
+  }, {
+    expected,
+    keepPrefix: keepTemplate.slice(0, appPosition),
+    keepSuffix: keepTemplate.slice(appPosition + appMarker.length),
+    labels: approvalLabels,
+  })
+}

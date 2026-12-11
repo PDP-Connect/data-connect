@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { Metadata } from "next"
+import { LegacyDeveloperModeLink } from "./legacy-developer-mode-link.tsx"
 import { ListPage } from "../components/page-kinds.tsx"
 import { Row, RowGroup } from "../components/row.tsx"
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx"
@@ -15,7 +16,6 @@ import { AboutSection } from "./about-section.tsx"
 import { DesktopPairingSetting } from "./desktop-pairing-setting.tsx"
 import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
 import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
-import { DeveloperModeSetting } from "./developer-mode-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordSource } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
 import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
@@ -44,6 +44,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
 
   return (
     <RecordroomShellWithPalette>
+      <LegacyDeveloperModeLink />
       <ListPage technical="/settings/technical" title="Settings">
         <RowGroup label="Access and alerts">
           {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
@@ -55,14 +56,8 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
           <Row href="/settings/packages" name="Data source updates" second={summary.updates === null ? "Could not check" : summary.updates ? `${summary.updates} available` : "All up to date"} />
         </RowGroup>
-        <RowGroup label="Tools and integrations">
-          <Row href="/deployment/tokens" name="Tokens for scripts and tools" second={summary.tokens === null ? "Could not check" : summary.tokens ? String(summary.tokens) : "None"} />
-          <Row href="/device-exporters" name="Collectors on your devices" second={summary.collectors === null ? "Could not check" : summary.collectors ? `${summary.collectors} sending` : "None sending"} />
-          <Row href="/event-subscriptions" name="Webhooks" second={<>Event notices sent to apps · {summary.webhooks === null ? "Could not check" : summary.webhooks ? String(summary.webhooks) : "None"}</>} />
-          <Row href="/deployment/provider-apps" name="Sign-in apps for data sources" />
-        </RowGroup>
-        <RowGroup label="Help and checks">
-          <Row href="/deployment" name="Server checks" second="Checks that DataConnect itself is working" />
+        <RowGroup label="More">
+          <Row href="/settings/developers" name="For developers" second="Tokens, webhooks, server checks and early features" />
         </RowGroup>
         {managedDesktopHost && hasLocalRevealProof ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
@@ -72,8 +67,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             </Row>
           </RowGroup>
         ) : null}
-        <AboutSection identity={identity} />
-        <DeveloperModeSetting />
+        <AboutSection />
       </ListPage>
     </RecordroomShellWithPalette>
   )

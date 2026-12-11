@@ -31,6 +31,8 @@ export type Recover = {
   onTryAnotherWay: () => void;
   // Reads the host again and prepares again, with no page reload.
   onRefresh: () => void;
+  // Set only where the desktop host can restart itself.
+  onRestart?: () => void;
 };
 export const RecoveryContext = createContext<Recover | null>(null);
 
@@ -107,21 +109,23 @@ type PathReport = { paths: { path: string; fixable: boolean }[]; command: string
 // the ones inside DataConnect's own directory; for any other it shows the command.
 function StatePathsFix({ recover }: { recover: Recover }) {
   const { technical } = useContext(DiagnosticsContext);
-  const [report, setReport] = useState<PathReport | null>(null);
+  const [report, setReport] = useState<PathReport | "unavailable" | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const { request } = recover;
   useEffect(() => {
     let active = true;
     void request("/state-paths").then((result) => {
-      if (active && result.ok) setReport(result.data as PathReport);
+      if (active) setReport(result.ok ? result.data as PathReport : "unavailable");
     });
     return () => {
       active = false;
     };
   }, [request]);
-  const fixable = report?.paths.some((item) => item.fixable) ?? false;
-  const hasUnfixable = report?.paths.some((item) => !item.fixable) ?? false;
+  const paths = report && report !== "unavailable" ? report.paths : [];
+  const command = report && report !== "unavailable" ? report.command : null;
+  const fixable = paths.some((item) => item.fixable);
+  const hasUnfixable = paths.some((item) => !item.fixable);
   async function fix() {
     setBusy(true);
     setFailed(null);
@@ -145,12 +149,12 @@ function StatePathsFix({ recover }: { recover: Recover }) {
           Fix permissions
         </Button>
       ) : null}
-      {hasUnfixable && report?.command ? (
-        technical ? <>
+      {report === "unavailable" || (hasUnfixable && command) ? (
+        technical && command ? <>
           <p className="pdpp-caption">Run this command, then try again:</p>
-          <code className="rounded-lg border bg-muted/40 px-3 py-2 font-mono text-sm break-all">{report.command}</code>
+          <code className="rounded-lg border bg-muted/40 px-3 py-2 font-mono text-sm break-all">{command}</code>
           <div className="flex flex-wrap gap-3">
-            <CopyButton label="Copy command" text={report.command} />
+            <CopyButton label="Copy command" text={command} />
             {fixable ? null : (
               <Button tone="outlined" onClick={recover.onRefresh} type="button">
                 Try again
@@ -158,8 +162,11 @@ function StatePathsFix({ recover }: { recover: Recover }) {
             )}
           </div>
         </> : <div className="grid gap-2">
-          <p className="pdpp-caption">Change the folder permissions where DataConnect is installed, then try again.</p>
-          <TechnicalDetailsLink href="/settings/technical" />
+          <p className="pdpp-caption">
+            {report === "unavailable" ? "Check the DataConnect data folder and the folders above it. " : null}
+            Remove write access for other accounts from the affected folder, then try again.
+          </p>
+          {command ? <TechnicalDetailsLink href="/settings/technical" /> : null}
           {!fixable ? <Button tone="outlined" onClick={recover.onRefresh} type="button">Try again</Button> : null}
         </div>
       ) : null}
@@ -169,10 +176,10 @@ function StatePathsFix({ recover }: { recover: Recover }) {
 }
 
 const handlerFor = (kind: ButtonKind, recover: Recover): (() => void) | null =>
-  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay : kind === "review" ? recover.onRefresh : null;
+  kind === "try-again" ? recover.onTryAgain : kind === "try-another-way" ? recover.onTryAnotherWay : kind === "review" ? recover.onRefresh : kind === "restart" ? recover.onRestart ?? null : null;
 
 export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError; action?: ActionKind }) {
-  const { appVersion } = useContext(DiagnosticsContext);
+  const { appVersion, technical } = useContext(DiagnosticsContext);
   const recover = useContext(RecoveryContext);
   const text = diagnosticsText(error, appVersion);
   const recovery = recoveryFor(error.code, action);
@@ -196,7 +203,8 @@ export function ErrorNotice({ error, action = "turn-on" }: { error: DisplayError
             {nextAction.label}
           </Button>
         ) : null}
-        <CopyButton label="Copy details for support" text={text} />
+        {/* A technical page already opens with its own Copy details for support. */}
+        {technical ? null : <CopyButton label="Copy details for support" text={text} />}
       </div>
     </div>
   );

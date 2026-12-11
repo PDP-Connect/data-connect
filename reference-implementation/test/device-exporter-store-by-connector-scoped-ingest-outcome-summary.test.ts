@@ -52,9 +52,10 @@ import {
 } from "../server/stores/device-exporter-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-07-30T00:00:00.000Z";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const TARGET_CONNECTOR_ID = "local.files";
 const OTHER_CONNECTOR_ID = "local.photos";
 const FULL_TABLE_SCAN = /SCAN device_ingest_batch_outcomes/;

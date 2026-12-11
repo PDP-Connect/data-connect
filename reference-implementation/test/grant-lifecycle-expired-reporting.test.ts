@@ -83,8 +83,9 @@ import {
 	initPostgresStorage,
 	postgresQuery,
 } from "../server/postgres-storage.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const SUBJECT_ID = "owner_local";
 const CLIENT_ID = "d4_lifecycle_client";

@@ -22,7 +22,7 @@ mock.module("./add-source-catalog-read.ts", {
   },
 });
 mock.module("./retry-source-setup.tsx", {
-  namedExports: { RetrySourceSetup: () => React.createElement("button", { type: "button" }, "Try again") },
+  namedExports: { RetrySourceSetup: () => React.createElement("button", { type: "button" }, "Check again") },
 });
 mock.module("./getting-ready.tsx", {
   namedExports: { GettingReady: () => React.createElement("div", { "data-testid": "getting-ready" }) },
@@ -46,8 +46,8 @@ test("connect page offers retry on the same service when the catalog is unavaila
   read = transientRead({ catalog: [ynab] });
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
-  assert.match(html, /check for new services/);
-  assert.match(html, /href="\/sources\/add\/ynab"[^>]*>Try again/);
+  assert.match(html, /check whether [^<]+ can be added/);
+  assert.match(html, /<button[^>]*>Check again<\/button>/);
   assert.doesNotMatch(html, /data-testid="getting-ready"/);
 });
 
@@ -63,9 +63,9 @@ test("connect page offers retry, not cannot-add, for a service missing from a tr
   read = transientRead({ catalog: [ynab] });
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "claude-code" }) }));
-  assert.match(html, /check for new services/);
-  assert.match(html, /href="\/sources\/add\/claude-code"[^>]*>Try again/);
-  assert.doesNotMatch(html, /data-testid="cannot-be-added-here"/);
+  assert.match(html, /check whether [^<]+ can be added/);
+  assert.match(html, /<button[^>]*>Check again<\/button>/);
+  assert.doesNotMatch(html, /version of DataConnect/);
 });
 
 
@@ -78,8 +78,8 @@ test("an unchecked setup plan offers a button that retries this source check", a
   });
   const { default: ConnectServicePage } = await page;
   const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
-  assert.match(html, /check this source&#x27;s setup/);
-  assert.match(html, /<button[^>]*>Try again<\/button>/);
+  assert.match(html, /check whether YNAB can be added/);
+  assert.match(html, /<button[^>]*>Check again<\/button>/);
   assert.doesNotMatch(html, /href="\/sources\/add\/ynab"/);
 });
 
@@ -93,4 +93,53 @@ test("a ready setup plan opens the source's sign-in route", async () => {
     ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }),
     (error: Error & { digest?: string }) => error.digest?.includes("/connect/static-secret/ynab") === true,
   );
+});
+
+test("provider settings blocked on this server link to the settings form and a new check", async () => {
+  read = transientRead({
+    catalog: [{
+      ...ynab,
+      deploymentReadiness: { blockers: [], guidance: null, state: "needs_config" },
+      disposition: "provider_auth_deployment_blocked",
+      setupModality: "provider_authorization",
+    }],
+    catalogTransientlyUnavailable: false,
+  });
+  const { default: ConnectServicePage } = await page;
+  const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
+  assert.match(html, /Sign-in for YNAB needs to be set up on this server\./);
+  assert.match(html, /href="\/deployment\/provider-apps"[^>]*>Open sign-in settings/);
+  assert.match(html, />Check again</);
+});
+
+test("an ordinary direct link to an otherwise ready development service shows a plain refusal", async () => {
+  read = transientRead({ catalog: [{ ...ynab, publicTier: "development" }], catalogTransientlyUnavailable: false });
+  const { default: ConnectServicePage } = await page;
+  const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
+  assert.match(html, /YNAB is still in testing here\./);
+  assert.match(html, /Choose another service/);
+  assert.doesNotMatch(html, /getting-ready/);
+});
+
+test("when the server cannot store keys, the direct setup page keeps the service and shows the missing setting", async () => {
+  read = transientRead({
+    catalog: [ynab],
+    catalogTransientlyUnavailable: false,
+    keyStorage: { settings: ["PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE"], state: "needs_config" },
+  });
+  const { default: ConnectServicePage } = await page;
+  const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "ynab" }) }));
+  assert.match(html, /This server is not set up to store sign-in keys yet\./);
+  // The setting name sits behind "Technical details".
+  assert.match(html, /<details[^>]*><summary>Technical details<\/summary>.*PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE/);
+  assert.doesNotMatch(html.split("<details")[0] ?? "", /PDPP_CREDENTIAL_ENCRYPTION_KEY_FILE/);
+  assert.match(html, /Open setup guide/);
+  assert.match(html, />Check again</);
+});
+
+test("a malformed source address shows the unavailable recovery", async () => {
+  const { default: ConnectServicePage } = await page;
+  const html = renderToStaticMarkup(await ConnectServicePage({ params: Promise.resolve({ connector: "%broken" }) }));
+  assert.match(html, /This version of DataConnect can&#x27;t add this data source/);
+  assert.match(html, /Choose another/);
 });

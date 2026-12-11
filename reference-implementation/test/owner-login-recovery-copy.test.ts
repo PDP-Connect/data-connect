@@ -24,9 +24,9 @@ for (const source of ["desktop", "env", "app"] as const) test(`login recovery hi
   const get = routes.get("GET /owner/login"); const post = routes.get("POST /owner/login");
   assert.ok(get); assert.ok(post);
   await get({ headers: { accept: "text/html" }, query: {} }, response);
-  const expected = source === "desktop" ? /Forgot it\? Open DataConnect on the computer that runs it\. Settings can show or change the password\./ : /Forgot it\? Ask whoever installed DataConnect to set a new one\./;
+  const expected = source === "desktop" ? /Forgot it, or never set one\? Open DataConnect on this computer, then Settings, then Password and sign-in\./ : /Forgot it\? Ask whoever installed DataConnect to set a new one\./;
   assert.match(html, expected);
-  assert.ok(html.indexOf('id="hosted-ui-password"') < html.indexOf('Forgot it?'));
+  assert.ok(html.indexOf('id="hosted-ui-password"') < html.indexOf('Forgot it'));
   const csrf = html.match(/name="_csrf" value="([^"]+)"/)?.[1]; assert.ok(csrf);
   const cookies = headers.get("Set-Cookie");
   const cookie = (Array.isArray(cookies) ? cookies : [cookies]).filter(Boolean).map(value => value?.split(';')[0]).join('; ');

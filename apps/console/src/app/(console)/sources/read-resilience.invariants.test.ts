@@ -9,14 +9,15 @@ import { fileURLToPath } from "node:url";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const ERROR_FILE = `${HERE}error.tsx`;
 const POLLER_FILE = `${HERE}records-page-poller.tsx`;
+const REFRESH_FILE = `${HERE}../components/use-visible-route-refresh.ts`;
 const MARKER_FILE = `${HERE}last-known-read.ts`;
 
 const READS_MARKER_HELPER_RE = /readLastRecordsReadAt/;
 const IMPORTS_MARKER_RE = /from "\.\/last-known-read\.ts"/;
 const QUIET_UPDATED_CAPTION_RE = /Updated (just now|\$\{|\d)/;
 const SERVER_ONLY_IMPORT_RE = /^import[\s\S]*?from\s+["'][^"']*(owner-token|server-only|data-source|ref-client)/m;
-const POLLER_STAMPS_FRESH_RE = /markRecordsReadFresh/;
-const GUARDED_REFRESH_RE = /try\s*\{[\s\S]*router\.refresh\(\)[\s\S]*\}\s*catch/;
+const POLLER_STAMPS_FRESH_RE = /useEffect\(\(\) => \{\s*markRecordsReadFresh\(\);\s*\}, \[readAt\]\);/;
+const GUARDED_REFRESH_RE = /try\s*\{\s*await Promise\.resolve\(router\.refresh\(\)\);\s*\}\s*catch/;
 const MARKER_GUARDS_WINDOW_RE = /typeof window/;
 const ANY_IMPORT_RE = /^import\s/m;
 
@@ -37,8 +38,9 @@ test("the boundary surfaces only a quiet relative-time caption from a client-cac
 test("the poller stamps the last-good read time and guards the soft revalidation", async () => {
   const src = await readFile(POLLER_FILE, "utf8");
   assert.match(src, POLLER_STAMPS_FRESH_RE);
-  // The refresh call is wrapped so a synchronous throw can't escape the timer.
-  assert.match(src, GUARDED_REFRESH_RE);
+  // Both pollers delegate to the same guarded refresh.
+  const refresh = await readFile(REFRESH_FILE, "utf8");
+  assert.match(refresh, GUARDED_REFRESH_RE);
 });
 
 test("the last-known marker module stays pure and SSR-safe", async () => {

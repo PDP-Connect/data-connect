@@ -20,14 +20,16 @@ import type { RefConnectorImplementation } from "./ref-client.ts";
 export const CONNECTOR_NOT_INSTALLED_CODE = "connector_not_installed";
 
 /**
- * True only when the reference positively says the connector is not
- * installed. Absent evidence (older reference, local-device connection, a
- * failed lookup) never reads as "not installed".
+ * True when the reference confirms there is no runnable install, including
+ * while an automatic restore is pending.
+ * Older servers, local-device connections, and failed implementation lookups
+ * can leave this fact unknown.
  */
 export function isConnectorNotInstalled(
   summary: { readonly connector_implementation?: RefConnectorImplementation | null } | null | undefined
 ): boolean {
-  return summary?.connector_implementation?.state === "not_installed";
+  const state = summary?.connector_implementation?.state;
+  return state === "restoring" || state === "not_installed" || state === "not_published" || state === "catalog_unavailable";
 }
 
 /**
@@ -38,11 +40,6 @@ export function connectorInstallKey(
   summary: { readonly connector_id: string; readonly connector_implementation?: RefConnectorImplementation | null },
 ): string {
   return summary.connector_implementation?.connector_id || summary.connector_id;
-}
-
-/** Lead sentence for a connection whose connector is not installed. */
-export function connectorNotInstalledCopy(displayName: string): string {
-  return `${displayName} isn't installed on this server yet, so it can't sync.`;
 }
 
 /** What installing does, said once beside the action. */

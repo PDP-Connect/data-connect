@@ -18,8 +18,9 @@ import { closePostgresStorage, initPostgresStorage, isPostgresStorageBackend, po
 import { type ConsentChallengeRecord, createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const NOW = Date.parse("2026-11-29T12:00:00.000Z");
 

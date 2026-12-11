@@ -79,7 +79,7 @@ export function ReenrollButton({
         </div>
 
         <div>
-          <div className="pdpp-eyebrow text-muted-foreground">2. Start collection</div>
+          <div className="pdpp-eyebrow text-muted-foreground">2. Start syncing</div>
           <div className="rounded-md border border-border/70 bg-muted/30 p-3">
             <div className="flex min-w-0 items-baseline justify-between gap-2">
               <div className="pdpp-caption text-muted-foreground">
@@ -104,7 +104,7 @@ export function ReenrollButton({
       {state.ok === false ? (
         <div className="mb-2">
           <p className="pdpp-caption text-destructive">Could not make a new setup code. Try again.</p>
-          <SupportCopy details={state.message} />
+          <SupportCopy kind="action_failed" />
         </div>
       ) : null}
       <form action={formAction}>

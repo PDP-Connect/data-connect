@@ -118,13 +118,15 @@ export type RunAdmission = "browser_enrollment" | "setup";
 export interface RunNowOptions {
   force?: boolean;
   runAdmission?: RunAdmission;
+  retryOlderItems?: boolean;
 }
 
 async function runNowAt(path: string, options: RunNowOptions = {}) {
-  const { force: forceOption, runAdmission } = options;
+  const { force: forceOption, retryOlderItems, runAdmission } = options;
   const requestBody = {
     ...(forceOption === true ? { force: true } : {}),
     ...(runAdmission ? { run_admission: runAdmission } : {}),
+    ...(retryOlderItems ? { retry_older_items: true } : {}),
   };
   const hasBody = Object.keys(requestBody).length > 0;
   const response = await fetchAs(path, {

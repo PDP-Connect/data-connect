@@ -5,7 +5,7 @@
 /**
  * A value the person copies (GRAMMAR.md 5): the value in tabular type, a small "Copy" inside the
  * field at the right. Not a box with a full-width button. The copy says what happened, including
- * when it could not (settings/copy-text.ts); the value is a read-only field, so it can also be
+ * when it could not (settings/copy-text.ts); the value is text, so it can also be
  * selected and copied by hand.
  */
 
@@ -19,7 +19,7 @@ export function CopyField({ value, label }: { value: string; label: string }) {
   return (
     <span className="rr-g-copywrap">
       <span className="rr-g-copy">
-        <input aria-label={label} className="rr-g-copy__value" onFocus={(event) => event.currentTarget.select()} readOnly value={value} />
+        <code aria-label={label} className="rr-g-copy__value">{value}</code>
         <button aria-label={`Copy ${label.toLowerCase()}`} className="rr-g-copy__button" onClick={() => void copyText(value).then(setOutcome)} type="button">
           {outcome === "copied" ? "Copied" : "Copy"}
         </button>

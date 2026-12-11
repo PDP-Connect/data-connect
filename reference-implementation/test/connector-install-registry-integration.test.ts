@@ -30,6 +30,7 @@ import { snapshotContentAddressedSourceDeclarationFromLegacyConnectorManifest } 
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { readCollectionProfileFixture } from "./helpers/installed-collection-profiles.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const SLUG = "fixture-registry-journey";
 const CONFIG_DIGEST = `sha256:${"d".repeat(64)}`;
@@ -191,9 +192,9 @@ test("SQLite: the verified declaration reaches the registry and survives reuse, 
 });
 
 test("PostgreSQL: the verified declaration reaches the registry and survives reuse, restart and tamper (skipped: PDPP_TEST_POSTGRES_URL unset)", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   assert.ok(url);
   await withTemporaryPostgresDatabase(
     {

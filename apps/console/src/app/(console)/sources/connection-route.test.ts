@@ -6,7 +6,6 @@ import { mock, test } from "node:test";
 
 const requests: unknown[] = [];
 let fallbackRows: Array<Record<string, unknown>> | null = null;
-let sourcesOnly = false;
 let responseRows: Array<Record<string, unknown>> = [];
 const route = (async () => {
   mock.module("../lib/ref-client.ts", {
@@ -14,7 +13,7 @@ const route = (async () => {
       listConnectorSummaries: async (request: unknown) => {
         requests.push(request);
         if (fallbackRows && !(request as { connectionRouteId?: string }).connectionRouteId) return { data: (request as { sourcesVisibility?: boolean }).sourcesVisibility ? fallbackRows : [] };
-        return { data: sourcesOnly && !(request as { sourcesVisibility?: boolean }).sourcesVisibility ? [] : responseRows };
+        return { data: responseRows };
       },
     },
   });
@@ -69,16 +68,14 @@ test("explicit connection id is tried first and ambiguous display names resolve 
 });
 
 
-test("a setup-failed list row still resolves when the scoped route omits retired shells", async () => {
+test("an old setup-attempt address stays missing when the Sources inventory returns retired shells", async () => {
   const { resolveConnectionForRecordsRoute } = await route;
-  const failed = { connection_id: "cin-never", connector_instance_id: "cin-never", connector_id: "northwind", display_name: "Northwind", source_visibility: "setup_failed", total_records: 0 };
-  responseRows = [failed];
-  sourcesOnly = true;
-  // Scoped reads currently do not apply the Sources visibility rule. Exercise that empty response.
-  const original = failed.connection_id;
+  fallbackRows = [{ connection_id: "retired-attempt", connector_id: "fixture", display_name: "Retired attempt", source_visibility: "setup_failed", status: "revoked" }];
   responseRows = [];
-  fallbackRows = [failed];
-  assert.equal((await resolveConnectionForRecordsRoute(original))?.connection_id, original);
-  fallbackRows = null;
-  sourcesOnly = false;
+  try {
+    assert.equal(await resolveConnectionForRecordsRoute("retired-attempt"), null);
+    assert.equal(await resolveConnectionForRecordsRoute("Retired attempt"), null);
+  } finally {
+    fallbackRows = null;
+  }
 });

@@ -3,23 +3,15 @@
 
 /**
  * Typed wrappers around the Resource Server endpoints used by the dashboard.
- * All calls go through the standard PDPP `/v1/streams` surface as an owner-
- * self-export client.
- *
- * Because `/v1/streams` is per-connector for owner tokens, source views use
- * the live, signature-verified connector install catalog and owner templates
- * to derive available connectors. Optional package manifests add display and
- * stream detail in development builds; they are not required in production.
- * Only the records path is exercised through the spec API.
+ * Records use the standard PDPP read surface as an owner self-export client.
+ * Source views get connector and stream declarations from the owner's server.
  *
  * Server-only: do not import from client components.
  */
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import { findManifestForConnectorId } from "../sources/lib/relationships.ts";
 import type { OwnerConnectorTemplateLike } from "./connection-catalog.ts";
-import { resolveInstalledConnectorManifestsDir } from "./connector-manifests-dir.ts";
+import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts";
 import { isActiveConnectorRunSummaryStatus } from "./connector-run-summary-status.ts";
 import {
   getOwnerToken,
@@ -213,51 +205,10 @@ export interface ConnectorManifest {
     } | null;
     modality?: string | null;
   } | null;
+  source?: { id?: string } | null;
   streams?: Array<{ name: string; [k: string]: unknown }>;
 }
 
-// Resolve the installed package first so the standalone/staged server reads the
-// package-owned data. Keep source-tree candidates for `next dev` and unit tests.
-const SOURCE_MANIFEST_DIR_FALLBACKS = [
-  // standalone image / cwd = monorepo root
-  join(process.cwd(), "packages", "polyfill-connectors", "manifests"),
-  // cwd = apps/console (next dev, unit tests)
-  join(process.cwd(), "..", "..", "packages", "polyfill-connectors", "manifests"),
-];
-
-let resolvedManifestsDir: string | null | undefined;
-
-function manifestsDirCandidates(): string[] {
-  const installedManifestsDir = resolveInstalledConnectorManifestsDir();
-  return installedManifestsDir
-    ? [installedManifestsDir, ...SOURCE_MANIFEST_DIR_FALLBACKS]
-    : SOURCE_MANIFEST_DIR_FALLBACKS;
-}
-
-/** First candidate manifests dir that exists, or null if none (caller degrades). */
-async function manifestsDir(): Promise<string | null> {
-  if (resolvedManifestsDir !== undefined) {
-    return resolvedManifestsDir;
-  }
-  const candidates = manifestsDirCandidates();
-  for (const candidate of candidates) {
-    try {
-      // First-match wins (returns on the first existing candidate), so
-      // checking every candidate up front with Promise.all would do
-      // unnecessary I/O on candidates after the first hit.
-      // biome-ignore lint/performance/noAwaitInLoops: see comment above.
-      const entries = await readdir(candidate);
-      if (entries.length > 0) {
-        resolvedManifestsDir = candidate;
-        return candidate;
-      }
-    } catch {
-      // not this layout — try the next candidate
-    }
-  }
-  resolvedManifestsDir = null;
-  return null;
-}
 const FRACTIONAL_SECONDS_RE = /\.\d+Z$/;
 
 async function authedFetch(path: string, params?: Record<string, string | string[] | number | undefined | null>) {
@@ -807,35 +758,36 @@ export async function searchRecordsHybrid(
 }
 
 export async function listConnectorManifests(): Promise<ConnectorManifest[]> {
-  const dir = await manifestsDir();
-  if (!dir) {
-    // Production images intentionally resolve availability from the signed
-    // runtime catalog and owner templates. Local manifests are optional
-    // presentation enrichment, so their absence must not make catalog reads
-    // look like a deploy error.
-    return [];
+  return (await readConnectorManifests()).manifests;
+}
+
+export async function readConnectorManifests(): Promise<{
+  manifests: ConnectorManifest[];
+  unreadableConnectorIds: string[];
+}> {
+  const body = (await refFetch("/_ref/connector-manifests")) as {
+    data?: ConnectorManifest[];
+    unreadable_connector_ids?: unknown;
+  } | null;
+  if (!Array.isArray(body?.data)) {
+    throw new Error("Invalid connector manifest list from the reference server");
   }
-  const files = await readdir(dir);
-  const jsonFiles = files.filter((file) => file.endsWith(".json"));
-  const parsed = await Promise.all(
-    jsonFiles.map(async (file) => {
-      try {
-        const raw = await readFile(join(dir, file), "utf8");
-        const manifest = JSON.parse(raw) as ConnectorManifest;
-        // `icon` leaves here as the one display mark every surface renders
-        // (sanitized SVG, validated backdrop); see resolveManifestDisplayMark.
-        const mark = await resolveManifestDisplayMark(manifest, dir);
-        manifest.icon = mark.icon;
-        manifest.resolvedIconSource = mark.source;
-        return manifest;
-      } catch {
-        return null;
-      }
+
+  const { unreadable_connector_ids: unreadableConnectorIds = [] } = body;
+  if (!Array.isArray(unreadableConnectorIds) || !unreadableConnectorIds.every((id) => typeof id === "string")) {
+    throw new Error("Invalid unreadable connector IDs from the reference server");
+  }
+
+  // Optional icon files supplement the server's declarations in development.
+  const iconDir = resolvePackagedConnectorAssetDir();
+  const manifests = await Promise.all(
+    body.data.map(async (manifest) => {
+      const mark = await resolveManifestDisplayMark(manifest, iconDir);
+      return { ...manifest, icon: mark.icon, resolvedIconSource: mark.source };
     })
   );
-  const manifests = parsed.filter((m): m is ConnectorManifest => Boolean(m?.connector_id));
   manifests.sort((a, b) => a.connector_id.localeCompare(b.connector_id));
-  return manifests;
+  return { manifests, unreadableConnectorIds };
 }
 
 /** Server-owned catalog projection consumed by the live Add Source surface. */
@@ -1197,7 +1149,10 @@ async function resolveStreamDef(
   connectorId: string,
   streamName: string
 ): Promise<{ cursorField: string | null; declaredProps: string[] }> {
-  const manifests = await listConnectorManifests();
+  const { manifests, unreadableConnectorIds } = await readConnectorManifests();
+  if (unreadableConnectorIds.includes(connectorId)) {
+    throw new Error(`Could not read registered manifest for ${connectorId}`);
+  }
   const manifest = findManifestForConnectorId(manifests, connectorId);
   const streamDef = (manifest?.streams ?? []).find((s) => s.name === streamName) as StreamDef | undefined;
   const declaredProps = streamDef?.schema?.properties ? Object.keys(streamDef.schema.properties) : [];

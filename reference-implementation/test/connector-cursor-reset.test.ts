@@ -36,6 +36,7 @@ import {
   validateArgs,
 } from "../scripts/repair/connector-cursor-reset.ts";
 import { connectorInstanceAdvisoryLockKey } from "../server/connector-instance-write-coordinator.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const REGEXP_1 = /connector-instance-id/;
 const REGEXP_2 = /at least one --stream/;
@@ -51,7 +52,7 @@ const REGEXP_11 = /POST \/v1\/owner\/connections/;
 const REGEXP_12 = /connector-instance writer admission is saturated/;
 
 const { Pool } = pg;
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 // Pure units
 

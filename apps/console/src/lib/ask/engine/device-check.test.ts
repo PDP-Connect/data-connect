@@ -59,6 +59,7 @@ test("no WebGL 2 means the model will not run, with the reason", () => {
 
 test("too little storage stops the offer; low memory or a phone says may be slow", () => {
 	const gpu = { webgl2: true, webglRenderer: rtx };
+	assert.match(assessDevice({ ...gpu, storageFreeBytes: 1.0 * GB }, 1.05 * GB).reason, /Free.*try again/);
 	assert.equal(
 		assessDevice({ ...gpu, storageFreeBytes: 1.0 * GB }, 1.05 * GB).verdict,
 		"will-not-run",

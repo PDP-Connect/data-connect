@@ -84,6 +84,7 @@ export {
 export { isMainModule } from "./is-main-module.ts";
 export {
   emitToStdout,
+  JsonlLineReader,
   parseJsonlLine,
   stringifyForJsonl,
 } from "./safe-emit.ts";

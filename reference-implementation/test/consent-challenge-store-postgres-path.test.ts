@@ -7,9 +7,10 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const postgresUrl =
-  dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL) ?? process.env.PDPP_CONSENT_CHALLENGE_TEST_POSTGRES_URL;
+  dedicatedPostgresTestUrl(configuredPostgresTestUrl) ?? process.env.PDPP_CONSENT_CHALLENGE_TEST_POSTGRES_URL;
 
 if (postgresUrl) {
   test("Postgres consent challenges persist, expire, and consume atomically", async () => {

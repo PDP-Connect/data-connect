@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../../browser-session-query.ts";
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { loadBrowserConnectSupport } from "../../../../lib/load-browser-connect-support.ts";
@@ -41,7 +42,7 @@ export default async function BrowserSessionLaunchPage({
   }
 
   const resolvedSearchParams = await searchParams;
-  const connectionId = firstValue(resolvedSearchParams.connection_id)?.trim();
+  const connectionId = firstValue(resolvedSearchParams[BROWSER_SESSION_CONNECTION_PARAM])?.trim();
   const draft = firstValue(resolvedSearchParams.draft) === "1";
 
   if (!connectionId) {

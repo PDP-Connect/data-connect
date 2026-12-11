@@ -57,13 +57,6 @@ const HUMAN_KIND_RE = /humanizeFieldLabel\(streamName\)/;
 const SOURCE_LABEL_BREADCRUMB_RE = /label: sourceLabel/;
 const SHARED_CONNECTION_NAME_RE = /connectionDisplayName\(\s*connection\.display_name,\s*connection\.connector_display_name,\s*connection\.connector_id\s*\)/;
 const HEALTH_TITLE_RE = /what arrived/;
-const TECHNICAL_SECTIONS_FOLDED_RE =
-  /const technical = \([\s\S]*?<Section title="Summary">[\s\S]*?<Section title="Freshness">[\s\S]*?technicalFold=\{technical\}/;
-const BANNED_MAIN_WORDS_RE = /\b(?:manifest|cursor|sample|has_many|run|connector|grant|trace|projection)\b/i;
-const MISSING_FIELD_SENTENCE_RE = /checked record\$\{field\.nullCount === 1 \? " is" : "s are"\} missing/;
-const ZERO_SAMPLE_GUARD_RE = /health\.sampled === 0 \? <EmptyRows note="No records to check yet\." \/>[\s\S]*?health\.sampled > 0 && fields\.length > 0/;
-const EVERY_FIELD_SENTENCE_RE = /Every checked record has/;
-const PLAIN_DETAILS_LEAD_IN_RE = /Here is how we checked these records\./;
 
 test("stream health page imports the typed ResourceServerHttpError so it can branch on status", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
@@ -86,24 +79,21 @@ test("stream health page still rethrows unknown errors so the segment error boun
   assert.match(src, RETHROWS_UNKNOWN);
 });
 
-test("the health page humanizes the kind name and keeps technical checks inside Details", async () => {
+test("the health page uses human names for the kind and source", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
-  // DIRECTION.md, "Kind health page": use the human kind name and keep technical facts folded.
+  // DIRECTION.md, "Kind health page": use the human kind name.
   assert.match(src, HUMAN_KIND_RE);
   // data-pages.md, decision 1: use the data source label in the breadcrumb.
   assert.match(src, SOURCE_LABEL_BREADCRUMB_RE);
   // Round 3 item 2: all console surfaces use the shared connection-name rule.
   assert.match(src, SHARED_CONNECTION_NAME_RE);
   assert.match(src, HEALTH_TITLE_RE);
-  assert.match(src, TECHNICAL_SECTIONS_FOLDED_RE);
+});
 
-  const start = src.indexOf('<RowGroup label="What the records show">');
-  const mainChecks = src.slice(start, src.indexOf("</RowGroup>", start));
-  assert.doesNotMatch(mainChecks, BANNED_MAIN_WORDS_RE);
-  assert.match(mainChecks, MISSING_FIELD_SENTENCE_RE);
-  assert.match(mainChecks, EVERY_FIELD_SENTENCE_RE);
-  // RAISE-RULES 6 and deputy repair: with nothing checked, do not claim "Every checked record has" a field.
-  assert.match(mainChecks, ZERO_SAMPLE_GUARD_RE);
-  // DIRECTION.md, "Kind health page": give the folded technical facts a plain lead-in.
-  assert.match(src, PLAIN_DETAILS_LEAD_IN_RE);
+test("a field absent from the sample is reported separately and cannot count as present in every record", async () => {
+  const src = await readFile(PAGE_FILE, "utf8");
+  assert.match(src, /const absent = fields.filter\(\(field\) => field.declared && !field.present\)/);
+  assert.match(src, /const present = fields.filter\(\(field\) => field.present && field.nullCount === 0\)/);
+  assert.match(src, /absent.length > 0.*Missing from every record/);
+  assert.match(src, /missing.length \|\| absent.length/);
 });

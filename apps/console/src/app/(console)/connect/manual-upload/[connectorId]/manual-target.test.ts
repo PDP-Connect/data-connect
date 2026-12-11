@@ -29,3 +29,17 @@ test("a targeted import names its existing account and offers a separate import 
     assert.doesNotMatch(fresh, /This file will be added/);
   } finally { dom.window.close(); }
 });
+
+test("a first file source has no destination choice or account name", () => {
+  const html = renderToStaticMarkup(React.createElement(ManualUploadForm, { existingSources: [], name: "Archive", setup }));
+  const dom = new JSDOM(html);
+  try {
+    const form = dom.window.document.querySelector("form");
+    assert.ok(form);
+    assert.equal(form.querySelector('input[name="source_target"]'), null);
+    assert.equal(form.querySelector('input[name="display_name"]'), null);
+    assert.ok(form.querySelector('input[type="file"]'));
+  } finally {
+    dom.window.close();
+  }
+});

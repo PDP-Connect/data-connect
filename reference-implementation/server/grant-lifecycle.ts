@@ -105,8 +105,9 @@ export function isGrantLive(
 /**
  * Has this deadline passed as of `nowMs`?
  *
- * The boundary is EXCLUSIVE: a grant is expired once `nowMs` is strictly past
- * `expires_at`, and is still active at the instant the deadline is reached.
+ * The end time is the first instant the grant is NOT valid: a grant is expired
+ * once `nowMs >= expires_at` (RFC 7519 section 4.1.4: the current time MUST be
+ * before the expiration time).
  * The comparison operator deliberately matches the one `introspect()` uses on
  * `tokens.expires_at` (`new Date(row.expires_at) < new Date()`, auth.ts).
  * This function reads `grants.expires_at`, which is what lets a grant be
@@ -145,10 +146,11 @@ export function hasGrantExpired(
  *                       is live and we cannot say it has lapsed. Reporting
  *                       either would be a claim the data does not support.
  *
- * The boundary between `active` and `expired` is EXCLUSIVE: a grant is expired
- * once `nowMs` is strictly past `expires_at`, and is still active at the
- * instant the deadline is reached. That matches the operator `introspect()`
- * uses on `tokens.expires_at`.
+ * An end time means "valid strictly before" (RFC 7519 section 4.1.4: the
+ * current time MUST be before the expiration time). A grant is `expired` when
+ * `nowMs >= expires_at`, and still `active` one millisecond earlier. Token
+ * expiry (`tokenExpiryIsActive` in auth.ts) calls this same function, so a
+ * grant and its tokens end at the same instant.
  */
 export type GrantDeadlineClassification =
 	| "active"
@@ -167,7 +169,7 @@ export function classifyGrantDeadline(
 	if (!Number.isFinite(deadlineMs)) {
 		return "indeterminate";
 	}
-	return deadlineMs < nowMs ? "expired" : "active";
+	return deadlineMs <= nowMs ? "expired" : "active";
 }
 
 /**

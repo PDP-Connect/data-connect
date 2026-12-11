@@ -6,12 +6,16 @@ import type { DeviceExporter, DeviceSourceInstance } from "../lib/ref-client.ts"
 export type FreshnessState = "fresh" | "stale" | "never";
 
 const MINUTE_MS = 60 * 1000;
+const MAX_HEARTBEAT_AGE_MS = 30 * 24 * 60 * MINUTE_MS;
 
-export function classifyHeartbeatFreshness(lastHeartbeatAt: string | null | undefined, stale: boolean): FreshnessState {
+export function classifyHeartbeatFreshness(lastHeartbeatAt: string | null | undefined, stale: boolean, now = Date.now()): FreshnessState {
   if (!lastHeartbeatAt) {
     return "never";
   }
-  return stale ? "stale" : "fresh";
+  const heartbeatTime = Date.parse(lastHeartbeatAt);
+  return stale || !Number.isFinite(heartbeatTime) || now - heartbeatTime > MAX_HEARTBEAT_AGE_MS
+    ? "stale"
+    : "fresh";
 }
 
 export function formatRelativeTime(value: string | null | undefined, now = new Date()): string {

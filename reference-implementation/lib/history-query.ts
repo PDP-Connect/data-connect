@@ -61,10 +61,10 @@ export function historyDaySql(column: string, backend: HistoryBackend, offset: n
     : `date(${column}, '${offset} minutes')`;
 }
 export type HistoryQuery = (sql: string, values: unknown[]) => Promise<{ rows: unknown[] }>;
-export async function historyRows<T>(sql: string, values: unknown[], backend: HistoryBackend, query: HistoryQuery = postgresQuery): Promise<T[]> {
-  if (backend === "sqlite") return getDb().prepare(sql).all(...values) as T[];
+export async function historyRows<T>(sql: string, values: unknown[], backend: HistoryBackend, query?: HistoryQuery): Promise<T[]> {
+  if (backend === "sqlite") return query ? (await query(sql,values)).rows as T[] : getDb().prepare(sql).all(...values) as T[];
   let index = 0;
-  return (await query(sql.replaceAll("?", () => `$${++index}`), values)).rows as T[];
+  return (await (query ?? postgresQuery)(sql.replaceAll("?", () => `$${++index}`), values)).rows as T[];
 }
 export interface HistoryList<T, M extends string> {
   first_day?: string | null;

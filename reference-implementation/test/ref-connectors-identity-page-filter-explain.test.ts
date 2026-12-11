@@ -43,12 +43,13 @@ import {
 } from "../server/stores/connector-instance-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const TARGET_CONNECTOR_ID = "identity-page-explain-target";
 const OTHER_CONNECTOR_ID = "identity-page-explain-other";
 const OWNER_FLEET_COUNT = 1000;
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const SQLITE_IDENTITY_PAGE_INDEX = /USING INDEX idx_connector_instances_owner_identity_page/;
 const SQLITE_IDENTITY_PAGE_SEEK = /owner_subject_id=\?\s+AND\s+connector_id=\?/;
 const SQLITE_SCAN = /SCAN/;

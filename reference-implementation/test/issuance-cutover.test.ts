@@ -17,6 +17,7 @@ import {
 } from "../server/issuance-cutover.ts";
 import { SqliteDriver } from "../server/sqlite-driver.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const SCHEMA = `CREATE TABLE tokens(token_id TEXT PRIMARY KEY, expires_at TEXT);
  CREATE TABLE oauth_refresh_tokens(refresh_token_hash TEXT PRIMARY KEY, family_id TEXT, expires_at TEXT);
@@ -193,12 +194,12 @@ test("SQLite cutover: exact provenance, rollback, partial state, concurrent star
 });
 
 test("PostgreSQL cutover: exact provenance, rollback, partial state, concurrent startup", {
-	skip: process.env.PDPP_TEST_POSTGRES_URL
+	skip: configuredPostgresTestUrl
 		? false
 		: "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
 	const pool = new Pool({
-		connectionString: process.env.PDPP_TEST_POSTGRES_URL,
+		connectionString: configuredPostgresTestUrl,
 	});
 	const client = await pool.connect();
 	try {
@@ -313,11 +314,11 @@ test("PostgreSQL cutover: exact provenance, rollback, partial state, concurrent 
 });
 
 test("PostgreSQL cutover fences source writers and snapshots one issuance cohort", {
-	skip: process.env.PDPP_TEST_POSTGRES_URL
+	skip: configuredPostgresTestUrl
 		? false
 		: "PDPP_TEST_POSTGRES_URL unset",
 }, async () => {
-	const connectionString = process.env.PDPP_TEST_POSTGRES_URL;
+	const connectionString = configuredPostgresTestUrl;
 	assert.ok(connectionString);
 	const databaseName = `ri394_${randomBytes(8).toString("hex")}`;
 	let pool: Pool | undefined;

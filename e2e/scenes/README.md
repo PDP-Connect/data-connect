@@ -37,6 +37,7 @@ Run from the repository root. Output is JSON when stdout is not a terminal; `--h
 | `dial` | `npm --prefix e2e run -s scenes -- dial w1 catalogue=down` (a world from `up`), or `dial --world-dir <worldDir from serve> catalogue=down` |
 
 `shoot` flags: `--scene a,b`, `--page <regex>`, `--size phone,desktop`, `--theme light,dark`,
+`--device-scale 2` (double screenshot pixel density),
 `--loading` (also photographs the loading screen by holding server answers), `--jobs N`,
 `--out dir` (default `~/.tmp/dc-design/scenes/out`), `--code <checkout>` (another checkout's console
 and server, for example old code), `--dial name=value` (over the scene's own dials), `--then name=value`
@@ -48,6 +49,9 @@ record per shot: picture, text, accessibility tree, console errors, checks, `con
 `facts`, seed ids, the whole page as `see` reads it (`see`), the state's `hash` (words with ids and
 clock times folded, and picture), and for an opened control `reveal`, for a page `reveals` (found,
 opened, skipped and why)), `facts/<scene>.json`, `journeys.json` and `index.html`.
+
+Every scene runs as a desktop install. `SCENES_SELF_HOSTED=1` (set before `shoot`, `serve` or `up`) starts it as a
+server someone else runs instead: no desktop app, so the self-hosted wording shows.
 
 `--scene`, `serve` and `facts` also take the generated worlds: `one-of-each-kind` (one source for each
 connector kind, each a version behind the published one, one up to date, one connector installed and
@@ -220,7 +224,9 @@ switcher; the worlds keep running (`scenes ls`, `scenes down <id>`).
 
 Exit codes: 0 ok; 1 findings or uncovered states; 2 usage; 3 environment (build, ports 18700-18749,
 Chromium); 4 a scene failed against the server (a validator rejected it, its `expect` text is
-missing, or its declared row differs from the observed row). Errors go to stderr as
+missing, or its declared row differs from the observed row). An application error screen or a page
+still showing only loading placeholders is reported in the manifest without a picture. Explicit
+`--loading` shots can still show placeholders. Errors go to stderr as
 `{"error":{"code","message","hint"}}`; the hint is the next command to run.
 
 ## Add a scene
@@ -280,8 +286,8 @@ how code composes the answers (no network).
 - SQLite `datetime('now')` defaults read real time, not the scene clock.
 - A `connect` step adds a source of every connector kind: static-secret connectors through the draft
   and sign-in capture, the rest through the connector's own run action. It does not walk the
-  browser sign-in, the file upload or the provider (OAuth) sign-in a person would; those need a
-  remote-browser surface, an upload step and an OAuth provider stand-in. Connectors whose runtime
+  browser sign-in or provider (OAuth) sign-in a person would. A `form` step can submit a fictional
+  export through the file picker. Connectors whose runtime
   needs a binding this host lacks (desktop session, enforced network constraints, page-context
   browser features) are added, and their first sync fails at launch, as on a real server host.
 - No stand-in yet for the desktop app's background service, remote access providers, push services,

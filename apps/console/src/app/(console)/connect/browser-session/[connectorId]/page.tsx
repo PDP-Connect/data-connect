@@ -6,12 +6,12 @@
  *
  * Entry point for browser-bound connector setup and re-authentication.
  *
- * SETUP (no ?connectionId): supported browser-collector connectors show a new
+ * SETUP (no ?connection_id): supported browser-collector connectors show a new
  * account form with an optional source label and a clear link back to Sources
  * for owners who need to reconnect an existing source. Unsupported
  * browser-bound connectors still fail closed on this route.
  *
- * REPAIR (?connectionId=<existing>): skips shell creation and starts a new run
+ * REPAIR (?connection_id=<existing>): skips shell creation and starts a new run
  * against the existing connection (Plaid update-mode equivalent). The
  * connection_id, history, schedule, and records are unchanged.
  *
@@ -24,12 +24,16 @@
  */
 
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { formatConnectorKeyForDisplay } from "@pdpp/display";
+import { BROWSER_SESSION_CONNECTION_PARAM } from "../browser-session-query.ts";
 import { notFound } from "next/navigation";
 import { SignInConnectBody } from "../../../sources/add/connect-bodies.tsx";
+import { browserSetupBlock } from "../../../sources/add/connect-copy.ts";
+import { CannotBeAddedHere } from "../../../sources/add/connect-parts.tsx";
 import { loadServiceContext } from "../../../sources/add/service-context.ts";
 import { loadBrowserConnectSupport } from "../../../lib/load-browser-connect-support.ts";
 import { readServerData, optionalServerData } from "../../../lib/server-read.ts";
-import { getStaticSecretSetup } from "../../../lib/ref-client.ts";
+import { getStaticSecretSetupIfAny } from "../../../lib/ref-client.ts";
 import { browserSignInCapture } from "../../../lib/source-setup-form-contract.ts";
 
 export const dynamic = "force-dynamic";
@@ -59,20 +63,28 @@ export default async function BrowserSessionConnectPage({
   const { connectorId: rawConnectorId } = await params;
   const connectorId = decodeURIComponent(rawConnectorId);
 
-  // Only browser-bound connectors belong here.
   const browserConnect = await loadBrowserConnectSupport(connectorId);
+  if (browserConnect.blockedReason === "catalog_loading") {
+    const name = formatConnectorKeyForDisplay(connectorId);
+    return (
+      <RecordroomShellWithPalette>
+        <CannotBeAddedHere block={browserSetupBlock(name, browserConnect.blockedReason)} connectorKey={connectorId} name={name} />
+      </RecordroomShellWithPalette>
+    );
+  }
+  // Only browser-bound connectors belong here once their setup type is known.
   if (!browserConnect.browserBound) {
     notFound();
   }
 
   const resolvedSearchParams = await searchParams;
   const pageParams: PageSearchParams = {
-    connectionId: firstValue(resolvedSearchParams.connectionId),
+    connectionId: firstValue(resolvedSearchParams[BROWSER_SESSION_CONNECTION_PARAM]) ?? firstValue(resolvedSearchParams.connectionId),
     error: firstValue(resolvedSearchParams.error),
   };
   const context = await loadServiceContext(connectorId);
 
-  const captureRead = await readServerData(optionalServerData(getStaticSecretSetup(connectorId)));
+  const captureRead = await readServerData(optionalServerData(getStaticSecretSetupIfAny(connectorId)));
   const captureUnavailable = !captureRead.available;
   const storedCredentialSetup = captureRead.available ? captureRead.data : null;
   const capture = browserSignInCapture(storedCredentialSetup);

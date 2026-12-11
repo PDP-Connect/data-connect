@@ -197,3 +197,13 @@ test("attributeSearchHit prefers server-provided display_name over summary fallb
   assert.equal(result.connectionId, "conn-personal");
   assert.equal(result.connectionDisplayName, "Server Label");
 });
+
+test("Explore search names hide catalog package suffixes", () => {
+  const visible = [summary({ connection_id: "connection-one", connector_id: "example", connector_display_name: "Example (browser session)" })];
+  assert.equal(attributeSearchHit({ connector_id: "example", connection_id: "connection-one" }, visible).connectionDisplayName, "Example");
+});
+
+test("Explore preserves a non-package search label", () => {
+  const label = "https://example.test/archive";
+  assert.equal(attributeSearchHit({ connector_id: "example", display_name: label }, []).connectionDisplayName, label);
+});

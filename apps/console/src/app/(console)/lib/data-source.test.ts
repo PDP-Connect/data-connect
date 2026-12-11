@@ -40,7 +40,6 @@ const SANDBOX_DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["'][^"']*\/sandbox(?:\/|["']
 const VERIFY_DASHBOARD_SESSION_RE = /verifyDashboardSession/;
 const VERIFY_DASHBOARD_SESSION_CALL_RE = /verifyDashboardSession\s*\(/g;
 const OWNER_LOGIN_REDIRECT_RE = /redirectToOwnerLogin/;
-const DASHBOARD_RETURN_TO_LOGIN_RE = /owner\/login\?return_to=%2F/;
 
 async function walk(dir: string, files: string[] = []): Promise<string[]> {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -174,11 +173,9 @@ test("ref-client and rs-client gate every fetch through verifyDashboardSession",
 test("dashboard owner-session 401s resolve back through owner login", async () => {
   const refClient = await readFile(join(HERE, "ref-client.ts"), "utf8");
   const ownerToken = await readFile(join(HERE, "owner-token.ts"), "utf8");
-  const dashboardError = await readFile(join(HERE, "..", "error.tsx"), "utf8");
 
   assert.match(refClient, OWNER_LOGIN_REDIRECT_RE);
   assert.match(ownerToken, OWNER_LOGIN_REDIRECT_RE);
-  assert.match(dashboardError, DASHBOARD_RETURN_TO_LOGIN_RE);
 });
 
 test("/** never references the sandbox data source binding", async () => {

@@ -7,6 +7,7 @@ import test from "node:test"
 import { resolvePublicUrl } from "../server/metadata.ts"
 import {
   ReachabilityContractError,
+  defaultAsPublicUrl,
   evaluateReachabilityRequest,
   isRemoteOriginRequest,
   parseReachabilityContract,
@@ -14,6 +15,14 @@ import {
   validateReachabilityContract,
   type ReachabilityContract,
 } from "../server/reachability-contract.ts"
+
+test("default AS public URL uses only specific loopback bind addresses", () => {
+  assert.equal(defaultAsPublicUrl("127.0.0.1", 7662), "http://127.0.0.1:7662")
+  assert.equal(defaultAsPublicUrl("::1", 7662), "http://[::1]:7662")
+  assert.equal(defaultAsPublicUrl("0.0.0.0", 7662), "http://localhost:7662")
+  assert.equal(defaultAsPublicUrl("::", 7662), "http://localhost:7662")
+  assert.equal(defaultAsPublicUrl("192.0.2.1", 7662), "http://localhost:7662")
+})
 
 test("self-call URL host maps wildcard binds and brackets IPv6 literals", () => {
   assert.equal(selfCallUrlHostForBindHost("0.0.0.0"), "127.0.0.1")

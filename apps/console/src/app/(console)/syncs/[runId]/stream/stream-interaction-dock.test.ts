@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const source = readFileSync(fileURLToPath(new URL("./stream-viewer.tsx", import.meta.url)), "utf8");
-const manualCompletionLabelPattern = /let submitLabel = "Done";/;
+const manualCompletionLabelPattern = /let submitLabel = "I've signed in";/;
 const submitButtonUsesLabelPattern = /<Button tone="filled" className="shrink-0" disabled=\{isPending[^>]*type="submit">\s*\{submitLabel\}/;
 const hideInstructionsPattern = /folded \? "Show instructions" : "Hide instructions"/;
 const showInstructionsPattern = /Show instructions/;

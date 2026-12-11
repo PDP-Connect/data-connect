@@ -13,6 +13,8 @@ import { rebuildConnectorSummaryEvidence } from "../server/connector-summary-rea
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import {
   type CollectionReportEntry,
+  type ConnectorRunSummary,
+  sourceWorkForUnknownFailure,
   getConnectorSummaryForRoute,
   invalidateConnectorSummariesCache,
   listConnectorSummaries,
@@ -2643,3 +2645,31 @@ test(
     assert.equal(files.pending_detail_gaps, 1);
   })
 );
+
+
+test("source summaries project the scheduler failure streak", withTmpDb(async () => {
+  seedConnector();
+  await seedInstances({ sourceKind: "account" });
+  const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, ?)");
+  for (let i = 0; i < 3; i++) {
+    const at = `2026-05-20T12:00:0${i}.000Z`;
+    insert.run(WORK_INSTANCE_ID, CONNECTOR_ID, `scheduled-${i}`, "failed", at, at, 1);
+  }
+  const rows = await listConnectorSummaries();
+  const work = rows.find(row => row.connection_id === WORK_INSTANCE_ID);
+  assert.equal(work?.scheduled_failure_streak, 3);
+  assert.equal(work?.source_work, "needs_owner", "a failed source without a scheduled check needs the owner");
+  const detail = await getConnectorSummaryForRoute(WORK_INSTANCE_ID);
+  assert.equal(detail?.scheduled_failure_streak, 3);
+}));
+
+
+test("unknown failure source work follows scheduled checks", () => {
+  const run = { status: "failed", failure_reason: "unclassified_failure" } as ConnectorRunSummary;
+  const schedule = { enabled: true, effective_mode: "automatic", next_due_at: "2026-11-24T13:00:00Z" };
+  const decide = (streak: number, next: unknown) => sourceWorkForUnknownFailure({ run, streak, schedule: next, nowIso: "2026-11-24T12:00:00Z", fallback: "system_issue" });
+  assert.equal(decide(1, schedule), "system_issue");
+  assert.equal(decide(3, schedule), "needs_owner");
+  assert.equal(decide(1, schedule), "system_issue", "success resets the count");
+  assert.equal(decide(0, null), "needs_owner");
+});

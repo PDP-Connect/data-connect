@@ -74,7 +74,15 @@ when the registry cannot be reached.
 
 `POST /v1/owner/connector-install/install` accepts
 `{ "connector_id": "github", "digest": "sha256:..." }` and returns one status
-record with HTTP 201. `POST /v1/owner/connector-install/update` accepts
+record with HTTP 201. This is the owner API for installing an explicit pinned
+release, including historical releases. The Add page sends the same request to
+`POST /v1/owner/connector-install/install-for-add`. That operation checks the
+fresh verified catalog and accepts the requested digest only if it is the
+current latest supported or preview release. A superseded digest returns HTTP
+409 with `connector_add_release_changed`. A release the Add page cannot offer
+returns HTTP 409 with `connector_add_not_offered`.
+
+`POST /v1/owner/connector-install/update` accepts
 `{ "connector_id": "github" }` and activates the signed catalog row marked
 `latest`.
 

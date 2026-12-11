@@ -8,6 +8,8 @@
  * it and printed the raw id straight through.
  */
 
+import { approvalAppName } from "@pdpp/display";
+
 const TECHNICAL_CLIENT_ID_RE = /^cli_[a-z0-9]+$/i;
 const WWW_PREFIX_RE = /^www\./;
 
@@ -49,7 +51,7 @@ export function clientCaption(client: {
   client?: { client_name?: string | null } | null;
   client_id?: string | null;
 }): string | null {
-  const name = client.client?.client_name?.trim();
+  const name = approvalAppName(client.client?.client_name, "");
   if (name) {
     return `client ${name}`;
   }

@@ -17,8 +17,9 @@ import { computeSearchIndexHealth, configureSemanticBackend, makeStubBackend } f
 import { markSearchIndexDirtyPostgres, markSearchIndexDirtySqlite, parkSearchIndexDirtyScope } from "../server/stores/search-index-dirty-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = TEST_POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is not set";
 const NOW = new Date("2026-11-29T12:00:00.000Z");
 const FIVE_MINUTES_AGO = "2026-11-29T11:55:00.000Z";
@@ -39,7 +40,7 @@ async function assertReadout(
     assert.deepEqual(await health(), { kind: "catching_up" });
 
     await writeProgress(TWO_HOURS_AGO);
-    assert.deepEqual(await health(), { connector_ids: [], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 0 });
+    assert.deepEqual(await health(), { connector_ids: [], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 0, source_failures: [] });
 
     await clearProgress();
     // A group that is only waiting its turn is catching up, not behind.
@@ -47,7 +48,7 @@ async function assertReadout(
     assert.deepEqual(await health(), { kind: "catching_up" });
 
     await park();
-    assert.deepEqual(await health(), { connector_ids: ["slack"], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 1 });
+    assert.deepEqual(await health(), { connector_ids: ["slack"], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 1, source_failures: [{ connector_id: "slack", last_reason: null, parked: true }] });
   } finally {
     configureSemanticBackend(null);
   }

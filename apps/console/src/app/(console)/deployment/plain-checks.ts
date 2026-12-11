@@ -6,6 +6,7 @@ import type {
   ReadinessStatus,
 } from "../components/deployment-readiness-rows.ts"
 export interface PlainCheck {
+  id?: string
   name: string
   sentence: string
   status: ReadinessStatus
@@ -17,22 +18,30 @@ function joinNames(names: readonly string[]): string {
   return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
 }
 
-const groups = (n: number) => `${n} ${n === 1 ? "group" : "groups"}`
-
-/** What the owner can act on: how many groups failed or are parked, why, and in which sources. */
-function stuckGroupsSentence(health: { behind_sources: readonly string[]; failed_groups?: number; last_reason?: string | null; parked_groups?: number }): string | null {
-  const failed = health.failed_groups ?? 0
-  const parked = health.parked_groups ?? 0
-  if (failed + parked === 0) return null
-  const sources = health.behind_sources.length > 0 ? ` (sources: ${joinNames(health.behind_sources)})` : ""
-  const parts: string[] = []
-  if (failed > 0) {
-    parts.push(`${groups(failed)} could not be indexed${sources}.${health.last_reason ? ` Last reason: ${health.last_reason}.` : ""}`)
+function storageChecks(inputs: ServerInputs): PlainCheck[] {
+  const health = inputs.vectorIndexHealth
+  if (health?.kind === "behind") {
+    if (health.source_failures?.length) {
+      return health.source_failures.map((source) => ({
+        id: `index:${source.connector_id}`,
+        name: source.name,
+        status: "warn",
+        sentence: source.reason
+          ? `Search could not index recent records. ${source.reason.charAt(0).toUpperCase()}${source.reason.slice(1)}.`
+          : "Search is missing recent records. DataConnect could not check why.",
+      }))
+    }
+    if ((health.failed_groups ?? 0) + (health.parked_groups ?? 0) > 0) {
+      const names = health.behind_sources.length ? health.behind_sources : ["Storage"]
+      return names.map((name) => ({
+        id: `index:${name}`,
+        name,
+        status: "warn",
+        sentence: "Search is missing recent records. DataConnect could not check why.",
+      }))
+    }
   }
-  if (parked > 0) {
-    parts.push(`${groups(parked)} ${parked === 1 ? "is" : "are"} parked and will not be indexed until resumed${failed > 0 ? "" : sources}.`)
-  }
-  return parts.join(" ")
+  return [storageCheck(inputs)]
 }
 
 function storageCheck(inputs: ServerInputs): PlainCheck {
@@ -48,8 +57,6 @@ function storageCheck(inputs: ServerInputs): PlainCheck {
           sentence: "Search is catching up on new records. Nothing to do.",
         }
       case "behind": {
-        const stuck = stuckGroupsSentence(health)
-        if (stuck) return { name: "Storage", status: "warn", sentence: stuck }
         // Naming the sources is what the owner can act on; a stopped
         // rebuild is the one cause a restart really fixes.
         return health.behind_sources.length > 0
@@ -159,7 +166,7 @@ export function plainServerChecks(
         ? { action: desktop ? "Open remote access" : "Change the address where DataConnect is installed.", ...(desktop ? { href: "/settings/remote-access" } : {}) }
         : {}),
     },
-    storageCheck(inputs),
+    ...storageChecks(inputs),
     {
       name: "Search",
       status: searchStatus,

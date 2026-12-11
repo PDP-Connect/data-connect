@@ -15,7 +15,7 @@ test("Connect uses the complete app list and warns before copying a private addr
   assert.match(read("./load-connect.ts"), /loadApps/);
   const source = read("./connect-page.tsx");
   // First-answer brief B: assistant-specific address gating replaces the shared address group.
-  assert.ok(source.indexOf("assistantNeedsAddress(assistant.id, origin)") < source.indexOf('label="Server address"'));
+  assert.ok(source.indexOf("assistantNeedsAddressKind(assistant.id, serverAddress.kind)") < source.indexOf('label="Server address"'));
   assert.doesNotMatch(source, /<details|AppAccessList/);
   assert.match(source, /Waiting for/);
 });
@@ -26,9 +26,20 @@ test("copy-paste setup uses the public origin and never an owner credential", as
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { ConnectView } = await import("./connect-page.tsx");
   const html = renderToStaticMarkup(
-    React.createElement(ConnectView, { origin: "https://public.example", apps: [], appId: "claude-code" }),
+    React.createElement(ConnectView, { serverAddress: { kind: "public", address: "https://public.example", mcpUrl: "https://public.example/mcp" }, apps: [], appId: "claude-code" }),
   );
   assert.match(html, /https:\/\/public.example/);
   assert.doesNotMatch(html, /Bearer|owner_token|Authorization|sk-live/i);
-  assert.match(read("./load-connect.ts"), /origin = await getReferencePublicOrigin\(\)/);
+  assert.match(read("./load-connect.ts"), /loadServerAddress\(\)/);
+  assert.doesNotMatch(read("./load-connect.ts") + read("./technical/page.tsx"), /getReferencePublicOrigin/);
+});
+
+test("technical connection details explain scoped access and fold owner credentials", () => {
+  const source = read("./technical/page.tsx");
+  const connections = source.indexOf('<Section title="Connection details">');
+  assert.ok(connections >= 0);
+  const details = source.slice(source.lastIndexOf("<details", connections), source.indexOf("</details>", connections));
+  assert.ok(details.includes("Technical details"));
+  assert.ok(details.includes("That flow returns a scoped client token, never the owner bearer."));
+  assert.ok(details.includes('<Section title="Owner credentials">'));
 });

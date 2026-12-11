@@ -10,9 +10,9 @@ import { recordOrderHref } from "./record-order-url.ts";
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const ROUTE_READS_ORDER = /readRecordOrder\(resolvedSearchParams\.order\)/;
 const QUERY_RECORDS_RECEIVES_ORDER = /order,\s*\n\s*\}\)/;
-const ACCESSIBLE_SELECT = /aria-label="sort records"/;
-const NEWEST_OPTION = /<option value="desc">Newest first<\/option>/;
-const OLDEST_OPTION = /<option value="asc">Oldest first<\/option>/;
+const SORT_PILL = /<FilterPill\s+label="Sort"/;
+const NEWEST_OPTION = /"Newest first"/;
+const OLDEST_OPTION = /"Oldest first"/;
 const WRITES_ORDER_PARAMETER = /params\.set\("order", order\)/;
 
 test("changing record order keeps column and field-filter choices and starts at the first page", () => {
@@ -31,17 +31,16 @@ test("changing record order keeps column and field-filter choices and starts at 
 
 test("the kind page exposes newest-first and oldest-first through the existing order query", async () => {
   const page = await readFile(`${HERE}page.tsx`, "utf8");
-  const select = await readFile(`${HERE}record-order-select.tsx`, "utf8");
   const orderUrl = await readFile(`${HERE}record-order-url.ts`, "utf8");
 
-  // data-pages.md, decision 2: the select drives the existing order parameter.
+  // data-pages.md, decision 2: the sort pill drives the existing order parameter.
   assert.match(page, ROUTE_READS_ORDER);
   // data-pages.md, decision 2: the route passes that order to the existing query.
   assert.match(page, QUERY_RECORDS_RECEIVES_ORDER);
   // data-pages.md, decision 2: the order control is accessible and offers both directions.
-  assert.match(select, ACCESSIBLE_SELECT);
-  assert.match(select, NEWEST_OPTION);
-  assert.match(select, OLDEST_OPTION);
+  assert.match(page, SORT_PILL);
+  assert.match(page, NEWEST_OPTION);
+  assert.match(page, OLDEST_OPTION);
   // data-pages.md, decision 2: order changes write the existing URL parameter.
   assert.match(orderUrl, WRITES_ORDER_PARAMETER);
 });

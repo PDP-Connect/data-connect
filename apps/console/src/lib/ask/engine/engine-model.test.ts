@@ -403,3 +403,13 @@ test("the settings read at the start of each turn win over the harness's", async
 	}
 	assert.equal(seen[0]?.temperature, 0.9);
 });
+
+test("context limit errors carry a closed code before and during streaming", async () => {
+	const error = () => Object.assign(new Error("PRIVATE"), { code: "context-length-exceeded" });
+	const before = await run(async () => { throw error(); });
+	const during = await run(async () => (async function* () { throw error(); })());
+	for (const events of [before, during]) {
+		assert.equal(events[0]?.type, "error");
+		assert.equal(events[0]?.type === "error" && events[0].code, "context-length-exceeded");
+	}
+});

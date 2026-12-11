@@ -46,8 +46,9 @@ import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summ
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-07-17T00:00:00.000Z";
 const POLLUTER_CONNECTOR_ID = "https://test.pdpp.dev/connectors/fold-scope-polluter";
 const POLLUTER_INSTANCE_ID = "cin_fold_scope_polluter";

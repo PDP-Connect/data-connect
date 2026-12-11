@@ -25,8 +25,9 @@ import {
 } from "../../server/stores/connector-instance-store.ts";
 import { TEST_RS_INTROSPECTION_CREDENTIALS } from "../helpers/introspection-test-credentials.ts";
 import { writePr89CaseOutput } from "./pr89-case-output.ts";
+import { configuredPostgresTestUrl } from "../helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const CONNECTOR_KEY = "pr89-spotify-source-case2";
 const INSTANCE_A = "pr89-case2-account-a";
 const INSTANCE_B = "pr89-case2-account-b";

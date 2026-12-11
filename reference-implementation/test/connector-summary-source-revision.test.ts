@@ -28,13 +28,14 @@ import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/post
 import { ingestRecord, recordCurrentGenerationUndeclaredWrite } from "../server/records.ts";
 import { createPostgresSchedulerStore, createSqliteSchedulerStore } from "../server/stores/scheduler-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const OWNER = "owner_local";
 const NOW = "2026-08-11T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/source-revision";
 const STREAM = "messages";
 const MAX_SOURCE_REVISION = "9223372036854775807";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const LIVE_WRITER_FIXTURE = new URL("./fixtures/summary-source-revision-live-writer.mjs", import.meta.url);
 const FAILURE_FIXTURE = new URL("./fixtures/summary-evidence-failure-publication-fixture.mjs", import.meta.url);
 

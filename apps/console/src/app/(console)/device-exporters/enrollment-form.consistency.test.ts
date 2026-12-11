@@ -113,7 +113,7 @@ test("re-enrollment errors use plain copy and fold server text into Details", as
   const src = await read(REENROLL_PATH);
   // RAISE-RULES.md #4: raw server error text stays inside a folded Details section.
   assert.match(src, /Could not make a new setup code\. Try again\./);
-  assert.match(src, /<SupportCopy details=\{state.message\}/);
+  assert.match(src, /<SupportCopy kind="action_failed"/);
 });
 
 const RUNBOOK_CROSS_REF = /docs\/operator\/local-collector-runbook\.md/;

@@ -28,6 +28,7 @@ import {
   createSqliteConnectorInstanceStore,
   makeDefaultAccountConnectorInstanceId,
 } from "../server/stores/connector-instance-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-09-28T12:00:00.000Z";
 const LATER = "2026-09-28T12:01:00.000Z";
@@ -274,9 +275,9 @@ test("SQLite deleteConnection leaves no per-connection rows for a re-created def
 });
 
 test("Postgres deleteConnection leaves no per-connection rows for a re-created default-account id (skipped: PDPP_TEST_POSTGRES_URL unset)", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "PDPP_TEST_POSTGRES_URL is required for this test");
   const ids = [TARGET_ID, SIBLING_ID];
   const cleanup = async () => {

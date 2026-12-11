@@ -22,6 +22,7 @@ import { startServer as startServerUntyped } from "../server/index.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { readShippedManifests } from "./helpers/shipped-manifests.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // Provider-app-config values are sealed at rest through this operator-held key.
 process.env.PDPP_CREDENTIAL_ENCRYPTION_KEY ??= "test saved-provider-app-config credential encryption key";
@@ -101,7 +102,7 @@ function setupPlan(row: Record<string, unknown>): Record<string, unknown> {
 test("connector templates use the Google sign-in details saved in Settings, not process env alone", async () => {
   const leaked = Object.keys(process.env).filter((key) => key.startsWith("GOOGLE_"));
   assert.deepEqual(leaked, [], `no GOOGLE_* env vars may be set: found ${leaked.join(", ")}`);
-  const postgresUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const postgresUrl = configuredPostgresTestUrl;
   if (process.env.PDPP_TEST_PROFILE === "postgres") {
     assert.ok(postgresUrl, "PostgreSQL test profile requires a dedicated database");
   }

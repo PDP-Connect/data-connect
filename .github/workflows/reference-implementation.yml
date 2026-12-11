@@ -115,10 +115,15 @@ jobs:
 
           reference_impacting=false
           while IFS= read -r path; do
+            # Inputs and outputs of reference-implementation/scripts/generate-hosted-ui-tokens.ts
+            # outside reference-implementation/ must also select its token tests.
             case "$path" in
               .github/workflows/reference-implementation.yml|\
               package.json|\
               package-lock.json|\
+              apps/console/src/styles/ink-carbon.css|\
+              apps/console/src/styles/grammar-tokens.css|\
+              public/desktop-ui-tokens.generated.css|\
               scripts/test-sandbox/*|\
               scripts/test-scratch/*|\
               reference-implementation/*|reference-implementation/**)

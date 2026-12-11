@@ -23,6 +23,7 @@ import { reconcileDirtyConnectorSummaryEvidence } from "../server/connector-summ
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { invalidateConnectorSummariesCache, listConnectorSummaries } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-07-17T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/failure-persistence-pg";
@@ -48,7 +49,7 @@ const MANIFEST = {
   version: "1.0.0",
 };
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 async function seedConnector() {
   await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [CONNECTOR_ID]);

@@ -18,6 +18,7 @@ import {
   queryRecords as queryRecordsUntyped,
 } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type ManifestLike = Record<string, unknown>;
 
@@ -75,7 +76,7 @@ const getRecordFieldWindow = getRecordFieldWindowUntyped as (
   params: Record<string, unknown>
 ) => Promise<FieldWindowResult>;
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const POSTGRES_EVENT_TIME_EXPR = /record_json->>'event-time'/;
 const POSTGRES_FILTER_DOT_EXPR = /record_json->>'filter\.key'/;
 const POSTGRES_QUOTED_EXPR = /record_json->>'say"when'/;

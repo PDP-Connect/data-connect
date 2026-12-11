@@ -4,15 +4,20 @@ import { TechnicalPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx";
 import { getProductIdentity } from "../../lib/product-identity.ts";
+import { desktopRestartOffer } from "../desktop-restart.ts";
 import { RemoteAccessSetting } from "../remote-access-setting.tsx";
+import { isManagedDesktopHost } from "../settings-host.ts";
 import { settingsTrail } from "../settings-trail.ts"
-export default async function SettingsTechnicalPage() {
+import { technicalPasswordNote } from "./technical-words.ts";
+
+export default function SettingsTechnicalPage() {
   const identity = getProductIdentity();
+  const desktop = isManagedDesktopHost(null);
   return <RecordroomShellWithPalette>
-    <TechnicalPage title="Settings technical details" trail={settingsTrail("Settings technical details")}>
-      <RowGroup label="This computer"><RemoteAccessSetting appVersion={identity.version} technical /></RowGroup>
-      <RowGroup label="Password"><p>Environment passwords come from DATACONNECT_OWNER_PASSWORD or PDPP_OWNER_PASSWORD. Change them where DataConnect starts, then restart it.</p></RowGroup>
-      <RowGroup label="About"><Row name={`Build · ${identity.build}`} /><Row name={`Protocol · ${identity.protocolName}`} /></RowGroup>
+    <TechnicalPage intro="Facts about this installation, for whoever is helping you with a problem." title="Technical details for Settings" trail={settingsTrail("Technical details")}>
+      <RowGroup label="Remote access"><RemoteAccessSetting appVersion={identity.version} restart={desktopRestartOffer()} technical /></RowGroup>
+      <RowGroup label="Password"><p>{technicalPasswordNote(desktop)}</p></RowGroup>
+      <RowGroup label="Versions"><Row name="DataConnect" second={identity.version} /><Row name={identity.protocolName} second="Protocol" /></RowGroup>
     </TechnicalPage>
   </RecordroomShellWithPalette>;
 }

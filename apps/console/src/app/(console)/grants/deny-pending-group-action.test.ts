@@ -13,12 +13,13 @@ mock.module("../lib/operator-approvals.ts", { namedExports: { denyPendingApprova
 } } });
 test("duplicate pending entries are denied once; distinct kinds remain distinct", async () => {
   const { denyPendingGroupAction } = await import("./deny-pending-group-action.ts");
+  const approvalId = "appr_0123456789abcdef";
   const form = new FormData();
   form.set("deny_confirmation", "yes");
   form.set("requests", JSON.stringify([
-    { kind: "consent", approvalId: "same" }, { kind: "consent", approvalId: "same" },
-    { kind: "owner_device", approvalId: "same" },
+    { kind: "consent", approvalId }, { kind: "consent", approvalId },
+    { kind: "owner_device", approvalId },
   ]));
-  await assert.rejects(() => denyPendingGroupAction(form), (err: unknown) => err instanceof Redirect && err.target === "/grants");
+  await assert.rejects(() => denyPendingGroupAction(form), (err: unknown) => err instanceof Redirect && err.target === `/grants?refused_request=${approvalId}`);
   assert.equal(calls.length, 2);
 });

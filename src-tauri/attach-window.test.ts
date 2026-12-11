@@ -24,7 +24,7 @@ const REFUSED_PAGE = "Command attach_with_pairing_code not allowed by ACL"
 async function openWindow(
   inspections: Scripted[],
   attachError?: string,
-  options: { bridge?: boolean; refuse?: string } = {}
+  options: { bridge?: boolean; refuse?: string; preview?: (input: string) => { origin?: string; error?: string } } = {}
 ) {
   // `policy.refuse` can change after the window loaded, as it does when the
   // window's page navigates away from the app.
@@ -38,7 +38,7 @@ async function openWindow(
         calls.push({ command, args })
         if (policy.refuse) throw policy.refuse
         if (command === "attach_window_view") return { input: "" }
-        if (command === "preview_attach_target") return null
+        if (command === "preview_attach_target") return options.preview?.(String(args.input)) ?? null
         if (command === "inspect_server") return queue.shift()
         if (command === "attach_with_pairing_code") {
           if (attachError) throw attachError
@@ -64,6 +64,7 @@ async function openWindow(
     policy,
     text: (id: string) => $(id).textContent ?? "",
     visible,
+    hidden: (id: string) => $(id).hidden,
     disabled: (id: string) => $<HTMLButtonElement>(id).disabled,
     async type(input: HTMLInputElement, value: string) {
       input.value = value
@@ -92,6 +93,33 @@ async function openWindow(
 
 const serverA = { origin: "https://a.example.test", serverId: "id-a", serverKey: "key-a", matchesLink: true }
 const serverB = { origin: "https://b.example.test", serverId: "id-b", serverKey: "key-b", matchesLink: true }
+
+it("shows the normalized server address only when there is one and preserves validation feedback", async () => {
+  const error = "Use an http:// or https:// address."
+  const page = await openWindow([], undefined, {
+    preview: input => {
+      if (input === "") return {}
+      if (input === "ftp://a.example.test") return { error }
+      return { origin: serverA.origin }
+    },
+  })
+  expect(page.hidden("target")).toBe(true)
+  expect(page.text("target")).toBe("")
+
+  await page.type(page.server, "a.example.test")
+  expect(page.hidden("target")).toBe(false)
+  expect(page.text("target")).toBe("Server: https://a.example.test")
+
+  await page.type(page.server, "ftp://a.example.test")
+  expect(page.hidden("target")).toBe(true)
+  expect(page.hidden("target-error")).toBe(false)
+  expect(page.text("target-error")).toBe(error)
+
+  await page.type(page.server, "")
+  expect(page.hidden("target")).toBe(true)
+  expect(page.text("target")).toBe("")
+  expect(page.hidden("target-error")).toBe(true)
+})
 
 describe("attach window pairing code", () => {
   it("replacing a pairing link replaces its code before confirmation", async () => {

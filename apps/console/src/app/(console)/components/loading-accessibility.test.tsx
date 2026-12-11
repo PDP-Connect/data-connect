@@ -53,3 +53,9 @@ test("no loading screen exposes an empty list of rows", async () => {
     }
   }
 });
+
+test("Home reserves the page limit when its record count is not known yet", async () => {
+  const { home } = await skeletons();
+  const dom = new JSDOM(renderToStaticMarkup(home));
+  assert.equal(dom.window.document.querySelector('.divide-y')?.children.length, 6);
+});

@@ -126,7 +126,7 @@ const GO_TO_RECORD_SCOPED_RE =
 const GO_TO_RECORD_UNSCOPED_RE =
   /function QueryInput[\s\S]*onSearchRecordId\(jumpId\);[\s\S]*const searchRecordId = useCallback[\s\S]*setDraft\(recordId\);[\s\S]*navigate\(\{ query: recordId, peek: undefined \}\)/;
 const GO_TO_RECORD_FEEDBACK_RE =
-  /recordIdJumpFeedback[\s\S]*No exact record ID matched in this view[\s\S]*No exact ID match in this page/;
+  /recordIdJumpFeedback[\s\S]*No exact record ID match[\s\S]*No exact ID match in this page/;
 const FULL_STREAM_WHOLE_STREAM_NOTE_RE =
   /The full list opens the whole kind; text search, date range, and local filters stay in Explore/;
 const HEADER_FULL_LIST_DETAILS_RE =
@@ -150,10 +150,10 @@ const RAW_JSON_DISCLOSURE_RE =
   /<details className="rr-x-raw rr-x-inspector-details">[\s\S]*<summary>Details<\/summary>[\s\S]*<summary>Raw JSON<\/summary>[\s\S]*<pre>\{record\.bodyJson\}<\/pre>/;
 const INSPECTOR_OPEN_FULL_RECORD_TOP_RE = /<SheetHead>[\s\S]*recordHref \? <a href=\{recordHref\}>Open full record →<\/a>/;
 const CANVAS_RECORD_HREF_RE = /recordHref=\{!feedStateOnly && data\.peek \? buildRecordDetailHref\(recordsBasePath, data\.peek\) : null\}/;
-const CANVAS_COUNT_LINE_RE = /<FeedStatusLine exactCountIsCurrent=\{exactCountIsCurrent\} exactTotal=\{exactTotal\} visibleCount=\{visibleFeed\.length\} \/>/;
+const CANVAS_COUNT_LINE_RE = /<ExploreScopeLine[\s\S]*countLine=\{exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleFeed\.length \}\) : null\}/;
 const CANVAS_NO_OLD_VIEWS_COUNT_RE = /<div className="rr-x-views"|<span className="rr-x-views__name">/;
 const CANVAS_COUNT_HELPER_CALL_RE =
-  /exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleCount \}\)/;
+  /exactCountIsCurrent && exactTotal !== null \? exploreCountLine\(\{ exactTotal, pageCount: visibleFeed\.length \}\)/;
 
 // ─── Slice 4: manifest-authored presentation — honest generic fallback ───────
 // The generic kind must render the HONEST key/value card, not `() => null` (the
@@ -362,9 +362,10 @@ test("Slice 4: the assembler reads declared ROLES from field_capabilities[].role
 test("Explore row titles use the human title rule and keep one context line", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
   assert.ok(row.includes("href={`/sources/"));
-  assert.ok(row.includes("second={exploreRecordSecond(entry)}"));
+  assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
+  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 
@@ -478,7 +479,8 @@ test("honesty-copy: the raw error for sibling warnings is preserved as server-si
 // message-order-2.md: the shared row now opens the record on every screen.
 test("Explore rows use Today's relative time and amount presentation", async () => {
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(row.includes("formatRelative(new Date(entry.displayAt), now)"));
+  assert.ok(row.includes("recordTimeValue(entry)"));
+  assert.ok(row.includes("formatRelative(new Date(displayAt), now)"));
   assert.ok(row.includes("rr-g-record-figure"));
   assert.ok(row.includes("entry.preview.amount"));
 });
@@ -488,9 +490,10 @@ test("Explore rows use Today's relative time and amount presentation", async () 
 test("Explore desktop row opens the record and the full record link is at the top of the inspector", async () => {
   const src = await readFile(EXPLORE_CANVAS_FILE, "utf8");
   const row = await readFile(`${HERE}../components/record-row.tsx`, "utf8");
-  assert.ok(src.includes("return <RecordRow entry={entry} now={useExploreNow()} />"));
+  assert.ok(src.includes("return <RecordRow account={account} entry={entry} hideKind={kindChosen} now={useExploreNow()} />"));
   assert.ok(row.includes("href={`/sources/"));
-  assert.ok(row.includes("second={exploreRecordSecond(entry)}"));
+  assert.ok(row.includes("const second = detail ?? exploreRecordSecond(entry, {"));
+  assert.ok(row.includes('<span className="rr-g-record-second" title={second}>{second}</span>'));
   assert.ok(!src.includes("<summary>Details</summary>"));
 });
 

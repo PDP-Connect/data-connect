@@ -26,6 +26,7 @@ import {
   createPostgresConnectorDetailGapStore,
   createSqliteConnectorDetailGapStore,
 } from "../server/stores/connector-detail-gap-store.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 type Store = ReturnType<typeof createSqliteConnectorDetailGapStore>;
 
@@ -40,7 +41,7 @@ function uniqueConnectorId(prefix: string): string {
   return `${prefix}_${Date.now()}_${sequence}`;
 }
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL as string;
+const POSTGRES_URL = configuredPostgresTestUrl as string;
 
 const BACKENDS: readonly { readonly name: string; readonly run: (fn: (ctx: Ctx) => Promise<void>) => Promise<void> }[] =
   [

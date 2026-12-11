@@ -300,11 +300,14 @@ async function runShoot() {
   const themes = (flags.get("theme") ?? ["light", "dark"]) as Theme[]
   if (sizes.some(size => !(size in SIZES))) fail("usage", `Unknown size in ${sizes.join(",")}`, "Use --size phone,desktop")
   if (themes.some(theme => theme !== "light" && theme !== "dark")) fail("usage", `Unknown theme in ${themes.join(",")}`, "Use --theme light,dark")
+  const deviceScaleFactor = Number(flag("device-scale") ?? 1)
+  if (!Number.isFinite(deviceScaleFactor) || deviceScaleFactor <= 0) fail("usage", "Device scale must be positive", "Use --device-scale 2")
   const out = resolve(flag("out") ?? DEFAULT_OUT)
   const result = await shoot({
     chromium: findChromium(),
     codeRev: codeRev(root),
     codeRoot: root,
+    deviceScaleFactor,
     dialsFor,
     jobs: Number(flag("jobs") ?? 2),
     loading: flags.has("loading"),
@@ -318,13 +321,14 @@ async function runShoot() {
     themes,
   })
   const findings = result.records.reduce((n, r) => n + r.checks.length, 0)
+  const failedScenes = new Set(result.failures.map(failure => failure.scene)).size
   emit(
     { failures: result.failures, findings, manifest: result.manifest, shots: result.records.length },
-    () => `${result.records.length} shots, ${findings} findings, ${result.failures.length} failed scenes\n${result.manifest}`
+    () => `${result.records.length} shots, ${findings} findings, ${failedScenes} failed scenes\n${result.manifest}`
   )
   if (result.failures.length) {
     const [first] = result.failures
-    fail(first.code === "environment" ? "environment" : "scene", `${result.failures.length} scene(s) failed; first: ${first.scene}: ${first.message}`, first.hint)
+    fail(first.code === "environment" ? "environment" : "scene", `${failedScenes} scene(s) failed; first: ${first.scene}: ${first.message}`, first.hint)
   }
 }
 
@@ -341,7 +345,8 @@ function check() {
   const byRule: Record<string, number> = {}
   for (const finding of findings) byRule[finding.rule] = (byRule[finding.rule] ?? 0) + 1
   emit({ byRule, failures: manifest.failures, findings }, () =>
-    [`${findings.length} findings`, ...Object.entries(byRule).map(([rule, n]) => `  ${rule}: ${n}`)].join("\n")
+    [`${findings.length} findings`, ...Object.entries(byRule).map(([rule, n]) => `  ${rule}: ${n}`),
+      ...manifest.failures.map(failure => `  FAILED ${failure.scene}: ${failure.message}`)].join("\n")
   )
   process.exit(findings.length || manifest.failures.length ? EXIT.findings : EXIT.ok)
 }
@@ -357,7 +362,7 @@ async function serve() {
   try {
     await runOwnedHarness(
       async ({ root: scratch, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-        const stack = await startStack({ deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
+        const stack = await startStack({ advertisedOrigin: scene.advertisedOrigin, catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
         const owner = await browser.newContext()
         await signIn(owner, stack)
         const seeded = await seedScene(scene, stack, owner)
@@ -448,7 +453,7 @@ async function facts() {
   try {
     await runOwnedHarness(
       async ({ root: scratch, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
-        const stack = await startStack({ deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
+        const stack = await startStack({ advertisedOrigin: scene.advertisedOrigin, catalogueWithdrawn: scene.catalogueWithdrawn, localDesktop: scene.localDesktop, deployedImage: scene.image === "deployed", dials: dialsFor(scene), launch, root: scratch, signal }, root)
         try {
           const owner = await browser.newContext()
           await signIn(owner, stack)

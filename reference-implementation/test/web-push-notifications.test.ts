@@ -38,6 +38,7 @@ import {
   shouldFanoutAssistanceProgress,
   WEB_PUSH_SEND_TIMEOUT_MS,
 } from "../server/web-push-notifications.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // `web-push` (the npm package) has no bundled types and no `@types/web-push`
 // is installed. Declared here, test-file-local, covering only the members
@@ -1226,10 +1227,10 @@ test("SQLite WebPushSubscriptionStore persists owner-scoped subscription state",
 });
 
 test("Postgres WebPushSubscriptionStore conforms when PDPP_TEST_POSTGRES_URL is set", {
-  skip: !process.env.PDPP_TEST_POSTGRES_URL,
+  skip: !configuredPostgresTestUrl,
 }, async () => {
   const endpointPattern = "https://push.example.invalid/sub/postgres-%";
-  const databaseUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const databaseUrl = configuredPostgresTestUrl;
   assert.ok(databaseUrl, "Postgres conformance test requires PDPP_TEST_POSTGRES_URL");
   await initPostgresStorage({ backend: "postgres", databaseUrl });
   try {

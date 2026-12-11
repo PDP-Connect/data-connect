@@ -164,9 +164,9 @@ export function resolveReferenceTopology({
   // the AS/RS's own protocol-critical `resource_metadata`/issuer URLs. Letting
   // the placeholder leak into those meant an operator who never set
   // PDPP_REFERENCE_ORIGIN (or whose deploy artifact stopped baking a stale
-  // one) still got a boot-time-fixed wrong port baked into `explicitResource`,
-  // silently overriding the correct per-request Host-header derivation that
-  // `resolvePublicUrl` already falls back to when no explicit value exists.
+  // one) still got a boot-time-fixed wrong port baked into the resource address,
+  // silently overriding the bound loopback listener that
+  // `resolveTrustedResourceBase` falls back to when no explicit value exists.
   // Only an EXPLICITLY configured origin (requestOrigin/referenceOrigin/env)
   // is trustworthy enough to become the AS/RS's own advertised base; the bare
   // placeholder is not.

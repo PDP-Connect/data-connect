@@ -15,8 +15,9 @@ import {
   postgresQuery,
 } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 const RE_CHECK_CONSTRAINT_FAILED = /CHECK constraint failed/;
 const RE_ACCEPTED_COMPLETE_CHECK = /device_ingest_batch_outcomes_accepted_complete_check/;

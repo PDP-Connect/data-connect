@@ -36,6 +36,7 @@ const EXTENSION_MIME_MAP: readonly [string, string][] = [
   [".gif", "image/gif"],
   [".bmp", "image/bmp"],
   [".webp", "image/webp"],
+  [".avif", "image/avif"],
   [".heic", "image/heic"],
   [".heif", "image/heif"],
   [".mp4", "video/mp4"],

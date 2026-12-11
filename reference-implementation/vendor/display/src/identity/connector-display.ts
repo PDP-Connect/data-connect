@@ -79,11 +79,11 @@ export function formatConnectionDisplayName(
 ): string {
   const connectorKey = normalizeText(connectorId).toLowerCase();
   const rawSavedName = normalizeText(connectionName) || null;
-  const manifestName = normalizeText(connectorDisplayName) || null;
+  const manifestName = stripConnectorPackageSuffix(normalizeText(connectorDisplayName)) || null;
   const savedNameIsConnectorKey = rawSavedName !== null && rawSavedName.toLowerCase() === connectorKey;
   // A "legacy" placeholder, a `local-device:` binding id or a registry URL is
   // also not a name a person gave this connection.
-  const savedName = savedNameIsConnectorKey ? null : displayNameCandidate(rawSavedName);
+  const savedName = savedNameIsConnectorKey || !rawSavedName || isLegacyConnectorLabel(rawSavedName) || rawSavedName.startsWith(LOCAL_DEVICE_PREFIX) || connectorKeyFromUrl(rawSavedName) ? null : rawSavedName;
   return savedName ?? manifestName ?? "this data source";
 }
 
@@ -133,8 +133,12 @@ export function formatSourceWithConnectionForDisplay(source: SourceDisplayInput 
   return connectionId ? `${label} (connection ${connectionId})` : label;
 }
 
+export function stripConnectorPackageSuffix(value: string): string {
+  return value.replace(/\s+\((?:browser sign-in|browser session|live session)\)$/i, "");
+}
+
 function displayNameCandidate(value: string | null | undefined): string | null {
-  const raw = normalizeText(value);
+  const raw = stripConnectorPackageSuffix(normalizeText(value));
   if (!raw || isLegacyConnectorLabel(raw) || raw.startsWith(LOCAL_DEVICE_PREFIX) || connectorKeyFromUrl(raw)) {
     return null;
   }

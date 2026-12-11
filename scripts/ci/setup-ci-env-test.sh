@@ -11,6 +11,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d "${HOME}/.tmp/setup-ci-env-test.XXXXXX")"
 fails=0
+export CI=true
 
 make_tree() { # name -> tree with the script copied in
   mkdir -p "${work}/$1/scripts/ci"
@@ -38,6 +39,14 @@ expect_refusal root-link "is a symlink to another checkout"
 make_tree workspace-link; mkdir -p "${work}/workspace-link/reference-implementation"
 ln -s "${work}/elsewhere" "${work}/workspace-link/reference-implementation/node_modules"
 expect_refusal workspace-link "is a symlink to another checkout"
+
+make_tree local-unprovisioned
+(
+  unset CI
+  expect_refusal local-unprovisioned "dependencies are not provisioned"
+  expect_refusal local-unprovisioned "dependencies are not provisioned" --skip-install
+  [[ "${fails}" -eq 0 ]]
+) || fails=$((fails + 1))
 
 # Cleanup: only the symlinks and files this script made, by exact path.
 unlink "${work}/root-link/node_modules"

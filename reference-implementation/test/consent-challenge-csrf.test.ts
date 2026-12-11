@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import "./helpers/configured-console-origin.ts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -99,15 +100,15 @@ test("password-enabled consent challenges enforce CSRF for browser form media ty
     const modelResponse = await fetch(endpoint, { headers: { cookie: session } });
     assert.equal(modelResponse.status, 200);
     const model = (await modelResponse.json()) as HostedMcpConsentChallengeModel;
-    await t.test("both review surfaces disclose identifiers outside selected fields", async () => {
-      assert.match((model as { recordIdentifiers?: string }).recordIdentifiers ?? "", /Each record also shows its ID, its kind and which source it came from, even when you hide fields\./);
+    await t.test("both pickers disclose identifiers when choosing fields", async () => {
+      assert.match((model as { recordIdentifiers?: string }).recordIdentifiers ?? "", /Each record also shows its ID, its type and which data source it came from, even when you hide fields\./);
       const fallback = await fetch(`${origin}/oauth/authorize/mcp-package`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "text/html", cookie: session },
         body: JSON.stringify({ ...Object.fromEntries(authorize.searchParams), consent_challenge: challenge }),
       });
       assert.equal(fallback.status, 400);
-      assert.match(await fallback.text(), /Each record also shows its ID, its kind and which source it came from, even when you hide fields\./);
+      assert.match(await fallback.text(), /Each record also shows its ID, its type and which data source it came from, even when you hide fields\./);
     });
     assert.equal((model.client as { nameNotice?: string | null }).nameNotice ?? null, null);
     await t.test("an unnamed app keeps its client identity and explains the missing name", async () => {

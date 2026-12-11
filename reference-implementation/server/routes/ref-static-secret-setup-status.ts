@@ -135,6 +135,7 @@ export interface MountRefStaticSecretSetupStatusContext {
   getLatestRunHistoryForProductByConnectionId?: (
     connectorInstanceId: string
   ) => Promise<ProductRunHistoryRecord | null> | ProductRunHistoryRecord | null;
+  getImportBatchForRun?: (connectionId: string, runId: string) => Promise<AcquisitionBatch | null>;
   getOwnerSubjectId: (req: unknown) => string;
   getProductRunHistoryForConnectionRunId?: (
     connectorInstanceId: string,
@@ -570,14 +571,18 @@ async function readCredentialMetadata(
   return credentialStore.getMetadata(connectorInstanceId);
 }
 
-async function readLatestAcquisitionBatch(
+async function readAcquisitionBatch(
+  ctx: MountRefStaticSecretSetupStatusContext,
   setupKind: ConnectionSetupKind,
   acquisitionStore: AcquisitionBatchStore,
-  connectorInstanceId: string
+  connectorInstanceId: string,
+  runId?: string | null
 ): Promise<AcquisitionBatch | null> {
   if (setupKind !== "manual_upload") {
     return null;
   }
+  const runBatch = runId ? await ctx.getImportBatchForRun?.(connectorInstanceId, runId) : null;
+  if (runBatch) return runBatch;
   const acquisitionBatches = await acquisitionStore.listByConnection(connectorInstanceId, { limit: 1 });
   return acquisitionBatches[0] ?? null;
 }
@@ -589,7 +594,7 @@ function projectSetupStatus(
   credentialMeta: CredentialMetadata | null,
   activeRun: SetupStatusRun | null,
   lastRun: SetupStatusRun | null,
-  latestBatch: AcquisitionBatch | null,
+  importBatch: AcquisitionBatch | null,
   setupKind: ConnectionSetupKind
 ) {
   return projectConnectionSetupStatus({
@@ -603,7 +608,7 @@ function projectSetupStatus(
         }
       : null,
     identityFieldName: identityFieldName(manifest),
-    importReceipt: importReceiptFromBatch(latestBatch) ?? importReceiptFromBinding(setupKind, instance.sourceBinding),
+    importReceipt: importReceiptFromBatch(importBatch) ?? importReceiptFromBinding(setupKind, instance.sourceBinding),
     instance: {
       connectorId: ctx.canonicalConnectorKey(instance.connectorId) ?? instance.connectorId,
       connectorInstanceId: instance.connectorInstanceId,
@@ -639,7 +644,13 @@ async function handleRefStaticSecretSetupStatus(
     const requestedRunId = firstQueryValue(req.query?.run_id);
     const { activeRun, lastRun } = await resolveRunEvidence(ctx, store, namespace.connectorInstanceId, requestedRunId);
     const acquisitionStore = ctx.createRequestAcquisitionBatchStore();
-    const latestBatch = await readLatestAcquisitionBatch(setupKind, acquisitionStore, namespace.connectorInstanceId);
+    const importBatch = await readAcquisitionBatch(
+      ctx,
+      setupKind,
+      acquisitionStore,
+      namespace.connectorInstanceId,
+      requestedRunId ?? activeRun?.runId ?? lastRun?.runId
+    );
 
     const status = projectSetupStatus(
       ctx,
@@ -648,7 +659,7 @@ async function handleRefStaticSecretSetupStatus(
       credentialMeta,
       activeRun,
       lastRun,
-      latestBatch,
+      importBatch,
       setupKind
     );
 

@@ -13,11 +13,11 @@ const ENTRY_HREF_RE = /href=\{`\/audit\/\$\{encodeURIComponent\(trace\.trace_id\
 test("activity gives compact filters and all four filter fields", async () => {
   const src = await readFile(PAGE, "utf8");
   // DIRECTION.md §The frame and the menu: keep the page's existing address and query behavior.
-  assert.ok(src.includes("function FilterPopover"));
-  assert.ok(src.includes('name="q"'));
-  assert.ok(src.includes('name="status"'));
-  assert.ok(src.includes('name="client_id"'));
-  assert.ok(src.includes('name="provider_id"'));
+  assert.ok(src.includes("<FilterLine"));
+  assert.ok(src.includes('name: "q"'));
+  assert.ok(src.includes('name: "status"'));
+  assert.ok(src.includes('name: "client_id"'));
+  assert.ok(src.includes('name: "provider_id"'));
 });
 
 test("a row opens its entry page at every width, with peek kept at xl", async () => {
@@ -31,7 +31,7 @@ test("activity uses the requested sentence and keeps technical row facts folded"
   const src = await readFile(PAGE, "utf8");
   // DIRECTION.md §What the look is for: few words, with technical detail folded away.
   assert.ok(src.includes("What apps read and when."));
-  assert.ok(src.includes('<summary className="cursor-pointer">Details</summary>'));
+  assert.ok(src.includes('<summary className="cursor-pointer">Technical event data</summary>'));
 });
 
 test("the Activity entry names disclosed source, kind and count when present", async () => {
@@ -55,4 +55,9 @@ test("desktop peek shows the entry facts and links to its full entry", async () 
   assert.ok(peek.includes("Full entry →"));
   assert.ok(!peek.includes("<details>"));
   assert.equal((peek.match(/href=\{detailHref\}/g) ?? []).length, 1);
+});
+
+test("activity details do not add a second breadcrumb with a loose separator", async () => {
+  const src = await readFile(ENTRY_PAGE, "utf8");
+  assert.doesNotMatch(src, /<span aria-hidden="true" style=\{\{ margin: "0 calc\(var\(--spacing\) \* 2\)" \}\}>/);
 });

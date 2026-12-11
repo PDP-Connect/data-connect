@@ -2,15 +2,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatRelative } from "@pdpp/display";
+import { clockLabel, personDate, personDay, personOffsetAt, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { isOwnerRecordKind } from "../lib/source-record-label.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
 import { appSourceName, UNKNOWN_APP_NAME } from "./app-access.ts";
 
+export function appServiceLabel(name: string, accountCount: number): string {
+  return accountCount > 1 ? `${name} (${accountCount} accounts)` : name;
+}
+
 /** The kinds of record one source row lets the app read, as the app's own page lists them. */
 export function appAccessKinds(row: AppAccess["sourceAccess"][number]): string[] {
   return row.kindNames ?? row.kinds.filter((kind) => isOwnerRecordKind(kind, row.source.connector_id ?? "")).map((kind) => sourceRecordLabel(kind));
+}
+
+/** A short description of the kinds a source allows, shared by Home and Apps. */
+export function appAccessKindLine(row: AppAccess["sourceAccess"][number]): string {
+  const kinds = appAccessKinds(row);
+  return kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ");
 }
 
 /** What a reading app can read, in the same words on the list and on its page: "Steam: Your owned games". */
@@ -19,8 +30,7 @@ export function appAccessLines(app: Pick<AppAccess, "sourceAccess">): string[] {
     .filter((row) => row.in_force)
     .map((row) => {
       const name = row.name || appSourceName(row.source) || "Data source";
-      const kinds = appAccessKinds(row);
-      const shown = kinds.length > 5 ? `${kinds.slice(0, 3).join(", ")} and ${kinds.length - 3} more` : kinds.join(", ");
+      const shown = appAccessKindLine(row);
       return shown ? `${name}: ${shown}` : name;
     });
 }
@@ -53,4 +63,41 @@ export function pendingClientLine(client: PendingApprovalClient | null | undefin
   const registered = client?.registered_at ? new Date(client.registered_at) : null;
   const when = registered && !Number.isNaN(registered.getTime()) ? `registered ${formatRelative(registered, now)}` : "";
   return [who, when].filter(Boolean).join(" · ");
+}
+
+export function appReadableSourceCount(count: number): string {
+  if (!count) {
+    return "Data source count unavailable";
+  }
+  return `${count.toLocaleString("en-US")} data source${count === 1 ? "" : "s"}`;
+}
+
+export function appHomeReadingLine(scope: string, lastRead: string | null): string {
+  return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
+}
+
+export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, now = Date.now(), includeYear = true): string {
+  if (expiresAt === null) return "No scheduled end date";
+  if (!Number.isFinite(Date.parse(expiresAt))) return "";
+  const endOffset = personOffsetAt(expiresAt, clock);
+  const nowOffset = personOffsetAt(now, clock);
+  const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, includeYear);
+  return `Ends ${date} at ${clockLabel(expiresAt, endOffset)}`;
+}
+
+/** First live data-source permission that will stop within the coming week. */
+export function appAccessEndingSoon(app: Pick<AppAccess, "state" | "sourceAccess">, clock: PersonClock | null | undefined, now: number): string {
+  if (!clock || app.state !== "reading") return "";
+  const cutoff = now + 7 * 86_400_000;
+  let nearest: string | null = null;
+  let nearestTime = Infinity;
+  for (const source of app.sourceAccess) {
+    if (!source.in_force || !source.expires_at) continue;
+    const end = Date.parse(source.expires_at);
+    if (end > now && end <= cutoff && end < nearestTime) {
+      nearest = source.expires_at;
+      nearestTime = end;
+    }
+  }
+  return nearest ? appAccessEndLine(nearest, clock, now, false) : "";
 }

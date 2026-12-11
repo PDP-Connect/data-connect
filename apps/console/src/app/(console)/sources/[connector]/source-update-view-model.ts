@@ -2,13 +2,13 @@ import { readServerData } from "../../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ConnectorUpdatesRead } from "../updates-ready-model.ts";
+import type { ConnectorUpdatesRead } from "../connector-updates-read.ts";
 import { connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import type { SourceUpdateModel } from "./source-update-section.tsx";
 
 type UpdateRead = () => Promise<ConnectorUpdatesRead>;
 
-/** Build the update shown for this data source from the shared list-page read. */
+/** Build the update shown for this data source from its installed package and related accounts. */
 export async function buildSourceUpdateModel(
   connectorId: string,
   sourceName: string,

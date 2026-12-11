@@ -14,6 +14,6 @@ export function CalendarDateInput({value,defaultValue,onChange,...props}:Props) 
   const display=valid ? personDate(`${iso}T12:00:00Z`,0) : "Choose a date";
   return <span className="group relative inline-flex min-w-0">
     <IcInput {...props} value={value} defaultValue={defaultValue} type="date" onChange={event=>{setChosen(event.currentTarget.value);onChange?.(event);}} />
-    <Text as="span" aria-hidden="true" className={`pointer-events-none absolute inset-y-px right-9 left-3 flex items-center bg-background text-[13px] group-focus-within:invisible ${valid ? "text-foreground" : "text-muted-foreground"}`}>{display}</Text>
+    <Text as="span" aria-hidden="true" className={`rr-g-text-small pointer-events-none absolute inset-y-px right-9 left-3 flex items-center bg-background group-focus-within:invisible ${valid ? "text-foreground" : "text-muted-foreground"}`}>{display}</Text>
   </span>;
 }

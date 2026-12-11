@@ -11,8 +11,9 @@ import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../ser
 import { deleteConnectionRecordRowsPostgres } from "../server/records.ts";
 import { codeToStatus } from "../server/routes/ref-error-status.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 // Arbitrary advisory-lock namespace, unique to this file's scheduling seam.
 const LOCK_KEY = 590_912;
 

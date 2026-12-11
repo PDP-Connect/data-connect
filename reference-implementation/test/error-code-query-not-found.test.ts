@@ -28,6 +28,7 @@ import { closeDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getRecordFieldWindow as getRecordFieldWindowUntyped, ingestRecord } from "../server/records.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // `getRecordFieldWindow`'s `manifest` parameter carries a `null` default value
 // in its untyped JS declaration (server/records.js), which TS infers as the
@@ -47,7 +48,7 @@ type GetRecordFieldWindow = (
 
 const getRecordFieldWindow = getRecordFieldWindowUntyped as GetRecordFieldWindow;
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 const CONNECTOR_ID = "query_not_found_demo";
 const STREAM = "emails";

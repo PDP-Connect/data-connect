@@ -3,8 +3,11 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildOwnerConnectorCatalog } from "../lib/connection-catalog.ts";
+import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../lib/connector-install-presentation.ts";
+import { buildPackageRows } from "../settings/packages/package-rows-model.ts";
 import type { ConnectorInstallSnapshot } from "../lib/connector-install-contract.ts";
-import { buildUpdatesReadyDemo, buildUpdatesReadyModel, formatUpdateResult } from "./updates-ready-model.ts";
+import { buildUpdatesReadyDemo, buildUpdatesReadyModel, readUpdatesReadySafely } from "./updates-ready-model.ts";
 
 function snapshot(connectorIds: readonly string[]): ConnectorInstallSnapshot {
   return {
@@ -32,130 +35,46 @@ function snapshot(connectorIds: readonly string[]): ConnectorInstallSnapshot {
   };
 }
 
-function sourcesByConnector(connectorIds: readonly string[]) {
-  return Object.fromEntries(connectorIds.map((connectorId, index) => [
-    connectorId,
-    [{ displayName: `Data source ${index + 1}` }],
-  ]));
+function read(packages: ConnectorInstallSnapshot, existingConnectionCounts: Record<string, number> = {}) {
+  const lifecycles = buildConnectorInstallLifecycleByConnector(packages.catalog, packages.status);
+  return {
+    catalog: buildOwnerConnectorCatalog([], [], packages.catalog),
+    existingConnectionCounts,
+    lifecycleFor: (entry: { connectorKey: string }) => lifecycles[connectorLookupKey(entry.connectorKey)] ?? null,
+  };
 }
 
-// DIRECTION.md, “Data sources /sources”: one available update counts one kind and uses the singular button label.
-test("one update names its data source and links to its Add page entry", () => {
-  const model = buildUpdatesReadyModel(snapshot(["alpha"]), sourcesByConnector(["alpha"]));
-  assert.ok(model);
-  assert.equal(model.buttonLabel, "Update");
-  assert.equal(model.namesText, "Data source 1");
-  assert.equal(model.seeChangesHref, "/sources/add?source_q=alpha");
+test("counts only packages the Settings table can update", () => {
+  const packages = snapshot(["alpha", "beta", "gamma"]);
+  const [alpha, beta, gamma] = packages.catalog;
+  const catalog = [
+    { ...alpha!, latest: false },
+    { ...beta!, digest: packages.status[1]!.digest },
+    { ...gamma!, bindings: { browser: { available: false } } },
+  ];
+  assert.equal(buildUpdatesReadyModel(read({ ...packages, catalog })), null);
 });
 
-// DIRECTION.md, “Data sources /sources”: two update kinds use Update both and count kinds, not data sources.
-test("two update kinds use the two-kind label and the Add page", () => {
-  const model = buildUpdatesReadyModel(snapshot(["alpha", "beta"]), sourcesByConnector(["alpha", "beta"]));
-  assert.ok(model);
-  assert.equal(model.buttonLabel, "Update both");
-  assert.equal(model.seeChangesHref, "/sources/add");
-  assert.equal(model.kinds.length, 2);
+test("the demo covers singular and plural notice counts", () => {
+  assert.equal(buildUpdatesReadyDemo("update-one").serviceCount, 1);
+  assert.equal(buildUpdatesReadyDemo("update-four").serviceCount, 4);
 });
 
-// DIRECTION.md, “Data sources /sources”: three or more update kinds use Update all.
-test("four update kinds use Update all", () => {
-  const model = buildUpdatesReadyModel(snapshot(["alpha", "beta", "gamma", "delta"]), sourcesByConnector(["alpha", "beta", "gamma", "delta"]));
-  assert.ok(model);
-  assert.equal(model.buttonLabel, "Update all");
-  assert.equal(model.kinds.length, 4);
+test("an incomplete or offline package inventory cannot claim counts", async () => {
+  const packages = read(snapshot(["alpha"]));
+  assert.equal(await readUpdatesReadySafely(async () => ({ ...packages, packageInventoryIncomplete: true })), "unavailable");
+  assert.equal(await readUpdatesReadySafely(async () => ({ ...packages, catalogTransientlyUnavailable: true })), "unavailable");
+  assert.deepEqual(await readUpdatesReadySafely(async () => packages), { serviceCount: 1 });
 });
 
-// DIRECTION.md, “Data sources /sources”: failures are named in plain words, with each data source identified.
-test("update results say which data sources succeeded and failed", () => {
-  assert.equal(
-    formatUpdateResult([
-      { ok: true, sourceNames: ["Calendar"] },
-      { ok: false, sourceNames: ["Mail"] },
-    ]),
-    "Updated data source Calendar. Could not update data source Mail."
-  );
-});
-
-// DIRECTION.md, “Data sources /sources”: demo scenarios cover one, two, four, and one failed update result.
-test("update demos seed each requested count and the finished failure result", () => {
-  assert.equal(buildUpdatesReadyDemo("update-one").model.buttonLabel, "Update");
-  assert.equal(buildUpdatesReadyDemo("update-two").model.buttonLabel, "Update both");
-  assert.equal(buildUpdatesReadyDemo("update-four").model.buttonLabel, "Update all");
-  const finished = buildUpdatesReadyDemo("update-finished-one-failure");
-  assert.equal(finished.model.buttonLabel, "Update both");
-  assert.equal(finished.initialResult, "Updated data source Calendar. Could not update data source Email.");
-});
-
-// Phone walk: seventeen names in one sentence is unreadable; a long list becomes a count.
-test("a long list of data sources reads as a count, a short one keeps the names", () => {
-  const many = Array.from({ length: 17 }, (_, index) => `kind${index}`);
-  const model = buildUpdatesReadyModel(snapshot(many), sourcesByConnector(many));
-  assert.ok(model);
-  assert.equal(model.namesText, "17 data sources");
-  assert.equal(model.buttonLabel, "Update all");
-  const three = buildUpdatesReadyModel(snapshot(["a", "b", "c"]), sourcesByConnector(["a", "b", "c"]));
-  assert.equal(three?.namesText, "Data source 1, Data source 2, and Data source 3");
-});
-
-// Review: the count is of sources, not of distinct labels.
-test("five affected accounts count as five even when two share a name", () => {
-  const model = buildUpdatesReadyModel(snapshot(["a", "b", "c", "d"]), {
-    a: [{ displayName: "Amazon" }, { displayName: "Amazon" }],
-    b: [{ displayName: "Chase" }],
-    c: [{ displayName: "Mail" }],
-    d: [{ displayName: "Photos" }],
+test("the banner counts the same packages as Settings, including unconnected packages", () => {
+  const packages = read(snapshot(["apple-contacts", "unconnected"]), {
+    apple_contacts: 1,
+    "https://registry.pdpp.dev/connectors/apple-contacts": 1,
   });
-  assert.equal(model?.namesText, "5 data sources");
-  assert.deepEqual(model?.names, ["Amazon · account 1", "Amazon · account 2", "Chase", "Mail", "Photos"]);
-});
-
-test("seventeen accounts all named Amazon read as 17 data sources, each listed apart", () => {
-  const model = buildUpdatesReadyModel(snapshot(["a"]), { a: Array.from({ length: 17 }, () => ({ displayName: "Amazon" })) });
-  assert.equal(model?.namesText, "17 data sources");
-  assert.equal(new Set(model?.names).size, 17);
-  assert.equal(model?.names[0], "Amazon · account 1");
-});
-
-test("two accounts with the same name stay apart in the short list", () => {
-  const model = buildUpdatesReadyModel(snapshot(["a"]), { a: [{ displayName: "Amazon" }, { displayName: "Amazon" }] });
-  assert.equal(model?.namesText, "Amazon · account 1 and Amazon · account 2");
-});
-
-// Review: a source with no saved name is still a source. It is counted and listed under
-// a name taken from its service.
-test("counts a source without a saved name", () => {
-  const one = buildUpdatesReadyModel(snapshot(["alpha"]), { alpha: [{ displayName: "" }] });
-  assert.ok(one);
-  assert.equal(one.buttonLabel, "Update");
-  assert.deepEqual(one.names, ["Alpha"]);
-  const four = buildUpdatesReadyModel(snapshot(["a", "b", "c", "d"]), {
-    a: [{ displayName: "" }],
-    b: [{ displayName: "Chase" }],
-    c: [{ displayName: "Mail" }],
-    d: [{ displayName: "Photos" }],
-  });
-  assert.equal(four?.namesText, "4 data sources");
-  assert.equal(four?.names.length, 4);
-});
-
-// Review: a name made up to tell two accounts apart must not equal a name the person gave.
-test("a made-up account suffix does not collide with a name the person gave", () => {
-  const model = buildUpdatesReadyModel(snapshot(["a", "b"]), {
-    a: [{ displayName: "Amazon" }, { displayName: "Amazon" }],
-    b: [{ displayName: "Amazon · account 1" }],
-  });
-  assert.ok(model);
-  assert.equal(model.names.length, 3);
-  assert.equal(new Set(model.names).size, 3);
-  assert.ok(model.names.includes("Amazon · account 1"), "the person's own name is kept");
-});
-
-test("an incomplete account inventory is unavailable even when it contains an update", async () => {
-  const { readUpdatesReadySafely } = await import("./updates-ready-model.ts");
-  const read = { existingSources: { byConnector: sourcesByConnector(["alpha"]), truncated: true }, snapshot: snapshot(["alpha"]) };
-  assert.equal(await readUpdatesReadySafely(async () => read), "unavailable");
-  const complete = await readUpdatesReadySafely(async () => ({ ...read, existingSources: { ...read.existingSources, truncated: false } }));
-  assert.ok(complete && complete !== "unavailable");
-  assert.equal(complete.namesText, "Data source 1");
-  assert.equal(await readUpdatesReadySafely(async () => ({ existingSources: { byConnector: {}, truncated: false }, snapshot: snapshot([]) })), null);
+  const rows = buildPackageRows(packages);
+  assert.equal(rows.find((row) => row.connectorKey === "apple-contacts")?.uninstallBlock, "Can't uninstall while 2 accounts use it.");
+  assert.equal(rows.find((row) => row.connectorKey === "unconnected")?.canUninstall, true);
+  assert.equal(rows.filter((row) => row.canUpdate).length, 2);
+  assert.deepEqual(buildUpdatesReadyModel(packages), { serviceCount: 2 });
 });

@@ -117,6 +117,20 @@ export function buildRecordDetailHref(
   ].join("/");
 }
 
+/**
+ * The record page for a pasted record id, when the whole result set the page has holds exactly one
+ * record with that id (rows hidden by a filter or sitting under Upcoming count). With none or
+ * several, null: the caller falls back to an id search.
+ */
+export function exactRecordMatchHref(
+  recordsBasePath: string,
+  recordId: string,
+  results: readonly (CompleteStreamHrefSubject & { recordId: string })[]
+): string | null {
+  const hits = results.filter((entry) => entry.recordId === recordId);
+  return hits.length === 1 && hits[0] ? buildRecordDetailHref(recordsBasePath, hits[0]) : null;
+}
+
 export function buildCompleteStreamHref(
   recordsBasePath: string,
   subject: CompleteStreamHrefSubject,

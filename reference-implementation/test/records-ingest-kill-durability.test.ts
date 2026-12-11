@@ -42,9 +42,10 @@ import { createAlreadyAdmittedTestDatabaseChildAttachment } from "../server/post
 import { ingestRecord, ingestRecords } from "../server/records.ts";
 import { reconcileDirtyRetainedSize } from "../server/retained-size-read-model.ts";
 import { killChildAt, runCrashChild } from "./helpers/crash-harness.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const CHILD = join(import.meta.dirname, "fixtures/crash/ingest-kill-child.ts");
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const STREAM = "items";
 const EMITTED_AT = "2026-10-18T00:00:00.000Z";
 

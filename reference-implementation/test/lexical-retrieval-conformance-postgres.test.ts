@@ -20,8 +20,9 @@
 import test from "node:test";
 import { runLexicalRetrievalConformance } from "./helpers/lexical-retrieval-conformance.ts";
 import { createPostgresLexicalRetrievalDriver } from "./helpers/postgres-lexical-retrieval-driver.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 if (POSTGRES_URL) {
   runLexicalRetrievalConformance({

@@ -23,6 +23,7 @@ import {
   type MountRefDatasetContext,
   mountRefDatasetSummary,
 } from "../server/routes/ref-dataset.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 // `startServer` lives in the untyped `server/index.js`. It is not migrated
 // to `.ts` yet, but it is a plain `export async function`, so TS can infer
@@ -383,7 +384,7 @@ for (const [rebuildStatus, expectedState] of [
 
 // Same rule as the stubbed tests above, against a real retained_size_global
 // row in PostgreSQL: a stored "fresh" with a NULL computed_at is not fresh.
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 if (POSTGRES_URL) {
   test("GET /_ref/dataset/summary on a real never-computed PostgreSQL row is not fresh", async () => {
     __resetRetainedSizeAutoReconcileThrottleForTest();

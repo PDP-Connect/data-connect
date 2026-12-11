@@ -36,6 +36,7 @@ import {
 	postgresQuery,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const ISSUER = "https://as.example";
 const SECTOR = "https://sector.example/applications.json";
@@ -44,7 +45,7 @@ const INTERNAL_SUBJECT = "person-4";
 const SOURCE = "https://source.example/profile";
 const SOURCE_A = "https://source.example/a";
 const SOURCE_B = "https://source.example/b";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 let postgresCounter = 0;
 const sourceAuthorities = new Map<string, PairwiseAsSourceAuthority>();
 

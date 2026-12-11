@@ -36,6 +36,7 @@ import {
 } from "./connector-instance-utils.ts";
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
+import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
@@ -395,15 +396,19 @@ function resolveSqliteBusyTimeoutMs(
  * retry on top so we don't re-enter SQLite immediately after a busy
  * failure — backoff gives the sibling process time to finish closing.
  */
-const TRANSIENT_LOCK_CODES = new Set(["SQLITE_BUSY", "SQLITE_LOCKED", "SQLITE_BUSY_SNAPSHOT"]);
+// The whole BUSY and LOCKED result-code family, extended codes included
+// (SQLITE_BUSY_RECOVERY, SQLITE_BUSY_TIMEOUT, SQLITE_LOCKED_SHAREDCACHE, ...).
+const TRANSIENT_LOCK_CODE = /^SQLITE_(?:BUSY|LOCKED)(?:_[A-Z]+)*$/;
 
 export function isTransientSqliteLockError(err: unknown): boolean {
   if (!err) {
     return false;
   }
   const sqliteError = typeof err === "object" ? (err as SqliteErrorLike) : null;
-  if (sqliteError?.code && TRANSIENT_LOCK_CODES.has(sqliteError.code)) {
-    return true;
+  // An explicit SQLite code is definitive: a nontransient code is never
+  // retried because its message happens to mention a lock.
+  if (typeof sqliteError?.code === "string" && sqliteError.code.length > 0) {
+    return TRANSIENT_LOCK_CODE.test(sqliteError.code);
   }
   const message = typeof sqliteError?.message === "string" ? sqliteError.message : "";
   return message.includes("database is locked") || message.includes("database table is locked");
@@ -414,13 +419,17 @@ export function isTransientSqliteLockError(err: unknown): boolean {
  * Each attempt also observes the connection's busy_timeout; the backoff below
  * adds 1.5s across the default five attempts, not a wall-clock timeout itself.
  */
+const MAX_BUSY_RETRY_ATTEMPTS = 10;
+
 // Normalize the shared retry knobs for the busy-retry helpers. Defaults: 5
 // attempts, 100ms initial backoff doubling to a 1.5s ceiling. Clamps keep the
 // invariants the loop relies on (attempts >= 1, delays non-negative, ceiling
 // never below the floor).
 function normalizeBusyRetryOptions(opts: BusyRetryOptions): NormalizedBusyRetryOptions {
-  const maxAttempts =
-    typeof opts.maxAttempts === "number" && Number.isFinite(opts.maxAttempts) ? Math.max(1, opts.maxAttempts) : 5;
+  const maxAttempts = opts.maxAttempts ?? 5;
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > MAX_BUSY_RETRY_ATTEMPTS) {
+    throw new RangeError(`maxAttempts must be an integer from 1 to ${MAX_BUSY_RETRY_ATTEMPTS}`);
+  }
   const initialDelayMs =
     typeof opts.initialDelayMs === "number" && Number.isFinite(opts.initialDelayMs)
       ? Math.max(0, opts.initialDelayMs)
@@ -502,7 +511,7 @@ export function runWithSqliteBusyRetrySync<T>(fn: () => T, opts: BusyRetryOption
   }
 }
 
-export function runWithSqliteBusyRetry<T>(fn: () => T | Promise<T>, opts: BusyRetryOptions = {}): Promise<T> {
+export async function runWithSqliteBusyRetry<T>(fn: () => T | Promise<T>, opts: BusyRetryOptions = {}): Promise<T> {
   const cfg = normalizeBusyRetryOptions(opts);
   const sleep = selectBusyRetryWait(opts, false);
 
@@ -559,6 +568,14 @@ CREATE TABLE IF NOT EXISTS connector_activations (
   repair_reason TEXT,
   repair_error_json TEXT,
   updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS connector_activation_source_identity_evidence (
+  connector_id TEXT NOT NULL,
+  old_activation_id TEXT NOT NULL,
+  canonical_manifest_json TEXT NOT NULL,
+  preserved_at TEXT NOT NULL,
+  PRIMARY KEY (connector_id, old_activation_id)
 );
 
 CREATE TABLE IF NOT EXISTS connector_install_catalog_state (
@@ -867,6 +884,20 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_acquisition_batches_owner_connector_artifa
   ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
   WHERE artifact_sha256 IS NOT NULL;
 
+CREATE TABLE IF NOT EXISTS manual_import_sets (
+  set_id TEXT PRIMARY KEY,
+  owner_subject_id TEXT NOT NULL,
+  connector_id TEXT NOT NULL REFERENCES connectors(connector_id) ON DELETE CASCADE,
+  set_hash TEXT NOT NULL,
+  connection_id TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE,
+  run_id TEXT UNIQUE,
+  expires_at TEXT NOT NULL,
+  released INTEGER NOT NULL DEFAULT 0,
+  cleaned INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_manual_import_sets_connection
+  ON manual_import_sets(connection_id);
+
 CREATE TABLE IF NOT EXISTS manual_upload_artifacts (
   artifact_id           TEXT PRIMARY KEY,
   owner_subject_id      TEXT NOT NULL,
@@ -1123,6 +1154,15 @@ CREATE TABLE IF NOT EXISTS owner_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_owner_sessions_subject_active
   ON owner_sessions(subject_id, revoked_at, expires_at);
+
+-- A person's Today visibility choice is independent for each connection kind.
+CREATE TABLE IF NOT EXISTS owner_show_on_today_preferences (
+  owner_subject_id TEXT NOT NULL,
+  connection_id    TEXT NOT NULL,
+  stream           TEXT NOT NULL,
+  show_on_today    INTEGER NOT NULL CHECK (show_on_today IN (0, 1)),
+  PRIMARY KEY (owner_subject_id, connection_id, stream)
+);
 
 -- The single app-managed owner password is stored as a salted scrypt verifier.
 -- The verifier JSON contains no plaintext password; singleton=1 keeps this
@@ -2200,6 +2240,10 @@ CREATE INDEX IF NOT EXISTS idx_spine_events_trace
 CREATE INDEX IF NOT EXISTS idx_spine_events_grant
   ON spine_events(grant_id, occurred_at, recorded_at);
 
+CREATE INDEX IF NOT EXISTS idx_spine_events_client_read_time
+  ON spine_events(client_id, occurred_at DESC)
+  WHERE event_type = 'disclosure.served' AND client_id IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS idx_spine_events_run
   ON spine_events(run_id, occurred_at, recorded_at);
 
@@ -2227,7 +2271,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS lexical_search_index USING fts5(
 -- the cursor return \`invalid_cursor\`, which the spec already permits.
 CREATE TABLE IF NOT EXISTS lexical_search_snapshots (
   snapshot_id   TEXT PRIMARY KEY,
-  query         TEXT NOT NULL,
+  query_digest  TEXT NOT NULL,
   plan_hash     TEXT NOT NULL,
   results_json  TEXT NOT NULL,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
@@ -2325,7 +2369,7 @@ CREATE INDEX IF NOT EXISTS idx_semantic_search_blob_plan
 -- until TTL eviction.
 CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
   snapshot_id   TEXT PRIMARY KEY,
-  query         TEXT NOT NULL,
+  query_digest  TEXT NOT NULL,
   plan_hash     TEXT NOT NULL,
   results_json  TEXT NOT NULL,
   created_at    TEXT NOT NULL DEFAULT (datetime('now'))
@@ -6197,6 +6241,61 @@ function migrateSpineEventsConnectorInstanceIdBackfill(
  * pages answer a cost this table does not have. The COMPLETE receipt skips it
  * on later boots.
  */
+const RETIRED_SOURCE_FIELD_MIGRATION_ID = "retired_collection_source_ids_v1";
+
+function migrateRetiredCollectionSourceField(raw: SqliteDatabase): void {
+  const done = raw
+    .prepare("SELECT 1 FROM storage_migration_ledger WHERE migration_id=? AND status='complete'")
+    .get(RETIRED_SOURCE_FIELD_MIGRATION_ID);
+  if (done && !raw.prepare(`SELECT 1 FROM connectors WHERE manifest LIKE '%legacy_source_ids%'
+      UNION ALL SELECT 1 FROM connector_activations WHERE canonical_manifest_json LIKE '%legacy_source_ids%' OR record_json LIKE '%legacy_source_ids%'
+      UNION ALL SELECT 1 FROM connector_installs WHERE record_json LIKE '%legacy_source_ids%' LIMIT 1`).get()) return;
+  if (!raw.prepare(`SELECT 1 FROM connectors UNION ALL SELECT 1 FROM connector_activations
+      UNION ALL SELECT 1 FROM connector_installs LIMIT 1`).get()) return;
+  raw.transaction(() => {
+    const now = new Date().toISOString();
+    let changedRows = 0;
+    for (const row of raw.prepare("SELECT connector_id,manifest FROM connectors WHERE manifest LIKE '%legacy_source_ids%' ORDER BY connector_id")
+      .all<{ connector_id: string; manifest: string }>()) {
+      const rewritten = rewriteRetiredSourceFieldManifest(row.manifest);
+      if (rewritten !== row.manifest) {
+        raw.prepare("UPDATE connectors SET manifest=? WHERE connector_id=?").run(rewritten, row.connector_id);
+        changedRows += 1;
+      }
+    }
+    for (const row of raw.prepare("SELECT connector_id,record_json FROM connector_installs WHERE record_json LIKE '%legacy_source_ids%' ORDER BY connector_id")
+      .all<{ connector_id: string; record_json: string }>()) {
+      const record = JSON.parse(row.record_json) as Record<string, unknown>;
+      if (record.manifest && typeof record.manifest === "object") {
+        const before = JSON.stringify(record.manifest);
+        const rewritten = rewriteRetiredSourceFieldManifest(before);
+        if (rewritten !== before) {
+          raw.prepare("UPDATE connector_installs SET record_json=? WHERE connector_id=?")
+            .run(JSON.stringify({ ...record, manifest: JSON.parse(rewritten) }), row.connector_id);
+          changedRows += 1;
+        }
+      }
+    }
+    for (const row of raw.prepare("SELECT connector_id,record_json,canonical_manifest_json,activation_id FROM connector_activations WHERE record_json LIKE '%legacy_source_ids%' OR canonical_manifest_json LIKE '%legacy_source_ids%' ORDER BY connector_id")
+      .all<{ connector_id: string; record_json: string; canonical_manifest_json: string; activation_id: string }>()) {
+      const next = rewriteRetiredSourceFieldActivation(row.record_json, row.canonical_manifest_json);
+      if (!next.changed) continue;
+      raw.prepare(`INSERT OR IGNORE INTO connector_activation_source_identity_evidence
+        (connector_id,old_activation_id,canonical_manifest_json,preserved_at) VALUES(?,?,?,?)`)
+        .run(row.connector_id, row.activation_id, next.oldCanonicalManifestJson, now);
+      raw.prepare(`UPDATE connector_activations SET record_json=?,canonical_manifest_json=?,manifest_revision=?,activation_id=?
+        WHERE connector_id=? AND activation_id=?`)
+        .run(next.recordJson, next.canonicalManifestJson, next.manifestRevision, next.activationId, row.connector_id, row.activation_id);
+      changedRows += 1;
+    }
+    if (done && changedRows === 0) return;
+    raw.prepare(`INSERT INTO storage_migration_ledger(migration_id,status,attempt_count,changed_rows,started_at,updated_at,completed_at)
+      VALUES(?,'complete',1,?,?,?,?) ON CONFLICT(migration_id) DO UPDATE SET status='complete',attempt_count=attempt_count+1,
+      changed_rows=excluded.changed_rows,updated_at=excluded.updated_at,completed_at=excluded.completed_at`)
+      .run(RETIRED_SOURCE_FIELD_MIGRATION_ID, changedRows, now, now, now);
+  }).immediate();
+}
+
 function migrateRunHistoryDeviceRunProvenance(raw: SqliteDatabase): void {
   if (!(tableColumns(raw, "run_history").length && hasTableColumn(raw, "spine_events", "connector_instance_id"))) {
     return;
@@ -6559,6 +6658,12 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  for (const table of ["lexical_search_snapshots", "semantic_search_snapshots"]) {
+    const columns = raw.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (columns.some((column) => column.name === "query")) {
+      raw.exec(`DELETE FROM ${table}; ALTER TABLE ${table} RENAME COLUMN query TO query_digest`);
+    }
+  }
   // The red-stage table may already contain random handles. Add metadata in
   // place so those exact issued mappings remain readable as legacy rows.
   addColumnIfMissing(raw, "pairwise_identity_handles", "client_sector", "TEXT");
@@ -6876,6 +6981,12 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
       ON acquisition_batches(owner_subject_id, connector_id, artifact_sha256)
       WHERE artifact_sha256 IS NOT NULL AND superseded_by_batch_id IS NULL`);
   }
+  addColumnIfMissing(raw, "manual_import_sets", "requested_connection_id",
+    "TEXT REFERENCES connector_instances(connector_instance_id) ON DELETE CASCADE");
+  raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_manual_import_sets_source_hash
+    ON manual_import_sets(COALESCE(connection_id, requested_connection_id), set_hash) WHERE released = 0;
+    DROP INDEX IF EXISTS idx_manual_import_sets_active_hash;
+    DROP INDEX IF EXISTS idx_manual_import_sets_new_source_hash;`);
   const connectorIdRename = migrateRenamedConnectorIdsSqlite(raw);
   const connectorIdRenameSummary = describeConnectorIdRename(connectorIdRename);
   if (connectorIdRenameSummary) {
@@ -7042,6 +7153,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   // connector-summary-read-model.ts exactly: `data.connector_instance_id`
   // first, then `data.connection_id`.
   migrateSpineEventsConnectorInstanceIdBackfill(raw, opts);
+  migrateRetiredCollectionSourceField(raw);
   migrateRunHistoryDeviceRunProvenance(raw);
   // Index gives us a fast lookup-by-approval-id and approximates the
   // UNIQUE constraint on the column (the inline CREATE TABLE form

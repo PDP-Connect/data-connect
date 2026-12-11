@@ -27,12 +27,13 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
-import { createInterface } from "node:readline";
 import type { EmittedMessage, RunCoverageVerdict, StartMessage, StreamScope } from "@pdpp/connector-protocol";
 import {
   COLLECTION_PROFILE_VERSIONS,
   collectionProfileDeclarationError,
+  JsonlLineReader,
   RUN_COVERAGE_V1_CAPABILITY,
+  stringifyForJsonl,
   validateHostBlobMessage,
   validateStreamEvidenceCounts,
 } from "@pdpp/connector-protocol";
@@ -1780,7 +1781,7 @@ async function streamConnectorIntoOutbox(
     child.once("error", () => resolve());
   });
   const outputPromise = (async () => {
-    const lines = createInterface({ input: child.stdout, terminal: false });
+    const lines = new JsonlLineReader(child.stdout);
     let lineNumber = 0;
     for await (const line of lines) {
       lineNumber += 1;
@@ -1804,7 +1805,7 @@ async function streamConnectorIntoOutbox(
     // actionable diagnostic; do not mask it with EPIPE.
   });
   child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-  child.stdin.end(`${JSON.stringify(startMessage)}\n`);
+  child.stdin.end(stringifyForJsonl(startMessage));
 
   let exitCode: number | null;
   try {

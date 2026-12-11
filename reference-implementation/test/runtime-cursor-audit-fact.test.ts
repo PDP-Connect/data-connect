@@ -16,6 +16,7 @@
  * set (same convention as `checkpoint-dependency-profile-conformance-postgres.test.ts`).
  */
 
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -31,7 +32,7 @@ import { admitOwnerRunConnection } from "../server/stores/connector-instance-sto
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const OWNER_SUBJECT_ID = "u1";
 const SHA256_HEX = /^[0-9a-f]{64}$/;
 

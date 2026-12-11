@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import test from "node:test";
 import { Pool } from "pg";
 
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 
 function adminUrl(connectionString) {
   const url = new URL(connectionString);
@@ -26,7 +28,7 @@ async function assertDatabaseDropped(targetDatabaseName) {
 }
 
 function databaseName(suffix) {
-  return `pdpp_temp_helper_${suffix}_${process.pid}_${Date.now()}`;
+  return `pdpp_test_temp_helper_${suffix}_${randomBytes(4).toString("hex")}_0`;
 }
 
 if (POSTGRES_URL) {

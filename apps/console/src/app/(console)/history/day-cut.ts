@@ -1,9 +1,42 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 export const DAY_COOKIE = "dc-day-offset";
-export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
+export const TIME_ZONE_COOKIE = "dc-time-zone";
+
+export type PersonClock = { offset: number; timeZone?: string };
+
+export function personTimeZone(value: string | undefined): string | undefined {
+  if (!value || !/^[A-Za-z][A-Za-z0-9_+/-]*$/.test(value) || value.length > 128) return undefined;
+  try {
+    return new Intl.DateTimeFormat("en-GB", { timeZone: value }).resolvedOptions().timeZone;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    return undefined;
+  }
+}
+
+/** Use the offset at the instant being formatted, including seasonal changes. */
+export function personOffsetAt(at: string | number, clock: PersonClock): number {
+  if (!clock.timeZone) return clock.offset;
+  const date = new Date(at);
+  const zone = new Intl.DateTimeFormat("en-GB", { timeZone: clock.timeZone, timeZoneName: "longOffset" })
+    .formatToParts(date).find(part => part.type === "timeZoneName")?.value;
+  if (zone === "GMT") return 0;
+  const match = /^GMT([+-])(\d{2}):(\d{2})/.exec(zone ?? "");
+  return match ? (match[1] === "-" ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3])) : clock.offset;
+}
+export function reportedPersonOffset(value: string | undefined): number | null {
   const offset = value === undefined || value.trim() === "" ? NaN : Number(value);
-  return Number.isInteger(offset) && Math.abs(offset) <= 840 ? offset : serverOffset;
+  return Number.isInteger(offset) && Math.abs(offset) <= 840 ? offset : null;
+}
+export function reportedPersonClock(offsetValue?: string, zoneValue?: string): PersonClock | null {
+  const offset = reportedPersonOffset(offsetValue);
+  const timeZone = personTimeZone(zoneValue);
+  return offset === null && !timeZone ? null : { offset: offset ?? 0, timeZone };
+}
+
+export function personOffset(value: string | undefined, serverOffset = -new Date().getTimezoneOffset()): number {
+  return reportedPersonOffset(value) ?? serverOffset;
 }
 export function personDay(at: string | number, offset: number): string {
   return new Date((typeof at === "number" ? at : Date.parse(at)) + offset * 60_000).toISOString().slice(0,10);
@@ -54,6 +87,6 @@ export function startedAgo(at: string, now = Date.now()): string {
 }
 
 /** Absolute dates first use the same day cut as the reader's history. */
-export function personDate(at: string | number, offset: number): string {
-  return new Date(`${personDay(at,offset)}T12:00:00Z`).toLocaleDateString("en-GB", {day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
+export function personDate(at: string | number, offset: number, includeYear = true): string {
+  return new Date(`${personDay(at,offset)}T12:00:00Z`).toLocaleDateString("en-GB", {day:"numeric",month:"short",year:includeYear ? "numeric" : undefined,timeZone:"UTC"});
 }

@@ -1239,6 +1239,12 @@ test("next_cursor round-trips within a session (owner)", async () => {
       "semantic cursors have a distinct prefix to prevent cross-surface reuse"
     );
 
+    const stored = isPostgresStorageBackend()
+      ? (await postgresQuery<{ query: string }>("SELECT query_digest AS query FROM semantic_search_snapshots")).rows
+      : getDb().prepare("SELECT query_digest AS query FROM semantic_search_snapshots").all<{ query: string }>();
+    assert.ok(stored.length > 0);
+    assert.ok(stored.every((row) => row.query !== "common query term"), "snapshot must not retain submitted query");
+
     const page1 = await fetchJson(
       `${rsUrl}/v1/search/semantic?q=${q}&limit=2&cursor=${encodeURIComponent(String(page0Body.next_cursor))}`,
       { headers: { Authorization: `Bearer ${ownerToken}` } }

@@ -5,7 +5,7 @@ const SENTENCE_END = /(?<=[.!?])\s+(?=[A-Z])/;
 
 /**
  * A manifest's help text for a field can be a paragraph of how-to. The field shows its first
- * sentence; the rest goes behind a disclosure. A generic rule: no connector is special-cased.
+ * sentence as the lead and the rest as supporting instructions.
  */
 export function splitHelpText(text: string): { more: string | null; short: string } {
   const [first = text, ...rest] = text.trim().split(SENTENCE_END);

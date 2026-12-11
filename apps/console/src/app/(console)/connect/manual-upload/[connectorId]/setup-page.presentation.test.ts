@@ -20,7 +20,7 @@ test("manual upload has two plain steps and no dead error query", async () => {
   ]);
   assert.match(page, /title=\{targetConnectionId \? `Import another \$\{name\} file` : undefined\}/);
   assert.match(page, /description=\{fileCopy\.lead\(name\)\}/);
-  assert.match(copy, /\$\{name\} has no sign-in\. You export a file from it and give the file to DataConnect\./);
+  assert.match(copy, /DataConnect does not sign in to \$\{name\}\. You download an export from \$\{name\} and give the file to DataConnect\./);
   assert.match(copy, /exportStep: "Export your data"/);
   assert.match(copy, /chooseStep: "Choose the file"/);
   assert.match(copy, /return `Accepted: \$\{accepted \|\| "the file the service exports"\}\$\{size\}\.`/);

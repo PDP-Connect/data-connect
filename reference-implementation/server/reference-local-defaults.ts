@@ -25,6 +25,10 @@ export interface DefaultPreRegisteredPublicClient {
 /** The client the console mints its owner bearer as. */
 export const CONSOLE_OWNER_CLIENT_ID = "dataconnect-console";
 
+/** The fixed pre-registered client that issued the old Polyfill owner bearer. */
+export const LEGACY_POLYFILL_OWNER_CLIENT_ID = "pdpp-polyfill-owner-bootstrap";
+export const LEGACY_POLYFILL_OWNER_KEY_LABEL = "You (owner key)";
+
 /** The client the connector runtime mints its owner bearer as. */
 export const CONNECTOR_RUNTIME_OWNER_CLIENT_ID = "dataconnect-connector-runtime";
 

@@ -1,0 +1,310 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isFallbackConnectionLabel } from "./connector-display.ts";
+import { humanizeFieldLabel } from "../record/field-label.ts";
+
+export const approvalLabels = {
+  identity: "Who is asking",
+  read: "What it can read",
+  types: "Types of data",
+  duration: "For how long",
+  after: "After you allow",
+  allow: "Allow",
+  deny: "Don't allow",
+  technical: "Technical details",
+  unverified: "not verified",
+};
+
+export const unverifiedAppWarning =
+  "DataConnect could not confirm who runs this app. Allow it only if you started this from the app yourself.";
+
+/** Under "What it can read" when the person chooses what to share. */
+export const approvalPickerNote = "Anything you leave unticked stays private.";
+export const approvalPickerNeedsSource = "Tick at least one data source.";
+
+/** Under "What it can read" when a request is reviewed as asked (no choices). */
+export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don't allow it.";
+
+/** Beside the tick the person sets before allowing a reviewed decision. */
+export const approvalConfirmation = "This is what I want to share.";
+
+export interface ConnectionAccount {
+  id: string;
+  service: string;
+  serviceName?: string | null | undefined;
+  displayName?: string | null | undefined;
+  accountIdentity?: string | null | undefined;
+  addedAt?: string | null | undefined;
+  firstSeenAt?: string | null | undefined;
+}
+
+const addedDateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
+
+function accountTime(value: string | null | undefined): number | null {
+  const timestamp = value ? Date.parse(value) : NaN;
+  return Number.isFinite(timestamp) ? timestamp : null;
+}
+
+function accountText(value: string | null | undefined, id: string): string {
+  const text = value?.trim() ?? "";
+  const tail = id.length >= 8 ? id.slice(-8) : id;
+  if (!text || URL.canParse(text) || /^cin_/iu.test(text)) return "";
+  const hasIdentifier = id && text.split(" · ").some(part =>
+    part === id || part === tail || part === `Account ${id}` || part === `Account ending in ${tail}`
+  );
+  return hasIdentifier ? "" : text;
+}
+
+function preferredAccountLabel(account: ConnectionAccount): string {
+  const identity = accountText(account.accountIdentity, account.id);
+  if (identity) return identity;
+
+  const saved = accountText(account.displayName, account.id);
+  if (saved && !isFallbackConnectionLabel({ connectorId: account.service, displayName: saved, name: account.serviceName ?? null })) {
+    const prefix = saved.match(/^(.+?)\s*-\s*(.*)$/u);
+    if (prefix && isFallbackConnectionLabel({ connectorId: account.service, displayName: prefix[1] ?? null, name: account.serviceName ?? null })) {
+      const accountName = accountText(prefix[2], account.id);
+      if (accountName) return accountName;
+    } else {
+      return saved;
+    }
+  }
+
+  const date = accountTime(account.addedAt);
+  return date === null ? "" : `added ${addedDateFormat.format(date)}`;
+}
+
+function accountOrder(a: ConnectionAccount, b: ConnectionAccount): number {
+  const time = (row: ConnectionAccount) => accountTime(row.addedAt) ?? accountTime(row.firstSeenAt) ?? Infinity;
+  return (time(a) - time(b)) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
+
+/** Assign captions before filtering the service’s inventory. Only the order uses the id. */
+export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
+  const services = new Map<string, Map<string, ConnectionAccount[]>>();
+  const result = new Map<string, string>();
+  for (const account of accounts) {
+    if (result.has(account.id)) continue;
+    const label = preferredAccountLabel(account);
+    result.set(account.id, label);
+    const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
+    services.set(account.service, groups);
+    const key = labelKey(label);
+    const matches = groups.get(key) ?? [];
+    matches.push(account);
+    groups.set(key, matches);
+  }
+  for (const groups of services.values()) {
+    const used = new Set(groups.keys());
+    for (const [key, matches] of groups) {
+      if (matches.length < 2) continue;
+      // Use one prefix for case or space variants of a saved label.
+      matches.sort(accountOrder);
+      const prefix = result.get(matches[0]!.id) ?? key;
+      let next = 1;
+      for (const account of matches) {
+        let label: string;
+        do {
+          label = prefix ? `${prefix} · Account ${next++}` : `Account ${next++}`;
+        } while (used.has(labelKey(label)));
+        used.add(labelKey(label));
+        result.set(account.id, label);
+      }
+    }
+  }
+  return result;
+}
+
+const purposePhrases = new Map([
+  ["https://pdpp.dev/purpose/agent_context", "to give its assistant context for your requests"],
+  ["https://pdpp.dev/purpose/ai_training", "to train an AI model"],
+  ["https://pdpp.dev/purpose/analytics", "to analyze how you use the service"],
+  ["https://pdpp.dev/purpose/assist_export", "to copy your data somewhere you can use it"],
+  ["https://pdpp.dev/purpose/assist_search", "to find what you asked for"],
+  ["https://pdpp.dev/purpose/assist_summarize", "to summarize your data"],
+  ["https://pdpp.dev/purpose/financial_planning", "to help you plan your finances"],
+  ["https://pdpp.dev/purpose/personal_ai_assistant", "to help its assistant answer your requests"],
+  ["https://pdpp.dev/purpose/personal_assistant", "to help its assistant answer your requests"],
+  ["https://pdpp.dev/purpose/personalization", "to personalize what it shows you"],
+  ["https://pdpp.dev/purpose/recommendation", "to suggest things you might like"],
+  ["https://pdpp.dev/purpose/research", "to conduct research"],
+  ["assist.draft", "to write a draft for you"],
+  ["assist.export", "to copy your data somewhere you can use it"],
+  ["assist.review", "to review your data and flag things for you"],
+  ["assist.search", "to find what you asked for"],
+  ["assist.summarize", "to summarize your data"],
+]);
+
+/** The app's stated purpose, as its own claim. An unfamiliar code has no readable claim. */
+export function approvalPurpose(app: string, description?: string | null, code?: string | null): string {
+  const text = description?.trim().replace(/[.!?]$/u, "") || "";
+  const phrase = purposePhrases.get(text) ?? (
+    text && text !== code && !URL.canParse(text) && !/^(?:www\.|\/\/|\S+\.[a-z]{2,}(?:[/:?#]\S*)?$)/iu.test(text)
+      ? text
+      : purposePhrases.get(code?.trim() || text)
+  );
+  return phrase ? `${app} says this is for: ${phrase}.` : "";
+}
+
+export const recordIdentifierDisclosure =
+  "Each record also shows its ID, its type and which data source it came from, even when you hide fields.";
+
+/** Bound the name used in owner-facing copy without changing the app's registered identity. */
+export function approvalAppName(clientName: string | null | undefined, fallback: string): string {
+  const name = clientName?.trim() || fallback;
+  const maxLength = 60;
+  // Advance by code point so the cut cannot leave half of a surrogate pair.
+  let end = 0;
+  let count = 0;
+  for (const character of name) {
+    if (++count === maxLength) {
+      return end + character.length === name.length ? name : `${name.slice(0, end).trimEnd()}…`;
+    }
+    end += character.length;
+  }
+  return name;
+}
+
+export function approvalHeadline(app: string, sources: readonly string[]): string {
+  const target = sources.length > 1 ? `data from ${sources.length} data sources` : sources[0] || "your data";
+  return `${app} wants to read ${target}`;
+}
+
+export function approvalAllowed(app: string, source = "your data"): string {
+  return `You allowed ${app} to read ${source}.`;
+}
+
+export function approvalRefused(app: string, byOwner = true): string {
+  return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
+}
+
+export function approvalReturnTo(host: string | null | undefined, unreadable = false): string {
+  if (unreadable) {
+    return "Could not check where the app sends you back.";
+  }
+  return host ? `Sends you back to ${host}` : "";
+}
+
+const approvalDateFormat = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+  year: "numeric",
+});
+
+function approvalDate(value: string): string {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? approvalDateFormat.format(date) : value;
+}
+
+const HOSTED_SINGLE_USE_HOURS = 24;
+export const HOSTED_SINGLE_USE_TTL_MS = HOSTED_SINGLE_USE_HOURS * 60 * 60 * 1000;
+export const approvalHostedSingleUseLabel = `${HOSTED_SINGLE_USE_HOURS} hours`;
+export const approvalHostedSingleUseDetail = `It can read for up to ${approvalHostedSingleUseLabel}. After that it has to ask again.`;
+
+/**
+ * The four lengths every approval page offers, in the order they are shown.
+ * The console page and the server-drawn page both read their words from here.
+ */
+export const approvalDurationChoiceLabels = {
+  "24h": approvalHostedSingleUseLabel,
+  "90d": "90 days",
+  "1y": "1 year",
+  never: "Until I remove it",
+} as const;
+
+export const approvalDurationWords = {
+  ongoing: "Until you remove it.",
+  pending: "The end date will be shown when you review this request.",
+  dated: "Until",
+  unknown: "Access duration is not known yet.",
+};
+
+export function approvalDuration(mode: unknown, expiresAt?: string | null): string {
+  if (expiresAt) {
+    return `${approvalDurationWords.dated} ${approvalDate(expiresAt)}.`;
+  }
+  if (mode === "single_use") return approvalDurationWords.pending;
+  if (mode === "continuous") {
+    return expiresAt === undefined ? approvalDurationWords.pending : approvalDurationWords.ongoing;
+  }
+  return approvalDurationWords.unknown;
+}
+
+/**
+ * The Allow bar's one summary line: "2 data sources · until 27 Feb 2027".
+ * `duration` is an approvalDuration sentence ("Until 27 Feb 2027.").
+ */
+export function approvalSummaryLine(count: number, duration: string): string {
+  const sources = `${count} data source${count === 1 ? "" : "s"}`;
+  if (duration === approvalHostedSingleUseDetail) return `${sources} · up to ${approvalHostedSingleUseLabel}`;
+  // An end that is not known yet is said under "For how long", not squeezed into this line.
+  if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
+    return sources;
+  }
+  const until = duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase());
+  return `${sources} · ${until}`;
+}
+
+export function approvalCopies(app: string): string {
+  return `Removing access stops new reads. ${app} may keep what it has already read.`;
+}
+
+const RETENTION_DAYS = /^P(\d+)D$/;
+const RETENTION_HOURS = /^PT(\d+)H$/;
+const LINE_BREAK = /[\r\n]/u;
+
+export function approvalRetention(
+  app: string,
+  retention: { max_duration?: string | null; on_expiry?: string | null } | null | undefined,
+): string {
+  if (!retention?.max_duration) {
+    return "";
+  }
+  const duration = retention.max_duration.replace(RETENTION_DAYS, "$1 days").replace(RETENTION_HOURS, "$1 hours");
+  const { on_expiry: onExpiry } = retention;
+  const action = onExpiry === "anonymize" || onExpiry === "delete" ? onExpiry : null;
+  const promise = action ? `promises to ${action} its copy after ${duration}` : `says it keeps its copy for at most ${duration}`;
+  return `${app} ${promise}. DataConnect cannot enforce this promise.`;
+}
+
+export function approvalTypeLabel(name: string, label?: string | null, description?: string | null): string {
+  const shortDescription = description?.trim();
+  return label?.trim() || (shortDescription && shortDescription.length <= 60 && !LINE_BREAK.test(shortDescription)
+    ? shortDescription
+    : humanizeFieldLabel(name));
+}
+
+export function approvalBreadth(count: number): string {
+  return `All ${count} types of data this source offers today. Types it adds later are not included.`;
+}
+
+export function approvalSelectionLimits(selection: {
+  fields?: readonly string[] | null;
+  resources?: readonly string[] | null;
+  time_constraint?: { field?: string | null; since?: string | null; until?: string | null } | null;
+}, allFieldCount?: number): string {
+  const limits: string[] = [];
+  if (selection.fields?.length && selection.fields.length !== allFieldCount) {
+    limits.push(`Fields: ${selection.fields.map(humanizeFieldLabel).join(", ")}.`);
+  }
+  if (selection.resources?.length) {
+    limits.push(`Only ${selection.resources.length} specific ${selection.resources.length === 1 ? "record" : "records"}.`);
+  }
+  const time = selection.time_constraint;
+  if (time?.since && time.until) {
+    limits.push(`From ${approvalDate(time.since)} through ${approvalDate(time.until)}.`);
+  } else if (time?.since) {
+    limits.push(`From ${approvalDate(time.since)} onward.`);
+  } else if (time?.until) {
+    limits.push(`Through ${approvalDate(time.until)}.`);
+  }
+  return limits.join(" ");
+}

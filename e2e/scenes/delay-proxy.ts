@@ -12,13 +12,24 @@ import { createServer, request, type Server } from "node:http"
 export interface DelayProxy {
   readonly server: Server
   delayMs: number
+  unavailable?: boolean
+  failRead?: RegExp | undefined
 }
 
 export async function startDelayProxy(port: number, target: string): Promise<DelayProxy> {
   const upstream = new URL(target)
   const proxy: DelayProxy = { delayMs: 0, server: createServer() }
   proxy.server.on("request", (req, res) => {
+    if (proxy.unavailable) {
+      req.socket.destroy()
+      return
+    }
     const forward = () => {
+      if (req.method === "GET" && proxy.failRead?.test(req.url ?? "")) {
+        res.writeHead(503)
+        res.end()
+        return
+      }
       const out = request(
         { headers: req.headers, hostname: upstream.hostname, method: req.method, path: req.url, port: upstream.port },
         answer => {

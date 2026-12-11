@@ -14,6 +14,14 @@ test("server reads retain typed outages and preserve navigation and unexpected e
     await assert.rejects(readServerData(Promise.reject(error)), cause => cause === error);
   }
 });
+test("a read can handle its expected refusal without swallowing unexpected failures", async () => {
+  const [, { RefRequestError }, { readServerData }] = await modules;
+  const inactive = new RefRequestError("Connection is paused", 400, "{}");
+  const unexpected = new RefRequestError("Unexpected request failure", 400, "{}");
+  const isUnavailable = (error: unknown) => error === inactive;
+  assert.deepEqual(await readServerData(Promise.reject(inactive), isUnavailable), { available: false });
+  await assert.rejects(readServerData(Promise.reject(unexpected), isUnavailable), (error) => error === unexpected);
+});
 test("optional reads tolerate only typed missing or gone responses", async () => {
   const [{ ReferenceServerUnreachableError, ResourceServerHttpError }, { RefNotFoundError }, { optionalServerData }] = await modules;
   for (const error of [new RefNotFoundError("missing"), new ResourceServerHttpError("/test", 404, "missing"), new ResourceServerHttpError("/test", 410, "gone")]) {

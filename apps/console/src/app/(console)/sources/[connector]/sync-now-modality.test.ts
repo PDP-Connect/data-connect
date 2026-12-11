@@ -41,8 +41,7 @@ const ACTIVE_SUMMARY_STATUS_HELPER_IMPORT =
   /isActiveConnectorRunSummaryStatus[\s\S]*from "\.\.\/\.\.\/lib\/connector-run-summary-status\.ts"/;
 const ACTIVE_SUMMARY_STATUS_HELPER_CALL =
   /isRunning:[\s\S]*?lastRun != null &&[\s\S]*?isActiveConnectorRunSummaryStatus\(lastRun\.status\)/;
-const ACTIVE_RUN_HREF_FROM_ID =
-  /activeRunHref:\s*activeRunId \? `\/syncs\/\$\{encodeURIComponent\(activeRunId\)\}` : null,/;
+const ACTIVE_RUN_ID_FROM_SUMMARY = /const runningRunId = running \? overview\.lastRun\?\.run_id \?\? null : null/;
 const ALL_SYNCS_LINK = />All sync history</;
 const ACTIONABILITY_PROJECTION = /const actionability = projectSourceActionability\(summary\)/;
 const RENDERED_VERDICT_ACTION_FROM_PROJECTION = /connectionPrimaryAction: actionability\.primaryAction/;
@@ -114,7 +113,7 @@ test("detail page links the latest-sync section to the active sync and full sync
   assert.match(src, ACTIVE_RUN_ID_FROM_SCHEDULE);
   assert.match(src, ACTIVE_SUMMARY_STATUS_HELPER_IMPORT);
   assert.match(src, ACTIVE_SUMMARY_STATUS_HELPER_CALL);
-  assert.match(src, ACTIVE_RUN_HREF_FROM_ID);
+  assert.match(src, ACTIVE_RUN_ID_FROM_SUMMARY);
   assert.match(src, /href=\{`\/syncs\//);
   assert.match(src, /href=\{`\/syncs\//);
   assert.match(src, ALL_SYNCS_LINK);
@@ -282,10 +281,15 @@ test("a paused schedule keeps its one primary server action and secondary sync c
   );
   // DIRECTION.md: the server action is the one top action; optional sync stays in the main column.
   assert.match(primary, /statusAction\?\.kind === "server_cta"/);
-  assert.match(src, /const scheduleSyncAvailable = connectionPrimaryAction\?\.kind === "reattach_schedule" && primaryAction\.kind === "sync"/);
+  assert.match(src, /const scheduleSyncAvailable = !restoring && connectionPrimaryAction\?\.kind === "reattach_schedule" && primaryAction\.kind === "sync"/);
   assert.match(src, /scheduleSyncAvailable \? \([\s\S]*<SyncNowButton[\s\S]*variant="outline"/);
   assert.match(rendered, NON_OWNER_HEADER_ACTIONS_RETURN_NULL);
   const button = await readFile(SYNC_BUTTON_FILE, "utf8");
   assert.match(button, /const busy = running \|\| isPending/);
   assert.match(button, /disabled=\{busy\}/);
+});
+
+test("a renamed source page identifies its connector", async () => {
+  const src = await readFile(new URL("./source-page.tsx", import.meta.url), "utf8");
+  assert.match(src, /listKindForDisplayName\(displayName, serviceName\)/);
 });

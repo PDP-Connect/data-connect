@@ -1,0 +1,55 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { expect } from "@playwright/test"
+import { chromium } from "playwright"
+// @ts-expect-error: plain JavaScript module without types.
+import { runOwnedHarness } from "../harness.mjs"
+import { scenes } from "./scenes/index.ts"
+import { publicOriginHeaders, simulatePublicPostOrigin } from "./public-origin.ts"
+import { seedScene, signIn } from "./seed.ts"
+import { findChromium } from "./shoot.ts"
+import { consoleBuildId, releasePorts, repoRoot, startStack } from "./stack.ts"
+
+test("an approved request renders its outcome with no server error", {
+  skip: !consoleBuildId(repoRoot) && "no console build",
+  timeout: 90_000,
+}, async () => {
+  const scene = scenes.find(({ id }) => id === "assistant-outcome-approved")
+  assert.ok(scene)
+  const browser = await chromium.launch({ executablePath: findChromium() })
+  try {
+    const exitCode = await runOwnedHarness(async ({ root, launch, signal }: { root: string; launch: never; signal: AbortSignal }) => {
+      const stack = await startStack({ launch, root, signal })
+      const owner = await browser.newContext({ extraHTTPHeaders: publicOriginHeaders(scene.publicOrigin) })
+      try {
+        await simulatePublicPostOrigin(owner, stack.baseUrl, scene.publicOrigin)
+        await signIn(owner, stack)
+        const seeded = await seedScene(scene, stack, owner)
+        const page = await owner.newPage()
+        const failed: string[] = []
+        page.on("response", response => {
+          if (response.status() >= 500) failed.push(`${response.request().method()} ${new URL(response.url()).pathname}: ${response.status()}`)
+        })
+        const path = `/connect?app=chatgpt&request=${seeded.approvals.r}`
+        await page.goto(stack.baseUrl + path, { waitUntil: "networkidle" })
+        await expect(page.getByRole("link", { name: "See what it wants to read" })).toBeVisible()
+        await seeded.approveRequest("r")
+        await expect(page.getByRole("heading", { name: "ChatGPT can read your data now" })).toBeVisible()
+        assert.deepEqual(failed, [])
+      } finally {
+        await owner.unrouteAll({ behavior: "wait" })
+        await owner.close()
+        for (const proxy of stack.proxies) {
+          await new Promise<void>(resolve => proxy.server.close(() => resolve()))
+        }
+        releasePorts(stack.ports)
+      }
+      return 0
+    })
+    assert.equal(exitCode, 0)
+  } finally {
+    await browser.close()
+  }
+})

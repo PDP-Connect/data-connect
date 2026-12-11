@@ -10,6 +10,7 @@ import {
   setDeveloperMode,
   subscribeToDeveloperMode,
 } from "../lib/source-setup-development.ts"
+import { DEVELOPER_MODE_ANCHOR } from "./developer-mode-target.ts"
 import { Row } from "../components/row.tsx"
 
 export function DeveloperModeSetting() {
@@ -22,15 +23,18 @@ export function DeveloperModeSetting() {
   return (
     <Row
       control={
-        <input
-          checked={enabled}
+        <button
+          aria-checked={enabled}
+          aria-label="Experimental data sources"
+          className="rr-g-switch"
           id="developer-mode-switch"
-          onChange={event => setDeveloperMode(event.currentTarget.checked)}
-          type="checkbox"
+          onClick={() => setDeveloperMode(!enabled)}
+          role="switch"
+          type="button"
         />
       }
       htmlFor="developer-mode-switch"
-      id="developer-mode"
+      id={DEVELOPER_MODE_ANCHOR}
       name="Experimental data sources"
       second="This shows in-development data sources on Add a data source. It is stored in this browser and is off by default."
     />

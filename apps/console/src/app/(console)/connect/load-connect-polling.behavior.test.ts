@@ -16,8 +16,8 @@ mock.module("../lib/ref-client.ts", {
     },
   },
 });
-mock.module("../lib/owner-token.ts", {
-  namedExports: { getReferencePublicOrigin: () => Promise.resolve("https://public.example") },
+mock.module("./load-server-address.ts", {
+  namedExports: { loadServerAddress: async () => ({ kind: "public", address: "https://public.example", mcpUrl: "https://public.example/mcp" }) },
 });
 mock.module("../lib/data-source.ts", {
   namedExports: { liveDashboardDataSource: { listConnectorSummaries: () => Promise.resolve({ data: [] }) } },

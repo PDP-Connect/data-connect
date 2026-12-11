@@ -22,6 +22,7 @@ import {
 } from "../server/connector-summary-read-model.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-07-18T00:00:00.000Z";
 const CONNECTOR_ID = "https://test.pdpp.dev/connectors/summary-facts-reliability-pg";
@@ -43,7 +44,7 @@ const MANIFEST = {
   version: "1.0.0",
 };
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 interface EvidenceRow {
   stream_facts_event_seq: number | string | null;

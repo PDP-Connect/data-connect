@@ -59,10 +59,11 @@ import {
   readPostgresTestTemplateIdentity,
 } from "../scripts/postgres-test-template.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const { Client } = pg;
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const POSTGRES_SKIP = POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset or non-dedicated";
 const RE_NO_METADATA_ROW = /failed identity verification.*no metadata row found/s;
 const RE_DIGEST_MISMATCH = /failed identity verification.*schema source digest mismatch/s;

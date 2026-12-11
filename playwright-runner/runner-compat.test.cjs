@@ -125,6 +125,33 @@ function run() {
   assert.equal(failureClassification.outcome, 'failure');
   assert.equal(failureClassification.errorClass, 'auth_failed');
 
+  const legacyErrorClass = (error) => {
+    const normalized = normalizeConnectorResult(
+      { success: false, error },
+      { requestedScopes: ['github.profile'] },
+    );
+    return classifyConnectorResult(normalized, {
+      expectedRequestedScopes: ['github.profile'],
+    }).errorClass;
+  };
+  for (const error of [
+    'authorization failed',
+    'please authorize',
+    'login_required',
+    'auth_expired',
+    'needs_login',
+    'Sign in to continue',
+    'wrong password',
+    '2FA code',
+  ]) {
+    assert.equal(legacyErrorClass(error), 'auth_failed', `expected auth_failed for ${JSON.stringify(error)}`);
+  }
+  for (const error of ['author name missing', 'authored by', 'authority unavailable']) {
+    assert.notEqual(legacyErrorClass(error), 'auth_failed', `expected no auth_failed for ${JSON.stringify(error)}`);
+  }
+  assert.equal(legacyErrorClass('log ingestion rate limit'), 'rate_limited', 'a word that only starts with "log in" is not a sign-in failure');
+  assert.equal(legacyErrorClass('Log in to continue'), 'auth_failed');
+
   const malformedLegacySuccess = normalizeConnectorResult(
     {
       success: true,

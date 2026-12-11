@@ -739,6 +739,9 @@ test("owner-agent control document advertises run_connection as supported with a
     assert.ok(run, "run_connection must be advertised");
     assert.equal(run.status, "supported");
     assert.equal(run.method, "POST");
-    assert.equal(run.url, `${rsUrl}/v1/owner/connections/{connection_id}/run`);
+    // The catalog URL is the server's trusted resource (the bound loopback address),
+    // not the Host this client happened to use.
+    const trustedBase = `http://localhost:${new URL(rsUrl).port}`;
+    assert.equal(run.url, `${trustedBase}/v1/owner/connections/{connection_id}/run`);
   });
 });

@@ -54,8 +54,17 @@ import {
   projectBrowserEnrollmentReadiness,
   READINESS_ACTIONS,
   READINESS_REASONS,
+  readinessReasonMessage,
+  type ReadinessReason,
 } from "../server/connector-readiness.ts";
 import { createBrowserArtifactFixtures, setBrowserHostCapability } from "./helpers/browser-artifact-fixtures.ts";
+
+test("an unknown browser readiness reason gives a neutral refusal message", () => {
+  assert.equal(
+    readinessReasonMessage("future_reason" as ReadinessReason),
+    "its browser setup could not be checked just now"
+  );
+});
 
 const CONFIG_DIGEST = `sha256:${"c".repeat(64)}`;
 const DIGEST_V1 = `sha256:${"a".repeat(64)}`;
@@ -350,14 +359,14 @@ test("a list reuses a host result for a short time; a single read asks the host 
   assert.equal(probes, 3, "an expired result is asked for again");
 });
 
-test("a catalog that never answers is retry, within the bound", async () => {
+test("a catalog that has not answered is still loading at the read deadline", async () => {
   const resolver = createBrowserEnrollmentReadinessResolver({
     catalogTimeoutMs: 20,
     installService: { catalog: () => new Promise(() => undefined), inspectSelected: async () => ({ status: "none" as const }) },
   });
   const readiness = await resolver.resolve("acme-shop");
   assert.equal(readiness.action, "retry");
-  assert.equal(readiness.reason, "catalog_unavailable");
+  assert.equal(readiness.reason, "catalog_loading");
 });
 
 test("an installed artifact that does not use a browser: unavailable for browser setup", async () => {

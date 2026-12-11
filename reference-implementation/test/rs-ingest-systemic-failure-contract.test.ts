@@ -49,12 +49,13 @@ import { mountRsRecordsIngest } from "./../server/routes/rs-mutation.ts";
 import { writeSqliteRunHistoryForSpineEvent } from "./../server/stores/run-history-writer.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const STREAM = "items";
 const RUN_TERMINAL_RE = /run .* is already terminal/;
 const IDENTITY_MISMATCH_RE = /key and data\.id disagree/;
 const PUBLIC_MESSAGE = "Ingest failed due to a transient storage error; retry later.";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function freshDb(t: TestContext): void {
   const dir = mkdtempSync(join(tmpdir(), "pdpp-ingest-systemic-contract-"));

@@ -111,7 +111,7 @@ function main(): void {
         "Re-enable the rule, re-run `pnpm exec biome check .`, and re-audit each finding " +
         "(most were confirmed genuine false positives in 2026-07; a few may now resolve to real findings)."
     );
-    process.exit(1);
+    process.exitCode = 1;
   } finally {
     rmSync(dir, { force: true, recursive: true });
   }

@@ -4,10 +4,150 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { consentAccessWords } from "../server/routes/as-consent-ui-helpers.ts";
 test("consent uses permission expiry, never a data-retention duration, for how long access lasts", () => {
-  assert.equal(consentAccessWords("continuous"), "Ongoing access.");
-  assert.equal(consentAccessWords("continuous", null), "Access lasts until you remove it.");
-  assert.equal(consentAccessWords("continuous", "2027-01-02T12:00:00Z"), "Access lasts until 2027-01-02T12:00:00Z.");
-  assert.equal(consentAccessWords("single_use"), "One-time access.");
+  assert.equal(consentAccessWords("continuous"), "The end date will be shown when you review this request.");
+  assert.equal(consentAccessWords("continuous", null), "Until you remove it.");
+  assert.equal(consentAccessWords("continuous", "2027-01-02T12:00:00Z"), "Until 2 Jan 2027.");
+  assert.equal(consentAccessWords("single_use"), "The end date will be shown when you review this request.");
+  assert.equal(consentAccessWords("single_use", "2027-01-02T12:00:00Z"), "Until 2 Jan 2027.");
   assert.equal(consentAccessWords("one_time"), "Access duration is not known yet.");
   assert.equal(consentAccessWords(undefined), "Access duration is not known yet.");
+});
+
+test("the console review, console picker and server pages use the shared approval words", async () => {
+  const { readFileSync } = await import("node:fs");
+  const shared = await import("@pdpp/display");
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+  // The two programs that draw an approval: the server's own page and the console's ConsentScreen.
+  // The console review (/grants/approvals/<id>) draws a single request through ConsentScreen.
+  const renderers = [
+    "../server/routes/as-consent-ui-helpers.ts",
+    "../../apps/console/src/components/consent-screen/consent-screen-client.tsx",
+  ];
+  const review = "../../apps/console/src/app/(console)/grants/approvals/[approvalId]/approval-review.tsx";
+  assert.match(read(review), /<ConsentScreen\b/, "the console review draws the shared consent screen");
+  const sharedImports = [
+    "approvalLabels",
+    "approvalDuration",
+    "approvalCopies",
+    "approvalPickerNote",
+    "approvalReviewNote",
+    "approvalSummaryLine",
+    "unverifiedAppWarning",
+  ];
+  const sharedText = [
+    shared.approvalLabels.identity,
+    shared.approvalLabels.read,
+    shared.approvalLabels.types,
+    shared.approvalLabels.duration,
+    shared.approvalLabels.after,
+    shared.approvalLabels.allow,
+    shared.approvalLabels.deny,
+    shared.approvalLabels.technical,
+    shared.approvalHostedSingleUseDetail,
+    shared.approvalDurationWords.ongoing,
+    shared.approvalPickerNote,
+    shared.approvalReviewNote,
+    shared.unverifiedAppWarning,
+    "may keep what it has already read.",
+  ];
+  for (const renderer of renderers) {
+    const source = read(renderer);
+    const imports = source.split('} from "@pdpp/display";')[0]?.split("import {").at(-1) ?? "";
+    for (const name of sharedImports) {
+      assert.ok(imports.includes(name), `${renderer} imports ${name}`);
+    }
+  }
+  for (const renderer of [...renderers, review]) {
+    const source = read(renderer);
+    for (const text of sharedText) {
+      for (const quoted of [`"${text}"`, `>${text}<`]) {
+        assert.ok(!source.includes(quoted), `${renderer} uses the shared wording for ${text}`);
+      }
+    }
+  }
+  // The purpose sentence and the account line are worded in one place for both programs.
+  const reviewModel = read("../../apps/console/src/app/(console)/grants/approvals/[approvalId]/review-consent-model.ts");
+  for (const [renderer, source, names] of [
+    [renderers[0]!, read(renderers[0]!), ["approvalPurpose", "connectionAccountLabels"]],
+    [renderers[1]!, read(renderers[1]!), ["approvalPurpose"]],
+    ["review-consent-model.ts", reviewModel, ["connectionAccountLabels"]],
+  ] as const) {
+    const imports = source.split('} from "@pdpp/display";')[0] ?? "";
+    for (const name of names) assert.match(imports, new RegExp(`\\b${name}\\b`), `${renderer} imports ${name}`);
+    for (const typed of ["says this is for:", "It says it will:", "Account ending in"]) {
+      assert.ok(!source.includes(typed), `${renderer} has no copy of "${typed}"`);
+    }
+  }
+  assert.equal(shared.approvalPurpose("Scene Assistant", "Plan meals."), "Scene Assistant says this is for: Plan meals.");
+  // Only the server page asks for this tick, so only it carries the sentence; any copy of it would drift.
+  const server = read(renderers[0]!);
+  assert.match(server.split('} from "@pdpp/display";')[0] ?? "", /\bapprovalConfirmation\b/, "the server page imports the confirmation sentence");
+  assert.ok(server.includes("${approvalConfirmation}"), "the server page draws the shared confirmation sentence");
+  assert.ok(!server.includes(shared.approvalConfirmation), "the server page has no copy of the confirmation sentence");
+});
+
+test("the Allow bar's summary line is one shared sentence", async () => {
+  const { approvalDuration, approvalHostedSingleUseDetail, approvalSummaryLine } = await import("@pdpp/display");
+  assert.equal(approvalSummaryLine(2, approvalDuration("continuous", "2027-02-27T00:00:00Z")), "2 data sources · until 27 Feb 2027");
+  assert.equal(approvalSummaryLine(1, approvalDuration("continuous", null)), "1 data source · until you remove it");
+  assert.equal(approvalSummaryLine(1, approvalHostedSingleUseDetail), "1 data source · up to 24 hours");
+  // An end not known yet stays under "For how long"; the bar does not repeat it.
+  assert.equal(approvalSummaryLine(3, approvalDuration("continuous")), "3 data sources");
+});
+
+test("approval purpose displays known codes, prefers free text and omits unknown codes and addresses", async () => {
+  const { approvalPurpose } = await import("@pdpp/display");
+  const app = "Practice Reader";
+  const code = "https://pdpp.dev/purpose/personalization";
+  assert.equal(approvalPurpose(app, null, code), "Practice Reader says this is for: to personalize what it shows you.");
+  assert.equal(approvalPurpose(app, null, "assist.search"), "Practice Reader says this is for: to find what you asked for.");
+  assert.equal(approvalPurpose(app, "Plan meals.", code), "Practice Reader says this is for: Plan meals.");
+  assert.equal(approvalPurpose(app, null, "unknown"), "");
+  assert.equal(approvalPurpose(app, null, "https://pdpp.dev/purpose/unknown"), "");
+  assert.equal(approvalPurpose(app, "https://example.test/purpose"), "");
+  assert.equal(approvalPurpose(app, "example.test/purpose"), "");
+  assert.equal(approvalPurpose(app, "", ""), "");
+});
+
+test("account labels prefer sign-in, then saved name, then added date", async () => {
+  const { connectionAccountLabels } = await import("@pdpp/display");
+  const service = "steam";
+  const addedAt = "2026-03-03T12:00:00Z";
+  const labels = connectionAccountLabels([
+    { id: "one", service, addedAt, displayName: "Work", accountIdentity: "practice@example.test" },
+    { id: "two", service, addedAt, displayName: "Work" },
+    { id: "three", service, addedAt, displayName: "Steam" },
+    { id: "cin_to_hide1234", service, displayName: "hide1234" },
+    { id: "cin_legacy5678", service: "mail", displayName: "Account · gacy5678" },
+  ]);
+  assert.deepEqual([...labels.values()], ["practice@example.test", "Work", "added 3 Mar", "", ""]);
+});
+
+test("same-name accounts get stable numbers from the complete account inventory", async () => {
+  const { connectionAccountLabels } = await import("@pdpp/display");
+  const first = { id: "cin_first1234", service: "steam", displayName: "Personal" };
+  const second = { ...first, id: "cin_second5678" };
+  const third = { ...first, id: "cin_third9012" };
+  for (const accounts of [[second, first], [third, second, first]]) {
+    const labels = connectionAccountLabels(accounts);
+    assert.equal(labels.get(first.id), "Personal · Account 1");
+    assert.equal(labels.get(second.id), "Personal · Account 2");
+    if (accounts.length === 3) assert.equal(labels.get(third.id), "Personal · Account 3");
+    assert.deepEqual(labels, connectionAccountLabels([...accounts].reverse()));
+    for (const account of accounts) assert.ok(!labels.get(account.id)?.includes(account.id.slice(-8)));
+  }
+});
+
+test("duplicate labels are numbered by added or first-seen time before id", async () => {
+  const { connectionAccountLabels } = await import("@pdpp/display");
+  const service = "notebook";
+  const displayName = "Work";
+  const labels = connectionAccountLabels([
+    { id: "earliest-id", service, displayName, addedAt: "2026-03-04T12:00:00Z" },
+    { id: "latest-id", service, displayName, firstSeenAt: "2026-03-03T12:00:00Z" },
+    { id: "middle-id", service, displayName },
+  ]);
+  assert.equal(labels.get("latest-id"), "Work · Account 1");
+  assert.equal(labels.get("earliest-id"), "Work · Account 2");
+  assert.equal(labels.get("middle-id"), "Work · Account 3");
 });

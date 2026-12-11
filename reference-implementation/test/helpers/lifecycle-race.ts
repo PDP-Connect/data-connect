@@ -31,6 +31,7 @@ import {
 import { ingestRecord } from "../../server/records.ts";
 import { withFixtureSourceDeclaration } from "./fixture-source-declaration.ts";
 import { withTemporaryPostgresDatabase } from "./postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./postgres-test-urls.ts";
 
 export const CONNECTOR_ID = "lifecycle-race-probe";
 export const INSTANCE_ID = "cin_lifecycle_race_probe";
@@ -426,7 +427,7 @@ export interface BackendKit {
   readonly skip: string | false;
 }
 
-const postgresUrl = process.env.PDPP_TEST_POSTGRES_URL;
+const postgresUrl = configuredPostgresTestUrl;
 
 export const backendKits: readonly BackendKit[] = [
   { name: "SQLite", run: withTwoSqliteDatabases, skip: false },

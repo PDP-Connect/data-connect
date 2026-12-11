@@ -56,13 +56,15 @@ test("deriveGrantLifecycle: an active grant before its deadline stays active", (
 	);
 });
 
-test("deriveGrantLifecycle: the boundary is exclusive — active AT expires_at", () => {
-	// Pinned deliberately. `introspect()` refuses with `expires_at < now`, so
-	// reporting must flip on the same comparison; an inclusive boundary here
-	// would report 'expired' for a grant that still serves data.
-	assert.equal(deriveGrantLifecycle("active", DEADLINE, DEADLINE_MS), "active");
+test("deriveGrantLifecycle: an end time means valid strictly before — expired AT expires_at", () => {
+	// RFC 7519 4.1.4: the current time MUST be before the expiration time.
+	// Token expiry uses the same rule, so a grant and its tokens end together.
 	assert.equal(
-		deriveGrantLifecycle("active", DEADLINE, DEADLINE_MS + 1),
+		deriveGrantLifecycle("active", DEADLINE, DEADLINE_MS - 1),
+		"active",
+	);
+	assert.equal(
+		deriveGrantLifecycle("active", DEADLINE, DEADLINE_MS),
 		"expired",
 	);
 });
@@ -108,7 +110,7 @@ test("deriveGrantLifecycle: an unrecognised status is passed through, not coerce
 
 test("hasGrantExpired: pins the raw predicate at and around the boundary", () => {
 	assert.equal(hasGrantExpired(DEADLINE, DEADLINE_MS - 1), false);
-	assert.equal(hasGrantExpired(DEADLINE, DEADLINE_MS), false);
+	assert.equal(hasGrantExpired(DEADLINE, DEADLINE_MS), true);
 	assert.equal(hasGrantExpired(DEADLINE, DEADLINE_MS + 1), true);
 	assert.equal(hasGrantExpired(null, DEADLINE_MS + 1), false);
 	assert.equal(hasGrantExpired("", DEADLINE_MS + 1), false);

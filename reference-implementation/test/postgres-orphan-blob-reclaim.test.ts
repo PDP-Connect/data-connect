@@ -54,8 +54,9 @@ import {
 } from "../server/records.ts"
 import { getChangeHistoryLimit } from "../server/storage-utils.ts"
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts"
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL
+const POSTGRES_URL = configuredPostgresTestUrl
 const STREAM = "attachments"
 
 async function countBlobs(blobId: string): Promise<number> {

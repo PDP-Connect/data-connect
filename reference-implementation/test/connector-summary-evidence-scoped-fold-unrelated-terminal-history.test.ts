@@ -51,6 +51,7 @@ import {
 } from "../server/postgres-storage.ts";
 import { getConnectorSummaryForRoute } from "../server/ref-control.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW = "2026-07-17T00:00:00.000Z";
 const UNRELATED_TERMINAL_EVENT_COUNT = 4001;
@@ -299,7 +300,7 @@ test(
 
 // ─── Postgres (gated) ───────────────────────────────────────────────────
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function mustPostgresUrl(): string {
   assert.ok(POSTGRES_URL, "PDPP_TEST_POSTGRES_URL is set (test is skipped otherwise)");

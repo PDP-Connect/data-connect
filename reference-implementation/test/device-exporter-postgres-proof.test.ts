@@ -35,8 +35,9 @@ import {
 import { isSearchIndexScopeDirty } from "../server/stores/search-index-dirty-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(POSTGRES_URL);
 const PROTOCOL_HEADERS = { "X-PDPP-Collector-Protocol": COLLECTOR_PROTOCOL_VERSION };
 const FAILSTOP_SERVER_FIXTURE = fileURLToPath(new URL("./fixtures/device-ingest-failstop-server.mjs", import.meta.url));

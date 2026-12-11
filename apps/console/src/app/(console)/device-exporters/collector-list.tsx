@@ -4,7 +4,7 @@
 import { PendingButton } from "../components/pending-button.tsx";
 import { ReenrollButton } from "./reenroll-button.tsx";
 import Link from "next/link"
-import { useState } from "react"
+import { useState, useTransition } from "react"
 import type { DeviceExporter } from "../lib/ref-client.ts"
 import { connectionDisplayName } from "../lib/connection-display-name.ts"
 import { revokeDeviceExporterAction } from "./actions.ts"
@@ -16,6 +16,7 @@ export function CollectorList({
   practice = false,
   collectorConnectorIds = [],
   referenceBaseUrl,
+  removeUnusedAction,
   add,
 }: {
   /** The list's add row ("+ Set up a collector"), after the empty line or the first group's rows. */
@@ -24,26 +25,18 @@ export function CollectorList({
   practice?: boolean
   collectorConnectorIds?: readonly string[]
   referenceBaseUrl?: string
+  removeUnusedAction?: (deviceIds: string[]) => Promise<string[]>
 }) {
-  const [showAll, setShowAll] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
-  const groups = collectorGroups(devices)
-  if (groups.every(group => group.devices.length === 0))
-    return (
-      <RowGroup label="Collectors">
-        <EmptyRows note="No collectors yet." />
-        {add}
-      </RowGroup>
-    )
+  const [sending, stale, unused] = collectorGroups(devices)
+  const activeGroups = [sending, stale]
+  const firstGroup = activeGroups.find(group => group.devices.length)
   return (
     <>
-      {groups.map((group, index) =>
+      {activeGroups.map((group, index) =>
         group.devices.length ? (
           <RowGroup key={group.title} label={`${group.title} · ${group.devices.length}`}>
-            {(index === 2 && !showAll
-              ? group.devices.slice(0, 5)
-              : group.devices
-            ).map(device => (
+            {group.devices.map(device => (
               <Row
                 action={
                   <Button tone="outlined" onClick={() => setRemoving(device.device_id)}>
@@ -53,11 +46,7 @@ export function CollectorList({
                 key={device.device_id}
                 label="collector"
                 name={device.display_name || "Your device"}
-                second={
-                  index === 2
-                    ? `Set up on ${new Date(device.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}.`
-                    : `Last heard from ${collectorTime(device.last_heartbeat_at)}`
-                }
+                second={`Last heard from ${collectorTime(device.last_heartbeat_at ?? device.last_ingest_at)}`}
               >
                 <div className="rr-g-stack">
                   <div className="rr-g-buttons">
@@ -122,13 +111,67 @@ export function CollectorList({
                 </div>
               </Row>
             ))}
-            {index === 2 && group.devices.length > 5 && !showAll ? (
-              <Row name={`Show all ${group.devices.length}`} onClick={() => setShowAll(true)} />
-            ) : null}
-            {group === groups.find(candidate => candidate.devices.length) ? add : null}
+            {group === firstGroup ? add : null}
           </RowGroup>
         ) : null
       )}
+      {!firstGroup && !unused.devices.length ? (
+        <RowGroup label="Collectors"><EmptyRows note="No collectors yet." />{add}</RowGroup>
+      ) : null}
+      <UnusedSetups devices={unused.devices} removeUnusedAction={removeUnusedAction} add={!firstGroup ? add : null} />
     </>
+  )
+}
+
+
+function UnusedSetups({
+  devices,
+  removeUnusedAction,
+  add,
+}: {
+  devices: DeviceExporter[]
+  removeUnusedAction?: (deviceIds: string[]) => Promise<string[]>
+  add?: React.ReactNode
+}) {
+  const [confirming, setConfirming] = useState(false)
+  const [failed, setFailed] = useState<string[]>([])
+  const [pending, startTransition] = useTransition()
+  if (!devices.length && !failed.length) return null
+  return (
+    <RowGroup label="Collectors">
+      {devices.length ? (
+        <Row
+          name={devices.length === 1 ? "1 set-up was never finished" : `${devices.length} set-ups were never finished`}
+          action={<Button tone="outlined" disabled={pending} onClick={() => setConfirming(true)}>Remove all</Button>}
+        >
+          {confirming ? (
+            <div role="alertdialog" aria-label="Remove unfinished set-ups" className="rr-g-stack">
+              <p>Remove all unfinished set-ups?</p>
+              <div className="rr-g-buttons">
+                <Button tone="danger" disabled={pending || !removeUnusedAction} onClick={() => {
+                  if (!removeUnusedAction) return
+                  const names = new Map(devices.map((device) => [device.device_id, device.display_name || device.device_id]))
+                  setFailed([])
+                  startTransition(async () => {
+                    try {
+                      const failures = await removeUnusedAction([...names.keys()])
+                      setFailed(failures.map((id) => names.get(id) ?? id))
+                    } catch {
+                      setFailed([...names.values()])
+                    }
+                    setConfirming(false)
+                  })
+                }}>
+                  {pending ? "Removing…" : "Remove all"}
+                </Button>
+                <Button tone="outlined" disabled={pending} onClick={() => setConfirming(false)}>Cancel</Button>
+              </div>
+            </div>
+          ) : null}
+        </Row>
+      ) : null}
+      {failed.length ? <p role="alert">Could not confirm removal of {failed.join(", ")}.</p> : null}
+      {add}
+    </RowGroup>
   )
 }

@@ -7,6 +7,7 @@ import ts from "typescript";
 import before from "./decision-before.json" with { type: "json" };
 import { buildConsentDemoModel } from "./consent-screen-demo.ts";
 const source = readFileSync(new URL("./consent-screen-client.tsx", import.meta.url), "utf8");
+const chosenSources = source.slice(source.indexOf("  const chosenSources ="), source.indexOf("\n  const query ="));
 const after = source.slice(source.indexOf("  function buildDecision()"), source.indexOf("\n  async function submit"));
 function run(
   body: string,
@@ -53,13 +54,14 @@ for (const duration of ["90d", "1y", "never"])
       const expected = run(before, model, selection, expiry, duration === "never");
       expected.accessMode = "continuous";
       expected.grantExpiry = duration;
-      assert.deepEqual(run(after, model, selection, expiry, duration === "never", duration), expected);
+      assert.deepEqual(run(`${chosenSources}\n${after}`, model, selection, expiry, duration === "never", duration), expected);
       assert.equal(expected.sources.length, choice === "two-all" ? 2 : 1);
       assert.equal(expected.sources[0].streamNames.length, choice === "two-all" ? 2 : 1);
     });
-test("only access mode and duration terms change in the decision builder", () => {
-  const scopeBuilder = after
+test("the decision builder preserves field and date narrowing and the review digest", () => {
+  const afterSelection = (builder: string) => builder.slice(builder.indexOf("    // Only ranges"));
+  const scopeBuilder = afterSelection(after)
     .replace("accessMode,", "accessMode: model.accessMode.value,")
     .replace('grantExpiry: durationChoice === "once" || noEndDate ? "never" : durationChoice === "custom" ? expiry : durationChoice,', 'grantExpiry: noEndDate ? "never" : expiry,');
-  assert.equal(scopeBuilder, before);
+  assert.equal(scopeBuilder, afterSelection(before));
 });

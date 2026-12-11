@@ -154,7 +154,7 @@ function GrammarSpecimens() {
         </CheckPage>
       </Spec>
       <Spec name="TechnicalPage" use="The page Technical details opens: ids, raw answers and logs. The one kind that sets raw values in monospace and may fold.">
-        <TechnicalPage title="Technical details" trail={navTrail("/settings", { label: "Technical details" })}>
+        <TechnicalPage intro="For whoever is helping with a problem." title="Technical details" trail={navTrail("/settings", { label: "Technical details" })}>
           <RowGroup label="Ids">
             <Row name="Connection" second={<code>conn_8f2a91</code>} />
           </RowGroup>

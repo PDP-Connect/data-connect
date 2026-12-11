@@ -23,8 +23,9 @@ import {
 import { createPostgresConnectorStateStore } from "../server/stores/connector-state-store.ts";
 import { commitTerminalRun } from "../server/stores/terminal-run-commit-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const CONNECTOR_ID = "claude-code";
 const WITH_STATE = "cin_revision_fence_pg";
 const SCOPE_ONLY = "cin_revision_fence_scope_only_pg";

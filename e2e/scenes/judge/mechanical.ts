@@ -21,8 +21,13 @@ const DEVELOPER = /^\/(design-system|stream-playground)(\/|$)/
 export function mechanicalFindings(manifestPath: string, options: { readonly skip: readonly string[] }): NewFinding[] {
   const runDir = dirname(manifestPath)
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { shots: (ShotRecord & { reveal?: { name: string } })[] }
-  const out: NewFinding[] = []
-  for (const shot of manifest.shots) {
+  return mechanicalEvidence(manifest.shots, runDir, options).map(item => item.finding)
+}
+
+/** Keep the measured locator alongside the ledger finding for callers that compare captures. */
+export function mechanicalEvidence(shots: readonly ShotRecord[], runDir: string, options: { readonly skip: readonly string[] }) {
+  const out: { finding: NewFinding; shot: ShotRecord; locator: string; detail: string }[] = []
+  for (const shot of shots) {
     const [scene, variant] = shot.scene.split("~") as [string, string | undefined]
     const dials = variant ? variant.split("~")[0]!.replace("-", "=") : ""
     // A technical page is where ids, raw answers and code belong (GRAMMAR.md section 7).
@@ -33,7 +38,7 @@ export function mechanicalFindings(manifestPath: string, options: { readonly ski
       if (technical && (check.rule === "raw-code" || (check.rule === "cut-off" && check.detail.startsWith("scrolls sideways")))) continue
       const quoted = /"([^"]{2,})"/.exec(check.detail)?.[1]
       const where = `${shot.size.name} ${shot.theme}${shot.loading ? ", loading" : ""}${shot.reveal ? `, with "${shot.reveal.name}" open` : ""}`
-      out.push({
+      const finding: NewFinding = {
         dials,
         element: quoted ?? check.selector,
         evidence: join(runDir, shot.picture),
@@ -44,7 +49,8 @@ export function mechanicalFindings(manifestPath: string, options: { readonly ski
         severity: check.severity,
         title: `${check.rule} (${check.bar}, ${where}): ${check.detail}`,
         world: scene,
-      })
+      }
+      out.push({ detail: check.detail, finding, locator: check.selector, shot })
     }
   }
   return out

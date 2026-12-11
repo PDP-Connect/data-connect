@@ -27,7 +27,6 @@ export const GMAIL_INSTALL_VERSION = "9.0.0";
 export const shippedGmail = JSON.parse(
   readFileSync(new URL("../fixtures/collection-profiles/gmail.json", import.meta.url), "utf8")
 ) as Record<string, unknown>;
-shippedGmail.legacy_source_ids = [shippedGmail.manifest_uri];
 
 /** The manifest the install publishes. */
 export const installedGmail = { ...shippedGmail, version: GMAIL_INSTALL_VERSION };
@@ -98,6 +97,7 @@ export function gmailInstallService(
     connector_key: GMAIL_CONNECTOR_ID,
     digest: artifact.digest,
     latest: true,
+    tier: "supported",
     version: String(artifact.manifest.version),
   };
   return createConnectorInstallService({
@@ -118,6 +118,6 @@ export function gmailInstallService(
       hooks.onRepair?.(repair);
       return repair;
     },
-    store: createConnectorInstallStore(),
+    store: { ...createConnectorInstallStore(), dataDir },
   });
 }

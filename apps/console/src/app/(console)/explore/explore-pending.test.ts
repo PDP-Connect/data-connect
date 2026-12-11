@@ -301,7 +301,7 @@ test("W3: the skeleton is decorative (aria-hidden) with a sibling polite live an
   );
   // It contains no focusable elements → it cannot steal focus from the button.
   const compStart = CANVAS_SRC.indexOf("function LoadMoreSkeleton");
-  const compEnd = CANVAS_SRC.indexOf("function FeedStatusLine");
+  const compEnd = CANVAS_SRC.indexOf("function ExploreScopeLine");
   const compSrc = CANVAS_SRC.slice(compStart, compEnd);
   assert.ok(compStart >= 0 && compEnd > compStart, "LoadMoreSkeleton component bounds located");
   assert.ok(

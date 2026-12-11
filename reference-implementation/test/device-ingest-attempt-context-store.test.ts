@@ -19,8 +19,9 @@ import {
   createSqliteDeviceExporterStore,
 } from "../server/stores/device-exporter-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const DEDICATED_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const NOW = "2026-07-16T00:00:00.000Z";
 const OLD_MANIFEST = {
   connector_id: "attempt-context-test",

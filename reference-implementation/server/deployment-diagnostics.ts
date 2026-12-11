@@ -90,6 +90,11 @@ export interface SemanticIndexHealthReport {
   readonly last_reason_at: string | null;
   /** Groups the operator parked. */
   readonly parked_groups: number;
+  readonly source_failures: readonly {
+    readonly connector_id: string;
+    readonly name: string;
+    readonly reason: string | null;
+  }[];
 }
 
 export type VectorIndexKind = "sqlite-vec" | "blob-flat";
@@ -233,6 +238,7 @@ export interface DeploymentDiagnosticsInput {
   readonly lexicalBackend?: LexicalBackendPosture | null;
   readonly lexicalBackfillProgress?: LexicalBackfillProgress | null;
   readonly manifests: readonly DiagnosticsManifestEntry[];
+  readonly mcpResource?: string | null;
   // Disk headroom for the Postgres data mount. Only relevant when the backend
   // is Postgres and the data volume is a different mount from the data dir.
   // Absent/null = unmeasured or not applicable (SQLite, same FS as data dir).
@@ -384,6 +390,7 @@ export interface DeploymentDiagnosticsReport {
     readonly provenance: "native" | "polyfill-registered";
     readonly semantic_stream_count: number;
   }>;
+  readonly mcp_resource: string | null;
   // Null means this process has not completed a Postgres maintenance run.
   readonly postgres_derived_index_maintenance: PostgresDerivedIndexMaintenanceReceipt | null;
   readonly runtime_capabilities: {
@@ -460,6 +467,7 @@ const STATIC_ENV_ALLOWLIST: ReadonlyArray<{ readonly name: string; readonly secr
   { name: "PDPP_PROVIDER_CONNECT_VERSION" },
   { name: "PDPP_REFERENCE_MODE" },
   { name: "PDPP_REFERENCE_ORIGIN" },
+  { name: "CONSOLE_PUBLIC_URL" },
   { name: "PDPP_REFERENCE_OPERATIONAL_DEFAULTS" },
   { name: "PDPP_ENABLE_DYNAMIC_CLIENT_REGISTRATION" },
   { name: "PDPP_RECONCILE_POLYFILL_MANIFESTS" },
@@ -1065,6 +1073,7 @@ export async function probeDiskHeadroom(dataPath: string): Promise<DiskHeadroom>
 export interface CollectDeploymentDiagnosticsOptions {
   readonly dbPath: string;
   readonly env?: DiagnosticsEnv;
+  readonly mcpResource?: string | null;
 }
 
 export interface DeploymentDiagnosticsRuntimeDeps {
@@ -1171,6 +1180,7 @@ export async function collectDeploymentDiagnostics(
     lexicalBackend: deps.getLexicalBackendPosture ? deps.getLexicalBackendPosture() : null,
     lexicalBackfillProgress: deps.getLexicalBackfillProgress ? deps.getLexicalBackfillProgress() : null,
     manifests,
+    mcpResource: opts.mcpResource ?? null,
     pgDiskHeadroom,
     physicalFootprint,
     postgresDerivedIndexMaintenanceReceipt,
@@ -1183,18 +1193,20 @@ function indexHealthReport(
   manifests: readonly DiagnosticsManifestEntry[]
 ): SemanticIndexHealthReport {
   const displayNames = new Map(manifests.map((entry) => [entry.manifest.connector_id, entry.manifest.display_name]));
-  const behindSources =
-    health.kind === "behind"
-      ? [
-          ...new Set(
-            health.connector_ids.map((connectorId) =>
-              formatConnectorNameForDisplay({ connectorId, displayName: displayNames.get(connectorId) ?? null })
-            )
-          ),
-        ]
-      : [];
+  const sourceFailures = health.kind === "behind" ? health.source_failures.map((source) => {
+    const reason = source.last_reason ? SEARCH_FAILURE_REASONS[source.last_reason.category] : null;
+    const paused = "Indexing is paused until resumed";
+    return {
+      connector_id: source.connector_id,
+      name: formatConnectorNameForDisplay({
+        connectorId: source.connector_id,
+        displayName: displayNames.get(source.connector_id) ?? null,
+      }),
+      reason: source.parked ? (reason ? `${reason}. ${paused}` : paused) : reason,
+    };
+  }) : [];
   return {
-    behind_sources: behindSources,
+    behind_sources: [...new Set(sourceFailures.map((source) => source.name))],
     cause: health.kind === "broken" ? health.cause : null,
     cause_detail: health.kind === "broken" && health.cause === "profile_mismatch" ? health.detail : null,
     failed_groups: health.kind === "behind" ? health.failed_groups : 0,
@@ -1202,6 +1214,7 @@ function indexHealthReport(
     last_reason: health.kind === "behind" && health.last_reason ? SEARCH_FAILURE_REASONS[health.last_reason.category] : null,
     last_reason_at: health.kind === "behind" ? (health.last_reason?.at ?? null) : null,
     parked_groups: health.kind === "behind" ? health.parked_groups : 0,
+    source_failures: sourceFailures,
   };
 }
 
@@ -1231,6 +1244,7 @@ export function buildDeploymentDiagnostics(input: DeploymentDiagnosticsInput): D
       },
     },
     manifests: summarizeManifests(input.manifests),
+    mcp_resource: input.mcpResource ?? null,
     postgres_derived_index_maintenance: input.postgresDerivedIndexMaintenanceReceipt ?? null,
     runtime_capabilities: buildRuntimeCapabilityReport(input.runtimeCapabilities ?? null),
     semantic: {

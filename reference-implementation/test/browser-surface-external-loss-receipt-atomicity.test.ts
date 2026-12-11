@@ -48,9 +48,10 @@ import {
 } from "../server/stores/browser-surface-replacement-ledger-store.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { makeTemporaryDbPath } from "./helpers/temp-dir.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const NOW_ISO = "2026-05-12T12:00:00.000Z";
-const POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 function readySurface(surfaceId: string, profileKey: string): BrowserSurface {
   return {

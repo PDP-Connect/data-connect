@@ -39,7 +39,7 @@ const row = (connectorId: string, over: Partial<SearchIndexBacklogRow> = {}): Se
 });
 const failing = (connectorId: string, lastError: string | null = null, lastErrorAt: string | null = lastError === null ? null : minutesAgo(10)) =>
   row(connectorId, { failedGroups: 1, lastError, lastErrorAt });
-const stoppedRebuild = { connector_ids: [], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 0 };
+const stoppedRebuild = { connector_ids: [], failed_groups: 0, kind: "behind", last_reason: null, parked_groups: 0, source_failures: [] };
 const minutesAgo = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
 
 test("nothing pending and nothing blocked is ok", () => {
@@ -72,11 +72,11 @@ test("a stalled rebuild in this process is behind even when an interrupted rebui
 test("one source moving and another blocked is behind, naming the blocked source", () => {
   assert.deepEqual(
     classifySearchIndexHealth({ ...healthy, backfillUpdatedAt: minutesAgo(1), backlog: [failing("slack")] }),
-    { connector_ids: ["slack"], failed_groups: 1, kind: "behind", last_reason: null, parked_groups: 0 }
+    { connector_ids: ["slack"], failed_groups: 1, kind: "behind", last_reason: null, parked_groups: 0, source_failures: [{ connector_id: "slack", last_reason: null, parked: false }] }
   );
   assert.deepEqual(
     classifySearchIndexHealth({ ...healthy, backlog: [failing("slack")], progressUpdatedAt: minutesAgo(1) }),
-    { connector_ids: ["slack"], failed_groups: 1, kind: "behind", last_reason: null, parked_groups: 0 }
+    { connector_ids: ["slack"], failed_groups: 1, kind: "behind", last_reason: null, parked_groups: 0, source_failures: [{ connector_id: "slack", last_reason: null, parked: false }] }
   );
 });
 
@@ -102,7 +102,10 @@ test("SQLite's zone-less progress timestamp is read as UTC", () => {
 test("blocked sources are behind, named and counted", () => {
   assert.deepEqual(
     classifySearchIndexHealth({ ...healthy, backlog: [failing("slack", "boom"), failing("codex", "later")] }),
-    { connector_ids: ["slack", "codex"], failed_groups: 2, kind: "behind", last_reason: { at: minutesAgo(10), category: "unexpected" }, parked_groups: 0 }
+    { connector_ids: ["slack", "codex"], failed_groups: 2, kind: "behind", last_reason: { at: minutesAgo(10), category: "unexpected" }, parked_groups: 0, source_failures: [
+      { connector_id: "slack", last_reason: { at: minutesAgo(10), category: "unexpected" }, parked: false },
+      { connector_id: "codex", last_reason: { at: minutesAgo(10), category: "unexpected" }, parked: false },
+    ] }
   );
 });
 
@@ -115,6 +118,7 @@ test("truth table: waiting only is catching up, failed is counted with a reason,
     kind: "behind",
     last_reason: { at: minutesAgo(10), category: "model_unavailable" },
     parked_groups: 0,
+    source_failures: [{ connector_id: "codex", last_reason: { at: minutesAgo(10), category: "model_unavailable" }, parked: false }],
   });
   assert.deepEqual(classifySearchIndexHealth({ ...healthy, backlog: [row("slack", { parkedGroups: 2, dirtyGroups: 2 })] }), {
     connector_ids: ["slack"],
@@ -122,6 +126,7 @@ test("truth table: waiting only is catching up, failed is counted with a reason,
     kind: "behind",
     last_reason: null,
     parked_groups: 2,
+    source_failures: [{ connector_id: "slack", last_reason: null, parked: true }],
   });
   assert.deepEqual(classifySearchIndexHealth(healthy), { kind: "ok" });
 });
@@ -174,4 +179,16 @@ test("a model mismatch is broken with its cause, not catching up", () => {
 
 test("no embedding backend is broken with its cause", () => {
   assert.deepEqual(classifySearchIndexHealth({ ...healthy, backendConfigured: false }), { cause: "no_backend", kind: "broken" });
+});
+
+test("health preserves distinct failure reasons and excludes sources just waiting", () => {
+  const health = classifySearchIndexHealth({
+    ...healthy,
+    backlog: [failing("alpha", "database is locked"), failing("beta", "embedding service returned 503"), row("gamma")],
+  });
+  assert.ok(health.kind === "behind");
+  assert.deepEqual(health.source_failures, [
+    { connector_id: "alpha", last_reason: { at: minutesAgo(10), category: "storage" }, parked: false },
+    { connector_id: "beta", last_reason: { at: minutesAgo(10), category: "model_unavailable" }, parked: false },
+  ]);
 });

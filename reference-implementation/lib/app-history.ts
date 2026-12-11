@@ -1,6 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-import { CONSOLE_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
+import { CONSOLE_OWNER_CLIENT_ID, LEGACY_POLYFILL_OWNER_CLIENT_ID } from "../server/reference-local-defaults.ts";
 import { jsonObject, type AppAccess } from "./app-access.ts";
 import { decodeHistoryPageCursor, HistoryInputError, historyBackend, historyBounds, historyDaySql, historyLimit, historyPage, historyRows, type HistoryQuery, type HistoryBackend, type HistoryInput, type HistoryList } from "./history-query.ts";
 export interface AppHistoryInput extends HistoryInput { client_ids?: string[] }
@@ -23,12 +23,22 @@ export interface AppReadEntry {
   refused: boolean; reason: string | null;
 }
 export type AppHistory = (HistoryList<AppReadDay, "days"> & { changes: AccessChange[]; identities: AppAccess[] }) | (HistoryList<AppReadEntry, "reads"> & { discovery?: AppReadEntry[] });
+export interface AppLastRead {
+  client_id: string; last_at: string | null;
+  sources: { source_id: string; source_kind: string | null; connection_id: string | null; last_at: string | null }[];
+}
 /** Discovery describes available data rather than disclosing its contents. */
 export const DISCOVERY_SHAPES = ["schema", "stream_list", "connector_list", "stream_metadata"] as const;
 export const PERMISSION_REFUSALS = ["grant_invalid", "grant_revoked", "grant_expired", "field_not_granted", "grant_stream_not_allowed"] as const;
 const accessTypes = "'consent.approved','consent.denied','grant.issued','grant.revoked','grant_package.issued','grant_package.revoked','client.deleted'";
+const historyTypes = `'disclosure.served','query.rejected',${accessTypes}`;
 function field(key: string, backend: HistoryBackend): string {
   return backend === "postgres" ? `e.data_json->>'${key}'` : `json_extract(e.data_json, '$.${key}')`;
+}
+function appReadCountSql(backend: HistoryBackend): string {
+  const rawCount = `CAST(${field("record_count", backend)} AS TEXT)`;
+  const countGuard = backend === "postgres" ? `${rawCount} ~ '^[0-9]{1,15}$'` : `length(${rawCount}) BETWEEN 1 AND 15 AND ${rawCount} NOT GLOB '*[^0-9]*'`;
+  return `CASE WHEN ${countGuard} THEN CAST(${rawCount} AS BIGINT) END`;
 }
 export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, subjectId: string) {
   const [first, end] = historyBounds(input);
@@ -38,9 +48,7 @@ export function appHistorySql(input: AppHistoryInput, backend: HistoryBackend, s
   const sourceKind = `CASE WHEN ${connection} IS NOT NULL THEN 'connector' ELSE e.source_kind END`;
   const shape = field("query_shape", backend);
   const reason = backend === "postgres" ? "e.data_json->'error'->>'code'" : "json_extract(e.data_json, '$.error.code')";
-  const rawCount = `CAST(${field("record_count", backend)} AS TEXT)`;
-  const countGuard = backend === "postgres" ? `${rawCount} ~ '^[0-9]{1,15}$'` : `length(${rawCount}) BETWEEN 1 AND 15 AND ${rawCount} NOT GLOB '*[^0-9]*'`;
-  const records = `CASE WHEN ${countGuard} THEN CAST(${rawCount} AS BIGINT) END`;
+  const records = appReadCountSql(backend);
   const values: unknown[] = [first, end, subjectId, subjectId, CONSOLE_OWNER_CLIENT_ID];
   let where = `e.occurred_at >= ? AND e.occurred_at < ? AND
     (e.subject_id = ? OR g.subject_id = ?) AND ${client} IS NOT NULL AND ${client} <> ?`;
@@ -88,6 +96,30 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
   const day = historyDaySql("e.occurred_at", backend, input.offset);
   const disclosure = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value => `'${value}'`).join(",")})`;
   const refusal = `e.event_type='query.rejected' AND ${reason} IN (${PERMISSION_REFUSALS.map(value => `'${value}'`).join(",")})`;
+  let page: { dates: string[]; selected: string[]; ids: string[]; where: string; values: unknown[] } | undefined;
+  if (input.days !== undefined) {
+    // Changes are assigned to the day of the newest event for each decision.
+    // Discover that day before paging so an older duplicate never creates a
+    // second row on an earlier page.
+    const change = `CASE WHEN e.event_type='consent.denied' THEN 'not_allowed' WHEN e.event_type IN ('grant.revoked','grant_package.revoked','client.deleted') THEN 'removed' ELSE 'allowed' END`;
+    const latestDay = historyDaySql("MAX(occurred_at)", backend, input.offset);
+    const occupied = await historyRows<{day:string; client_id:string}>(`WITH relevant AS MATERIALIZED (
+      SELECT ${day} AS day, ${client} AS client_id, e.trace_id, e.occurred_at, ${change} AS decision,
+        CASE WHEN (${disclosure}) OR (${refusal}) THEN 1 ELSE 0 END AS is_read
+      ${from} WHERE ${where} AND e.event_type IN (${historyTypes}) AND ((${disclosure}) OR (${refusal}) OR e.event_type IN (${accessTypes}))
+    )
+    SELECT day, client_id FROM relevant WHERE is_read=1 GROUP BY day, client_id
+    UNION ALL
+    SELECT ${latestDay} AS day, client_id FROM relevant WHERE is_read=0 GROUP BY trace_id, client_id, decision`,
+      values, backend, query);
+    const dates = [...new Set(occupied.map(row=>row.day))].sort().reverse();
+    const selected = dates.filter(value=>!input.before || value<input.before).slice(0,input.days);
+    const bounds = appHistorySql({ ...input, first:selected.at(-1) ?? input.last, last:selected[0] ?? input.last }, backend, subjectId);
+    page = { dates, selected, ids:[...new Set(occupied.map(row=>row.client_id))],
+      where: `${bounds.where} AND e.event_type IN (${historyTypes})${selected.length ? "" : " AND 1=0"}`, values:bounds.values };
+  }
+  const groupWhere = page?.where ?? where;
+  const groupValues = page?.values ?? values;
   const grouped = await historyRows<Record<string, unknown>>(`SELECT ${day} AS day, ${client} AS client_id,
     ${source} AS source_id, ${sourceKind} AS source_kind, ${connection} AS connection_id,
     SUM(CASE WHEN ${disclosure} THEN 1 ELSE 0 END) AS reads,
@@ -95,8 +127,8 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     MAX(CASE WHEN ${disclosure} THEN e.occurred_at END) AS last_at,
     MAX(CASE WHEN ${refusal} THEN e.occurred_at END) AS last_refusal_at,
     SUM(CASE WHEN ${refusal} THEN 1 ELSE 0 END) AS permission_refusals
-    ${from} WHERE ${where} AND e.event_type IN ('disclosure.served','query.rejected')
-    GROUP BY ${day}, ${client}, ${source}, ${sourceKind}, ${connection}`, values, backend, query);
+    ${from} WHERE ${groupWhere} AND e.event_type IN ('disclosure.served','query.rejected')
+    GROUP BY ${day}, ${client}, ${source}, ${sourceKind}, ${connection}`, groupValues, backend, query);
   const days = new Map<string, AppReadDay>();
   for (const row of grouped) {
     const reads = Number(row.reads); const refused = Number(row.permission_refusals);
@@ -111,12 +143,16 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     else entry.across_sources += reads;
   }
   for (const entry of days.values()) entry.sources.sort((a,b) => b.reads-a.reads || a.source_id.localeCompare(b.source_id));
-  const changes = await historyRows<AccessChange>(`SELECT e.event_id AS id, e.trace_id, ${day} AS day,
+  // Fetch all matching events for decisions touching the page: older events
+  // contribute sources, and a newer event can move a decision off this page.
+  const pageTraces = page ? `WITH page_traces AS MATERIALIZED (SELECT DISTINCT p.trace_id FROM spine_events p LEFT JOIN grants pg ON pg.grant_id=p.grant_id
+    WHERE ${page.where.replaceAll(/\be\./g,"p.").replaceAll(/\bg\./g,"pg.")} AND p.event_type IN (${accessTypes}))` : "";
+  const changes = await historyRows<AccessChange>(`${pageTraces} SELECT e.event_id AS id, e.trace_id, ${day} AS day,
     e.occurred_at AS at, ${client} AS client_id,
     CASE WHEN e.event_type='consent.denied' THEN 'not_allowed' WHEN e.event_type IN ('grant.revoked','grant_package.revoked','client.deleted') THEN 'removed' ELSE 'allowed' END AS change,
     ${source} AS source_id, ${sourceKind} AS source_kind, ${connection} AS connection_id
-    ${from} WHERE ${where} AND e.event_type IN (${accessTypes})
-    ORDER BY e.occurred_at DESC, e.event_id DESC`, values, backend, query);
+    ${from}${page ? " JOIN page_traces t ON t.trace_id=e.trace_id" : ""} WHERE ${where} AND e.event_type IN (${accessTypes})
+    ORDER BY e.occurred_at DESC, e.event_id DESC`, page ? [...page.values,...values] : values, backend, query);
   const byDecision = new Map<string,AccessChange>();
   for (const change of changes) {
     const key = `${change.trace_id}\0${change.client_id}\0${change.change}`;
@@ -126,7 +162,7 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     else if (source && !existing.sources?.some(row=>JSON.stringify(row)===JSON.stringify(source))) existing.sources?.push(source);
   }
   const decisions = [...byDecision.values()];
-  const ids = [...new Set([...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id)))];
+  const ids = page?.ids ?? [...new Set([...days.values()].map(row => row.client_id).concat(changes.map(row=>row.client_id)))];
   const metadata = ids.length ? await historyRows<{client_id: string; metadata_json: unknown}>(`SELECT client_id, metadata_json FROM oauth_clients WHERE client_id IN (${ids.map(()=>"?").join(",")})`,ids,backend,query) : [];
   const identities: AppAccess[] = ids.map(id => {
     const data = jsonObject(metadata.find(row=>row.client_id===id)?.metadata_json);
@@ -135,11 +171,162 @@ export async function readAppHistory(subjectId: string, input: AppHistoryInput, 
     return { client_id: id, client_name: typeof data.client_name === "string" ? data.client_name : "", return_host: host, returns_to_this_computer: host !== null && ["localhost","127.0.0.1","[::1]"].includes(host), domain_control_verified: false, sources: [], reads_last_7_days: 0 };
   });
   const allData=[...days.values()].sort((a,b)=>b.day.localeCompare(a.day) || (b.last_at ?? "").localeCompare(a.last_at ?? "") || a.client_id.localeCompare(b.client_id));
-  const dates=[...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day)])].sort().reverse();
+  const dates=page?.dates ?? [...new Set([...allData.map(row=>row.day),...decisions.map(row=>row.day)])].sort().reverse();
   const eligible=dates.filter(day=>!input.before || day<input.before);
   if(input.days !== undefined && (!Number.isInteger(input.days) || input.days<1 || input.days>366)) throw new HistoryInputError("Invalid day page size");
-  const selected=input.days ? eligible.slice(0,input.days) : eligible;
+  const selected=page?.selected ?? eligible;
   const hasMore=selected.length<eligible.length;
   return { mode:"days", identities, data:allData.filter(row=>selected.includes(row.day)),changes:decisions.filter(row=>selected.includes(row.day)),has_more:hasMore,next_cursor:null,
     ...(input.days ? {first_day:dates.at(-1) ?? null,before_day:hasMore ? selected.at(-1) ?? null : null} : {}) };
+}
+
+/** Latest disclosed read per app, with source timestamps for the Apps page. */
+export async function readAppReadingProjection(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<{apps: AppLastRead[]; grants: {grant_id:string; connector_instance_id:string|null; last_read_at:string}[]}> {
+  const {client,source,sourceKind,connection,shape,values,where,from} = appHistorySql(input,backend,subjectId);
+  const eligible = `e.event_type='disclosure.served' AND coalesce(${shape},'') NOT IN (${DISCOVERY_SHAPES.map(value=>`'${value}'`).join(",")})`;
+  // The direct-client branch can seek the partial (client_id, occurred_at)
+  // index. Older events without client attribution fall back through grants.
+  const latest = await historyRows<{client_id:string;direct_at:string|null;fallback_at:string|null}>(`WITH clients AS MATERIALIZED (
+    SELECT client_id FROM grants WHERE subject_id=? AND client_id IS NOT NULL
+    UNION SELECT DISTINCT client_id FROM spine_events WHERE event_type='disclosure.served' AND client_id IS NOT NULL
+  ), fallback AS MATERIALIZED (
+    SELECT g.client_id, MAX(e.occurred_at) AS last_at ${from}
+    WHERE ${where} AND ${eligible} AND e.client_id IS NULL GROUP BY g.client_id
+  ) SELECT c.client_id, (SELECT e.occurred_at ${from} WHERE ${where} AND ${eligible}
+    AND e.client_id=c.client_id AND e.client_id IS NOT NULL ORDER BY e.occurred_at DESC LIMIT 1) AS direct_at,
+    fallback.last_at AS fallback_at FROM clients c LEFT JOIN fallback ON fallback.client_id=c.client_id
+    WHERE c.client_id<>? AND c.client_id<>?`,
+    [subjectId,...values,...values,CONSOLE_OWNER_CLIENT_ID,LEGACY_POLYFILL_OWNER_CLIENT_ID],backend,query);
+  const [first,end] = historyBounds(input);
+  let appScope = `${client} IS NOT NULL AND ${client}<>? AND ${client}<>?`;
+  const sourceValues: unknown[] = [CONSOLE_OWNER_CLIENT_ID,LEGACY_POLYFILL_OWNER_CLIENT_ID];
+  if (input.client_ids?.length) { appScope += ` AND ${client} IN (${input.client_ids.map(()=>"?").join(",")})`; sourceValues.push(...input.client_ids); }
+  if (input.connection_id) { appScope += ` AND (${source}=? OR ${connection}=?)`; sourceValues.push(input.connection_id,input.connection_id); }
+  const sourceSql = (clientPredicate: string) => `SELECT ${client} AS client_id, ${source} AS source_id, ${sourceKind} AS source_kind,
+    ${connection} AS connection_id, e.grant_id, e.connector_instance_id AS event_connection, g.subject_id AS grant_subject,
+    MAX(CASE WHEN ${eligible} AND ${appScope} THEN e.occurred_at END) AS last_at, MAX(e.occurred_at) AS grant_at ${from}
+    WHERE e.occurred_at>=? AND e.occurred_at<? AND (e.subject_id=? OR g.subject_id=?) AND e.event_type='disclosure.served' AND ${clientPredicate}
+    GROUP BY ${client}, ${source}, ${sourceKind}, ${connection}, e.grant_id, e.connector_instance_id, g.subject_id`;
+  const sourceParams=[...sourceValues,first,end,subjectId,subjectId];
+  const rows = await historyRows<{client_id:string|null;source_id:string|null;source_kind:string|null;connection_id:string|null;grant_id:string|null;event_connection:string|null;grant_subject:string|null;last_at:string|null;grant_at:string}>(
+    backend === "sqlite" ? `${sourceSql("e.client_id IS NOT NULL")} UNION ALL ${sourceSql("e.client_id IS NULL AND e.grant_id IS NOT NULL")}` : sourceSql("1=1"),
+    backend === "sqlite" ? [...sourceParams,...sourceParams] : sourceParams,backend,query);
+  const apps = new Map(latest.map(row=>({client_id:row.client_id,last_at:[row.direct_at,row.fallback_at].filter((at): at is string=>Boolean(at)).sort().at(-1) ?? null,sources:[]} as AppLastRead)).filter(row=>row.last_at).map(row=>[row.client_id,row]));
+  const grants = new Map<string,{grant_id:string;connector_instance_id:string|null;last_read_at:string}>();
+  for (const row of rows) {
+    if (row.grant_id && row.grant_subject === subjectId) {
+      const key=JSON.stringify([row.grant_id,row.event_connection]);
+      const existing=grants.get(key);
+      if (!existing || row.grant_at > existing.last_read_at) grants.set(key,{grant_id:row.grant_id,connector_instance_id:row.event_connection,last_read_at:row.grant_at});
+    }
+    if (row.client_id && row.source_id && row.last_at) {
+      const sources=apps.get(row.client_id)?.sources;
+      const existing=sources?.find(source=>source.source_id===row.source_id && source.source_kind===row.source_kind && source.connection_id===row.connection_id);
+      if (existing && row.last_at > (existing.last_at ?? "")) existing.last_at=row.last_at;
+      else if (!existing) sources?.push({source_id:row.source_id,source_kind:row.source_kind,connection_id:row.connection_id,last_at:row.last_at});
+    }
+  }
+  return {apps:[...apps.values()],grants:[...grants.values()]};
+}
+
+export async function readAppLastReads(subjectId: string, input: AppHistoryInput, backend: HistoryBackend = historyBackend(), query?: HistoryQuery): Promise<AppLastRead[]> {
+  return (await readAppReadingProjection(subjectId,input,backend,query)).apps;
+}
+
+export const READ_RECORD_SAMPLE_LIMIT = 12;
+export interface ReadRecordReference {
+  connection_id: string;
+  stream: string;
+  record_id: string;
+}
+export type AppReadScope = { grant_ids: string[]; client_ids?: never } | { client_ids: string[]; grant_ids?: never };
+export interface RecentAppRecords {
+  latest: { count: number; source_names: string[]; records_sample: ReadRecordReference[] } | null;
+  records_sample: ReadRecordReference[];
+}
+
+function storedRecordSample(value: unknown): ReadRecordReference[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.slice(0, READ_RECORD_SAMPLE_LIMIT).flatMap(item => {
+    const { connection_id, stream, record_id } = jsonObject(item);
+    return typeof connection_id === "string" && typeof stream === "string" && typeof record_id === "string"
+      ? [{ connection_id, stream, record_id }]
+      : [];
+  });
+}
+
+/** Read proof stays in the same owner partition as Activity. */
+export async function readRecentAppRecords(
+  subjectId: string,
+  scope: AppReadScope,
+  backend = historyBackend()
+): Promise<RecentAppRecords> {
+  const ids = scope.grant_ids ?? scope.client_ids;
+  if (!ids.length || ids.length > 100) {
+    throw new HistoryInputError("A grant or app is required");
+  }
+  const client = "coalesce(e.client_id, g.client_id)";
+  const column = scope.grant_ids ? "e.grant_id" : client;
+  const shape = field("query_shape", backend);
+  const rows = await historyRows<{ data_json: unknown; connection_id: string | null }>(
+    `SELECT e.data_json, e.connector_instance_id AS connection_id
+      FROM spine_events e LEFT JOIN grants g ON g.grant_id=e.grant_id
+      WHERE coalesce(e.subject_id, g.subject_id) = ? AND ${client} <> ?
+        AND ${column} IN (${ids.map(() => "?").join(",")})
+        AND e.event_type = 'disclosure.served' AND e.actor_type = 'client'
+        AND ${shape} IN ('search', 'search_semantic', 'search_hybrid', 'record_list', 'record_detail')
+        AND ${appReadCountSql(backend)} > 0
+      ORDER BY e.occurred_at DESC, e.event_seq DESC LIMIT ?`,
+    [subjectId, CONSOLE_OWNER_CLIENT_ID, ...ids, READ_RECORD_SAMPLE_LIMIT],
+    backend
+  );
+  const [first] = rows;
+  if (!first) {
+    return { latest: null, records_sample: [] };
+  }
+
+  const latest = jsonObject(first.data_json);
+  const latestSample = storedRecordSample(latest.records_sample);
+  const otherSources: string[] = Array.isArray(latest.other_record_source_ids)
+    ? latest.other_record_source_ids.filter((id): id is string => typeof id === "string")
+    : [];
+  const latestSourceIds = [...new Set([
+    ...latestSample.map(record => record.connection_id),
+    ...otherSources,
+  ])];
+  if (!latestSourceIds.length && first.connection_id) {
+    latestSourceIds.push(first.connection_id);
+  }
+  const samples = rows.flatMap(row => storedRecordSample(jsonObject(row.data_json).records_sample));
+  const sourceIds = [...new Set([...latestSourceIds, ...samples.map(record => record.connection_id)])];
+  const sources = sourceIds.length ? await historyRows<{ connector_instance_id: string; display_name: string }>(
+    `SELECT connector_instance_id, display_name FROM connector_instances
+      WHERE owner_subject_id = ? AND connector_instance_id IN (${sourceIds.map(() => "?").join(",")})`,
+    [subjectId, ...sourceIds], backend
+  ) : [];
+  const names = new Map(sources.map(source => [source.connector_instance_id, source.display_name]));
+  const owned = (record: ReadRecordReference) => names.has(record.connection_id);
+  const unique = new Map<string, ReadRecordReference>();
+  for (const record of samples) {
+    if (!owned(record)) {
+      continue;
+    }
+    const key = JSON.stringify([record.connection_id, record.stream, record.record_id]);
+    if (!unique.has(key)) {
+      unique.set(key, record);
+    }
+    if (unique.size === READ_RECORD_SAMPLE_LIMIT) {
+      break;
+    }
+  }
+  return {
+    latest: {
+      count: Number(latest.record_count),
+      source_names: latestSourceIds.map(id => names.get(id)).filter((name): name is string => Boolean(name)),
+      records_sample: latestSample.filter(owned),
+    },
+    records_sample: [...unique.values()],
+  };
 }

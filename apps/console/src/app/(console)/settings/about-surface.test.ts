@@ -14,10 +14,9 @@ test("the settings page mounts the About surface with product metadata", async (
     readFile(`${HERE}about-section.tsx`, "utf8"),
   ])
 
-  assert.match(page, /<AboutSection identity=\{identity\} \/>/)
+  assert.match(page, /<AboutSection \/>/)
   assert.doesNotMatch(about, /<KVRow k="(?:Build|Protocol)"/)
   for (const field of [
-    "Product",
     "Copyright",
   ]) {
     assert.match(

@@ -7,6 +7,7 @@ import * as React from "react";
 import { act, createElement } from "react";
 
 const calls: string[] = [];
+let removalResult: string | undefined;
 const dom = new JSDOM("<!doctype html><body></body>", {
 	url: "http://localhost",
 });
@@ -30,6 +31,7 @@ mock.module("next/navigation", {
 mock.module(new URL("./actions.ts", import.meta.url).href, {
 	namedExports: {
 		deleteConnectionAction: async () => {},
+		removeConnectionInPlaceAction: async () => removalResult,
 		revokeConnectionAction: async () => {},
 		resetAndSyncConnectionAction: async (id: string) => {
 			calls.push(id);
@@ -87,7 +89,7 @@ test("copy again requires confirmation; Cancel makes no request", async () => {
 test("disconnect asks and posts the same fields", async () => {
 	await mounted(async (container) => {
 		assert.equal(container.querySelector("form"), null);
-		await click(container, "Disconnect and keep the records");
+		await click(container, "Remove Northwind, work");
 		const form = container.querySelector("form");
 		assert.ok(form);
 		const fields = new dom.window.FormData(form);
@@ -97,9 +99,23 @@ test("disconnect asks and posts the same fields", async () => {
 		assert.equal(container.querySelector("form"), null);
 	});
 });
+test("a missing connection leaves the refusal on the open form", async () => {
+  const previousFormData = globalThis.FormData;
+  Object.assign(globalThis, { FormData: dom.window.FormData });
+  removalResult = "That access was already removed.";
+  try {
+    await mounted(async (container) => {
+      await click(container, "Remove Northwind, work");
+      await act(async () => container.querySelector("form")!.dispatchEvent(new dom.window.Event("submit", { bubbles: true, cancelable: true })));
+      assert.equal(container.querySelector('[role="alert"]')?.textContent, removalResult);
+      assert.ok(container.querySelector('[role="alertdialog"]'));
+    });
+  } finally { removalResult = undefined; Object.assign(globalThis, { FormData: previousFormData }); }
+});
 test("delete confirms by name, then posts the original id and active run", async () => {
 	await mounted(async (container) => {
-		await click(container, "Delete and erase the records");
+		await click(container, "Remove Northwind, work");
+		await act(async () => container.querySelector<HTMLInputElement>('input[value="erase"]')?.click());
 		const input = container.querySelector<HTMLInputElement>(
 			"#confirm-delete-input",
 		);
@@ -134,6 +150,19 @@ test("delete confirms by name, then posts the original id and active run", async
 	}, "run_test");
 });
 
+test("the desktop confirmation says where the records will be erased", async () => {
+  const { ConnectionDangerZone } = await component;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const html = renderToStaticMarkup(createElement(ConnectionDangerZone, {
+    connectionId: "personal",
+    dataHome: "desktop",
+    displayName: "Practice source",
+    initialDialog: "delete",
+  }));
+  assert.match(html, /Deletes DataConnect’s saved copy for Practice source on the computer running DataConnect/);
+  assert.doesNotMatch(html, /on your server/);
+});
+
 test("two accounts keep deletion and active-run cancellation scoped to the selected account", async () => {
   const { ConnectionDangerZone } = await component;
   const container = dom.window.document.createElement("div");
@@ -161,7 +190,8 @@ test("two accounts keep deletion and active-run cancellation scoped to the selec
     const fields = new dom.window.FormData(forms[0]);
     assert.equal(fields.get("connection_id"), "personal");
     assert.equal(fields.get("cancel_run_id"), "personal-run");
-    assert.match(container.textContent ?? "", /other.*(account|connection).*session/i);
+    assert.doesNotMatch(container.textContent ?? "", /other.*(account|connection).*session/i);
+    assert.match(container.textContent ?? "", /Deletes DataConnect’s saved copy for Personal on your server/);
     assert.match(container.textContent ?? "", /copies they already took/i);
     assert.match(container.textContent ?? "", /future|stop.*receiv|no longer.*read/i);
   } finally {

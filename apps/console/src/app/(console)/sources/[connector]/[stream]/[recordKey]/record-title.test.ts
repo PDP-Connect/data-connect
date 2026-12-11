@@ -14,10 +14,10 @@ test("a declared title is the record title and the last breadcrumb", () => {
   assert.equal(recordCrumbLabel(preview, "top_tracks"), "Blue Monday");
 });
 
-test("round-6: a record with a body but no title uses the kind", () => {
+test("a message with a body but no title uses its first line", () => {
   const preview = recordTitlePreview({ body: "See you at six", kind: "message" }, "message", "messages");
-  assert.equal(rowPrimary(preview), "Messages");
-  assert.equal(recordCrumbLabel(preview, "messages"), null);
+  assert.equal(rowPrimary(preview), "See you at six");
+  assert.equal(recordCrumbLabel(preview, "messages"), "See you at six");
 });
 
 test("a record with only generic fields falls back to the kind name, not a field line", () => {

@@ -30,7 +30,7 @@ export function SignedInSessions({ sessions, practice = false }: { sessions: Own
     <Text as="p" color="muted">{model.total ? `Signed in on ${model.total} ${model.total === 1 ? "device" : "devices"}` : "No devices are signed in."}</Text>
     <div className="flex flex-wrap gap-2">
       {model.otherCount ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm("others")} type="button">Sign out everywhere else</Button> : null}
-      {model.total ? <Button tone="quiet" disabled={busy} onClick={() => setConfirm("all")} type="button">Sign out all devices</Button> : null}
+      {model.total ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm("all")} type="button">Sign out all devices</Button> : null}
     </div>
     {confirm ? <div aria-label="Confirm sign out" className="grid gap-3 border-y border-border py-3" role="alertdialog">
       <Text as="p">{confirm === "others" ? "Sign out the other devices? They will need to sign in again." : confirm === "all" ? "Sign out all devices, including this one? You will need to sign in again." : "Sign out this device? It will need to sign in again."}</Text>
@@ -40,7 +40,7 @@ export function SignedInSessions({ sessions, practice = false }: { sessions: Own
     {model.rows.map(row => <div className="flex items-start justify-between gap-3 border-b border-border/70 py-3" key={row.id}>
       <div className="grid gap-1"><Text as="p">{row.label}{row.current ? <span className="ml-2 text-sm text-muted-foreground">This browser</span> : null}</Text>
       <Text as="p" color="muted" size="small">Last seen {formatRelative(new Date(row.lastSeenAt * 1000), Date.now())} · signed in {new Date(row.createdAt * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}{row.ipAddress ? ` · ${row.ipAddress}` : ""}</Text></div>
-      {!row.current ? <Button tone="quiet" disabled={busy} onClick={() => setConfirm(row.id)} type="button">Sign out</Button> : null}
+      {!row.current ? <Button tone="outlined" disabled={busy} onClick={() => setConfirm(row.id)} type="button">Sign out</Button> : null}
     </div>)}
     {!showAll && model.total > 5 ? <Button tone="quiet" className="justify-self-start" onClick={() => setShowAll(true)} type="button">Show all {model.total}</Button> : null}
   </div>;

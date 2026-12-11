@@ -24,7 +24,7 @@ const EXPLORE_REDIRECT_ROUTES_RE =
   /redirect\(`\$\{dashboardRoutes\.section\.explore\}\?q=\$\{encodeURIComponent\(query\)\}`\)/;
 const SPINE_EXACT_RESULT_RE = /spineResult\.exact/;
 const EXACT_JUMP_OPT_OUT_RE = /jump\s*!==\s*["']0["']/;
-const NOTHING_FOUND_RE = /Nothing found for/;
+const NOTHING_FOUND_RE = /No match for/;
 const FOUND_RESULTS_RE = /Found results for/;
 const SEARCH_RESULT_SECTION_TITLES_RE = /title="(?:Search|Activity|Apps|Sync history)"/;
 const LEGACY_SEARCH_COPY_RE = /Jump to artifact|Artifact id|trace id, grant id, or run id/;

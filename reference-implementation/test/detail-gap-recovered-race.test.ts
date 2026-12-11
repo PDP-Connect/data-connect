@@ -18,6 +18,7 @@
  * run the controller. Authored failing-first.
  */
 
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -43,7 +44,7 @@ type RunOptions = Parameters<typeof runConnector>[0];
 
 const CONNECTOR_ID = "recovered_race_conn";
 const INSTANCE_ID = "cin_recovered_race";
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL as string;
+const POSTGRES_URL = configuredPostgresTestUrl as string;
 
 interface Backend {
   readonly name: string;

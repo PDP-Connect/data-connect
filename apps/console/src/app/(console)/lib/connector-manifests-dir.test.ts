@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import test from "node:test"
-import { resolveInstalledConnectorManifestsDir } from "./connector-manifests-dir.ts"
+import { resolvePackagedConnectorAssetDir } from "./connector-manifests-dir.ts"
 
 test("resolves manifests from a package available only through node_modules", async () => {
   const root = await mkdtemp(join(tmpdir(), "console-manifests-package-"))
@@ -37,7 +37,7 @@ test("resolves manifests from a package available only through node_modules", as
       return join(packageRoot, "package.json")
     }
     assert.equal(
-      resolveInstalledConnectorManifestsDir(resolveFromTempPackage),
+      resolvePackagedConnectorAssetDir(resolveFromTempPackage),
       manifestsDir
     )
   } finally {

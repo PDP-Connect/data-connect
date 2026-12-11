@@ -176,8 +176,8 @@ test("security: consent-risk disclosure invariants", async (t) => {
         // The HTML SHALL indicate that all streams for the source are in scope.
         const kinds = html.match(/<section class="hosted-ui-consent-kinds[\s\S]*?<\/section>/)?.[0];
         assert.ok(kinds);
-        assert.match(kinds, /class="hosted-ui-warning"/);
-        assert.match(kinds, /<span aria-hidden="true">!<\/span>/);
+        assert.match(kinds, /data-approval-breadth/);
+        assert.doesNotMatch(kinds, /class="hosted-ui-warning"|>!</);
         assert.equal((html.match(/Types it adds later are not included/g) ?? []).length, 1, "say the all-kinds warning once");
         const lower = kinds.toLowerCase();
         assert.ok(lower.includes(`all ${spotifyManifest.streams.length} types of data this source offers today`), 'consent HTML SHALL include an explicit "all streams" disclosure');
@@ -190,7 +190,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
         );
         for (const stream of spotifyManifest.streams) {
           assert.ok(
-            kinds.includes(`<span>${stream.description ?? stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())}</span>`),
+            kinds.includes(stream.description ?? stream.name.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())),
             `consent HTML SHALL include resolved stream name "${stream.name}"`
           );
         }
@@ -199,7 +199,7 @@ test("security: consent-risk disclosure invariants", async (t) => {
   );
 
   await t.test(
-    "continuous-access request warns without inferring an unknown expiry",
+    "continuous-access request states how long the access lasts",
     async () => {
       await withHarness(async ({ asUrl, spotifyManifest }) => {
         const par = await initiate(asUrl, spotifyManifest, {
@@ -212,23 +212,8 @@ test("security: consent-risk disclosure invariants", async (t) => {
         const html = (await consentResp.text()).replace(/<\/?bdi>/gu, "");
         const duration = html.match(/<section class="hosted-ui-consent-duration[\s\S]*?<\/section>/)?.[0];
         assert.ok(duration);
-        assert.match(duration, /<span aria-hidden="true">!<\/span>/);
-        assert.equal((html.match(/Ongoing access/g) ?? []).length, 1, "say the ongoing warning once");
-        const lower = duration.toLowerCase();
-
-        assert.ok(
-          lower.includes("ongoing access"),
-          "consent HTML SHALL include a distinct continuous-access affordance"
-        );
-        assert.ok(
-          !lower.includes("no explicit expiry") && !lower.includes("until you remove it"),
-          "consent HTML SHALL not infer a known expiry from an omitted expiry"
-        );
-        // The affordance SHALL be a distinct visual block, not just a key/value row.
-        assert.ok(
-          duration.includes('class="hosted-ui-warning"'),
-          "consent HTML SHALL render the continuous-access warning as a distinct affordance"
-        );
+        assert.match(duration, /Until you remove it\./);
+        assert.doesNotMatch(duration, /class="hosted-ui-warning"|>!<|Ongoing access/);
       });
     }
   );

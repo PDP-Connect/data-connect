@@ -18,13 +18,14 @@ import {
   parseCookieHeader,
   readOwnerSessionFromCookieHeader,
 } from "../server/owner-session.ts";
-import { closeDb, initDb } from "../server/db.ts";
+import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
 import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(process.env.PDPP_TEST_POSTGRES_URL);
+const TEST_POSTGRES_URL = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 test("owner-session default lifetime balances dashboard persistence with finite expiry", () => {
   assert.equal(OWNER_SESSION_DEFAULT_TTL_SECONDS, 7 * 24 * 60 * 60);
@@ -115,6 +116,40 @@ test("owner-session controller issues opaque cookies backed by the server-side s
   assert.equal(await controller.readSessionFromCookieValue(cookieValue), null, "revoked session is refused");
 });
 
+async function checkLegacyOwnerKeyInventory(
+  register: (id: string, label: string) => unknown | Promise<unknown>,
+  issue: (id: string, kind: "owner" | "client") => unknown | Promise<unknown>
+) {
+  const clientId = "pdpp-polyfill-owner-bootstrap";
+  const appId = "unrelated-app";
+  const label = "PDPP Polyfill Owner Bootstrap";
+  await register(clientId, label);
+  await register(appId, label);
+  await issue(clientId, "owner");
+  await issue(appId, "client");
+  const bearers = await getOwnerSessionStore().listOwnerBearers("legacy_inventory", Math.floor(Date.now() / 1000));
+  assert.deepEqual(bearers.map((bearer) => bearer.label), ["You (owner key)"]);
+}
+
+test("SQLite token inventory lists the legacy owner bearer by provenance", async () => {
+  initDb(":memory:");
+  try {
+    const now = new Date().toISOString();
+    await checkLegacyOwnerKeyInventory(
+      (id, label) => getDb().prepare(
+        `INSERT INTO oauth_clients(client_id, registration_mode, token_endpoint_auth_method, metadata_json, created_at, updated_at)
+         VALUES(?, 'pre_registered_public', 'none', ?, ?, ?)`
+      ).run(id, JSON.stringify({ client_name: label }), now, now),
+      (id, kind) => getDb().prepare(
+        `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, created_at)
+         VALUES(?, 'legacy_inventory', ?, ?, ?)`
+      ).run(`fixture-${id}`, id, kind, now)
+    );
+  } finally {
+    closeDb();
+  }
+});
+
 test("Postgres owner-session store supports device replacement, revocation, and bearer inventory", {
   skip: !TEST_POSTGRES_URL,
 }, async () => {
@@ -166,6 +201,18 @@ test("Postgres owner-session store supports device replacement, revocation, and 
         assert.ok(await controller.readSessionRecordFromCookieHeader(replacementCookie));
 
         const now = new Date().toISOString();
+        await checkLegacyOwnerKeyInventory(
+          (id, label) => postgresQuery(
+            `INSERT INTO oauth_clients(client_id, registration_mode, token_endpoint_auth_method, metadata_json, created_at, updated_at)
+             VALUES($1, 'pre_registered_public', 'none', $2::jsonb, $3, $3)`,
+            [id, JSON.stringify({ client_name: label }), now]
+          ),
+          (id, kind) => postgresQuery(
+            `INSERT INTO tokens(token_id, subject_id, client_id, token_kind, created_at)
+             VALUES($1, 'legacy_inventory', $2, $3, $4)`,
+            [`fixture-${id}`, id, kind, now]
+          )
+        );
         const bearerSecret = "postgres-owner-bearer-test-secret";
         await postgresQuery(
           `INSERT INTO oauth_clients(client_id, registration_mode, token_endpoint_auth_method, metadata_json, created_at, updated_at)

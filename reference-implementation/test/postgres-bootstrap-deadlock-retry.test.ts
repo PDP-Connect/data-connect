@@ -52,8 +52,9 @@ import test from "node:test";
 import { Pool } from "pg";
 import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const POSTGRES_URL = process.env.PDPP_TEST_POSTGRES_URL;
+const POSTGRES_URL = configuredPostgresTestUrl;
 const RE_CONNECTION_REFUSED = /connection refused/;
 
 function deadlockError(): Error & { code: string } {

@@ -33,8 +33,9 @@ import {
   postgresQuery,
   withPostgresReadOnlyTransaction,
 } from "../server/postgres-storage.ts";
-import { provisionTestDatabase, TEST_DATABASE_SENTINEL_SCHEMA } from "../server/postgres-test-database-guard.ts";
+import { TEST_DATABASE_SENTINEL_SCHEMA } from "../server/postgres-test-database-guard.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
+import { configuredPostgresRestoreUrl, configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_VERSION_RE = /PostgreSQL\)\s+(\d+)\./;
 
@@ -116,7 +117,7 @@ function assertPostgresDumpClientCompatible(url: string): void {
 }
 
 test("backup inventory matches a bootstrapped Postgres catalog when configured", async (t) => {
-  const url = process.env.PDPP_TEST_POSTGRES_URL;
+  const url = configuredPostgresTestUrl;
   if (!url) {
     t.skip("PDPP_TEST_POSTGRES_URL is not set");
     return;
@@ -141,8 +142,8 @@ test("backup inventory matches a bootstrapped Postgres catalog when configured",
 });
 
 test("Postgres dump/restore preserves every required durable table when configured", async (t) => {
-  const sourceUrl = process.env.PDPP_TEST_POSTGRES_URL;
-  const restoreUrl = process.env.PDPP_TEST_POSTGRES_RESTORE_URL;
+  const sourceUrl = configuredPostgresTestUrl;
+  const restoreUrl = configuredPostgresRestoreUrl;
   if (!(sourceUrl && restoreUrl)) {
     t.skip("PDPP_TEST_POSTGRES_URL and PDPP_TEST_POSTGRES_RESTORE_URL are not both set");
     return;
@@ -256,7 +257,7 @@ test("Postgres dump/restore preserves every required durable table when configur
 });
 
 test("Postgres dump/restore succeeds against a restore target that already carries its own test-guard sentinel", async (t) => {
-  const sourceUrl = process.env.PDPP_TEST_POSTGRES_URL;
+  const sourceUrl = configuredPostgresTestUrl;
   if (!sourceUrl) {
     t.skip("PDPP_TEST_POSTGRES_URL is not set");
     return;
@@ -288,13 +289,6 @@ test("Postgres dump/restore succeeds against a restore target that already carri
             databaseName: `pdpp_backup_guard_collision_dst_${randomBytes(6).toString("hex")}`,
           },
           async (preStampedRestoreUrl) => {
-            // withTemporaryPostgresDatabase already provisions freshSourceUrl
-            // with the sentinel; provision the restore target too so it
-            // independently carries its own sentinel (already true here, but
-            // explicit provisioning models "a persistent restore DB that was
-            // stamped in a prior run" rather than "this run's own callback
-            // provisioning", matching the real gate's actual precondition).
-            await provisionTestDatabase(preStampedRestoreUrl);
 
             await initPostgresStorage({ backend: "postgres", databaseUrl: freshSourceUrl });
             await closePostgresStorage();

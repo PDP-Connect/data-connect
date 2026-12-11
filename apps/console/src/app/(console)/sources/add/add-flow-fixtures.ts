@@ -39,6 +39,7 @@ export const ynab = entry({
   disposition: "static_secret_connect",
   modality: "api_network",
   setupModality: "static_secret",
+  singlePastedKey: true,
 });
 export const appleHealth = entry({
   connectorKey: "apple-health",
@@ -60,6 +61,7 @@ export const whoop = entry({
   displayName: "WHOOP",
   disposition: "browser_bound_runbook",
   ownerActionable: false,
+  readiness: { action: "unavailable", browserBound: true, connectorKey: "whoop", detail: null, reason: "not_implemented" },
   registrationStatus: undefined,
 });
 
@@ -71,6 +73,7 @@ const catalogRow = (key: string, digest = "sha256:aaaa") => ({
   connector_key: key,
   digest,
   latest: true,
+  tier: "supported" as const,
   version: "1.2.3",
 });
 

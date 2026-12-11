@@ -159,11 +159,7 @@ describe("tauri manual-install config", () => {
 
   it("has no hard-coded Vana protocol service in default runtime paths", () => {
     const runtimePaths = [
-      "src/services/accountApi.ts",
-      "src/services/builder.ts",
-      "src/services/serverRegistration.ts",
-      "src/services/sessionRelay.ts",
-      "src/services/vanaSession.ts",
+      "src-tauri/src/unified.rs",
       "src-tauri/src/commands/server.rs",
       "personal-server/index.js",
       "personal-server/index.cjs",

@@ -158,3 +158,9 @@ test("a registry address gets the same display name as its bare connector key", 
   assert.equal(formatConnectorKeyForDisplay("https://registry.pdpp.dev/connectors/chatgpt"), "ChatGPT");
   assert.equal(formatConnectorKeyForDisplay("https://registry.pdpp.dev/connectors/spotify"), "spotify");
 });
+
+test("owner names retain package-like suffixes while catalog names do not", () => {
+  assert.equal(formatConnectionDisplayName("Work (Live Session)", "Example (Live Session)", "one"), "Work (Live Session)");
+  assert.equal(formatConnectionDisplayName(null, "Example (Live Session)", "one"), "Example");
+  assert.notEqual(formatConnectionDisplayName("Work", null, "one"), formatConnectionDisplayName("Work (Live Session)", null, "two"));
+});

@@ -367,7 +367,7 @@ test("listSourcesVisibleIdentityPage still excludes a grouped fragment whose can
   }
 });
 
-test("listSourcesVisibleIdentityPage returns a revoked browser-enrollment shell that never had a successful run — repeated failed setup is the owner's only record of the attempt", () => {
+test("listSourcesVisibleIdentityPage excludes a revoked browser-enrollment shell that never had a successful run", () => {
   initDb();
   try {
     seedSqliteConnector("venmo");
@@ -392,15 +392,15 @@ test("listSourcesVisibleIdentityPage returns a revoked browser-enrollment shell 
     const page = store.listSourcesVisibleIdentityPage("owner_4", { limit: 100 });
     assert.deepEqual(
       page.rows.map((row) => row.connectorInstanceId),
-      ["cin_venmo_shell"],
-      "a never-succeeded revoked setup shell must surface on Sources — no other row represents the attempt"
+      [],
+      "a retired setup that never succeeded must not appear on Sources"
     );
 
     const explorePage = store.listOwnerVisibleIdentityPage("owner_4", { limit: 100 });
     assert.deepEqual(
       explorePage.rows,
       [],
-      "the shared owner-visible predicate is UNCHANGED — the never-succeeded escape is Sources-only, not a general policy change"
+      "the shared owner-visible predicate also excludes the retired shell"
     );
   } finally {
     closeDb();

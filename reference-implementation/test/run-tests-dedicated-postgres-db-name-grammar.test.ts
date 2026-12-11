@@ -111,6 +111,7 @@ test("the acceptance grammar still rejects genuinely malformed or unbounded name
     "pdpp_test_x_",
     "not_pdpp_test_at_all",
     `pdpp_test_${"x".repeat(200)}_1`,
+    `pdpp_test_x_${TEST_RUNNER_ID}_${"1".repeat(50)}`,
     "pdpp_test_has-a-dash_1",
   ]) {
     assert.equal(isDedicatedPostgresTestDatabaseName(candidate), false, candidate);

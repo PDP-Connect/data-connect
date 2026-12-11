@@ -1,27 +1,28 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { notFreshCopy } from "./add-source-list-model.ts";
-
-/**
- * "Getting <Name> ready" (design "Page 2"): the person never sees an install
- * step. The page calls the install action itself, then waits until the server
- * reports the service ready to connect.
- */
+export interface InstallTarget {
+  readonly connectorId: string;
+  readonly digest: string;
+}
 
 export type GettingReadyOutcome =
   | { readonly href: string; readonly kind: "ready" }
-  | { readonly detail: string; readonly kind: "failed" };
+  | { readonly kind: "blocked" }
+  | { readonly kind: "disk-space" | "download-failed" | "install-failed" | "release-changed" | "unconfirmed" };
 
-export type ReadinessCheck = { readonly href: string; readonly state: "ready" } | { readonly state: "waiting" } | { readonly state: "retry" };
+export type ReadinessCheck =
+  | { readonly href: string; readonly state: "ready" }
+  | { readonly state: "install"; readonly target: InstallTarget }
+  | { readonly state: "waiting" | "retry" | "blocked" };
 
 export interface GettingReadyDeps {
-  /** Reads the server again. Resolves "ready" once the service can be connected. */
   readonly check: () => Promise<ReadinessCheck>;
-  /** True when the package is not on this computer yet. */
+  /** On a user retry, read the current state before using any install target. */
+  readonly checkFirst?: boolean;
   readonly needsInstall: boolean;
-  /** Gets the package. `ok: false` carries the server's message. */
-  readonly install: () => Promise<{ ok: true } | { message: string; ok: false }>;
+  readonly install: (target?: InstallTarget) => Promise<{ ok: true } | { diskSpace?: boolean; downloadFailed?: boolean; releaseChanged?: boolean; message?: string; ok: false }>;
+  readonly onChecking?: () => void;
   readonly intervalMs?: number;
   readonly maxWaitMs?: number;
   readonly now?: () => number;
@@ -38,21 +39,31 @@ export async function getServiceReady(deps: GettingReadyDeps): Promise<GettingRe
   const intervalMs = deps.intervalMs ?? GETTING_READY_INTERVAL_MS;
   const maxWaitMs = deps.maxWaitMs ?? GETTING_READY_MAX_WAIT_MS;
   try {
-    if (deps.needsInstall) {
-      const installed = await deps.install();
-      if (!installed.ok) return { detail: installed.message, kind: "failed" };
-    }
-    const startedAt = now();
-    for (;;) {
-      const result = await deps.check();
-      if (result.state === "retry") return { detail: notFreshCopy(null), kind: "failed" };
-      if (result.state === "ready") return { href: result.href, kind: "ready" };
-      if (now() - startedAt >= maxWaitMs) {
-        return { detail: "The server did not report this service ready within two minutes.", kind: "failed" };
+    const first = deps.checkFirst ? await deps.check() : null;
+    if (first?.state === "ready") return { href: first.href, kind: "ready" };
+    if (first?.state === "retry") return { kind: "unconfirmed" };
+    if (first?.state === "blocked") return { kind: "blocked" };
+    if (first?.state === "install" || (!first && deps.needsInstall)) {
+      const installed = await deps.install(first?.target);
+      if (!installed.ok) {
+        if (installed.releaseChanged) {
+          return { kind: "release-changed" };
+        }
+        if (installed.diskSpace) return { kind: "disk-space" };
+        return { kind: installed.downloadFailed ? "download-failed" : "install-failed" };
       }
-      await sleep(intervalMs);
     }
-  } catch (error) {
-    return { detail: error instanceof Error ? error.message : "Unexpected failure while getting ready.", kind: "failed" };
+    deps.onChecking?.();
+    const startedAt = now();
+    let result = first?.state === "waiting" ? first : await deps.check();
+    for (;;) {
+      if (result.state === "ready") return { href: result.href, kind: "ready" };
+      if (result.state === "blocked") return { kind: "blocked" };
+      if (result.state === "retry" || now() - startedAt >= maxWaitMs) return { kind: "unconfirmed" };
+      await sleep(intervalMs);
+      result = await deps.check();
+    }
+  } catch {
+    return { kind: "unconfirmed" };
   }
 }
