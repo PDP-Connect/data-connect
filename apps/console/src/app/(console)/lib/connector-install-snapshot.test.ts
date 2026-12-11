@@ -7,6 +7,7 @@ import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared
 import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { WithConfirmedOwnerAccount } from "../components/confirmed-owner-account.tsx";
 import { buildAddSourceList } from "../sources/add/add-source-list-model.ts";
 import { AddSourceList } from "../sources/add/add-source-list.tsx";
 import { appleHealth, claudeCode } from "../sources/add/add-flow-fixtures.ts";
@@ -23,12 +24,19 @@ let failureBody = "not served";
 let routeDelays: Record<string, number> = {};
 let catalogFetch: ((path: string) => Promise<Response>) | undefined;
 
+/** Headers each request carried, newest last, as `path -> headers`. */
+const sentHeaders: Array<{ path: string; headers: Record<string, string> }> = [];
+
 mock.module("server-only", { namedExports: {} });
+mock.module("next/headers", {
+  namedExports: { cookies: async () => ({ get: (name: string) => (name === "pdpp_owner_csrf" ? { value: "csrf-token" } : undefined) }) },
+});
 mock.module("./verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
 mock.module("./owner-token.ts", {
   namedExports: {
     getOwnerToken: async () => "token",
-    getAsInternalUrl: () => "http://reference.invalid",
+    getOwnerSessionCookieHeader: async () => "pdpp_owner_session=session-value",
+    getAsInternalUrl: () => "http://authorization.invalid",
     withOwnerSessionCookie: async (init: RequestInit) => init,
     getRsInternalUrl: () => "http://reference.invalid",
     ReferenceServerUnreachableError: class extends Error {},
@@ -43,9 +51,10 @@ mock.module("./owner-token.ts", {
     },
   },
 });
-globalThis.fetch = (async (url: string | URL | Request) => {
+globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
   const path = String(url);
   if (catalogFetch && path.includes("/connector-install/catalog")) { return await catalogFetch(path); }
+  sentHeaders.push({ headers: Object.fromEntries(new Headers(init?.headers).entries()), path });
   const delay = Object.entries(routeDelays).find(([suffix]) => path.endsWith(suffix));
   if (delay) {
     await new Promise((resolve) => setTimeout(resolve, delay[1]));
@@ -72,7 +81,7 @@ test("a malformed status entry fails the snapshot instead of rendering its packa
   assert.ok(first);
   catalogPayload = connectorInstallCatalogFixture;
   statusPayload = { ...connectorInstallStatusFixture, data: [{ ...first, activated_at: "" }] };
-  await assert.rejects(getConnectorInstallSnapshot(), /status/i);
+  await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), /status/i);
   await assert.rejects(listConnectorInstallStatus(), /status/i);
 });
 
@@ -82,7 +91,7 @@ test("a malformed catalog entry is skipped and counted without hiding the other 
   assert.ok(first);
   catalogPayload = { ...connectorInstallCatalogFixture, data: [{ ...first, digest: "sha256:not-a-digest" }, ...rest] };
   statusPayload = connectorInstallStatusFixture;
-  const snapshot = await getConnectorInstallSnapshot();
+  const snapshot = await getConnectorInstallSnapshot({ includeLocalSources: true });
   assert.ok(snapshot);
   assert.equal(snapshot.catalog.length, rest.length);
   assert.equal(snapshot.skippedEntries, 1);
@@ -96,7 +105,7 @@ for (const route of ["/catalog", "/status"] as const) {
       statusPayload = connectorInstallStatusFixture;
       failingRoutes = { [route]: status };
       try {
-        assert.equal(await getConnectorInstallSnapshot(), null);
+        assert.equal(await getConnectorInstallSnapshot({ includeLocalSources: true }), null);
       } finally {
         failingRoutes = {};
       }
@@ -111,7 +120,7 @@ for (const status of [404, 405, 501]) {
     statusPayload = connectorInstallStatusFixture;
     failingRoutes = { "/local-sources": status };
     try {
-      const snapshot = await getConnectorInstallSnapshot();
+      const snapshot = await getConnectorInstallSnapshot({ includeLocalSources: true });
       assert.ok(snapshot);
       assert.equal(snapshot.catalog.length, CATALOG_ROWS.length);
       assert.equal(snapshot.status.length, STATUS_ROWS.length);
@@ -127,7 +136,7 @@ for (const status of [401, 403, 500, 502]) {
     const { getConnectorInstallSnapshot } = await client;
     failingRoutes = { "/status": status };
     try {
-      await assert.rejects(getConnectorInstallSnapshot(), (err: unknown) => (err as { status?: number }).status === status);
+      await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === status);
     } finally {
       failingRoutes = {};
     }
@@ -149,7 +158,7 @@ for (const unavailableRoute of ["/catalog", "/status"] as const) {
         failingRoutes = { [unavailableRoute]: 405, [hardRoute]: 401 };
         routeDelays = { [second]: 25 };
         try {
-          await assert.rejects(getConnectorInstallSnapshot(), (err: unknown) => (err as { status?: number }).status === 401);
+          await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === 401);
         } finally {
           failingRoutes = {};
           routeDelays = {};
@@ -168,7 +177,7 @@ for (const [first, second] of [
     failingRoutes = { "/catalog": 404, "/status": 501 };
     routeDelays = { [second]: 25 };
     try {
-      assert.equal(await getConnectorInstallSnapshot(), null);
+      assert.equal(await getConnectorInstallSnapshot({ includeLocalSources: true }), null);
     } finally {
       failingRoutes = {};
       routeDelays = {};
@@ -185,7 +194,7 @@ for (const order of ["status first", "catalog first"]) {
     failingRoutes = { "/catalog": 405 };
     routeDelays = order === "status first" ? { "/catalog": 25 } : { "/status": 25 };
     try {
-      await assert.rejects(getConnectorInstallSnapshot(), /status/i);
+      await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), /status/i);
     } finally {
       failingRoutes = {};
       routeDelays = {};
@@ -193,6 +202,40 @@ for (const order of ["status first", "catalog first"]) {
     }
   });
 }
+
+test("a person who is not an admin reads the package facts without touching the local sources route", async () => {
+  const { getConnectorInstallSnapshot } = await client;
+  catalogPayload = connectorInstallCatalogFixture;
+  statusPayload = connectorInstallStatusFixture;
+  failingRoutes = { "/local-sources": 500 };
+  try {
+    const snapshot = await getConnectorInstallSnapshot({ includeLocalSources: false });
+    assert.ok(snapshot);
+    assert.equal(snapshot.catalog.length, CATALOG_ROWS.length);
+    assert.deepEqual(snapshot.localSources, []);
+    await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), (err: unknown) => (err as { status?: number }).status === 500);
+  } finally {
+    failingRoutes = {};
+  }
+});
+
+test("the local sources listing is read with the admin's session and CSRF pair, never a bearer token; the other reads keep the bearer", async () => {
+  const { getConnectorInstallSnapshot } = await client;
+  catalogPayload = connectorInstallCatalogFixture;
+  statusPayload = connectorInstallStatusFixture;
+  sentHeaders.length = 0;
+  await getConnectorInstallSnapshot({ includeLocalSources: true });
+  const local = sentHeaders.find((sent) => sent.path.endsWith("/local-sources"));
+  assert.ok(local, "the local sources listing was read");
+  assert.equal(local.headers.authorization, undefined, "no bearer token on the listing");
+  assert.match(local.headers.cookie ?? "", /pdpp_owner_session=session-value/);
+  assert.equal(local.headers["x-pdpp-csrf"], "csrf-token");
+  for (const route of ["/catalog", "/status"]) {
+    const sent = sentHeaders.find((entry) => entry.path.endsWith(route));
+    assert.equal(sent?.headers.authorization, "Bearer token", `${route} keeps the bearer token`);
+    assert.equal(sent?.headers.cookie, undefined, `${route} sends no session cookie`);
+  }
+});
 
 
 test("a busy catalog with successful status marks the list not fresh", async () => {
@@ -252,7 +295,7 @@ test("Add Source shows the internet instruction immediately when the registry is
   failingRoutes = { "/catalog?bounded=1": 503 };
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, await Page({ searchParams: Promise.resolve({}) }))));
+    const html = renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, await Page({ searchParams: Promise.resolve({}) })))));
     assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
     assert.ok(html.includes("Try again"));
   } finally { failingRoutes = {}; }
@@ -282,7 +325,7 @@ test("repeated loading pages share a ten-second deadline and Try again starts a 
     }
   };
   const page = () => Page({ searchParams: Promise.resolve({}) });
-  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, element)));
+  const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element))));
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const first = page();
@@ -344,7 +387,7 @@ for (const scenario of ["fresh-install", "slow-high-water", "late-poll"] as cons
       }
     };
     const page = () => Page({ searchParams: Promise.resolve({}) });
-    const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, element)));
+    const render = (element: React.ReactElement) => renderToStaticMarkup(createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never }, createElement(CommandPaletteProvider, null, createElement(WithConfirmedOwnerAccount, null, element))));
     t.mock.timers.enable({ apis: ["setTimeout"] });
     try {
       if (scenario === "fresh-install") {

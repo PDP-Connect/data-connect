@@ -34,6 +34,13 @@ const NOTICE_WORDS: Record<Exclude<Notice, "failed">, string> = {
 /** Fixed inputs for the development-only practice states (`?demo=recovery-*`). */
 export type RecoveryPracticeState = "asking" | "wrong" | "no-password" | "shown"
 
+/** The one paragraph above the recovery code. With several people it speaks of everyone's sign-ins and data. */
+export function recoveryKeyWords(severalPeople: boolean): string {
+  const signIns = severalPeople ? "everyone's saved sign-ins" : "your saved sign-ins"
+  const data = severalPeople ? "everyone's data" : "your data"
+  return `DataConnect locks ${signIns} with a key that this computer keeps. If the computer ever loses that key, this code unlocks them again. If your DataConnect database is encrypted, it also restores the key that unlocks ${data}. Keep it somewhere safe, such as a password manager. It does not hold ${data}: keep a backup of your DataConnect files as well. Anyone who has both can read everything.`
+}
+
 const PRACTICE_CODE = "0200-0000-036B-6579-E5EA"
 
 export function RecoveryKeySetting({
@@ -41,12 +48,15 @@ export function RecoveryKeySetting({
   passwordSource,
   practice = false,
   practiceState,
+  severalPeople = false,
 }: {
   exportKit?: typeof exportRecoveryKitAction
   /** "desktop" means DataConnect made the password, so the owner may not know it. */
   passwordSource?: "app" | "env" | "desktop" | null
   practice?: boolean
   practiceState?: RecoveryPracticeState
+  /** Two or more people share the install: the key protects everyone's sign-ins and data, not only the admin's. */
+  severalPeople?: boolean
 } = {}) {
   const exportKit = suppliedExportKit ?? exportRecoveryKitAction
   const [code, setCode] = useState<string | null>(practiceState === "shown" ? PRACTICE_CODE : null)
@@ -119,9 +129,7 @@ export function RecoveryKeySetting({
 
   return (
     <div className="rr-g-stack">
-      <p className="rr-g-second">
-        DataConnect locks your saved sign-ins with a key that this computer keeps. If the computer ever loses that key, this code unlocks them again. If your DataConnect database is encrypted, it also restores the key that unlocks your data. Keep it somewhere safe, such as a password manager. It does not hold your data: keep a backup of your DataConnect files as well. Anyone who has both can read everything.
-      </p>
+      <p className="rr-g-second">{recoveryKeyWords(severalPeople)}</p>
 
       {notice ? (
         <p role="alert">

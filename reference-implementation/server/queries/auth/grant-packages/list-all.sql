@@ -26,4 +26,5 @@ SELECT
 -- separately (authGrantPackageMemberExpiriesByPackage) and reduced by the
 -- same shared function both routes use. See server/grant-lifecycle.ts.
 FROM grant_packages gp
+WHERE (? IS NULL OR gp.subject_id = ?)
 ORDER BY gp.created_at DESC, gp.package_id DESC

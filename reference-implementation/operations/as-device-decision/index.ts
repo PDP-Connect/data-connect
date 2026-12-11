@@ -9,7 +9,7 @@
  * caller-supplied `approval_id` to a pending `user_code`, presence
  * validation, the call into the owner-device-auth store, and HTTP error
  * mapping. The host adapter owns Express plumbing, owner-session + CSRF
- * enforcement, subject-id resolution, and HTML rendering of the result
+ * enforcement, person resolution, and HTML rendering of the result
  * page.
  *
  * Boundary rules (see openspec/changes/complete-reference-operation-refactor):
@@ -22,7 +22,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 
 export type AsDeviceDecisionAction = "approve" | "deny";
 
-export interface AsDeviceDecisionInput {
+/**
+ * `TPerson` is the person the caller proved. This module never reads it: it
+ * hands it back to `approve` and `deny`, which sit where the store lives.
+ */
+export interface AsDeviceDecisionInput<TPerson = string> {
   readonly action: AsDeviceDecisionAction;
   readonly authorizationFence?: {
     readonly credentialRevision?: string | null;
@@ -35,7 +39,7 @@ export interface AsDeviceDecisionInput {
    * one key that the person at the keyboard cannot change.
    */
   readonly budgetKey: string;
-  readonly subjectId: string;
+  readonly person: TPerson;
   readonly userCode: string | null | undefined;
 }
 
@@ -62,7 +66,7 @@ export interface AsDeviceDecisionCodeGuessBudget {
   }>;
 }
 
-export interface AsDeviceDecisionDependencies {
+export interface AsDeviceDecisionDependencies<TPerson = string> {
   /**
    * `approvalId` is set when the approval was matched to one pending request: the store must approve that
    * exact row, not whichever row holds the code. The store approves with a conditional update on the row
@@ -70,13 +74,13 @@ export interface AsDeviceDecisionDependencies {
    */
   approve: (
     userCode: string,
-    subjectId: string,
+    person: TPerson,
     authorizationFence?: AsDeviceDecisionInput["authorizationFence"],
     approvalId?: string
   ) => Promise<unknown> | unknown;
   /** Reserved per approving owner, before the code is looked up, for any approve or deny that names no request by id. */
   codeGuessBudget: AsDeviceDecisionCodeGuessBudget;
-  deny: (userCode: string, subjectId: string) => Promise<unknown> | unknown;
+  deny: (userCode: string, person: TPerson) => Promise<unknown> | unknown;
   getByApprovalId: (
     approvalId: string
   ) => Promise<AsDeviceDecisionPendingRow | null> | AsDeviceDecisionPendingRow | null;
@@ -155,9 +159,9 @@ function failure(
   };
 }
 
-export async function executeAsDeviceDecision(
-  input: AsDeviceDecisionInput,
-  deps: AsDeviceDecisionDependencies
+export async function executeAsDeviceDecision<TPerson = string>(
+  input: AsDeviceDecisionInput<TPerson>,
+  deps: AsDeviceDecisionDependencies<TPerson>
 ): Promise<AsDeviceDecisionOutcome> {
   let userCode = enteredUserCode(input.userCode);
   let approvalMatch: string | undefined;
@@ -231,9 +235,9 @@ export async function executeAsDeviceDecision(
 
   try {
     if (input.action === "approve") {
-      await deps.approve(userCode, input.subjectId, input.authorizationFence, approvalMatch);
+      await deps.approve(userCode, input.person, input.authorizationFence, approvalMatch);
     } else {
-      await deps.deny(userCode, input.subjectId);
+      await deps.deny(userCode, input.person);
     }
     await codeGuess?.refund().catch(() => {
       // The decision stands. A refund that fails leaves the place taken, which only errs toward refusing.

@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -389,6 +389,42 @@ test("typecheck runs beside default shards and remains required by the aggregate
   };
   assert.match(packageJson.scripts?.typecheck ?? "", /tsc --noEmit/);
   assert.match(packageJson.scripts?.typecheck ?? "", /tsc --noEmit -p test\/tsconfig\.dom\.json/);
+});
+
+test("the stacked People PRs run the PostgreSQL shards", async () => {
+  const repoRoot = join(__dirname, "../..");
+  const workflow = await readFile(join(repoRoot, ".github/workflows/reference-implementation-postgres.yml"), "utf8");
+  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate-test\.sh/, "the gate's own test runs before it decides");
+  assert.match(workflow, /bash scripts\/ci\/postgres-lane-gate\.sh "\$\{EVENT\}" "\$\{BASE_REF\}"/, "the Decide step runs the gate script");
+
+  // A change to a document is not one of the lane's inputs, so only the base decides.
+  // Give bash a file as stdin: a gate that can decide from the base alone may
+  // exit without reading, which races spawnSync writing an input pipe (EPIPE).
+  const fixtureDir = await mkdtemp(join(tmpdir(), "postgres-lane-paths-"));
+  try {
+    const fixturePath = join(fixtureDir, "changed-paths");
+    await writeFile(fixturePath, "docs/260224-product-language.md\n");
+    for (const [base, expected] of [
+      ["people/session-isolation-group4-1203", "run=true"],
+      ["feat/people", "run=true"],
+      ["feature/unrelated", "run=false"],
+    ] as const) {
+      const input = await open(fixturePath, "r");
+      try {
+        const decided = execFileSync("bash", ["scripts/ci/postgres-lane-gate.sh", "pull_request", base], {
+          cwd: repoRoot,
+          encoding: "utf8",
+          env: { ...process.env, POSTGRES_LANE_GATE_PATHS: "stdin" },
+          stdio: [input.fd, "pipe", "pipe"],
+        });
+        assert.equal(decided.trim(), expected, base);
+      } finally {
+        await input.close();
+      }
+    }
+  } finally {
+    await rm(fixtureDir, { force: true, recursive: true });
+  }
 });
 
 test("the mutation job builds the console before Stryker's dry run", async () => {

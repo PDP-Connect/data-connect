@@ -13,6 +13,7 @@ import { ConnectorMark } from "../components/connector-mark.tsx";
 import { SourceStatusText } from "../components/source-status-text.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import type { RefConnectorSummary, RefSchedule } from "../lib/ref-client.ts";
+import { usePersonDate } from "../history/person-date-context.tsx";
 import { sourceStatusWords } from "../lib/source-status-words.ts";
 import { activeScheduleRunId, scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
 import { formatTotalRecordsLabel } from "../lib/total-records-label.ts";
@@ -135,6 +136,7 @@ function ScheduleEditButton({
 }
 
 export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, presentation = "technical", practice = false }: ScheduleRowProps) {
+  const dates = usePersonDate();
   const router = useRouter();
   const [observedAt] = useState(() => Date.now());
   const [isPending, startTransition] = useTransition();
@@ -248,7 +250,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   // ineligible, so the scheduler skips it. Surface the reason instead of
   // implying the row is running.
   const ineligibilityReason = schedule?.ineligibility_reason ?? null;
-  const sourceStatus = sourceStatusWords(summary, { now: new Date() });
+  const sourceStatus = sourceStatusWords(summary, { ...dates, now: new Date() });
   const frequency = localDevice
     ? "On this device"
     : schedule

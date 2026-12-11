@@ -36,6 +36,7 @@ import { createScheduler } from "../runtime/scheduler.ts";
 import type { RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { resolveRunConnectorOptions } from "../server/connector-run-config.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import {
   createRunManagedConnectorViaController,
   projectManagedRuntimeFailure,
@@ -131,10 +132,11 @@ function fakeAdmitRunConnection(): (input: {
   };
 }
 
-function freshDb(t: TestContext) {
+async function freshDb(t: TestContext): Promise<void> {
   const directory = mkdtempSync(join(tmpdir(), "pdpp-launch-failure-"));
   closeDb();
   initDb(join(directory, "pdpp.sqlite"));
+  await createPeopleStore().adoptInstallOwner("owner_local");
   __resetControllerInteractionStateForTests();
   t.after(() => {
     __resetControllerInteractionStateForTests();
@@ -144,7 +146,7 @@ function freshDb(t: TestContext) {
 }
 
 async function scheduleConfigLaunches(t: TestContext) {
-  freshDb(t);
+  await freshDb(t);
   const connectorInstanceId = "cin_config_launch";
   const schedulerStore = createSqliteSchedulerStore();
   // An automatic launch is admitted only while its schedule is enabled in the store.
@@ -230,7 +232,7 @@ test("an unreadable config store records a typed terminal and retries with sched
   const [initial, retry] = launches;
   assert.ok(initial && retry);
   assert.ok(retry.at - initial.at >= 950, "the retry uses the normal one-second backoff");
-  const terminal = await getRunTerminalEvent(initial.runId);
+  const terminal = await getRunTerminalEvent(initial.runId, "owner_local");
   assert.equal(terminal?.event_type, "run.failed");
   assert.equal(terminal?.data?.reason, "store_unreadable");
   assert.equal(records[0]?.attempt, 2);
@@ -265,7 +267,7 @@ test("automatic runs skip an invalid revision once and resume when the active re
 
   const [initial] = launches;
   assert.ok(initial);
-  const terminal = await getRunTerminalEvent(initial.runId);
+  const terminal = await getRunTerminalEvent(initial.runId, "owner_local");
   assert.equal(terminal?.event_type, "run.failed");
   assert.equal(terminal?.data?.reason, "invalid_active_config");
   assert.ok(String(terminal?.data?.failure_message).includes("Confirm a replacement"));
@@ -280,7 +282,7 @@ test("automatic runs skip an invalid revision once and resume when the active re
 });
 
 function countTerminalEvents(runId: string) {
-  const page = listSpineEventsPage("run", runId, { limit: 100 });
+  const page = listSpineEventsPage("run", runId, { subjectId: "owner_local", limit: 100 });
   return page.events.filter((event) => TERMINAL_EVENT_TYPES.has(event.event_type)).length;
 }
 
@@ -298,7 +300,7 @@ function deferredLaunchCrash(message: string) {
 }
 
 test("launch crash before run.started emits a typed launch_failed terminal and logs run/trace ids", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const errorLines: string[] = [];
   const launch = deferredLaunchCrash("could not spawn connector child: executable missing");
@@ -334,7 +336,7 @@ test("launch crash before run.started emits a typed launch_failed terminal and l
   await controller.drainActiveRuns(1000);
 
   // The phantom window is closed: a typed terminal event exists.
-  const terminal = await getRunTerminalEvent("run_launch_crash");
+  const terminal = await getRunTerminalEvent("run_launch_crash", "owner_local");
   assert.equal(terminal?.status, "failed");
   assert.equal(terminal?.data?.reason, "launch_failed");
   assert.equal(terminal?.data?.failure_reason, "launch_failed");
@@ -356,7 +358,7 @@ test("launch crash before run.started emits a typed launch_failed terminal and l
 });
 
 test("launch-failure terminal message is bounded", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   const controller = createController({
     admitRunConnection: fakeAdmitRunConnection(),
@@ -374,14 +376,14 @@ test("launch-failure terminal message is bounded", async (t) => {
   });
   await controller.drainActiveRuns(1000);
 
-  const terminal = await getRunTerminalEvent("run_launch_bounded");
+  const terminal = await getRunTerminalEvent("run_launch_bounded", "owner_local");
   assert.equal(terminal?.status, "failed");
   const message = String(terminal?.data?.message);
   assert.ok(message.length <= 501, `message bounded (got length ${message.length})`);
 });
 
 test("post-spawn rejection with a runtime-recorded terminal event is not double-terminated", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   // Fake runtime behaviour for the connector-exit failure path: record the
   // terminal `run.failed` (as runtime/index.ts does), then reject.
@@ -421,7 +423,7 @@ test("post-spawn rejection with a runtime-recorded terminal event is not double-
   await controller.drainActiveRuns(1000);
 
   assert.equal(countTerminalEvents("run_post_spawn"), 1, "runtime terminal is preserved, no controller duplicate");
-  const terminal = await getRunTerminalEvent("run_post_spawn");
+  const terminal = await getRunTerminalEvent("run_post_spawn", "owner_local");
   assert.equal(terminal?.data?.reason, "connector_reported_failed", "original runtime reason wins");
   assert.equal(
     (terminal?.data as Record<string, unknown> | undefined)?.connector_instance_id,
@@ -431,7 +433,7 @@ test("post-spawn rejection with a runtime-recorded terminal event is not double-
 });
 
 test("resolved OTP clears the controller broker while the run is active and admits the next interaction", async (t) => {
-  freshDb(t);
+  await freshDb(t);
 
   let controller!: ReturnType<typeof createController>;
   const observed: {
@@ -493,7 +495,7 @@ test("resolved OTP clears the controller broker while the run is active and admi
 
 // biome-ignore lint/suspicious/useAwait: Async callback preserves the dependency contract and rejection timing.
 test("findActiveRunByRunId returns null for unknown or empty run ids", async (t) => {
-  freshDb(t);
+  await freshDb(t);
   const controller = createController({
     connectorPathResolver: () => "/tmp/connector.js",
     logger: { error: () => undefined, warn: () => undefined },

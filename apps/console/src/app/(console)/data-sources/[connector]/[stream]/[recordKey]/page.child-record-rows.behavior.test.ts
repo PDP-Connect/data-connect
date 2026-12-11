@@ -11,7 +11,7 @@ mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", 
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });
 mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, {
-  namedExports: { readPersonOffset: async () => 0, readPersonZone: async () => "America/New_York" },
+  namedExports: { readPersonLanguage: async () => "en-US", readPersonOffset: async () => 0, readPersonZone: async () => "America/New_York" },
 });
 mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
   namedExports: {
@@ -80,11 +80,12 @@ test("a transaction address opens the transaction, not its account's reading vie
   assert.doesNotMatch(html, /<h1[^>]*>Sample card<\/h1>/);
 });
 
-test("the account shows a child row linked to its exact transaction, with name, amount and transaction date", async () => {
+test("the account shows a child row linked to its exact transaction, with name, amount and transaction date", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-07T12:00:00Z") });
   const html = await render("accounts", account.id);
   const row = html.match(/<a[^>]*href="\/data-sources\/cin_fixture\/transactions\/transaction-1"[^>]*>[\s\S]*?<\/a>/)?.[0];
   assert.ok(row, "transaction should have its own row and address");
   assert.match(row, /Sample Books/);
   assert.match(row, /class="rr-g-record-figure">34\.95</);
-  assert.match(row, /Sep 14, 2026/);
+  assert.match(row, /Sep 14/);
 });

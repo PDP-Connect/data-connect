@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { scopeFor } from "./helpers/scope-for.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -21,6 +22,7 @@ import { startServer } from "../server/index.ts";
 import { ownerPasswordManagedByDesktop } from "../server/owner-password-owner-set.ts";
 import { createOwnerPasswordVerifier } from "../server/owner-password-verifier.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
+import { createPeopleStore } from "../server/stores/people-store.ts";
 import { createOwnerPasswordVerifierStore, setOwnerPassword } from "../server/stores/owner-password-verifier-store.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 
@@ -421,7 +423,8 @@ test("owner-auth placeholder: when PDPP_OWNER_PASSWORD unset, /consent and /devi
     });
     assert.equal(devicePage.status, 200);
     const deviceText = await devicePage.text();
-    assert.ok(deviceText.includes("Account name"), "unauth mode shows the existing account field");
+    assert.ok(deviceText.includes("owner_local"), "open mode shows the configured person");
+    assert.ok(!deviceText.includes('name="subject_id"'), "open mode does not ask the caller to choose a person");
     // server-consent.md #3: the device page keeps the registered name and folds its id into Details.
     assert.match(deviceText, /<dt>App<\/dt><dd>Longview<\/dd>/, "shows the registered app name");
     assert.match(deviceText, /<details class="hosted-ui-details">[\s\S]*<dt>App ID<\/dt><dd><code>longview<\/code>/, "keeps the app id in Details");
@@ -664,7 +667,7 @@ test("setup throttles wrong tokens and does not override an environment password
 
 test("owner-auth placeholder: open local-dev HTML display defers subject-bound resolution to JSON review", async () => {
   const customSubjectId = "u1";
-  await withServer({}, async ({ asUrl }) => {
+  await withServer({ ownerAuthSubjectId: customSubjectId }, async ({ asUrl }) => {
     const requestUri = await startPendingConsent(asUrl, {}, [customSubjectId]);
 
     const display = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`, {
@@ -1135,7 +1138,7 @@ test("owner-auth placeholder: authenticated /consent/approve issues a grant and 
       redirect: "manual",
     });
     assert.equal(approveDeviceResp.status, 200);
-    const pending = await getOwnerDeviceAuthorizationByUserCode(userCode);
+    const pending = await getOwnerDeviceAuthorizationByUserCode(userCode, scopeFor("owner_local"));
     assert.equal(pending, null, "pending row cleared after approval");
   });
 });
@@ -1185,7 +1188,7 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     );
   });
 
-  // and on /device/approve the configured subject is persisted into the owner session
+  // and on /device/approve a named other account is refused and the configured subject is persisted into the owner session
   await withServer({ ownerAuthPassword: TEST_PASSWORD, ownerAuthSubjectId: CUSTOM_SUBJECT_ID }, async ({ asUrl }) => {
     const { cookie } = await login(asUrl, TEST_PASSWORD);
     const device = await initiateOwnerDeviceAuthorization("longview", {
@@ -1197,21 +1200,32 @@ test("owner-auth placeholder: enabled — submitted subject_id is ignored during
     const csrf = await fetchHostedFormCsrf(asUrl, `/device?user_code=${encodeURIComponent(userCode)}`, cookie);
     const { csrfField } = csrf;
     assert.ok(typeof csrfField === "string", "/device GET embeds a CSRF token");
-    const approveDeviceResp = await fetch(`${asUrl}/device/approve`, {
-      body: new URLSearchParams({
-        _csrf: csrfField,
-        subject_id: "attacker_injected_subject",
-        user_code: userCode,
-      }).toString(),
-      headers: {
-        Accept: "text/html",
-        "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: `${cookie}; ${csrf.csrfCookie}`,
-      },
+    const approveDevice = (extra: Record<string, string>) =>
+      fetch(`${asUrl}/device/approve`, {
+        body: new URLSearchParams({ _csrf: csrfField, ...extra, user_code: userCode }).toString(),
+        headers: {
+          Accept: "text/html",
+          "Content-Type": "application/x-www-form-urlencoded",
+          Cookie: `${cookie}; ${csrf.csrfCookie}`,
+        },
+        method: "POST",
+        redirect: "manual",
+      });
+    const refused = await approveDevice({ subject_id: "attacker_injected_subject" });
+    assert.equal(refused.status, 403, "a form naming another account is refused, not approved for it");
+    assert.match(await refused.text(), /approves devices for its own person only/);
+    const stillPending = await fetch(`${asUrl}/oauth/token`, {
+      body: JSON.stringify({
+        client_id: "longview",
+        device_code: device.device_code,
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+      }),
+      headers: { "Content-Type": "application/json" },
       method: "POST",
-      redirect: "manual",
     });
-    assert.equal(approveDeviceResp.status, 200);
+    assert.equal(stillPending.status, 400);
+    assert.equal(((await stillPending.json()) as { error?: unknown }).error, "authorization_pending");
+    assert.equal((await approveDevice({})).status, 200);
 
     const rows = getDb()
       .prepare(
@@ -1304,12 +1318,20 @@ test("owner-auth placeholder: enabled — _ref reads and mutations both require 
 test("owner-auth placeholder: logout clears the session cookie", async () => {
   await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
     const { cookie } = await login(asUrl, TEST_PASSWORD);
+    const projection = await fetch(`${asUrl}/owner/sessions?view=account`, {
+      headers: { Accept: "application/json", Cookie: cookie || "" },
+      redirect: "manual",
+    });
+    assert.equal(projection.status, 200);
+    const { sessionRef } = await projection.json() as { sessionRef?: unknown };
+    assert.ok(typeof sessionRef === "string" && sessionRef.length > 0);
     // JSON callers logout with `Content-Type: application/json` to
     // signal "programmatic, not a browser form post." That is what
     // exempts the request from CSRF; an empty body with no
     // Content-Type would otherwise look indistinguishable from a
     // cross-origin browser POST and would now be rejected.
     const resp = await fetch(`${asUrl}/owner/logout`, {
+      body: JSON.stringify({ session_ref: sessionRef }),
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
@@ -1784,6 +1806,27 @@ test("owner-auth: an app-managed password change rejects a common password and a
   }
 });
 
+test("owner-auth: /owner/password offers credential reveal to one person only", async () => {
+  await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
+    const { cookie } = await login(asUrl, TEST_PASSWORD);
+    assert.ok(cookie);
+    const read = async () =>
+      ((await (
+        await fetch(`${asUrl}/owner/password`, { headers: { Accept: "application/json", Cookie: cookie } })
+      ).json()) as { credential_reveal_people_allowed?: unknown; is_admin?: unknown });
+    assert.equal((await read()).credential_reveal_people_allowed, true);
+    assert.equal((await read()).is_admin, true);
+    await createPeopleStore().createPerson({
+      isAdmin: false,
+      name: "Second person",
+      signInName: "second-person",
+      subjectId: "owner_second_person",
+      verifier: null,
+    });
+    assert.equal((await read()).credential_reveal_people_allowed, false);
+  });
+});
+
 test("owner-auth: env-managed password change is rejected and source remains env", async () => {
   await withServer({ ownerAuthPassword: TEST_PASSWORD }, async ({ asUrl }) => {
     const { cookie } = await login(asUrl, TEST_PASSWORD);
@@ -1794,7 +1837,9 @@ test("owner-auth: env-managed password change is rejected and source remains env
     assert.deepEqual(await source.json(), {
       object: "owner_password",
       source: "env",
+      is_admin: true,
       minimumLength: 15,
+      credential_reveal_people_allowed: true,
     });
     const response = await fetch(`${asUrl}/owner/password/change`, {
       body: JSON.stringify({

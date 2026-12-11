@@ -1003,7 +1003,7 @@ laneTest("every projection that shows a connector's collected report carries its
   assert.equal(diagnostics.health.axes.coverage, "unknown", "diagnostics health");
   assert.deepEqual(
     diagnostics.rendered_verdict?.pill,
-    { label: "Collected, not independently checked", tone: "grey" },
+    { code: "collected_unverified", label: "Collected, not independently checked", tone: "grey" },
     "diagnostics name the report, not a healthy source"
   );
   assert.deepEqual(pick((diagnostics as unknown as Record<string, unknown>).coverage_as_of), expected, "diagnostics");

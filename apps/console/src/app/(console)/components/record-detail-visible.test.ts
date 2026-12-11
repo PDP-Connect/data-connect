@@ -21,7 +21,7 @@ const dataSource = "Mail account";
 const streamLabel = "Your mail";
 
 function render(data: Record<string, unknown>, properties?: Record<string, unknown>, capabilities?: Record<string, { granted?: boolean; role?: string }>, stream = "messages") {
-  const from = { sourceName: dataSource, displayAt: stamp, zone: 0 };
+  const from = { displayAt: stamp, language: "en-US", now: Date.UTC(2026, 11, 7), sourceName: dataSource, zone: 0 };
   const trail = navTrail("/data-sources", { label: dataSource }, { label: streamLabel });
   const model = detail.recordDetailModel?.(data, capabilities, properties, stream, "Message", from);
   // Until the route gains the shared detail model, render its exact existing list-origin path.

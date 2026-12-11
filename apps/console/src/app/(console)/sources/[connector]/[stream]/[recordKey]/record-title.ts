@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { buildRecordPreview, classifyRecordKind, humanRecordTitle, humanizeFieldLabel, parseFieldRole, type PreviewKind, type RecordPreview, rowPrimary } from "@pdpp/display";
+import { buildRecordPreview, classifyRecordKind, declaredAttachmentsFromMetadata, humanRecordTitle, humanizeFieldLabel, parseFieldRole, type PreviewKind, type RecordPreview, rowPrimary } from "@pdpp/display";
+import { isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { exploreRecordTitle } from "../../../../explore/explore-presentation.ts";
 import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
 
@@ -15,9 +16,9 @@ export function recordTitlePreview(
   streamName: string,
   recordLabel: string | undefined,
   /** What a record with no text of its own is named from: the date it is from, else its source. */
-  from: { displayAt?: string | undefined; sourceName?: string | undefined; zone: ViewerTimeZone }
+  from: { displayAt?: string | undefined; language: string; now?: number | undefined; sourceName?: string | undefined; zone: ViewerTimeZone }
 ): RecordPreview {
-  const title = exploreRecordTitle({ connectionDisplayName: from.sourceName, displayAt: from.displayAt, preview: preview ?? undefined, recordLabel, stream: streamName, zone: from.zone });
+  const title = exploreRecordTitle({ connectionDisplayName: from.sourceName, displayAt: from.displayAt, preview: preview ?? undefined, recordLabel, stream: streamName, zone: from.zone, language: from.language, now: from.now });
   return {
     ...preview,
     kind,
@@ -32,7 +33,7 @@ export function recordCrumbLabel(titlePreview: RecordPreview, streamName: string
 }
 
 
-type DetailCapability = { granted?: boolean | undefined; role?: unknown; type?: unknown };
+type DetailCapability = { granted?: boolean | undefined; role?: unknown; schema?: unknown; type?: unknown };
 
 /**
  * The detail route receives both live access metadata and the connector's
@@ -53,7 +54,7 @@ export function recordDetailModel(
     const property = properties?.[name];
     const declared = property && typeof property === "object" && "x_pdpp_role" in property ? property.x_pdpp_role : undefined;
     return {
-      granted: capability?.granted !== false,
+      granted: isFieldGranted(capability),
       name,
       role: typeof capability?.role === "string" ? capability.role : typeof declared === "string" ? declared : undefined,
       type: typeof capability?.type === "string" ? capability.type : undefined,
@@ -66,7 +67,14 @@ export function recordDetailModel(
     return parsed ? [[name, parsed]] : [];
   }));
   const kind = classifyRecordKind(stream, visible, fieldTypes, undefined, declaredRoles).kind;
-  const preview = recordTitlePreview(buildRecordPreview(kind, visible, fieldTypes, declaredRoles), kind, stream, recordLabel, from);
+  const attachments = declaredAttachmentsFromMetadata({ field_capabilities: Object.fromEntries(
+    fieldCapabilities.map((field) => [field.name, {
+      granted: field.granted,
+      role: field.role,
+      schema: live?.[field.name]?.schema ?? properties?.[field.name],
+    }]),
+  ) });
+  const preview = recordTitlePreview(buildRecordPreview(kind, visible, fieldTypes, declaredRoles, attachments), kind, stream, recordLabel, from);
   const firstText = (role: string) => fieldCapabilities.find(field => field.granted && field.role === role &&
     typeof visible[field.name] === "string" && Boolean((visible[field.name] as string).trim()));
   const bodyField = firstText("secondary")?.name;

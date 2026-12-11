@@ -38,7 +38,7 @@ for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain
   const rows = model.history.data.filter((row) => days.includes(row.day));
   const { runs, moreRuns } = await loadHistoryRuns(rows, 120, state);
   const document = assertPlain(
-    <DailySyncsView
+    <DailySyncsView language="en-US"
       current={model.now}
       demo={state}
       moreRuns={moreRuns}
@@ -65,12 +65,12 @@ for (const state of SYNC_STATES) test(`sync history practice ${state} uses plain
 });
 for (const state of SYNC_DAY_STATES) test(`one data source day practice ${state} renders real sync rows`, () => {
   const history = syncDayPractice(state,120); if (history.mode !== "syncs") return;
-  assertPlain(<SyncDayView name="Amazon" day={personDay(Date.now(),120)} offset={120} rows={history.data.slice(0,50)} moreHref={history.data.length > 50 ? "?more=1" : undefined} />);
+  assertPlain(<SyncDayView language="en-US" name="Amazon" day={personDay(Date.now(),120)} offset={120} rows={history.data.slice(0,50)} moreHref={history.data.length > 50 ? "?more=1" : undefined} />);
 });
 
 for (const state of SYNC_DETAIL_STATES) test(`one sync practice ${state} uses plain words and honest missing facts`, async () => {
   const { OneSyncView } = await import("../syncs/[runId]/one-sync-view.tsx");
-  const doc = assertPlain(<OneSyncView model={oneSyncPractice(state)} offset={120} practice />);
+  const doc = assertPlain(<OneSyncView language="en-US" model={oneSyncPractice(state)} offset={120} practice />);
   if (state === "interrupted") {
     assert.ok(doc.body.textContent?.includes("Stopped when DataConnect closed. What it had copied is kept."));
   }
@@ -78,13 +78,13 @@ for (const state of SYNC_DETAIL_STATES) test(`one sync practice ${state} uses pl
 
 for (const state of ACTIVITY_STATES) test(`activity practice ${state} names apps and counts only data reads`, () => {
   const {history,apps} = practiceAppHistory(state,120); if (history.mode !== "days") return;
-  const doc = assertPlain(<ActivityView rows={groupAppHistory(history.data,apps)} changes={history.changes} apps={apps} sources={historyPracticeSources()} offset={120} params={state === "changes" ? {only_access:"true"} : {}} demo={state} />);
+  const doc = assertPlain(<ActivityView language="en-US" rows={groupAppHistory(history.data,apps)} changes={history.changes} apps={apps} sources={historyPracticeSources()} offset={120} params={state === "changes" ? {only_access:"true"} : {}} demo={state} />);
   if (state === "mixed") { assert.match(doc.body.textContent ?? "",/ChatGPT read Amazon, Reddit and 2 more/); }
 });
 for (const state of READ_STATES) test(`app reading day ${state} describes each stored kind in words`, () => {
   const history = readPractice(state); if (history.mode !== "reads") return;
   const app = practiceHistoryApps("mixed")[0]!;
-  assertPlain(<ReadDayView app={app} day={personDay(Date.now(),120)} offset={120} rows={history.data.slice(0,50)} sources={historyPracticeSources()} moreHref={history.data.length > 50 ? "?more=1" : undefined} />);
+  assertPlain(<ReadDayView language="en-US" app={app} day={personDay(Date.now(),120)} offset={120} rows={history.data.slice(0,50)} sources={historyPracticeSources()} moreHref={history.data.length > 50 ? "?more=1" : undefined} />);
 });
 
 test("an app's recent reading uses the same day rows and stops at five", async () => {
@@ -92,7 +92,7 @@ test("an app's recent reading uses the same day rows and stops at five", async (
   const {history,apps} = practiceAppHistory("mixed",120); if (history.mode !== "days") throw Error("wrong mode");
   const rows = groupAppHistory(history.data,apps).filter(row=>row.app.clientIds.includes("practice-app-0"));
   const eight = Array.from({length:8},(_,index)=>({...rows[0]!,day:personDay(Date.now()-index*86400000,120)}));
-  const document = assertPlain(<RecentReading rows={eight} sources={historyPracticeSources()} offset={120} />);
+  const document = assertPlain(<RecentReading language="en-US" rows={eight} sources={historyPracticeSources()} offset={120} />);
   assert.match(document.body.textContent ?? "",/What it has read lately/);
   assert.equal(document.querySelectorAll('a[href^="/activity/day"]').length,5);
 });

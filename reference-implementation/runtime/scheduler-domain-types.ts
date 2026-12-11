@@ -52,6 +52,7 @@ export type TerminalReason =
   | "controller_terminated_before_run_finished"
   | "owner_cancel_forced"
   | "owner_cancelled"
+  | "system_cancelled"
   | "run_timed_out"
   | "scheduler_dispatch_wedged"
   | "permission_error";
@@ -172,6 +173,7 @@ export interface RunCancellationRegistration {
   readonly cancel: () => void;
   readonly connectorId: string;
   readonly connectorInstanceId: string;
+  readonly ownerSubjectId: string;
   readonly runId: string;
 }
 
@@ -277,7 +279,8 @@ export type GetForwardEvidenceDebtHandler = (
  */
 export type GetLastSuccessfulRunAtHandler = (
   connectorId: string,
-  connectorInstanceId?: string
+  connectorInstanceId: string,
+  ownerSubjectId: string
 ) => Promise<number | null> | number | null;
 
 export type HasLegacySchedulerEventMarkerHandler = (

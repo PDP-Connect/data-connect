@@ -8,6 +8,8 @@ import { MetaPill, PageHeader, Section } from "@pdpp/operator-ui/components/prim
 import Link from "next/link";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { DeveloperModeGate } from "../developer-mode-gate.tsx";
+import { readDashboardOwnerAccountScope } from "../../lib/owner-account-scope.ts";
+import { verifyDashboardSession } from "../../lib/verify-session.ts";
 import {
   buildGrantRequestExamples,
   type ConnectionPinOption,
@@ -29,7 +31,6 @@ import { buttonClass } from "../../components/button.tsx";
 export const dynamic = "force-dynamic";
 
 interface Params {
-  error?: string;
   workspace?: string;
 }
 
@@ -88,8 +89,6 @@ const ACCESS_MODE_OPTIONS = [
 function DraftFormFields({ connectionOptions, draft }: { connectionOptions: ConnectionPinOption[]; draft: Draft }) {
   return (
     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-      <FormField defaultValue={draft.initialAccessToken} label="Initial access token" name="initial_access_token" />
-      <FormField defaultValue={draft.subjectId} label="Subject id" name="subject_id" />
       <FormField defaultValue={draft.clientName} label="Client name" name="client_name" />
       <FormField defaultValue={draft.clientId} label="Client id" name="client_id" />
       <FormField
@@ -311,6 +310,7 @@ function WorkspaceStateSection({ workspace }: { workspace: Workspace | null }) {
 }
 
 function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: string; workspace: Workspace }) {
+  const expectedRequestUri = String(workspace.stagedRequest?.request_uri ?? "");
   return (
     <Section description="Choose how to answer the staged request." title="3. Decide the request">
       <div className="grid gap-3">
@@ -320,6 +320,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
+            <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
             <PendingButton tone="filled" formAction={approveGrantRequestAction} type="submit" pendingLabel="Working…">
               <span>Allow</span><span className="rr-g-text-small ml-2 text-primary-foreground/70">POST /consent/approve</span>
             </PendingButton>
@@ -331,6 +332,7 @@ function DriveConsentSection({ ownerLoginUrl, workspace }: { ownerLoginUrl: stri
           <form>
             <input name="workspace_id" type="hidden" value={workspace.workspaceId} />
             <input name="decision_confirmation" type="hidden" value="yes" />
+            <input name="expected_request_uri" type="hidden" value={expectedRequestUri} />
             <PendingButton tone="outlined" formAction={denyGrantRequestAction} type="submit" pendingLabel="Working…">
               <span>Don't allow</span><span className="rr-g-text-small ml-2 text-muted-foreground">POST /consent/deny</span>
             </PendingButton>
@@ -374,12 +376,17 @@ function EquivalentsSection({ examples }: { examples: Examples }) {
 
 export default async function GrantRequestPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
-  const workspace = params.workspace ? getGrantRequestWorkspace(params.workspace) : null;
+  await verifyDashboardSession("/apps/request");
+  const account = await readDashboardOwnerAccountScope();
+  if (!account?.preferencesScope.trim()) {
+    throw new Error("The current person could not be verified for this workspace.");
+  }
+  const workspace = params.workspace ? getGrantRequestWorkspace(account.preferencesScope, params.workspace) : null;
   // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
   const draft = workspace?.draft ?? createDefaultGrantRequestDraft();
   const examples = workspace ? await buildGrantRequestExamples(workspace) : null;
   const connectionPinOptions = await loadConnectionPinOptions(draft);
-  const error = params.error ?? workspace?.lastError ?? null;
+  const error = workspace?.lastError ?? null;
   const ownerLoginUrl = getOwnerLoginPath();
 
   return (

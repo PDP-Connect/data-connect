@@ -65,8 +65,10 @@ test("listConnectorSummaries sends a bounded page request and returns its respon
       [["limit", "100"]],
     ]
   );
-  assert.deepEqual(result, responseBody);
-  assert.deepEqual(defaultPage, responseBody);
+  // Each row read by the owner's session is marked as read by the owner of its runs.
+  const owned = { ...responseBody, data: responseBody.data.map((row) => ({ ...row, viewer_is_run_owner: true })) };
+  assert.deepEqual(result, owned);
+  assert.deepEqual(defaultPage, owned);
 });
 
 test("listConnectorSummaries scopes a known route id without pagination parameters", async (t) => {
@@ -83,7 +85,32 @@ test("listConnectorSummaries scopes a known route id without pagination paramete
   const result = await client.listConnectorSummaries({ connectionRouteId: "route-id" });
 
   assert.equal(fetchMock.mock.callCount(), 1);
-  assert.deepEqual(result, responseBody);
+  assert.deepEqual(result, { data: [{ id: "connection-a", viewer_is_run_owner: true }] });
+});
+
+test("listConnectorSummaries keeps a server's explicit viewer_is_run_owner, and marks only rows that say nothing", async (t) => {
+  const client = await loadRefClient();
+  const rows = [
+    { id: "says-false", viewer_is_run_owner: false },
+    { id: "says-true", viewer_is_run_owner: true },
+    { id: "says-nothing" },
+    { id: "says-junk", viewer_is_run_owner: "no" },
+    { id: "says-null", viewer_is_run_owner: null },
+  ];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ data: rows }));
+
+  for (const result of [
+    await client.listConnectorSummaries({ connectionRouteId: "route-id" }),
+    await client.listConnectorSummaries({ limit: 10 }),
+  ]) {
+    const byId = new Map((result.data as unknown as { id: string; viewer_is_run_owner?: unknown }[]).map((row) => [row.id, row.viewer_is_run_owner]));
+    assert.equal(byId.get("says-false"), false, "an explicit false is not overwritten");
+    assert.equal(byId.get("says-true"), true);
+    // Single-person fallback: the owner session owns a run the server did not attribute.
+    assert.equal(byId.get("says-nothing"), true);
+    assert.equal(byId.get("says-null"), true, "null is absent, not an invalid value");
+    assert.equal(byId.get("says-junk"), false, "a value that is not a boolean is unknown, which is not the viewer's run");
+  }
 });
 
 test("listConnectionsByConnector binds the full connector-scoped response", async (t) => {
@@ -186,7 +213,7 @@ test("an owner-device approval posts the code the owner typed, and sends nothing
   assert.equal(sent.get("user_code"), "WDJB-MJHT");
 });
 
-test("approveConsentRequest reviews staged consent and approves only its revision and URI", async (t) => {
+test("approveConsentRequest uses the signed-in owner for staged consent review", async (t) => {
   const approvals = await loadOperatorApprovals();
   const review = {
     approval_review: { client: { client_id: "client-staged" } },
@@ -200,7 +227,7 @@ test("approveConsentRequest reviews staged consent and approves only its revisio
     return requests.length === 1 ? Response.json(review) : Response.json({ ok: true });
   });
 
-  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged", "subject-7"), { ok: true });
+  assert.deepEqual(await approvals.approveConsentRequest("urn:request:staged"), { ok: true });
 
   assert.equal(fetchMock.mock.callCount(), 2);
   assert.deepEqual(requests.map(({ path, method }) => [path, method]), [
@@ -209,12 +236,102 @@ test("approveConsentRequest reviews staged consent and approves only its revisio
   ]);
   assert.deepEqual(JSON.parse(requests[0]?.body ?? "{}"), {
     request_uri: "urn:request:staged",
-    subject_id: "subject-7",
   });
   assert.deepEqual(JSON.parse(requests[1]?.body ?? "{}"), {
     approval_review_revision: "revision-staged",
     request_uri: "urn:request:staged",
   });
+});
+
+test("staged consent review does not expose authorization-server error details", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      { error_description: "Synthetic authorization-server detail" },
+      { status: 403 },
+    ),
+  );
+
+  await assert.rejects(
+    approvals.approveConsentRequest("urn:request:staged"),
+    { message: "Consent review failed (403)." },
+  );
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test("malformed staged consent review does not expose response text", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const fetchMock = t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response('{"error_description":"Synthetic response excerpt', {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+  );
+
+  await assert.rejects(
+    approvals.approveConsentRequest("urn:request:staged"),
+    { message: "Consent review returned an invalid response." },
+  );
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test("staged consent approval and denial failures do not expose response text", async (t) => {
+  const approvals = await loadOperatorApprovals();
+  const review = {
+    approval_review: { client: { client_id: "client-staged" } },
+    approval_review_revision: "revision-staged",
+    request_uri: "urn:request:staged",
+  };
+  let responses: Response[] = [];
+  let requestIndex = 0;
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => {
+    const response = responses[requestIndex];
+    requestIndex += 1;
+    assert.ok(response);
+    return response;
+  });
+  const jsonFailure = (status: number) =>
+    Response.json(
+      { error_description: "Synthetic authorization-server detail" },
+      { status },
+    );
+  const malformedSuccess = () =>
+    new Response('{"error_description":"Synthetic response excerpt', {
+      headers: { "Content-Type": "application/json" },
+      status: 200,
+    });
+
+  responses = [Response.json(review), jsonFailure(403)];
+  requestIndex = 0;
+  await assert.rejects(
+    approvals.approveConsentRequest("urn:request:staged"),
+    { message: "Consent approval failed (403)." },
+  );
+
+  responses = [Response.json(review), malformedSuccess()];
+  requestIndex = 0;
+  await assert.rejects(
+    approvals.approveConsentRequest("urn:request:staged"),
+    { message: "Consent approval returned an invalid response." },
+  );
+
+  responses = [jsonFailure(403)];
+  requestIndex = 0;
+  await assert.rejects(
+    approvals.denyConsentRequest("urn:request:staged"),
+    { message: "Consent denial failed (403)." },
+  );
+
+  responses = [malformedSuccess()];
+  requestIndex = 0;
+  await assert.rejects(
+    approvals.denyConsentRequest("urn:request:staged"),
+    { message: "Consent denial returned an invalid response." },
+  );
+  assert.equal(fetchMock.mock.callCount(), 6);
 });
 
 test("listConnectorSummaries serializes scalar and large repeated connector scopes without a count cap", async (t) => {

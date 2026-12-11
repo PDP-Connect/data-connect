@@ -38,6 +38,10 @@ interface VerifierFenceRow {
   verifier_json: string;
 }
 
+/** Session admission requires its person to exist and not be removed. Same SQL on both backends. */
+const ACTIVE_PERSON =
+  "EXISTS (SELECT 1 FROM people p WHERE p.subject_id = owner_sessions.subject_id AND p.removed_at IS NULL AND p.paused_at IS NULL)";
+
 function toSessionRecord(row: SessionRow): OwnerSessionRecord {
   return {
     idHash: row.id_hash,
@@ -115,6 +119,14 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
         ORDER BY t.created_at DESC`;
 }
 
+function providerLinkQuery([revision, issuer, oidcSubject, personSubject]: string[]): string {
+  return `SELECT 1 FROM people_oidc_config c
+    JOIN people_oidc_identities i ON i.issuer = c.issuer
+    JOIN people p ON p.person_id = i.person_id
+    WHERE c.slot = 'active' AND c.revision = ${revision} AND i.issuer = ${issuer}
+      AND i.oidc_subject = ${oidcSubject} AND p.subject_id = ${personSubject}`;
+}
+
 export async function isCurrentConsoleBearer(
   subjectId: string,
   sessionIdHash: string | null,
@@ -131,14 +143,29 @@ export async function isCurrentConsoleBearer(
 
 function createDatabaseOwnerSessionStore(): OwnerSessionStore {
   return {
-    async createSession(record, expectedCredentialRevision): Promise<boolean> {
+    async createSession(record, expectedCredentialRevision, providerProof): Promise<boolean> {
       if (isPostgresStorageBackend()) {
         return await withPostgresTransaction(async (client) => {
+          // Match the password-change lock order, then hold the person's row
+          // until the session write commits. Pause or removal can then revoke it.
+          if (expectedCredentialRevision !== undefined) await lockOwnerPasswordVerifierRevision(client);
+          if (providerProof) {
+            // Activation excludes writers of the config before taking People locks.
+            await client.query("LOCK TABLE people_oidc_config IN ROW EXCLUSIVE MODE");
+          }
+          const person = await client.query("SELECT 1 FROM people WHERE subject_id = $1 AND removed_at IS NULL AND paused_at IS NULL FOR NO KEY UPDATE", [record.sub]);
+          if (person.rows.length === 0) return false;
+          if (providerProof) {
+            const link = await client.query(providerLinkQuery(["$1", "$2", "$3", "$4"]), [
+              providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
+            ]);
+            if (!link.rowCount) return false;
+          }
           if (expectedCredentialRevision !== undefined) {
-            await lockOwnerPasswordVerifierRevision(client);
             const row = (
               await client.query<VerifierFenceRow>(
-                "SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1 FOR UPDATE"
+                "SELECT verifier_json FROM people WHERE subject_id = $1 AND verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL FOR UPDATE",
+                [record.sub]
               )
             ).rows[0];
             if (!row || ownerPasswordVerifierRevision(row.verifier_json) !== expectedCredentialRevision) return false;
@@ -157,10 +184,14 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       }
       return getDb()
         .transaction(() => {
+          if (!getDb().prepare("SELECT 1 AS found FROM people WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL").get(record.sub)) return false;
+          if (providerProof && !getDb().prepare(providerLinkQuery(["?", "?", "?", "?"])).get(
+            providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
+          )) return false;
           if (expectedCredentialRevision !== undefined) {
             const row = getDb()
-              .prepare("SELECT verifier_json FROM owner_password_verifier WHERE singleton = 1")
-              .get<VerifierFenceRow>();
+              .prepare("SELECT verifier_json FROM people WHERE subject_id = ? AND verifier_json IS NOT NULL AND removed_at IS NULL AND paused_at IS NULL")
+              .get<VerifierFenceRow>(record.sub);
             if (!row || ownerPasswordVerifierRevision(row.verifier_json) !== expectedCredentialRevision) return false;
           }
           getDb()
@@ -177,14 +208,15 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         })
         .immediate();
     },
+    // A session is admitted only while its person exists and has not been removed.
     async readSession(idHash, nowSeconds): Promise<OwnerSessionRecord | null> {
       const row = isPostgresStorageBackend()
         ? (await postgresQuery<SessionRow>(
-            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2`,
+            `SELECT * FROM owner_sessions WHERE id_hash = $1 AND revoked_at IS NULL AND expires_at > $2 AND ${ACTIVE_PERSON}`,
             [idHash, nowSeconds]
           )).rows[0]
         : getDb()
-            .prepare("SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ?")
+            .prepare(`SELECT * FROM owner_sessions WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`)
             .get<SessionRow>(idHash, nowSeconds);
       return row ? toSessionRecord(row) : null;
     },
@@ -195,11 +227,34 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
         getDb().prepare("UPDATE owner_sessions SET revoked_at = ? WHERE id_hash = ? AND revoked_at IS NULL").run(nowSeconds, idHash);
       }
     },
-    async touchSession(idHash, nowSeconds): Promise<void> {
+    async touchSession(idHash, nowSeconds, rolling): Promise<void> {
+      // Only a live session of an active person is touched, so using a session never revives one that ended.
+      const staleBefore = nowSeconds - 30;
       if (isPostgresStorageBackend()) {
-        await postgresQuery("UPDATE owner_sessions SET last_seen_at = $1 WHERE id_hash = $2 AND last_seen_at <= $3", [nowSeconds, idHash, nowSeconds - 30]);
+        const live = `WHERE id_hash = $2 AND last_seen_at <= $3 AND revoked_at IS NULL AND expires_at > $1 AND ${ACTIVE_PERSON}`;
+        await postgresQuery(
+          rolling
+            ? `UPDATE owner_sessions SET last_seen_at = $1,
+                 expires_at = GREATEST(expires_at, LEAST($1 + $4::bigint, created_at + $5::bigint))
+               ${live}`
+            : `UPDATE owner_sessions SET last_seen_at = $1 ${live}`,
+          rolling
+            ? [nowSeconds, idHash, staleBefore, rolling.idleSeconds, rolling.absoluteMaxSeconds]
+            : [nowSeconds, idHash, staleBefore]
+        );
       } else {
-        getDb().prepare("UPDATE owner_sessions SET last_seen_at = ? WHERE id_hash = ? AND last_seen_at <= ?").run(nowSeconds, idHash, nowSeconds - 30);
+        const live = `WHERE id_hash = ? AND last_seen_at <= ? AND revoked_at IS NULL AND expires_at > ? AND ${ACTIVE_PERSON}`;
+        if (rolling) {
+          getDb()
+            .prepare(
+              `UPDATE owner_sessions SET last_seen_at = ?,
+                 expires_at = MAX(expires_at, MIN(? + ?, created_at + ?))
+               ${live}`
+            )
+            .run(nowSeconds, nowSeconds, rolling.idleSeconds, rolling.absoluteMaxSeconds, idHash, staleBefore, nowSeconds);
+        } else {
+          getDb().prepare(`UPDATE owner_sessions SET last_seen_at = ? ${live}`).run(nowSeconds, idHash, staleBefore, nowSeconds);
+        }
       }
     },
     async listSessions(subjectId, nowSeconds): Promise<readonly OwnerSessionRecord[]> {

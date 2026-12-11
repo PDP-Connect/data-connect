@@ -11,6 +11,8 @@ import { EmptyRows } from "../../../components/row.tsx";
 import { IcTimestamp } from "@pdpp/brand-react";
 import {
   buildRecordPreview,
+  declaredAttachmentsFromMetadata,
+  type DeclaredAttachment,
   classifyRecordKind,
   type DeclaredFieldTypes,
   deriveDeclaredFieldTypes,
@@ -24,7 +26,7 @@ import {
 import { formatStreamPageCount } from "../../../sources/[connector]/[stream]/stream-page-count.ts";
 import { DataList, Pager, Section } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
-import type { ExplorerFieldCapability } from "@pdpp/operator-ui/components/views/explorer-utils";
+import { type ExplorerFieldCapability, isFieldGranted } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { declaredRolesFromCapabilities } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import Link from "next/link";
 import { notFound, unstable_rethrow } from "next/navigation";
@@ -33,7 +35,7 @@ import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroo
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { ServerUnreachable } from "../../../components/server-unreachable.tsx";
 import { WarningsBanner } from "../../../components/warnings-banner.tsx";
-import { readPersonZone } from "../../../history/server-day.ts";
+import { readPersonLanguage, readPersonZone } from "../../../history/server-day.ts";
 import { formatStreamCollectionFacts, type StreamCollectionFacts } from "../../../lib/collection-report.ts";
 import { connectorRunSummaryId } from "../../../lib/connector-run-summary-status.ts";
 import { ReferenceServerUnreachableError, ResourceServerHttpError } from "../../../lib/owner-token.ts";
@@ -144,6 +146,7 @@ export default async function StreamPage({
 }) {
   const { connector, stream } = await params;
   const zone = await readPersonZone();
+  const language = await readPersonLanguage();
   const resolvedSearchParams = await searchParams;
   const columnsParam = firstRecordPageParam(resolvedSearchParams.columns);
   const cursorsParam = firstRecordPageParam(resolvedSearchParams.cursors);
@@ -169,6 +172,7 @@ export default async function StreamPage({
   let latestSourceRun: RefConnectorRunSummary | null = null;
   let streamCollectionFacts: StreamCollectionFacts | null = null;
   let declaredFieldTypes: DeclaredFieldTypes = {};
+  let attachments: readonly DeclaredAttachment[] = [];
   let fieldSchemaTypes: Readonly<Record<string, string>> = {};
   // Declared field roles drive the row's honest title and money preview.
   let fieldCapabilities: ExplorerFieldCapability[] = [];
@@ -209,9 +213,10 @@ export default async function StreamPage({
     ]);
     page = pageResult;
     declaredFieldTypes = deriveDeclaredFieldTypes(streamMetadata);
+    attachments = declaredAttachmentsFromMetadata(streamMetadata);
     fieldSchemaTypes = deriveFieldSchemaTypes(streamMetadata);
     fieldCapabilities = Object.entries(streamMetadata?.field_capabilities ?? {}).map(([name, capability]) => ({
-      granted: capability.granted !== false,
+      granted: isFieldGranted(capability),
       name,
       role: typeof capability.role === "string" ? capability.role : undefined,
       type: typeof capability.type === "string" ? capability.type : undefined,
@@ -311,7 +316,7 @@ export default async function StreamPage({
   const recordPreviewFor = (record: StreamRecord) => {
     const data = record.data ?? {};
     const { kind } = classifyRecordKind(streamName, data, declaredFieldTypes, undefined, declaredRoles);
-    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles);
+    return buildRecordPreview(kind, data, declaredFieldTypes, declaredRoles, attachments);
   };
 
   // A shown record with no text of its own reads "No text". A stream that declares no content fields is never judged.
@@ -416,6 +421,7 @@ export default async function StreamPage({
                   connectionDisplayName={sourceLabel}
                   displayAt={timestamp.value}
                   href={recordHref(r.id)}
+                  language={language}
                   lead={lead}
                   now={Date.now()}
                   preview={preview ?? undefined}

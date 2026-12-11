@@ -263,6 +263,7 @@ test("D2: a successful re-enroll emits a credential-rotation audit receipt", asy
   let rotated: Record<string, unknown> | null = null;
   let auditEvent: Record<string, unknown> | null = null;
   const ctx = {
+    readSignedInPerson: async () => null,
     canonicalConnectorKey: (k: string | null | undefined) => k ?? null,
     // The retry path reads the pin once, before it rotates a credential.
     readReferenceLocalConnectorCatalogManifestResult: () => ({ kind: "not_local" }),
@@ -328,6 +329,7 @@ test("D2 adversarial: a consumed code replayed after expiry is rejected 410, no 
   const { app, run } = captureEnrollApp();
   let rotated = false;
   const ctx = {
+    readSignedInPerson: async () => null,
     canonicalConnectorKey: (k: string | null | undefined) => k ?? null,
     deviceExporterStore: {
       // A CONSUMED code whose expiry is in the past: a retry target that has
@@ -386,6 +388,7 @@ test("D3: transient connector_instance_busy on the enroll path becomes a typed 5
   });
   let pdppArgs: { code: string; status: number; extras: Record<string, unknown> } | null = null;
   const ctx = {
+    readSignedInPerson: async () => null,
     canonicalConnectorKey: (k: string | null | undefined) => k ?? null,
     // A pending, unexpired code so we pass validation and reach the write path.
     deviceExporterStore: {

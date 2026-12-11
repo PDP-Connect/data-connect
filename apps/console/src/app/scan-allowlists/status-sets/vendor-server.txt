@@ -1,0 +1,22 @@
+# Files in vendor-server that still break "status-sets". Delete a line when its file is fixed; never add one.
+reference-implementation/runtime/browser-surface/sign-in-proof-recorder.ts
+reference-implementation/runtime/controller.ts
+reference-implementation/runtime/done-validators.ts
+reference-implementation/runtime/index.ts
+reference-implementation/runtime/satisfaction-watcher.ts
+reference-implementation/runtime/schedule-history-projection.ts
+reference-implementation/runtime/scheduler-backoff.ts
+reference-implementation/runtime/scheduler/run-executor.ts
+reference-implementation/runtime/static-secret-setup-status.ts
+reference-implementation/runtime/terminal-reason.ts
+reference-implementation/server/autostart-store.ts
+reference-implementation/server/continuation-proof.ts
+reference-implementation/server/freshness.ts
+reference-implementation/server/recovery-key-store.ts
+reference-implementation/server/ref-control.ts
+reference-implementation/server/routes/ref-run-status.ts
+reference-implementation/server/routes/ref-static-secret-setup-status.ts
+reference-implementation/server/stores/run-history-writer.ts
+reference-implementation/vendor/display/src/source/source-status.ts
+reference-implementation/vendor/operator-ui/src/components/run-row.tsx
+reference-implementation/vendor/operator-ui/src/components/status-vocabularies.ts

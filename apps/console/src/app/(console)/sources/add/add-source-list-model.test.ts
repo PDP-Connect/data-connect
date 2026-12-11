@@ -8,7 +8,7 @@ import { parseConnectorInstallCatalogResponse, type ConnectorInstallCatalogEntry
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { sourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
-import { buildAddSourceList, isConnectableEntry, noMatchCopy, searchAddSourceList } from "./add-source-list-model.ts";
+import { buildAddSourceList, isConnectableEntry, noMatchCopy, searchAddSourceList, setupGroup } from "./add-source-list-model.ts";
 import { ALL_ENTRIES, amazon, appleHealth, chase, claudeCode, installed, notInstalled, whoop, ynab } from "./add-flow-fixtures.ts";
 
 const lifecycles: Record<string, ConnectorInstallLifecycle> = {
@@ -38,6 +38,15 @@ test("the list shows only services that can be connected: sign-in, key, file, th
   );
   assert.equal(model.rows.some((row) => row.connectorKey === whoop.connectorKey), false);
   assert.deepEqual(model.blocked.map((row) => row.displayName), ["WHOOP"]);
+});
+
+// A member is not offered sources set up on the computer that runs DataConnect (page.tsx drops them before the
+// list is built), so a search for one gives the ordinary no-match line.
+test("a catalog without the computer sources lists none and finds none by name", () => {
+  const model = build({}, ALL_ENTRIES.filter((entry) => setupGroup(entry) !== "computer"));
+  assert.equal(model.rows.some((row) => row.group === "computer"), false);
+  const result = searchAddSourceList(model, "Claude Code");
+  assert.equal(result.kind, "no-match");
 });
 
 test("the picker offers a key only when the registered source declares one pasted key or token", () => {
