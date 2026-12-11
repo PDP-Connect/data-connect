@@ -6,7 +6,7 @@ import { SCRIPT_ACCESS_LABEL } from "../../deployment/tokens/script-access-label
 import { ListPage } from "../../components/page-kinds.tsx"
 import { Row, RowGroup } from "../../components/row.tsx"
 import { RecordroomShellWithPalette } from "../../components/recordroom-shell-with-palette.tsx"
-import { DeveloperModeSetting } from "../developer-mode-setting.tsx"
+import { readEarlyFeatures } from "../../lib/ref-client.ts"
 import { readIsInvitedPerson } from "../admin-page-guard.ts"
 import { settingsTrail } from "../settings-trail.ts"
 
@@ -15,7 +15,8 @@ export const metadata: Metadata = { title: "For developers" }
 /** The one door to the pages for someone who runs a server or writes scripts; the menu does not list them. */
 export default async function DeveloperSettingsPage() {
   // Provider apps and server checks belong to the whole server; a member sees only what is theirs.
-  const canManageServer = !(await readIsInvitedPerson("/settings/for-developers"))
+  const [invited, flags] = await Promise.all([readIsInvitedPerson("/settings/for-developers"), readEarlyFeatures()])
+  const canManageServer = !invited
   return (
     <RecordroomShellWithPalette>
       <ListPage
@@ -29,10 +30,8 @@ export default async function DeveloperSettingsPage() {
           <Row href="/webhooks" name="Webhooks" second="Tell another app when something new arrives." />
         </RowGroup>
         <RowGroup label={canManageServer ? "Your server" : "Your devices"}>
-          <Row href="/device-exporters" name="Collectors on your devices" second="Send data from a phone or computer DataConnect cannot reach." />
-        </RowGroup>
-        <RowGroup id="early-features" label="Early features">
-          <DeveloperModeSetting />
+          {flags?.deviceSources ? <Row href="/device-exporters" name="Collectors on your devices · Early" second="Send data from a phone or computer DataConnect cannot reach." /> : null}
+          <Row id="developer-mode" href="/settings#early-features" name="Early features" />
         </RowGroup>
       </ListPage>
     </RecordroomShellWithPalette>

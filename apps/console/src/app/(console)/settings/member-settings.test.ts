@@ -68,7 +68,9 @@ widget("./desktop-pairing-setting.tsx", "DesktopPairingSetting", "desktop-pairin
 widget("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions")
 widget("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password")
 widget("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings")
-widget("./developer-mode-setting.tsx", "DeveloperModeSetting", "developer-mode")
+mock.module(new URL("../lib/app-config-client.ts", import.meta.url).href, {
+  namedExports: { readEarlyFeatures: async () => ({ chat: false, developmentSources: false, deviceSources: true }) },
+});
 mock.module(new URL("../deployment/tokens/token-data.ts", import.meta.url).href, {
   namedExports: { loadTokenGroups: async () => [] },
 })

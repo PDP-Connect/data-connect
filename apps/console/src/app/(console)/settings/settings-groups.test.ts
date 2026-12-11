@@ -127,6 +127,7 @@ test("Settings places pairing under This server and script access under For deve
     assert.ok(developerRows.includes(`href="${href}"`), href);
   }
   assert.equal(page.includes("<DeveloperModeSetting"), false);
+  assert.match(page, /<EarlyFeatureRows canManage=/);
 });
 
 test("For developers lists every page for someone who runs a server, with one line each", () => {
@@ -137,5 +138,6 @@ test("For developers lists every page for someone who runs a server, with one li
   }
   assert.equal((developers.match(/<Row href=/g) ?? []).length, 4);
   assert.equal((developers.match(/second="/g) ?? []).length, 4);
-  assert.ok(developers.includes("<DeveloperModeSetting />"));
+  assert.match(developers, /flags\?\.deviceSources/);
+  assert.ok(developers.includes('href="/settings#early-features"'));
 });

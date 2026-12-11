@@ -17,6 +17,8 @@ import { loadSettingsSummary } from "./settings-summary-data.ts"
 import { QuitDesktop } from "./quit-desktop.tsx"
 import { readRunningSyncs } from "./quit-desktop-actions.ts"
 import { AboutSection } from "./about-section.tsx"
+import { EarlyFeatureRows } from "./early-feature-rows.tsx"
+import { readEarlyFeatures } from "../lib/ref-client.ts"
 import { DesktopPairingSetting } from "./desktop-pairing-setting.tsx"
 import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
 import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
@@ -48,6 +50,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
       ? [desktopWindowProof, ...await Promise.all([loadOwnerPasswordState(), loadOwnerPasswordSet()])] as const
       : [false, null, false] as const
   const canManageServer = !isInvitedPerson(ownerSessions)
+  const flags = await readEarlyFeatures()
   const ownerPasswordSource = ownerPasswordState?.source
 
   const signedIn = ownerSessions.enabled ? signedInDevices(ownerSessions.sessions.length, await readPersonLanguage()) : null
@@ -74,17 +77,18 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <Row href="/settings/storage" name="Storage" second="Space used by each person" />
             <Row href="/settings/data-source-updates" name="Updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : "All up to date"} />
             <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
-            <Row href="/settings/for-developers#early-features" name="Early features" />
+
             <Row href="/settings/troubleshooting" name="Troubleshooting" second="Check server health and find what went wrong." />
             {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           </RowGroup>
         ) : null}
+        <EarlyFeatureRows canManage={canManageServer && !practice} saved={flags} />
         {!ownerSessions.enabled && !canManageServer ? <TurnOnServerSignIn /> : null}
         <RowGroup label="For developers">
           <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} />
           {canManageServer ? <Row href="/server-checks/sign-in-apps-for-data-sources" name="Sign-in apps for data sources" /> : null}
           <Row href="/webhooks" name="Webhooks" />
-          <Row href="/device-exporters" name="Collectors on your devices" />
+          {flags?.deviceSources ? <Row href="/device-exporters" name="Collectors on your devices · Early" /> : null}
           <Row href="/settings/for-developers" name="More developer settings" />
         </RowGroup>
         {managedDesktopHost && inDesktopApp && canManageServer ? (

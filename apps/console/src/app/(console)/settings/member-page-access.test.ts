@@ -35,7 +35,6 @@ widget("./desktop-pairing-setting.tsx", "DesktopPairingSetting", "desktop-pairin
 widget("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions");
 widget("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password");
 widget("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings");
-widget("./developer-mode-setting.tsx", "DeveloperModeSetting", "developer-mode");
 
 const pages = [
   ["/settings/people", () => import("./people/page.tsx")],
@@ -106,6 +105,19 @@ test("each server management page opens for the admin and answers Page not found
     .find((entry) => entry.startsWith("pdpp_owner_session="))?.split(";", 1)[0];
   assert.ok(member);
 
+  await t.test("the real early-feature routes allow a member to read, not write; an admin write is visible in the other session", async () => {
+    const { readEarlyFeatures, saveEarlyFeature } = await import("../lib/ref-client.ts");
+    cookie = member;
+    assert.equal((await readEarlyFeatures())?.developmentSources, false);
+    await assert.rejects(saveEarlyFeature("developmentSources", true), { status: 403 });
+    assert.equal((await readEarlyFeatures())?.developmentSources, false);
+    cookie = admin;
+    assert.equal((await saveEarlyFeature("developmentSources", true)).developmentSources, true);
+    cookie = member;
+    assert.equal((await readEarlyFeatures())?.developmentSources, true);
+    cookie = admin;
+    await saveEarlyFeature("developmentSources", false);
+  });
   await t.test("Add a data source offers sources set up on this computer to the admin only", async () => {
     const { default: AddSource } = await import("../data-sources/add/page.tsx");
     const { ADD_SOURCE_COPY } = await import("../sources/add/add-source-list-model.ts");
@@ -164,6 +176,7 @@ test("each server management page opens for the admin and answers Page not found
     assert.doesNotMatch(memberSettings, /href="\/settings\/data-source-updates"/u);
     assert.doesNotMatch(memberSettings, /How people sign in/);
     assert.match(memberSettings, /More developer settings/);
+    assert.match(memberSettings, /Only a server admin can change these settings/);
     assert.doesNotMatch(memberSettings, /Troubleshooting/);
     const adminSettings = await render(admin, settings);
     assert.match(adminSettings, /href="\/settings\/data-source-updates"/u);
