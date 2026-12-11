@@ -17,7 +17,7 @@ mock.module(new URL("../lib/owner-credential-client.ts", import.meta.url).href, 
 mock.module(new URL("./owner-password-data.ts", import.meta.url).href, { namedExports: { loadOwnerPasswordSet: live, loadOwnerPasswordSource: live, loadOwnerPasswordState: live } });
 mock.module(new URL("./owner-sessions-data.ts", import.meta.url).href, { namedExports: { loadOwnerSessionInventory: async () => ({ enabled: false, isAdmin: true, sessions: [], bearers: [] }) } });
 mock.module(new URL("./your-name-data.ts", import.meta.url).href, { namedExports: { loadYourName: async () => ({ name: "Maya Chen", nameSource: "typed", serviceName: null, serviceLabel: null }) } });
-mock.module(new URL("./your-name-actions.ts", import.meta.url).href, { namedExports: { saveYourName: live, useServiceName: live } });
+mock.module(new URL("./your-name-actions.ts", import.meta.url).href, { namedExports: { saveYourName: live, restoreServiceName: live } });
 mock.module(new URL("./owner-password-first-setup-actions.ts", import.meta.url).href, { namedExports: { canOpenOwnerPasswordWindowAction: live, requestOwnerPasswordWindowAction: live } });
 mock.module(new URL("./owner-password-actions.ts", import.meta.url).href, { namedExports: { changeOwnerPasswordAction: live, requestDesktopOwnerPasswordChangeAction: live } });
 mock.module(new URL("./owner-sessions-actions.ts", import.meta.url).href, { namedExports: { revokeAllOwnerSessionsAction: live, revokeOtherOwnerSessionsAction: live, revokeOwnerSessionAction: live } });

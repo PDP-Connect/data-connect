@@ -436,7 +436,6 @@ function AccountAvatar({ account, name }: { account: SignedInOwnerAccount; name:
   }
   return (
     // Served by this install from the stored bytes, never hotlinked from the service.
-    // eslint-disable-next-line @next/next/no-img-element
     <img
       alt={name}
       className={styles.avatarPicture}

@@ -161,7 +161,7 @@ test("the date fallback never appears twice in a row: a run of them is one row",
 test("a source is named plainly; the account is shown only for a second account of the same source", async () => {
   const entries = await presentTimelineRecords([chatRecords[0]!], [source], noChildLookup);
   assert.equal(entries[0]!.sourceName, "ChatGPT");
-  assert.equal(entries[0]!.accountLabel, "me@example.com");
+  assert.equal(entries[0]!.accountLabel, "ChatGPT · me@example.com");
   assert.equal(exploreRecordRow(entries[0]!, NOW_ROW, 0, "en-US").source, "ChatGPT");
 });
 

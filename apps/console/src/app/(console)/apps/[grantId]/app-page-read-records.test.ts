@@ -144,7 +144,7 @@ test("an unverified app says so once in plain text, with no warning mark", async
   assert.ok(app);
   const html = await renderApp({ app: { ...app, verified: false, verifiedHost: null } });
   assert.equal(html.match(/This app gave its own name\./g)?.length, 1);
-  assert.match(html, /After you approve, it goes back to [^<]+\./);
+  assert.match(html, /When you approved it, it went back to [^<]+\./);
   assert.doesNotMatch(html, /not confirmed|not verified|Returns to|couldn’t confirm|access goes/);
   assert.doesNotMatch(html, /rr-g-statemark[^>]*attention/);
 });

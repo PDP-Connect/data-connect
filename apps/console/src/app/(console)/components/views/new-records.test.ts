@@ -147,9 +147,9 @@ test("'and N more from' uses the shared account label with any number of account
     React.createElement(NewRecords, { language: "en-US", entries: sample, failed: false, now: NOW, sources, timezoneOffset: 0 }),
   );
   const one = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com")]);
-  assert.ok(one.includes("and 1 more from Gmail - avery.rivera-with-a-long-account-name@example.com<"), one);
+  assert.ok(one.includes("and 1 more from Gmail<"), one);
   const several = render([mailAccount("m1", "avery.rivera-with-a-long-account-name@example.com"), mailAccount("m2", "other@example.com")]);
-  assert.ok(several.includes("and 1 more from Gmail - avery.rivera-with-a-long-account-name@example.com"), several);
+  assert.ok(several.includes("and 1 more from Gmail · avery.rivera-with-a-long-account-name@example.com"), several);
   // The name stays whole in the page; the row trims it on screen with CSS.
 });
 
