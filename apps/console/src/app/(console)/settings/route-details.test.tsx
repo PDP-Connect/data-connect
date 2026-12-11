@@ -44,9 +44,9 @@ test("an unknown reason reads as the shared sentence with the code labelled, nev
       stoppedLocally={false}
     />
   );
-  assert.match(html, /Address you asked for: DataConnect doesn&#x27;t have a name for this value yet\. Code: <code class="font-mono">host_said_something_new<\/code>/);
+  assert.match(html, /Address you asked for: Code: <code class="font-mono">host_said_something_new<\/code>/);
   assert.match(html, /Code: <code class="font-mono">binding_not_observed<\/code>/);
-  assert.match(html, /reported by DataConnect doesn&#x27;t have a name for this value yet\. Code: <code class="font-mono">some_new_authority<\/code>/);
+  assert.match(html, /reported by Code: <code class="font-mono">some_new_authority<\/code>/);
   assert.doesNotMatch(html, /Unknown:/);
 });
 

@@ -40,6 +40,7 @@ import {
   type PostgresCatalogQueryable,
   readPostgresTemplateCloneState,
 } from "./postgres-bootstrap-fingerprint.ts";
+import { RELATION_KEY_INDEX_NAME_PATTERN } from "./relation-key-index-declarations.ts";
 import {
   advancePostgresMigrationCursor,
   blockPostgresMigration,
@@ -55,8 +56,11 @@ import {
   claimAlreadyAdmittedTestDatabaseChildAttachment,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
+import { systemScope } from "./person-scope.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
+import { installPostgresRecordLiveCounts } from "./record-live-counts.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
+import { type PostgresTransactionBounds, runPostgresTransaction } from "./postgres-transaction.ts";
 import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration, currentStorageGeneration, isCurrentStorageGeneration } from "./storage-generation.ts";
 
@@ -472,9 +476,14 @@ export const SPINE_HOME_READ_INDEXES = [
 ] as const satisfies readonly ReadPathIndex[];
 
 const READ_PATH_INDEXES: readonly ReadPathIndex[] = [...RUN_HISTORY_INSTANCE_INDEXES, ...SPINE_HOME_READ_INDEXES];
+// The per-field relationship-key indexes on `records` (relation-key-index-declarations.ts) are declared by the installed
+// connectors' manifests and built after start-up (postgres-relation-key-indexes.ts), so the bootstrap fingerprint
+// ignores them: only indexes on `records` whose whole name has the shape that module gives them, not every name that
+// starts alike.
 const POSTGRES_BOOTSTRAP_FINGERPRINT_OPTIONS = {
   ignoredIndexNames: [...READ_PATH_INDEXES.map((index) => index.name), SEMANTIC_HNSW_INDEX_NAME],
   ignoredIndexLikePatterns: [`${SEMANTIC_HOT_HNSW_INDEX_PREFIX}%`],
+  ignoredTableIndexPatterns: [{ namePattern: RELATION_KEY_INDEX_NAME_PATTERN, table: "records" }],
 };
 
 /** Fingerprint the schema bootstrap owns, excluding indexes built by later maintenance jobs. */
@@ -912,6 +921,32 @@ async function migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client
     ALTER TABLE connector_summary_evidence_repair_chunk
       ADD COLUMN IF NOT EXISTS page_size INTEGER
   `);
+}
+
+// Wrong user codes typed against an owner-device request; existing rows start at zero.
+// A NOT NULL column with a constant default is catalog-only (no table rewrite), but the ALTER still needs a
+// momentary ACCESS EXCLUSIVE lock, which queues behind any open transaction on the table and blocks everything
+// behind it. So it runs only when the column is missing (a booted database never takes the lock again), and
+// with a bounded lock wait, like the run_history ALTER at boot: a contended table fails boot with a lock
+// timeout instead of stalling live traffic.
+async function migratePostgresOwnerDeviceAuthWrongAttempts(client: PoolClient): Promise<void> {
+  const present = await client.query(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = current_schema() AND table_name = 'owner_device_auth' AND column_name = 'wrong_attempts'`
+  );
+  if (present.rowCount) {
+    return;
+  }
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL lock_timeout = '5s'");
+    await client.query("SET LOCAL statement_timeout = '30s'");
+    await client.query("ALTER TABLE owner_device_auth ADD COLUMN IF NOT EXISTS wrong_attempts INTEGER NOT NULL DEFAULT 0");
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
 }
 
 async function migratePostgresStreamEvidenceRunRegistry(client: PoolClient): Promise<void> {
@@ -1555,30 +1590,24 @@ export type PostgresTransactionClient = PoolClient;
 
 export async function withPostgresTransaction<T>(
   fn: (client: PoolClient) => Promise<T>,
-  options?: { lockConnectorInstanceId?: string; lockConnectorInstanceIds?: readonly string[] }
-): Promise<T> {
-  const client = await getPostgresPool().connect();
-  try {
-    await client.query("BEGIN");
-    if (options?.lockConnectorInstanceId) {
-      await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
-    }
-    if (options?.lockConnectorInstanceIds) {
-      await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
-    }
-    const value = await fn(client);
-    await client.query("COMMIT");
-    return value;
-  } catch (err) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      // Rollback failure must not hide the original transaction error.
-    }
-    throw err;
-  } finally {
-    client.release();
+  options?: {
+    lockConnectorInstanceId?: string;
+    lockConnectorInstanceIds?: readonly string[];
+    /** Optional client-side bound on every phase; off by default (see `runPostgresTransaction`). */
+    bounds?: PostgresTransactionBounds | undefined;
   }
+): Promise<T> {
+  return await runPostgresTransaction(getPostgresPool(), fn, {
+    bounds: options?.bounds,
+    prepare: async (client) => {
+      if (options?.lockConnectorInstanceId) {
+        await acquireConnectorInstanceXactLock(client, options.lockConnectorInstanceId);
+      }
+      if (options?.lockConnectorInstanceIds) {
+        await acquireConnectorInstanceXactLocks(client, options.lockConnectorInstanceIds);
+      }
+    },
+  });
 }
 
 /**
@@ -2920,10 +2949,17 @@ async function bootstrapPostgresSchemaOnce({
         request_id TEXT,
         trace_id TEXT,
         scenario_id TEXT,
-        approval_id TEXT UNIQUE
+        approval_id TEXT UNIQUE,
+        wrong_attempts INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS idx_pg_owner_device_auth_status_expires
         ON owner_device_auth(status, expires_at);
+
+      CREATE TABLE IF NOT EXISTS owner_device_code_guesses (
+        owner_subject_id TEXT PRIMARY KEY,
+        window_started_at BIGINT NOT NULL,
+        reserved INTEGER NOT NULL CHECK (reserved >= 0)
+      );
 
       CREATE TABLE IF NOT EXISTS owner_sessions (
         id_hash TEXT PRIMARY KEY,
@@ -2972,8 +3008,10 @@ async function bootstrapPostgresSchemaOnce({
         last_used_at TEXT,
         user_agent TEXT,
         platform TEXT,
-        device_label TEXT
+        device_label TEXT,
+        web_origin TEXT
       );
+      ALTER TABLE web_push_subscriptions ADD COLUMN IF NOT EXISTS web_origin TEXT;
       CREATE INDEX IF NOT EXISTS idx_pg_web_push_subscriptions_owner_active
         ON web_push_subscriptions(owner_subject_id, revoked_at, updated_at);
 
@@ -4442,6 +4480,7 @@ async function bootstrapPostgresSchemaOnce({
     await migratePostgresConnectorInstancesSourceKindBrowserCollector(client);
     await migratePostgresConnectorSummaryEvidenceRepairChunkPageSize(client);
     await migratePostgresStreamEvidenceRunRegistry(client);
+    await migratePostgresOwnerDeviceAuthWrongAttempts(client);
     await migratePostgresSemanticEmbeddingToVector(client, log);
     await ensurePostgresLexicalScopedGinIndex(client, log);
     await ensurePostgresAppHistoryTimeIndex(client, log);
@@ -4450,6 +4489,7 @@ async function bootstrapPostgresSchemaOnce({
     await ensurePostgresRecordsInstanceStreamIdIndex(client, log);
     await ensurePostgresRecordsInstanceDeletedIdIndex(client, log);
     await ensurePostgresConnectorSummarySourceRevisionPrimitive(client);
+    await installPostgresRecordLiveCounts(systemScope("record live count triggers"), client);
     await enforcePostgresBloatControlAutovacuumPolicy(client);
     await ensurePostgresDerivedIndexMaintenanceReceiptTable(client);
   } finally {

@@ -90,7 +90,7 @@ test("an unknown rejection reason gets the neutral sentence with the code labell
     outcomes: { ...clean, permanently_rejected: 1 },
     receipts: { nextCursor: null, receipts: [{ ...receipt, reasonCode: "some_future_reason" }] },
   });
-  assert.match(html, /DataConnect doesn&#x27;t have a name for this value yet\./);
+  assert.doesNotMatch(html, /have a name for this value/);
   assert.match(html, /Code:/);
   assert.match(html, /<code>some_future_reason<\/code>/);
 });

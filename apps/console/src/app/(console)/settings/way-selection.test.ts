@@ -31,7 +31,7 @@ mock.module(new URL("./reachability-client.ts", import.meta.url).href, {
 });
 
 type Result = Awaited<ReturnType<typeof requestReachability>>;
-type Call = { url: string; body?: Record<string, unknown> };
+type Call = { url: string; body?: Record<string, unknown>; signal?: AbortSignal };
 type Handler = (call: Call) => Result | Promise<Result>;
 const ok = (data: unknown): Result => ({ ok: true, data });
 const fail = (code: string): Result => ({ ok: false, ...publicError(code, "server words") });
@@ -112,7 +112,7 @@ function host(catalog: () => unknown, over: Record<string, Handler> = {}): Handl
     if (path === "/catalog") return ok(catalog());
     if (path === "/state") return ok(idleState);
     if (path === "/host-settings") return ok({ known: false, reason: "unavailable" });
-    if (path === "/host-capabilities") return ok({});
+    if (path === "/host-capabilities") return ok({ "host.platform": { known: true, value: "linux" } });
     if (path === "/drafts") return ok(draftOf(String(call.body?.providerId)));
     if (path.endsWith("/commit")) return ok(configuration());
     if (path.endsWith("/review")) {
@@ -132,23 +132,35 @@ async function withScreen<T>(
     pickRadio: (label: RegExp) => Promise<void>;
     text: () => string;
     settle: () => Promise<void>;
-  }) => Promise<T>
+  }) => Promise<T>,
+  // The page opens on the temporary address. A test about another way starts by choosing it, as a person would.
+  startOn?: RegExp,
+  props: Record<string, unknown> = {},
+  // What the browser held before the page opened (a tab that reloaded).
+  seed?: (window: Window) => void
 ): Promise<T> {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
+  seed?.(dom.window as unknown as Window);
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true, Element: dom.window.Element, HTMLElement: dom.window.HTMLElement, HTMLButtonElement: dom.window.HTMLButtonElement });
   const { RemoteAccessSetting } = await import("./remote-access-setting.tsx");
   const container = dom.window.document.querySelector("#root")!;
   const root = createRoot(container);
   const calls: Call[] = [];
-  const request = (async (url: string, body?: Record<string, unknown>) => {
-    const call = { url, ...(body ? { body } : {}) };
+  const request = (async (url: string, body?: Record<string, unknown>, options?: { signal?: AbortSignal }) => {
+    const call = { url, ...(body ? { body } : {}), ...(options?.signal ? { signal: options.signal } : {}) };
     calls.push(call);
     return handler(call);
   }) as typeof requestReachability;
   const settle = () => act(async () => {});
   try {
-    await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test" })));
+    await act(async () => root.render(createElement(RemoteAccessSetting, { request, appVersion: "0.0.0-test", ...props })));
     await settle();
+    if (startOn) {
+      const radio = [...container.querySelectorAll("label")].find((node) => startOn.test(node.textContent ?? ""))?.querySelector("input");
+      assert.ok(radio, `no radio matching ${startOn}`);
+      await act(async () => radio.click());
+      await settle();
+    }
     return await run({
       calls,
       container,
@@ -198,7 +210,7 @@ test("catalog polls do not switch the way being prepared", async (t) => {
     "/drafts": (call) => (call.body?.providerId === "tailscale-funnel" ? slow.promise : ok(draftOf(String(call.body?.providerId)))),
   });
   await withScreen(handler, async ({ calls, container, settle, text }) => {
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"]);
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     for (const next of [tailscaleUnknown, tailscaleReady, tailscaleUnknown, tailscaleReady]) {
       catalog = next;
       await act(async () => t.mock.timers.tick(3000));
@@ -206,27 +218,46 @@ test("catalog polls do not switch the way being prepared", async (t) => {
     }
     await act(async () => slow.resolve(ok(draftOf("tailscale-funnel"))));
     await settle();
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"], "one preparation, for one way");
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"], "one preparation for each way chosen");
     assert.deepEqual(
       calls.filter((call) => call.url.endsWith("/review")).map((call) => call.url),
-      ["/drafts/d-tailscale-funnel/review"]
+      ["/drafts/d-localhost-run/review", "/drafts/d-tailscale-funnel/review"]
     );
     assert.match(text(), /Turn on remote access/);
     assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Tailscale/);
-  });
+  }, /Tailscale · public address/);
 });
 
-test("a pinned way that truly becomes unusable is replaced, and the owner is told why", async (t) => {
+test("a selected way that becomes unusable stays selected, blocked with its reason, and the page does not switch", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval", "Date"] });
   let catalog: unknown = tailscaleReady;
-  await withScreen(host(() => catalog), async ({ calls, settle, text }) => {
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel"]);
+  await withScreen(host(() => catalog), async ({ calls, container, settle, text }) => {
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
     catalog = noTailscale;
     await act(async () => t.mock.timers.tick(3000));
     await settle();
-    assert.deepEqual(draftsFor(calls), ["tailscale-funnel", "localhost-run"]);
-    assert.match(text(), /Tailscale · public address can't be used now: Needs the Tailscale app, signed in\. Using Temporary address instead\./);
-  });
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"], "no other way is prepared for the person");
+    const checked = container.querySelector("[aria-label='Choose a way'] input:checked");
+    assert.match(checked!.closest("label")!.textContent!, /Tailscale · public address/, "the selection is kept");
+    const alerts = [...container.querySelectorAll("[role=alert]")].map((node) => node.textContent ?? "");
+    assert.ok(alerts.some((alert) => /Tailscale · public address can't be used now\./.test(alert) && /Needs the Tailscale app, signed in\./.test(alert)), alerts.join(" | "));
+    assert.doesNotMatch(text(), /instead/);
+    assert.doesNotMatch(text(), /Turn on remote access/, "nothing can be turned on while the selected way is blocked");
+  }, /Tailscale · public address/);
+});
+
+test("a selected way whose provider has left the catalog stays selected and blocked", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+  let catalog: unknown = tailscaleReady;
+  await withScreen(host(() => catalog), async ({ calls, container, settle }) => {
+    catalog = { ...noTailscale, providers: [way("localhost-run")] };
+    await act(async () => t.mock.timers.tick(3000));
+    await settle();
+    assert.deepEqual(draftsFor(calls), ["localhost-run", "tailscale-funnel"]);
+    const alerts = [...container.querySelectorAll("[role=alert]")].map((node) => node.textContent ?? "");
+    assert.ok(alerts.some((alert) => /Tailscale · public address can't be used now\.\s*This computer no longer offers it\./.test(alert)), alerts.join(" | "));
+    assert.equal(container.querySelectorAll("[aria-label='Choose a way'] input:checked").length, 0, "the row is gone, so nothing else is checked for the person");
+  }, /Tailscale · public address/);
 });
 
 // ---------- defect 2: switching ways stops the old preparation ----------
@@ -250,6 +281,266 @@ test("choosing another way while the old draft is pending sends nothing further 
       assert.ok(draftsFor(calls).includes("cloudflare-named"), `${name}: the chosen way is prepared`);
     });
   }
+});
+
+// ---------- a setup request already sent is reconciled by its id ----------
+
+const cloudflareSignIn = (call: Call) => ok(draftOf(String(call.body?.providerId), call.body?.providerId === "cloudflare-named" ? [signIn] : []));
+const setupStarted = (operationId: string, created = true, attemptId?: unknown) => ok({ created, entry: { setup: { operationId, ...(attemptId ? { attemptId } : {}) } }, view: {} });
+const cancelsOf = (calls: Call[]) => calls.filter((call) => /^\/setup-operations\/.+\/cancel$/.test(call.url));
+const pause = (ms: number) => act(async () => { await new Promise((resolve) => setTimeout(resolve, ms)); });
+
+test("a setup reply that arrives after the deadline and after another way was chosen is cancelled through the attempt's abandon and changes nothing", async () => {
+  const slow = deferred<Result>();
+  let attemptId: unknown;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => {
+      attemptId = call.body?.attemptId;
+      return slow.promise;
+    },
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: true }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, container, pickRadio, settle, text }) => {
+      assert.equal(calls.filter((call) => call.url === "/setups").length, 1, "the setup was sent");
+      await pause(120);
+      assert.match(text(), /taking longer than it should/i, "the deadline ended the attempt");
+      assert.ok(calls.find((call) => call.url === "/setups")!.signal?.aborted, "the request was told to stop waiting");
+      assert.deepEqual(abandonsOf(calls), [], "the way is still on screen, so the host's one setup is left to resume");
+      await pickRadio(/Temporary address/);
+      const statesBefore = calls.filter((call) => call.url === "/state").length;
+      await act(async () => slow.resolve(setupStarted("op-late", true, attemptId)));
+      await settle();
+      assert.deepEqual(
+        abandonsOf(calls).map((call) => call.body),
+        [{ providerId: "cloudflare-named", attemptId }],
+        "the host is told to abandon the attempt, which cancels the setup it created"
+      );
+      assert.deepEqual(cancelsOf(calls), [], "the page does not cancel by operation id itself");
+      assert.equal(calls.filter((call) => call.url === "/state").length, statesBefore, "the late reply read and applied no state");
+      assert.ok(container.querySelector("[aria-label='Choose a way'] input:checked"));
+    },
+    /^\s*Cloudflare/,
+    { prepareDeadlineMs: 60 }
+  );
+});
+
+test("a setup reply the host had already returned is left alone: it was not created by the old attempt", async () => {
+  const slow = deferred<Result>();
+  const handler = host(() => tailscaleReady, { "/drafts": cloudflareSignIn, "/setups": () => slow.promise });
+  await withScreen(
+    handler,
+    async ({ calls, pickRadio, settle }) => {
+      await pickRadio(/Temporary address/);
+      await act(async () => slow.resolve(setupStarted("op-existing", false)));
+      await settle();
+      assert.deepEqual(cancelsOf(calls), []);
+    },
+    /^\s*Cloudflare/
+  );
+});
+
+const abandonsOf = (calls: Call[]) => calls.filter((call) => call.url === "/setups/abandon");
+
+test("choosing another way while a setup request is in flight tells the host to abandon that attempt, and reads no state to find it", async () => {
+  let attemptId: unknown;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    // The host may hold the request without having reserved it yet: the wait is cut and the page never reads the reply.
+    "/setups": (call) => {
+      attemptId = call.body?.attemptId;
+      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
+    },
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: false }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, pickRadio, settle }) => {
+      assert.equal(calls.filter((call) => call.url === "/setups").length, 1);
+      assert.deepEqual(abandonsOf(calls), [], "the way is still on screen: nothing is abandoned");
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.ok(calls.find((call) => call.url === "/setups")!.signal?.aborted, "the old request was told to stop waiting");
+      assert.equal(typeof attemptId, "string");
+      assert.deepEqual(
+        abandonsOf(calls).map((call) => call.body),
+        [{ providerId: "cloudflare-named", attemptId }],
+        "the host is told which attempt to abandon"
+      );
+      assert.deepEqual(cancelsOf(calls), [], "the host cancels what it reserved; the page cancels nothing by guessing");
+    },
+    /^\s*Cloudflare/
+  );
+});
+
+const pendingKey = "pdpp.pending-setup-abandons";
+const pendingIn = (window: Window): unknown => JSON.parse(window.sessionStorage.getItem(pendingKey) ?? "[]");
+const noWait = { abandonWait: async () => {} };
+
+test("an abandon the host does not acknowledge stays pending and is shown with a retry, and the retry settles it", async () => {
+  let abandonOk = false;
+  let attemptId: unknown;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => {
+      attemptId = call.body?.attemptId;
+      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
+    },
+    "/setups/abandon": () => (abandonOk ? ok({ abandoned: true, cancelled: false }) : fail("reachability_unavailable")),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, container, pickRadio, settle, text }) => {
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.equal(abandonsOf(calls).length, 4, "tried again with a wait between tries, then stopped");
+      assert.match(text(), /DataConnect could not confirm the setup was cancelled\./);
+      const view = container.ownerDocument.defaultView as unknown as Window;
+      assert.deepEqual(pendingIn(view), [{ providerId: "cloudflare-named", attemptId }], "kept where a reload finds it");
+      abandonOk = true;
+      const before = abandonsOf(calls).length;
+      const retry = [...container.querySelectorAll("section[aria-label='Setup not confirmed cancelled'] button")].find((node) => node.textContent === "Try again");
+      assert.ok(retry, "the notice has a retry");
+      await act(async () => (retry as HTMLButtonElement).click());
+      await settle();
+      assert.equal(abandonsOf(calls).length, before + 1);
+      assert.doesNotMatch(text(), /could not confirm the setup was cancelled/);
+      assert.deepEqual(pendingIn(view), [], "forgotten once the host acknowledged");
+    },
+    /^\s*Cloudflare/,
+    noWait
+  );
+});
+
+test("a setup the host confirmed whose cancel is not acknowledged stays pending and is shown with a retry", async () => {
+  let answered = false;
+  let attemptId: unknown;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => {
+      answered = true;
+      attemptId = call.body?.attemptId;
+      return setupStarted("op-confirmed", true, attemptId);
+    },
+    "/state": (call) => {
+      if (!answered || !call.signal) return ok(idleState);
+      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
+    },
+    "/setups/abandon": () => fail("reachability_unavailable"),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, container, pickRadio, settle, text }) => {
+      await settle();
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.equal(abandonsOf(calls).length, 4, "the same tries as for a reply that was never read");
+      assert.match(text(), /DataConnect could not confirm the setup was cancelled\./);
+      const view = container.ownerDocument.defaultView as unknown as Window;
+      assert.deepEqual(pendingIn(view), [{ providerId: "cloudflare-named", attemptId }]);
+    },
+    /^\s*Cloudflare/,
+    noWait
+  );
+});
+
+test("a tab that reloads with an abandon still pending sends it again, and says so while the host cannot be reached", async () => {
+  let reachable = false;
+  const handler = host(() => tailscaleReady, { "/setups/abandon": () => (reachable ? ok({ abandoned: true, cancelled: true }) : fail("reachability_unavailable")) });
+  const entry = { providerId: "cloudflare-named", attemptId: "earlier-attempt" };
+  const seed = (window: Window) => window.sessionStorage.setItem(pendingKey, JSON.stringify([entry]));
+  await withScreen(
+    handler,
+    async ({ calls, text }) => {
+      assert.deepEqual(abandonsOf(calls).map((call) => call.body), [entry, entry, entry, entry]);
+      assert.match(text(), /could not confirm the setup was cancelled/);
+    },
+    undefined,
+    noWait,
+    seed
+  );
+  reachable = true;
+  await withScreen(
+    handler,
+    async ({ calls, container, text }) => {
+      assert.deepEqual(abandonsOf(calls).map((call) => call.body), [entry]);
+      assert.doesNotMatch(text(), /could not confirm the setup was cancelled/);
+      assert.deepEqual(pendingIn(container.ownerDocument.defaultView as unknown as Window), []);
+    },
+    undefined,
+    noWait,
+    seed
+  );
+});
+
+test("a setup another tab started is never cancelled by this page, whatever its own request did", async () => {
+  // This page's request was refused or its wait cut, and the host's setup belongs to another tab: the page cancels nothing itself.
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable")))),
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: false }),
+    "/setup-operations/op-other-tab/cancel": () => ok({ state: "cancelled" }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, pickRadio, settle }) => {
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.ok(calls.find((call) => call.url === "/setups")!.signal?.aborted);
+      assert.equal(abandonsOf(calls).length, 1);
+      assert.deepEqual(cancelsOf(calls), [], "another tab's setup stays");
+    },
+    /^\s*Cloudflare/
+  );
+});
+
+test("while the way stays on screen after the deadline, no abandon is sent: Try again resumes the setup", async () => {
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable")))),
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: false }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, settle, text }) => {
+      await pause(120);
+      await settle();
+      assert.match(text(), /taking longer than it should/i, "the deadline ended the attempt");
+      assert.deepEqual(abandonsOf(calls), []);
+    },
+    /^\s*Cloudflare/,
+    { prepareDeadlineMs: 60 }
+  );
+});
+
+test("a setup the host confirmed is abandoned when the way is left while the page reads the host's state afterwards", async () => {
+  let answered = false;
+  const handler = host(() => tailscaleReady, {
+    "/drafts": cloudflareSignIn,
+    "/setups": (call) => {
+      answered = true;
+      return setupStarted("op-confirmed", true, call.body?.attemptId);
+    },
+    // The follow-up read of the host's state (the one tied to the attempt) never answers until the page stops waiting for it.
+    "/state": (call) => {
+      if (!answered || !call.signal) return ok(idleState);
+      return new Promise<Result>((resolve) => call.signal?.addEventListener("abort", () => resolve(fail("reachability_unavailable"))));
+    },
+    "/setups/abandon": () => ok({ abandoned: true, cancelled: true }),
+  });
+  await withScreen(
+    handler,
+    async ({ calls, pickRadio, settle }) => {
+      await settle();
+      assert.deepEqual(abandonsOf(calls), [], "still on the way: the setup stays for Try again");
+      await pickRadio(/Temporary address/);
+      await settle();
+      assert.equal(abandonsOf(calls).length, 1, "a confirmed setup is not lost when the attempt ends during the follow-up read");
+    },
+    /^\s*Cloudflare/
+  );
 });
 
 // ---------- defect 3: no new selection while a change is in flight ----------
@@ -319,13 +610,12 @@ const funnelHost = (view: unknown) =>
     "/setup-operations/op-1": () => ok(view),
   });
 
-test("a Funnel setup blocked on the administrator step demotes Funnel and recommends the temporary address", async () => {
+test("a Funnel setup blocked on the administrator step leaves Funnel in its place, disabled with the step, and the temporary address selected", async () => {
   await withScreen(funnelHost(blockedView("tailscale-funnel-policy")), async ({ calls, container,  text }) => {
     assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Temporary address/);
     assert.ok(draftsFor(calls).includes("localhost-run"), "the temporary address is prepared");
-    // RAISE rule 4: the step explains what to do without naming its protocol feature.
-    assert.match(text(), /Tailscale · public address can't be used now: An administrator needs to allow this address on the computer\. Using Temporary address instead\./);
-    assert.ok(container.querySelector("[aria-label='Choose a way']"));
+    assert.doesNotMatch(text(), /can't be used now/, "it was never the selected way, so nothing is switched away from");
+    assert.deepEqual([...container.querySelectorAll("[aria-label='Choose a way'] > label input")].map((node) => (node as HTMLInputElement).value).slice(0, 2), ["localhost-run", "tailscale-funnel"], "it keeps its place");
     const row = [...container.querySelectorAll("label")].find((node) => /Tailscale · public address/.test(node.textContent ?? ""))!;
     // RAISE rule 4: the missing step names the action in plain words.
     assert.match(row.textContent!, /An administrator needs to allow this address on the computer/);
@@ -335,11 +625,11 @@ test("a Funnel setup blocked on the administrator step demotes Funnel and recomm
   });
 });
 
-test("only the Funnel policy outcome demotes: another blocked step leaves Funnel recommended", async () => {
-  await withScreen(funnelHost(blockedView("tailscale-install")), async ({ calls, container }) => {
+test("only the Funnel policy outcome demotes: another blocked step leaves Funnel selected", async () => {
+  await withScreen(funnelHost(blockedView("tailscale-install")), async ({ container, text }) => {
     assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Tailscale · public address/);
-    assert.ok(!draftsFor(calls).includes("localhost-run"));
-  });
+    assert.doesNotMatch(text(), /Using Temporary address instead/);
+  }, /Tailscale · public address/);
 });
 
 test("an administrator link that is not https falls back to the Funnel help page", async () => {
@@ -395,26 +685,24 @@ test("typed disclosures hide only the exact localhost-run false condition", () =
   }
 });
 
-for (const alternative of [true, false]) {
-  test("denied temporary prerequisite moves the pin only to a usable alternative: " + alternative, async (t) => {
-    t.mock.timers.enable({ apis: ["setInterval", "Date"] });
-    let catalog = { ...noTailscale, providers: [way("localhost-run"), ...(alternative ? [way("cloudflare-named")] : [])] };
-    await withScreen(host(() => catalog), async ({ calls, settle, text }) => {
-      assert.deepEqual(draftsFor(calls), ["localhost-run"]);
-      catalog = { ...catalog, providers: catalog.providers.map((row) => row.providerId === "localhost-run"
-        ? way("localhost-run", { prerequisites: [prerequisite("SSH permission", "denied")] }) : row) };
-      for (let n = 0; n < 3; n++) {
-        await act(async () => t.mock.timers.tick(3000));
-        await settle();
-      }
-      assert.deepEqual(draftsFor(calls), alternative ? ["localhost-run", "cloudflare-named"] : ["localhost-run"]);
-      // RAISE rule 4: a machine-specific prerequisite is explained in plain words.
-      assert.match(text(), /This way needs another step before it can work/);
-      if (alternative) assert.match(text(), /Using Cloudflare instead/);
-      else assert.doesNotMatch(text(), /Turn on remote access/);
-    });
+test("a denied prerequisite on the selected way blocks it in place and never moves the person to another way", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+  let catalog = { ...noTailscale, providers: [way("localhost-run"), way("cloudflare-named")] };
+  await withScreen(host(() => catalog), async ({ calls, container, settle, text }) => {
+    assert.deepEqual(draftsFor(calls), ["localhost-run"]);
+    catalog = { ...catalog, providers: catalog.providers.map((row) => row.providerId === "localhost-run"
+      ? way("localhost-run", { prerequisites: [prerequisite("SSH permission", "denied")] }) : row) };
+    for (let n = 0; n < 3; n++) {
+      await act(async () => t.mock.timers.tick(3000));
+      await settle();
+    }
+    assert.deepEqual(draftsFor(calls), ["localhost-run"], "Cloudflare is not prepared for the person");
+    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Temporary address/);
+    // RAISE rule 4: a machine-specific prerequisite is explained in plain words.
+    assert.match(text(), /This way needs another step before it can work/);
+    assert.doesNotMatch(text(), /Turn on remote access|instead/);
   });
-}
+});
 
 test("a final review arriving after Funnel policy demotion cannot start the old way", async () => {
   const lateReview = deferred<Result>();
@@ -436,13 +724,13 @@ test("a final review arriving after Funnel policy demotion cannot start the old 
     assert.equal(reviews, 2, "the final refresh is actually pending");
     await act(async () => policy.resolve(ok(blockedView("tailscale-funnel-policy"))));
     await settle();
-    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Temporary address/);
+    assert.match(container.querySelector("[aria-label='Choose a way'] input:checked")!.closest("label")!.textContent!, /Tailscale · public address/, "the selection is kept, blocked");
     await act(async () => lateReview.resolve(ok({ id: "late-review", kind: "route", candidate: candidate("tailscale-funnel") })));
     await settle();
     assert.equal(calls.filter((call) => call.url === "/operations").length, 0);
-    const other = container.querySelector<HTMLInputElement>("input[type=radio]:checked")!;
+    const other = [...container.querySelectorAll<HTMLInputElement>("[aria-label='Choose a way'] input[type=radio]")].find((node) => node.value === "localhost-run")!;
     assert.equal(other.disabled, false, "stale return clears busy");
-  });
+  }, /Tailscale · public address/);
 });
 
 test("recommendation, rows and pinned usability agree on every provider prerequisite", () => {
@@ -475,7 +763,7 @@ for (const initialFailure of [false, true]) test(`setup polling survives ${initi
       capabilityReads++;
       if (initialFailure && capabilityReads === 1) return Promise.reject(new Error("offline"));
       if (!initialFailure && capabilityReads > 1) return never.promise;
-      return ok({});
+      return ok({ "host.platform": { known: true, value: "linux" } });
     },
     "/state": () => ok({ ...idleState, services: [{
       providerId: "tailscale-funnel", providerLabel: "Tailscale", draftId: null, usage: "session", committed: true,
@@ -494,5 +782,5 @@ for (const initialFailure of [false, true]) test(`setup polling survives ${initi
     await settle();
     assert.ok(setupReads > before, "the setup tick still reads the setup");
     assert.equal(container.querySelector('[aria-label="Sign in to Tailscale"]'), null);
-  });
+  }, /Tailscale · public address/);
 });

@@ -10,7 +10,10 @@ import {
   isPostgresTemplateEligibleFilePath,
   POSTGRES_TEMPLATE_COLD_REQUIRED_FILES,
 } from "./postgres-template-eligibility.ts";
-import { needsOuterPostgresDatabase, needsPostgresRestoreDatabase } from "./run-tests-db-requirements.ts";
+import {
+  needsOuterPostgresDatabase,
+  needsPostgresRestoreDatabase,
+} from "./run-tests-db-requirements.ts";
 
 test("only reviewed files bypass outer allocation; restore remains separate", () => {
   assert.equal(needsOuterPostgresDatabase("test/backup-table-inventory.test.ts"), false);
@@ -21,8 +24,31 @@ test("only reviewed files bypass outer allocation; restore remains separate", ()
   assert.equal(needsOuterPostgresDatabase("test/postgres-record-index-bootstrap.test.ts"), false);
   assert.equal(needsOuterPostgresDatabase("test/unknown-postgres.test.ts"), true);
   assert.equal(needsOuterPostgresDatabase("test/backup-table-inventory-postgres.test.ts"), true);
-  assert.equal(needsPostgresRestoreDatabase("test/backup-table-inventory-postgres.test.ts"), true);
-  assert.equal(needsPostgresRestoreDatabase("test/unknown-postgres.test.ts"), false);
+  assert.deepEqual(
+    [
+      needsPostgresRestoreDatabase("test/backup-table-inventory-postgres.test.ts"),
+      needsPostgresRestoreDatabase("test/unknown-postgres.test.ts"),
+    ],
+    [true, false]
+  );
+  assert.deepEqual(
+    [
+      "test/search-lexical-catch-up-cost.postgres.test.ts",
+      "test/rename-collision-state-space.test.ts",
+      "test/local-device-coverage-revision-atomicity.test.ts",
+      "test/records-fanin-core-conformance.test.ts",
+      "test/connector-install-postgres.test.ts",
+      "test/auth-kill-boundaries.test.ts",
+      "test/retired-connector-id-migration-postgres.test.ts",
+      "test/postgres-boot-migration-resume.test.ts",
+      "test/ref-connectors-record-corpus-independence.test.ts",
+      "test/ref-connectors-retained-count-summary-profile.test.ts",
+      "test/lifecycle-await-races.test.ts",
+      "test/connector-source-identity-move.test.ts",
+      "test/device-ingest-conformance.test.ts",
+    ].map((file) => needsOuterPostgresDatabase(file)),
+    Array(13).fill(false)
+  );
   const file = "test/backup-table-inventory-postgres.test.ts";
   const fileName = file.split("/").pop() ?? file;
   const names = [
@@ -47,8 +73,10 @@ test("runtime checkpoint fixtures are template-eligible, not cold-required", () 
   }
 });
 
-test("all 52 cold-required entries remain cold, including helper-owned bootstrap and durable startup retry", () => {
-  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 52);
+test("all 53 cold-required entries remain cold, including helper-owned bootstrap, durable startup retry and the wrong-code column upgrade", () => {
+  assert.equal(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.length, 53);
+  // It drops the wrong_attempts column and re-bootstraps, which a template database cannot show.
+  assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/owner-device-wrong-code-budget.test.ts"));
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/startup-backfill-durable-retry.test.ts"));
   assert.ok(POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.includes("test/manual-import-set-lifecycle.test.ts"));
   for (const file of POSTGRES_TEMPLATE_COLD_REQUIRED_FILES) {

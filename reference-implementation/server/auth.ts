@@ -77,6 +77,7 @@ import {
   SUPPORTED_AUTHORIZATION_CODE_CHALLENGE_METHODS,
 } from "./oauth-substrate/primitives.ts";
 import { isPostgresStorageBackend, postgresQuery, withPostgresTransaction } from "./postgres-storage.ts";
+import { buildPendingConsentAuthorizationUrl, defaultAsBaseUrl } from "./consent-link.ts";
 import { PRODUCT_ICON_SVG, productIconUrl } from "./product-icons.ts";
 import { CONSOLE_OWNER_CLIENT_ID, REUSED_OWNER_BEARER_CLIENT_IDS } from "./reference-local-defaults.ts";
 import { connectionEvidenceLagsPostgres, connectionEvidenceLagsSqlite } from "./evidence-generation-lag.ts";
@@ -501,6 +502,8 @@ interface OwnerDeviceAuthRow extends DbRow {
   token_id: string | null;
   trace_id: string | null;
   user_code: string;
+  /** Wrong user codes typed against this request; the limit-th closes it. */
+  wrong_attempts?: number;
 }
 
 export type OwnerDeviceApprovalFaultHook = (stage: "before_token_insert" | "after_token_insert") => void | Promise<void>;
@@ -724,7 +727,33 @@ interface OwnerDeviceAuthStore {
     faultHook?: AuthorizationDecisionFaultHook;
   }) => MaybePromise<StoreWriteResult>;
   markExpired: (input: { deviceCode: string }) => MaybePromise<StoreWriteResult>;
+  /**
+   * Count one wrong user code against a request, in one conditional update: it changes the row only while
+   * the row is pending, unexpired (by the server's clock, read after the row is locked) and under `limit`, and the `limit`-th wrong code moves it to expired in
+   * the same statement. Returns null when the row did not change (unknown, no longer pending, expired, or
+   * already out of attempts); otherwise whether this code closed the request.
+   */
+  recordWrongCode: (input: { approvalId: string; limit: number }) => MaybePromise<{ closed: boolean } | null>;
   updateLastPolled: (input: { deviceCode: string; polledAt: string }) => MaybePromise<StoreWriteResult>;
+}
+
+/**
+ * One window per owner for device user codes typed with no approval_id. Such a code names no request when it is
+ * wrong, so there is no request row to count it on; the owner's own row carries the count, in the database, so
+ * the bound holds across restarts and across every server process on the same database.
+ */
+interface OwnerDeviceCodeGuessStore {
+  /** Give back a place taken in the window that began at `windowStartedAt` (epoch seconds), if one is held. */
+  refund: (input: { ownerSubjectId: string; windowStartedAt: number }) => MaybePromise<void>;
+  /**
+   * Take one place with a single conditional upsert whose WHERE clause is the limit: the row changes only when
+   * the window has ended (a new window starts at one place) or fewer than `limit` places are taken. When
+   * refused, how many seconds remain in the window; otherwise the start of the window the place was taken in.
+   * Time is the database's own clock.
+   */
+  reserve: (input: { limit: number; ownerSubjectId: string; windowSeconds: number }) => MaybePromise<
+    { windowStartedAt: number } | { retryAfterSeconds: number }
+  >;
 }
 
 interface RegisteredClientStore {
@@ -1374,16 +1403,7 @@ export function parsePendingConsentRequestUri(requestUri: unknown): string | nul
   return deviceCode || null;
 }
 
-export function buildPendingConsentAuthorizationUrl(requestUri: string, opts: { baseUrl?: string } = {}): string {
-  const baseUrl = opts.baseUrl || process.env.AS_PUBLIC_URL || defaultAsBaseUrl();
-  return `${baseUrl}/consent?request_uri=${encodeURIComponent(requestUri)}`;
-}
-
-function defaultAsBaseUrl(): string {
-  const bindHost = process.env.PDPP_BIND_HOST?.trim() || "127.0.0.1";
-  const urlHost = bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost;
-  return `http://${urlHost}:${process.env.AS_PORT || "7662"}`;
-}
+export { buildPendingConsentAuthorizationUrl };
 
 export function configureNativeManifest(manifest: DbRow | null = null): void {
   configuredNativeManifest = manifest ? cloneJson(manifest) : null;
@@ -2944,6 +2964,9 @@ function requireDynamicClientSubject(registeredClient: RegisteredClient, subject
   return registeredClient;
 }
 
+/** Thrown inside the transaction to roll back a wrong-code count that arrived after the request's lifetime. */
+const EXPIRED_BEFORE_COUNT = Symbol("owner-device-expired-before-count");
+
 const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
     withPostgresTransaction(async (client) => {
@@ -3093,6 +3116,8 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         await postgresEmitSpineEventInTransaction(client, input.tokenIssuedEvent as SpineEventInput);
       }
+      // The row was locked (FOR UPDATE) above, so the clock is read after the lock, as SQLite reads it inside its
+      // write transaction. It is the server's clock, the one that wrote expires_at.
       const approved = await client.query<OwnerDeviceAuthRow>(
         `UPDATE owner_device_auth
          SET status = 'approved',
@@ -3101,11 +3126,16 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
              approved_at = $4
          WHERE device_code = $1
            AND status = 'pending'
+           AND expires_at > $4
         RETURNING *`,
         [input.deviceCode, input.subjectId, tokenId, nowIso()]
       );
       const [approvedRow] = approved.rows;
-      return approvedRow as OwnerDeviceAuthRow;
+      if (!approvedRow) {
+        // The row was locked and pending above, so only its own expiry can have passed since.
+        throw buildOwnerDeviceExpiredError(row);
+      }
+      return approvedRow;
     }),
   getByApprovalId: (approvalId) =>
     pgOne<OwnerDeviceAuthRow>(
@@ -3191,9 +3221,111 @@ const postgresOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
     pgExec("UPDATE owner_device_auth SET status = 'expired' WHERE device_code = $1 AND status = 'pending'", [
       deviceCode,
     ]),
+  recordWrongCode: async ({ approvalId, limit }) => {
+    try {
+      return await withPostgresTransaction(async (client) => {
+        // One statement. The UPDATE takes the row lock, so a wrong code that waited behind another writer reads the
+        // clock only after the wait. The clock is the server's, the one that wrote expires_at. A code past its
+        // lifetime counts nothing: the transaction is rolled back and the caller sees "no longer open".
+        const counted = await client.query<{ status: string; expires_at: string }>(
+          `UPDATE owner_device_auth
+           SET wrong_attempts = wrong_attempts + 1,
+               status = CASE WHEN wrong_attempts + 1 >= $2 THEN 'expired' ELSE status END
+           WHERE approval_id = $1
+             AND status = 'pending'
+             AND wrong_attempts < $2
+           RETURNING status, expires_at`,
+          [approvalId, limit]
+        );
+        const [row] = counted.rows;
+        if (!row) {
+          return null;
+        }
+        if (row.expires_at <= nowIso()) {
+          throw EXPIRED_BEFORE_COUNT;
+        }
+        return { closed: row.status !== "pending" };
+      });
+    } catch (err) {
+      if (err === EXPIRED_BEFORE_COUNT) {
+        return null;
+      }
+      throw err;
+    }
+  },
   updateLastPolled: ({ deviceCode, polledAt }) =>
     pgExec("UPDATE owner_device_auth SET last_polled_at = $1 WHERE device_code = $2", [polledAt, deviceCode]),
 };
+
+const postgresOwnerDeviceCodeGuessStore: OwnerDeviceCodeGuessStore = {
+  refund: async ({ ownerSubjectId, windowStartedAt }) => {
+    await pgExec(
+      `UPDATE owner_device_code_guesses
+       SET reserved = reserved - 1
+       WHERE owner_subject_id = $1 AND window_started_at = $2 AND reserved > 0`,
+      [ownerSubjectId, windowStartedAt]
+    );
+  },
+  reserve: async ({ limit, ownerSubjectId, windowSeconds }) => {
+    const row = await pgOne<{ window_started_at: number | string }>(
+      `INSERT INTO owner_device_code_guesses AS g (owner_subject_id, window_started_at, reserved)
+       VALUES ($1, floor(extract(epoch FROM clock_timestamp()))::bigint, 1)
+       ON CONFLICT (owner_subject_id) DO UPDATE SET
+         reserved = CASE WHEN g.window_started_at <= EXCLUDED.window_started_at - $2 THEN 1 ELSE g.reserved + 1 END,
+         window_started_at = CASE WHEN g.window_started_at <= EXCLUDED.window_started_at - $2
+                                  THEN EXCLUDED.window_started_at ELSE g.window_started_at END
+       WHERE g.window_started_at <= EXCLUDED.window_started_at - $2 OR g.reserved < $3
+       RETURNING window_started_at`,
+      [ownerSubjectId, windowSeconds, limit]
+    );
+    if (row) {
+      return { windowStartedAt: Number(row.window_started_at) };
+    }
+    const window = await pgOne<{ now: number | string; window_started_at: number | string }>(
+      `SELECT window_started_at, floor(extract(epoch FROM clock_timestamp()))::bigint AS now
+       FROM owner_device_code_guesses WHERE owner_subject_id = $1`,
+      [ownerSubjectId]
+    );
+    return { retryAfterSeconds: retryAfterSeconds(window, windowSeconds) };
+  },
+};
+
+/** Seconds left in a window, from its start and the database's clock; at least one, since it was just full. */
+function retryAfterSeconds(
+  window: { now: number | string; window_started_at: number | string } | null | undefined,
+  windowSeconds: number
+): number {
+  if (!window) return 1;
+  return Math.max(1, Number(window.window_started_at) + windowSeconds - Number(window.now));
+}
+
+const sqliteOwnerDeviceCodeGuessStore: OwnerDeviceCodeGuessStore = {
+  refund: ({ ownerSubjectId, windowStartedAt }) => {
+    exec(referenceQueries.authOwnerDeviceCodeGuessesRefund, [ownerSubjectId, windowStartedAt]);
+  },
+  reserve: ({ limit, ownerSubjectId, windowSeconds }) =>
+    writeTransaction(() => {
+      const taken = exec(referenceQueries.authOwnerDeviceCodeGuessesReserve, [
+        ownerSubjectId,
+        windowSeconds,
+        windowSeconds,
+        windowSeconds,
+        limit,
+      ]);
+      const window = getOne<{ now: number; window_started_at: number }>(
+        referenceQueries.authOwnerDeviceCodeGuessesGetWindow,
+        [ownerSubjectId]
+      );
+      if (taken.changes !== 1 || !window) {
+        return { retryAfterSeconds: retryAfterSeconds(window, windowSeconds) };
+      }
+      return { windowStartedAt: window.window_started_at };
+    }),
+};
+
+function getOwnerDeviceCodeGuessStore() {
+  return isPostgresStorageBackend() ? postgresOwnerDeviceCodeGuessStore : sqliteOwnerDeviceCodeGuessStore;
+}
 
 const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
   approveAtomically: (input) =>
@@ -3318,7 +3450,17 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       if (!reusedTokenId) {
         emitRawSpineEvent(input.tokenIssuedEvent as SpineEventInput, getDb());
       }
-      exec(referenceQueries.authOwnerDeviceAuthMarkApproved, [input.subjectId, tokenId, nowIso(), input.deviceCode]);
+      const approvedNow = exec(referenceQueries.authOwnerDeviceAuthApproveIfPending, [
+        input.subjectId,
+        tokenId,
+        nowIso(),
+        input.deviceCode,
+        nowIso(),
+      ]);
+      if (approvedNow.changes !== 1) {
+        // The row was pending above, inside this same write transaction, so only its own expiry can have passed.
+        throw buildOwnerDeviceExpiredError(row);
+      }
       return {
         ...row,
         status: "approved",
@@ -3372,6 +3514,15 @@ const sqliteOwnerDeviceAuthStore: OwnerDeviceAuthStore = {
       return result;
     }),
   markExpired: ({ deviceCode }) => exec(referenceQueries.authOwnerDeviceAuthMarkExpired, [deviceCode]),
+  recordWrongCode: ({ approvalId, limit }) =>
+    writeTransaction(() => {
+      const counted = exec(referenceQueries.authOwnerDeviceAuthRecordWrongCode, [limit, approvalId, limit, nowIso()]);
+      if (counted.changes !== 1) {
+        return null;
+      }
+      const row = getOne<OwnerDeviceAuthRow>(referenceQueries.authOwnerDeviceAuthGetByApprovalId, [approvalId]);
+      return { closed: row?.status !== "pending" };
+    }),
   updateLastPolled: ({ deviceCode, polledAt }) =>
     exec(referenceQueries.authOwnerDeviceAuthUpdateLastPolled, [polledAt, deviceCode]),
 };
@@ -5018,6 +5169,49 @@ export async function getOwnerDeviceAuthRowByApprovalId(approvalId: unknown): Pr
 
 async function markOwnerDeviceAuthExpired(deviceCode: string): Promise<void> {
   await getOwnerDeviceAuthStore().markExpired({ deviceCode });
+}
+
+/** Wrong user codes one owner-device request tolerates; the fifth closes it (RFC 8628 section 5.1). */
+export const OWNER_DEVICE_MAX_WRONG_CODES = 5;
+
+/**
+ * Count one wrong user code against the request with this approval id, in a single conditional update
+ * (see `OwnerDeviceAuthStore.recordWrongCode`). Null: the request is no longer open to codes.
+ */
+export async function recordOwnerDeviceWrongCode(approvalId: string): Promise<{ closed: boolean } | null> {
+  return await getOwnerDeviceAuthStore().recordWrongCode({ approvalId, limit: OWNER_DEVICE_MAX_WRONG_CODES });
+}
+
+/** Places an owner has per window for device user codes typed with no approval_id (RFC 8628 section 5.1). */
+export const OWNER_DEVICE_CODE_GUESS_MAX = 5;
+export const OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS = 10 * 60;
+
+/**
+ * Take one place in the owner's code-guess window, in one conditional upsert in the database (see
+ * `OwnerDeviceCodeGuessStore.reserve`). Call it before the typed code is looked up. `refund` gives the place
+ * back, once, when the code was right; a refused reservation has nothing to refund.
+ */
+export async function reserveOwnerDeviceCodeGuess(
+  ownerSubjectId: string
+): Promise<{ admitted: boolean; refund: () => Promise<void>; retryAfterSeconds?: number }> {
+  const store = getOwnerDeviceCodeGuessStore();
+  const taken = await store.reserve({
+    limit: OWNER_DEVICE_CODE_GUESS_MAX,
+    ownerSubjectId,
+    windowSeconds: OWNER_DEVICE_CODE_GUESS_WINDOW_SECONDS,
+  });
+  if ("retryAfterSeconds" in taken) {
+    return { admitted: false, refund: async () => undefined, retryAfterSeconds: taken.retryAfterSeconds };
+  }
+  let refunded = false;
+  return {
+    admitted: true,
+    refund: async () => {
+      if (refunded) return;
+      refunded = true;
+      await store.refund({ ownerSubjectId, windowStartedAt: taken.windowStartedAt });
+    },
+  };
 }
 
 async function updateOwnerDeviceAuthLastPolled(deviceCode: string): Promise<void> {
@@ -12571,6 +12765,8 @@ export async function getOwnerDeviceAuthorizationByUserCode(
 }
 
 interface OwnerDeviceApprovalOptions {
+  /** Approve this exact pending request: it must exist and hold the given user code. */
+  approvalId?: string;
   authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string };
   faultHook?: OwnerDeviceApprovalFaultHook;
 }
@@ -12583,8 +12779,10 @@ export async function approveOwnerDeviceAuthorization(
   subjectId = "owner_local",
   opts: OwnerDeviceApprovalOptions = {}
 ): Promise<Record<string, unknown>> {
-  const pending = await getOwnerDeviceAuthRowByUserCode(userCode);
-  if (!pending) {
+  const pending = opts.approvalId
+    ? await getOwnerDeviceAuthRowByApprovalId(opts.approvalId)
+    : await getOwnerDeviceAuthRowByUserCode(userCode);
+  if (!pending || (opts.approvalId && pending.user_code !== userCode)) {
     const err: AuthError = new Error("Unknown user code");
     err.code = "not_found";
     throw err;

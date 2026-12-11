@@ -164,12 +164,12 @@ test("exploreHrefFromEnvelope suppresses unsafe links without connection identit
 });
 
 test("pivot kinds read as plain names with no code", () => {
-  assert.deepEqual(pivotKindLabel("grant", "unknown"), { code: null, text: "Access grant" });
-  assert.deepEqual(pivotKindLabel("run", "unknown"), { code: null, text: "Sync" });
-  assert.deepEqual(pivotKindLabel("trace", "unknown"), { code: null, text: "Activity trace" });
+  assert.deepEqual(pivotKindLabel("grant"), { code: null, text: "Access grant" });
+  assert.deepEqual(pivotKindLabel("run"), { code: null, text: "Sync" });
+  assert.deepEqual(pivotKindLabel("trace"), { code: null, text: "Activity trace" });
 });
 
-test("an unknown pivot kind reads as the caller's sentence with the kind as a code", () => {
-  assert.deepEqual(pivotKindLabel("future_kind", "No name yet."), { code: "future_kind", text: "No name yet." });
-  assert.deepEqual(pivotKindLabel("constructor", "No name yet."), { code: "constructor", text: "No name yet." });
+test("an unknown pivot kind reads as its code alone", () => {
+  assert.deepEqual(pivotKindLabel("future_kind"), { code: "future_kind", text: "" });
+  assert.deepEqual(pivotKindLabel("constructor"), { code: "constructor", text: "" });
 });

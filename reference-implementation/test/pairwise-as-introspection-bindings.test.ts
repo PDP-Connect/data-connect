@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Preparing pairwise identity must not change what a token check or a read returns. These tests run the real AS
- * and RS with real tokens:
+ * The authorization server's introspection response is the only carrier of
+ * `pdpp_instance_bindings` (spec-core, introspection response). These tests run
+ * the real AS and RS with real tokens:
  *
- *   - an owner and a client token check carry no `pdpp_instance_bindings`, writes nothing, and still answers the
- *     same when the pairwise tables are unavailable;
- *   - a record read by the stored instance id still returns the record;
- *   - after a boot from a database that predates pairwise identity, start-up records which source each existing
- *     instance belongs to, and the earlier grant and token read as before.
+ *   - the RS caller receives one binding per approved stream and instance, and an
+ *     app reads a record through the handle the AS issued, never the stored id;
+ *   - no client-facing AS response contains the member;
+ *   - a grant and token made before pairwise identity state existed still read
+ *     after the next boot, with no re-consent.
  */
 
 import assert from "node:assert/strict";
@@ -21,6 +22,7 @@ import { configureNativeManifest, registerConnector } from "../server/auth.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
+import { readPairwiseAsInstanceAuthority, recordPairwiseAsInstanceAuthority } from "../server/pairwise-as-context.ts";
 import { ingestRecord } from "../server/records.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
@@ -256,23 +258,10 @@ async function seed(ctx: { connectorKey: string; instanceId: string }) {
   );
 }
 
-async function authorityRows(): Promise<number> {
-  const sql = "SELECT COUNT(*) AS n FROM pairwise_as_instance_authority";
-  return isPostgresStorageBackend()
-    ? Number((await postgresQuery<{ n: string }>(sql)).rows[0]?.n)
-    : (getDb().prepare(sql).get<{ n: number }>()?.n ?? 0);
-}
-
-/** An introspection answer without the per-call trace id. */
-function stable(response: { body: JsonObject }): JsonObject {
-  const rest = { ...response.body };
-  delete rest.trace_id;
-  return rest;
-}
-
-async function dropPairwiseTables(): Promise<void> {
-  // Every pairwise table: this is also the state of a database from before pairwise identity had a producer.
-  for (const table of [
+async function forgetPairwiseState(): Promise<void> {
+  // The state of a database created before pairwise identity had a producer: no deployment, keys, sectors,
+  // handles or instance authority. Tokens, grants and instances are untouched.
+  const tables = [
     "pairwise_as_instance_authority_versions",
     "pairwise_as_instance_authority",
     "pairwise_identity_handles",
@@ -280,16 +269,29 @@ async function dropPairwiseTables(): Promise<void> {
     "pairwise_identity_legacy_backfills",
     "pairwise_identity_root_keys",
     "pairwise_identity_deployment",
-  ]) {
+  ];
+  for (const table of tables) {
     if (isPostgresStorageBackend()) {
-      await postgresQuery(`DROP TABLE IF EXISTS ${table} CASCADE`);
+      await postgresQuery(`DELETE FROM ${table}`);
     } else {
-      getDb().prepare(`DROP TABLE IF EXISTS ${table}`).run();
+      getDb().prepare(`DELETE FROM ${table}`).run();
     }
   }
 }
 
-async function realAs(databaseUrl: string | undefined) {
+async function authorityRows(): Promise<number> {
+  const sql = "SELECT COUNT(*) AS n FROM pairwise_as_instance_authority";
+  return isPostgresStorageBackend()
+    ? Number((await postgresQuery<{ n: string }>(sql)).rows[0]?.n)
+    : (getDb().prepare(sql).get<{ n: number }>()?.n ?? 0);
+}
+
+function bindingsOf(response: { body: JsonObject; text: string }): JsonObject[] {
+  assert.ok(Array.isArray(response.body.pdpp_instance_bindings), response.text);
+  return response.body.pdpp_instance_bindings;
+}
+
+async function realAsBindings(databaseUrl: string | undefined) {
   await scenario(databaseUrl, async (ctx) => {
     const first = await ctx.boot();
     let clientToken: string;
@@ -301,27 +303,47 @@ async function realAs(databaseUrl: string | undefined) {
       clientToken = client.token;
       approval = client.approval;
 
-      // A token check carries no bindings and writes nothing: nothing reads them yet.
+      // The RS caller gets the producer's bindings: handles for the app, stored ids only as rs_instance.
       const clientInfo = await introspect(first.asUrl, clientToken);
+      assert.equal(clientInfo.body.active, true, clientInfo.text);
+      const [binding, ...extra] = bindingsOf(clientInfo);
+      assert.equal(extra.length, 0);
+      assert.deepEqual(
+        { rs_instance: binding?.rs_instance, source_id: binding?.source_id, stream: binding?.stream },
+        { rs_instance: ctx.instanceId, source_id: ctx.sourceId, stream: "notes" }
+      );
+      assert.match(String(binding?.instance_id), /^inst_v1_/);
+      assert.notEqual(binding?.instance_id, ctx.instanceId);
+
+      // The instance was created after boot, so this introspection recorded its authority: the transition repair
+      // in `repairAuthorityForGrant`. When creating an instance records it, this becomes `0`.
+      assert.equal(await authorityRows(), 1, "introspection recorded authority for an instance created after boot");
+
       const ownerInfo = await introspect(first.asUrl, owner);
-      for (const info of [clientInfo, ownerInfo]) {
-        assert.equal(info.body.active, true, info.text);
-        assert.ok(!info.text.includes("pdpp_instance_bindings"), info.text);
-      }
-      assert.equal(await authorityRows(), 0, "a token check recorded authority");
+      const [ownerBinding] = bindingsOf(ownerInfo);
+      assert.deepEqual(Object.keys(ownerBinding ?? {}).sort(), ["instance_id", "rs_instance", "source_id"]);
+      assert.match(String(ownerBinding?.instance_id), /^inst_v1_/);
+      assert.equal(ownerBinding?.rs_instance, ctx.instanceId);
+      assert.notEqual(ownerBinding?.instance_id, binding?.instance_id, "client and owner sectors differ");
 
-      // With the pairwise tables unavailable the answers are the same ones.
-      await dropPairwiseTables();
-      const clientAgain = await introspect(first.asUrl, clientToken);
-      const ownerAgain = await introspect(first.asUrl, owner);
-      assert.deepEqual(stable(clientAgain), stable(clientInfo));
-      assert.deepEqual(stable(ownerAgain), stable(ownerInfo));
-
-      // Record reads by the stored instance id are unchanged.
-      for (const token of [clientToken, owner]) {
-        const read = await detail(first.rsUrl, token, `?connection_id=${ctx.instanceId}&connector_id=${ctx.connectorKey}`);
+      // Both real tokens read one record through the handle the AS issued for them.
+      for (const [token, handle] of [
+        [clientToken, binding?.instance_id],
+        [owner, ownerBinding?.instance_id],
+      ] as const) {
+        const read = await detail(first.rsUrl, token, `?instance_id=${handle}&connector_id=${ctx.connectorKey}`);
         assert.equal(read.status, 200, read.text);
+        assert.equal(read.body.instance_id, handle);
+        assert.ok(!read.text.includes(ctx.instanceId), "the RS response exposed the stored instance id");
       }
+      // A saved link names the stored id: it opens the record its own grant holds, answered with the handle.
+      const saved = await detail(first.rsUrl, clientToken, `?connection_id=${ctx.instanceId}`);
+      assert.equal(saved.status, 200, saved.text);
+      assert.equal(saved.body.instance_id, binding?.instance_id);
+      assert.ok(!saved.text.includes(ctx.instanceId), "the answer to a saved link exposed the stored instance id");
+
+      // The state of a database from before pairwise identity had a producer.
+      await forgetPairwiseState();
     } finally {
       await first.stop();
     }
@@ -330,16 +352,17 @@ async function realAs(databaseUrl: string | undefined) {
       return;
     }
 
-    // The next boot rebuilds identity state and records which source the existing instance belongs to; the grant
-    // and token made earlier read as before.
+    // The next boot rebuilds identity state and records instance authority before serving anything; the grant
+    // and token made earlier read with no re-consent.
     const second = await ctx.boot();
     try {
       assert.equal(await authorityRows(), 1, "boot recorded authority for the existing instance");
       const info = await introspect(second.asUrl, clientToken);
       assert.equal(info.body.active, true, info.text);
-      assert.ok(!info.text.includes("pdpp_instance_bindings"), info.text);
-      const read = await detail(second.rsUrl, clientToken, `?connection_id=${ctx.instanceId}`);
+      const [binding] = bindingsOf(info);
+      const read = await detail(second.rsUrl, clientToken, `?instance_id=${binding?.instance_id}`);
       assert.equal(read.status, 200, read.text);
+      assert.equal(read.body.instance_id, binding?.instance_id);
 
       // No client-facing AS response carries the member.
       const wrongCaller = await introspect(second.asUrl, clientToken, {
@@ -360,13 +383,40 @@ async function realAs(databaseUrl: string | undefined) {
   });
 }
 
-test("real AS and RS: token checks and reads are unchanged by pairwise preparation, and boot records authority on SQLite", () =>
-  realAs(undefined));
+test("real AS and RS: bindings reach the RS caller only, handles and saved links read records, and an earlier grant reads after the next boot on SQLite", () =>
+  realAsBindings(undefined));
 
 test(
-  "real AS and RS: token checks and reads are unchanged by pairwise preparation on PostgreSQL",
+  "real AS and RS: bindings reach the RS caller only, handles and saved links read records, and an earlier grant reads after the next boot on PostgreSQL",
   {
     skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL is required",
   },
-  () => realAs(POSTGRES_URL)
+  () => realAsBindings(POSTGRES_URL)
 );
+
+// An instance whose authority row for the declared version already carries accepted legacy source aliases: an
+// active grant must still get its bindings, and the row must keep its aliases.
+test("an instance with a retained alias authority still gets bindings, and keeps its aliases, on SQLite", () =>
+  scenario(undefined, async (ctx) => {
+    const server = await ctx.boot();
+    try {
+      await seed(ctx);
+      await recordPairwiseAsInstanceAuthority({
+        acceptedLegacySourceAliases: ["https://legacy.example/old-source"],
+        canonicalSourceId: ctx.sourceId,
+        declarationVersion: "pairwise-as-bindings-v1",
+        internalInstanceId: ctx.instanceId,
+        subjectId: OWNER_ID,
+      });
+      const { token } = await approveClientGrant(server.asUrl, ctx.sourceId);
+      const info = await introspect(server.asUrl, token);
+      assert.equal(info.body.active, true, info.text);
+      const [binding, ...extra] = bindingsOf(info);
+      assert.equal(extra.length, 0);
+      assert.equal(binding?.rs_instance, ctx.instanceId);
+      const kept = await readPairwiseAsInstanceAuthority(ctx.instanceId, OWNER_ID, "pairwise-as-bindings-v1");
+      assert.deepEqual(kept?.acceptedLegacySourceAliases, ["https://legacy.example/old-source"]);
+    } finally {
+      await server.stop();
+    }
+  }));

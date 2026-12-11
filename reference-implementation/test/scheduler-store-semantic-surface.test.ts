@@ -854,6 +854,70 @@ test("scheduled failure streak counts an undated failure as newer than a dated s
   });
 });
 
+// Overlapping runs: [run, status, started_at, completed_at]. T is when the scheduled success completed.
+const T = "2026-11-24T12:00:00.000Z";
+const OVERLAPPING_STREAKS: Record<string, { rows: [string, string, string, string][]; expected: { failures: number; since: string; latestRunId: string } }> = {
+  // A failure that began 8 days before the success and completed an hour after it, then one that began at T: the streak
+  // began at T, not 8 days earlier.
+  started_before_success: {
+    rows: [["ok", "succeeded", "2026-11-24T11:59:00.000Z", T], ["a", "failed", "2026-11-16T12:00:00.000Z", "2026-11-24T13:00:00.000Z"], ["b", "failed", T, "2026-11-24T14:00:00.000Z"]],
+    expected: { failures: 2, since: T, latestRunId: "b" },
+  },
+  // F1 starts, the success completes, F1 completes, then F2 fails.
+  f1_success_f1_f2: {
+    rows: [["f1", "failed", "2026-11-23T12:00:00.000Z", "2026-11-24T12:30:00.000Z"], ["ok", "succeeded", "2026-11-24T11:00:00.000Z", T], ["f2", "failed", "2026-11-24T12:40:00.000Z", "2026-11-24T12:50:00.000Z"]],
+    expected: { failures: 2, since: T, latestRunId: "f2" },
+  },
+  // Both began after the success; the one that completed first started later than the other: the streak began with it.
+  first_completed_started_later: {
+    rows: [["ok", "succeeded", "2026-11-24T11:00:00.000Z", T], ["p", "failed", "2026-11-24T12:01:00.000Z", "2026-11-24T12:50:00.000Z"], ["q", "failed", "2026-11-24T12:10:00.000Z", "2026-11-24T12:20:00.000Z"]],
+    expected: { failures: 2, since: "2026-11-24T12:10:00.000Z", latestRunId: "p" },
+  },
+  // No success at all: nothing to clamp to.
+  no_success: {
+    rows: [["a", "failed", "2026-11-16T12:00:00.000Z", "2026-11-24T13:00:00.000Z"], ["b", "failed", T, "2026-11-24T14:00:00.000Z"]],
+    expected: { failures: 2, since: "2026-11-16T12:00:00.000Z", latestRunId: "b" },
+  },
+};
+
+test("a failure streak starts with its earliest-completing failure, never before the success it follows", async () => {
+  await withFreshStore(async (store) => {
+    const insert = getDb().prepare("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES (?, ?, ?, '{}', ?, ?, ?, 1)");
+    for (const [id, { rows }] of Object.entries(OVERLAPPING_STREAKS)) {
+      for (const [run, status, started, completed] of rows) insert.run(id, SEMANTIC_CONNECTOR, `${id}-${run}`, status, started, completed);
+    }
+    const rows = await (store as SchedulerStore & { listScheduledFailureStreaks(ids: string[]): Promise<Array<{ connectionId: string; failures: number; since: string | null; latestRunId: string | null }>> }).listScheduledFailureStreaks(Object.keys(OVERLAPPING_STREAKS));
+    assert.deepEqual(
+      Object.fromEntries(rows.map((row) => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])),
+      Object.fromEntries(Object.entries(OVERLAPPING_STREAKS).map(([id, { expected }]) => [id, { ...expected, latestRunId: `${id}-${expected.latestRunId}` }]))
+    );
+  });
+});
+
+test("PostgreSQL failure streak starts with its earliest-completing failure, never before the success it follows", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
+  assert.ok(POSTGRES_URL);
+  const ids = Object.keys(OVERLAPPING_STREAKS).map((key) => `cin_overlap_${key}`);
+  await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+  try {
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
+    for (const [key, { rows }] of Object.entries(OVERLAPPING_STREAKS)) {
+      for (const [run, status, started, completed] of rows) {
+        // biome-ignore lint/performance/noAwaitInLoops: ordered inserts keep ids in fixture order.
+        await postgresQuery("INSERT INTO run_history (connector_instance_id, connector_id, run_id, source_json, status, started_at, completed_at, scheduler_managed) VALUES ($1, $2, $3, '{}', $4, $5, $6, true)", [`cin_overlap_${key}`, SEMANTIC_CONNECTOR, `${key}-${run}`, status, started, completed]);
+      }
+    }
+    const read = createPostgresSchedulerStore().listScheduledFailureStreaks;
+    assert.ok(read);
+    assert.deepEqual(
+      Object.fromEntries((await read(ids)).map((row) => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])),
+      Object.fromEntries(Object.entries(OVERLAPPING_STREAKS).map(([key, { expected }]) => [`cin_overlap_${key}`, { ...expected, latestRunId: `${key}-${expected.latestRunId}` }]))
+    );
+  } finally {
+    await postgresQuery("DELETE FROM run_history WHERE connector_instance_id = ANY($1::text[])", [ids]);
+    await closePostgresStorage();
+  }
+});
+
 test("PostgreSQL scheduled failure streak ignores manual runs and resets on success", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   assert.ok(POSTGRES_URL);
   const ids = ["cin_streak_reset", "cin_streak_three", "cin_streak_manual", "cin_streak_idle"];

@@ -9,6 +9,7 @@
 
 import { appSourceName, formatAppLastRead, type AppAccess as ProjectedApp } from "../../apps/app-access.ts";
 import { personDay, personOffsetAt, type PersonClock } from "../../history/day-cut.ts";
+import { newestRead, readInstant } from "../../lib/newest-read.ts";
 import { homeAppReadLine, homeRecordsTodayLine } from "./home-copy.ts";
 
 export interface NewestAppRead {
@@ -27,21 +28,25 @@ function sourceReadName(row: ProjectedApp["sourceAccess"][number]): string {
   return row.all_accounts ? appSourceName(row.source, row.connector_display_name) ?? "Data source" : row.name || "Data source";
 }
 
-/** The app read that happened last, among the apps that can read now (the ones the Apps section lists). */
-export function newestAppRead(apps: readonly ProjectedApp[]): NewestAppRead | null {
-  let newest: ProjectedApp | null = null;
-  for (const app of apps) {
-    if (app.state === "reading" && at(app.lastRead) > at(newest?.lastRead)) newest = app;
-  }
-  if (newest === null || newest.lastRead === null) return null;
-  const readAt = at(newest.lastRead);
-  const sources = newest.sourceAccess.filter((row) => row.in_force && at(row.last_read_at) === readAt);
-  return { app: newest.name, at: newest.lastRead, sources: [...new Set(sources.map(sourceReadName))] };
+/**
+ * The app read that happened last, among the apps that can read now (the ones the Apps section lists). A read dated
+ * after `now` is not a read that happened (lib/newest-read.ts, the rule the Apps list shares): it is skipped before the
+ * newest is chosen, so one such read (a clock that ran ahead) cannot hide the reads that did.
+ */
+export function newestAppRead(apps: readonly ProjectedApp[], now: number): NewestAppRead | null {
+  const rows = apps.flatMap((app) => (app.state === "reading" ? app.sourceAccess.filter((row) => row.in_force).map((row) => ({ app, row })) : []));
+  const newest = newestRead(rows, ({ row }) => row.last_read_at, now);
+  if (newest === null) return null;
+  const { app } = newest.item;
+  const sources = app.sourceAccess.filter((row) => row.in_force && at(row.last_read_at) === newest.ms);
+  return { app: app.name, at: newest.at, sources: [...new Set(sources.map(sourceReadName))] };
 }
 
-/** Today in the person's own day; with no clock reported yet, the last 24 hours, which is all that can be said. */
+/** Today in the person's own day; with no clock reported yet, the last 24 hours, which is all that can be said. A read after `now` is never today. */
 function readToday(readAt: string, now: number, offset: number | null, clock: PersonClock | null): boolean {
-  if (offset === null) return now - at(readAt) < 86_400_000;
+  const readMs = readInstant(readAt, now);
+  if (readMs === null) return false;
+  if (offset === null) return now - readMs < 86_400_000;
   const readOffset = clock ? personOffsetAt(readAt, clock) : offset;
   return personDay(readAt, readOffset) === personDay(now, offset);
 }
@@ -57,7 +62,7 @@ export function homeActivityLine(input: {
   offset: number | null;
   clock: PersonClock | null;
 }): string | null {
-  const read = input.apps === null ? null : newestAppRead(input.apps);
+  const read = input.apps === null ? null : newestAppRead(input.apps, input.now);
   if (read !== null && readToday(read.at, input.now, input.offset, input.clock)) {
     return homeAppReadLine(read.app, read.sources, formatAppLastRead(read.at, input.now));
   }

@@ -10,8 +10,21 @@ const NO_DATABASE = new Set([
   "scripts/run-tests-resource-policy.test.ts",
 ]);
 const HELPER_OWNED = new Set([
-  // Every database initialization is inside withTempDb -> withTemporaryPostgresDatabase.
-  // Keep this file cold-required in postgres-template-eligibility.ts.
+  // These files use the base URL only for the helper's sentinel and CREATE/DROP access;
+  // application state lives in child databases owned by withTemporaryPostgresDatabase.
+  "test/search-lexical-catch-up-cost.postgres.test.ts",
+  "test/rename-collision-state-space.test.ts",
+  "test/local-device-coverage-revision-atomicity.test.ts",
+  "test/records-fanin-core-conformance.test.ts",
+  "test/connector-install-postgres.test.ts",
+  "test/auth-kill-boundaries.test.ts",
+  "test/retired-connector-id-migration-postgres.test.ts",
+  "test/postgres-boot-migration-resume.test.ts",
+  "test/ref-connectors-record-corpus-independence.test.ts",
+  "test/ref-connectors-retained-count-summary-profile.test.ts",
+  "test/lifecycle-await-races.test.ts",
+  "test/connector-source-identity-move.test.ts",
+  "test/device-ingest-conformance.test.ts",
   "test/postgres-record-index-bootstrap.test.ts",
 ]);
 

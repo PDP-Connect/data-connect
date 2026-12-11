@@ -50,7 +50,7 @@ export async function loadOneSync(id: string, params: Record<string,string | und
     at: status?.started_at ?? persisted?.started_at ?? events[0]?.occurred_at ?? null,
     started: status?.started_at ?? persisted?.started_at ?? null, completed: status?.completed_at ?? persisted?.completed_at ?? null,
     outcome, cause: status?.failure?.reason ?? status?.terminal_reason ?? persisted?.cause ?? null,
-    evidence: persisted?.evidence ?? {reason:status?.failure?.reason ?? status?.terminal_reason, error:status?.failure?.connector_error_message ?? status?.failure?.message},
+    evidence: persisted?.evidence ?? {reason:status?.failure?.reason ?? status?.terminal_reason, error:status?.failure?.connector_error_message ?? status?.failure?.message, connector_error:status?.failure?.connector_error_message},
     kindNames: oneSyncKindNames(sources,connection,[...(kinds ?? []).map(row=>row.kind),...Object.keys(currentSource?.currentKinds ?? {})]),
     rawError: status?.failure?.connector_error_message ?? status?.failure?.message ?? null,
     trigger: persisted?.trigger ?? null, total: persisted?.records ?? (kinds ? kinds.reduce((n,k)=>n+k.count,0) : null), kinds,

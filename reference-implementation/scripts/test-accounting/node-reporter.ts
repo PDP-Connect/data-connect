@@ -802,6 +802,21 @@ export default async function* accountingReporter(source: AsyncIterable<Reporter
 }
 
 function isTestTimingLine(line: string): boolean {
+  const resourceMatch = /^PDPP_TEST_CHILD_RUSAGE (\{.*\})$/.exec(line);
+  if (resourceMatch) {
+    try {
+      const payload = JSON.parse(resourceMatch[1] as string) as Record<string, unknown>;
+      return (
+        Object.keys(payload).sort().join(",") === "file,maxRssKb,systemMs,userMs" &&
+        typeof payload.file === "string" && payload.file.length <= MAX_STARTUP_FILE_LENGTH &&
+        [payload.userMs, payload.systemMs, payload.maxRssKb].every(
+          (value) => typeof value === "number" && Number.isFinite(value) && value >= 0
+        )
+      );
+    } catch {
+      return false;
+    }
+  }
   const match = /^PDPP_TEST_(?:TEMP_DB|DB_DROP) (\{.*\})$/.exec(line);
   if (!match) return false;
   try {

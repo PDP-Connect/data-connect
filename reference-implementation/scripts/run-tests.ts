@@ -72,7 +72,8 @@ interface AccountingAuthority {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = dirname(__dirname);
 const testDir = join(repoRoot, "test");
-const rawForwardedArgs = process.argv.slice(2).filter((arg, index) => !(index === 0 && arg === "--"));
+const reportFeedbackFiles = process.argv.includes("--report-feedback-files");
+const rawForwardedArgs = process.argv.slice(2).filter((arg, index) => !(index === 0 && arg === "--") && arg !== "--report-feedback-files");
 const accountingIndex = rawForwardedArgs.indexOf("--accounting-authority");
 const accountingPath = accountingIndex === -1 ? undefined : rawForwardedArgs[accountingIndex + 1];
 if (accountingIndex !== -1 && !accountingPath) {
@@ -230,6 +231,10 @@ const testTimingRunId = randomBytes(8).toString("hex");
 // is part of that test's behavior, so only the top-level CI runner reports
 // runner-boundary timings.
 const reportRunnerTimings = process.env.PDPP_TEST_FILE === undefined;
+const reportChildRusage = process.env.PDPP_TEST_TIMING === "1";
+if (reportRunnerTimings && reportChildRusage) {
+  effectiveArgs.push("--import", fileURLToPath(new URL("./test-accounting/child-rusage.mjs", import.meta.url)));
+}
 // A separate, wider nonce names the run's TEMPLATE. It is not the same value
 // as `runnerId` above because the two have different jobs: `runnerId` is
 // embedded in per-file database names, whose authorization grammar
@@ -803,6 +808,17 @@ if (accountingAuthority) {
 const failedResults = results.flatMap((result, index) =>
   result.exitCode !== 0 || failedOtherwise.has(result) ? [{ index, result }] : []
 );
+// Display only. Partial feedback never produces or changes full-suite accounting receipts.
+if (reportFeedbackFiles) {
+  const observed = new Map(results.map((result) =>
+    [result.filePath, result.exitCode !== 0 || failedOtherwise.has(result) ? "FAIL" : "PASS"] as const,
+  ));
+  for (const path of testFiles) {
+    const outcome = observed.get(path);
+    if (!outcome) runnerErrors.push(new Error(`selected feedback file did not run: ${JSON.stringify(path)}`));
+    process.stdout.write(`[affected] ${outcome ?? "NOT RUN"} ${JSON.stringify(path)}\n`);
+  }
+}
 function failureReasonFor(result: NodeTestResult, index: number): string {
   switch (result.failureReason?.kind) {
     case "hard-timeout":

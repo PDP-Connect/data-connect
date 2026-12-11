@@ -116,9 +116,15 @@ jobs:
           fi
 
   scenes:
-    name: scene checks
+    name: scene checks (${{ matrix.part }})
     needs: classify
     if: needs.classify.outputs.scene_impacting == 'true'
+    # Both parts need the console build. The scene tooling's own tests (about 1.5 min) and the
+    # scene checks (about 3 min) run on separate runners, so neither waits for the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [tooling, scenes]
     # Pinned to 24.04 like the reference-implementation jobs, so the browser and native modules
     # stay on one ABI.
     runs-on: ubuntu-24.04
@@ -134,14 +140,16 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          package-manager-cache: false
 
       # Restore the installed trees (keyed on the lockfiles) and install only on a miss, as
       # reference-implementation.yml does. The browser cache is keyed on e2e's lockfile: it
       # fixes the Playwright revision, and so which headless shell the scenes launch.
+      # Pull requests only restore. Each PR ref is its own cache scope, so saving there
+      # stored a 724 MB copy per PR and evicted integration's shared caches.
       - name: Restore installed node_modules
         id: node-modules-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             node_modules
@@ -152,6 +160,10 @@ jobs:
             e2e/node_modules
             ~/.cache/ms-playwright
           key: scene-node-modules-v1-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json', 'e2e/package-lock.json') }}
+
+      - name: Restore npm downloads and connector release archives
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Install dependencies
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
@@ -192,6 +204,23 @@ jobs:
             timeout --kill-after=15s 3m npm --prefix e2e exec -- playwright install-deps chromium-headless-shell
             check_browser
           fi
+
+      - name: Save installed node_modules
+        if: github.event_name == 'push' && matrix.part == 'scenes' && steps.node-modules-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            node_modules
+            .connector-release-cache
+            reference-implementation/node_modules
+            packages/local-collector/node_modules
+            apps/console/node_modules
+            e2e/node_modules
+            ~/.cache/ms-playwright
+          key: scene-node-modules-v1-${{ runner.os }}-ubuntu24.04-node24.22.1-${{ hashFiles('package-lock.json', 'connectors/lock.json', 'e2e/package-lock.json') }}
+
+      - name: Restore Console build cache
+        uses: ./.github/actions/console-build-cache
 
       # The workspace packages the server imports, then the production console build the
       # scenes serve. `doctor` also checks that the browser and the scene ports are there.
@@ -234,9 +263,11 @@ jobs:
       # The scenes' own tests: each check fires on a page made to break it, the outside-service
       # stand-ins, the port claims. The live ones need the build above and skip without it.
       - name: Test the scene tooling
+        if: matrix.part == 'tooling'
         run: node --import tsx --test --test-concurrency=2 e2e/scenes/*.test.ts
 
       - name: Check the scenes
+        if: matrix.part == 'scenes'
         env:
           SCOPE: ${{ inputs.all_scenes && 'all' || 'ci' }}
           THEME: ${{ inputs.theme || 'light' }}
@@ -246,7 +277,7 @@ jobs:
           npm --prefix e2e run -s scenes -- shoot "${scope[@]}" --size phone,desktop --theme "$THEME" --jobs 2 --out "$RUNNER_TEMP/scenes"
 
       - name: Upload the scene manifest and pictures
-        if: always()
+        if: always() && matrix.part == 'scenes'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scene-checks-output

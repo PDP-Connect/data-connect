@@ -1024,6 +1024,13 @@ test("single app links, token links, and empty-state conditions are exact", () =
   const grantsIncomplete = buildHomeViewModel(base({ grantsHaveMore: true }));
   // DIRECTION.md, Home § Apps that can read your data: incomplete permission data cannot claim no app has access.
   assert.equal((grantsIncomplete.appsState === "empty"), false);
+  // An incomplete read that listed no app is neither "some apps" nor "none": it has its own state.
+  assert.equal(grantsIncomplete.appsState, "incomplete");
+  assert.equal(grantsIncomplete.apps.length, 0);
+  const clientsIncomplete = buildHomeViewModel(base({ ownerClientsHaveMore: true }));
+  assert.equal(clientsIncomplete.appsState, "incomplete");
+  const incompleteWithApp = buildHomeViewModel(base({ grants: [grant("g1", "Atlas")], grantsHaveMore: true }));
+  assert.equal(incompleteWithApp.appsState, "some", "an app was listed, so it is some");
   const ownerClientsFailed = buildHomeViewModel(base({ ownerClientsFailed: true }));
   // DIRECTION.md, Home § Apps that can read your data: a failed token read cannot claim no app has access.
   assert.equal((ownerClientsFailed.appsState === "empty"), false);
@@ -1090,7 +1097,7 @@ test("a read with more than it returned is not a failure: show what was read and
   assert.equal((moreClients.appsState === "failed"), false);
   assert.equal(moreClients.warning, false);
   // DIRECTION.md, Home: "No count is ever made by subtraction"; a short page gives a link, not a count.
-  assert.equal(moreClients.activeTokenCount, 0);
+  assert.equal(moreClients.activeTokenCount, null, "a short page of clients is not a count of tokens");
   assert.equal(moreClients.allTokensLink, true);
   assert.equal((moreClients.appsState === "empty"), false);
   assert.equal(moreClients.apps.length, 1);
@@ -1252,7 +1259,7 @@ test("Home uses the same later client-attributed read as Apps even without a gra
   assert.equal(home.lastRead,formatAppLastRead(app.lastRead,NOW.getTime()));
   assert.equal(home.reads,appReadsPhrase(app));
 });
-test("Home counts apps the way Apps does: client ids on one verified origin are one app, and a lookalike stays apart", async () => {
+test("Home counts apps the way Apps does: each verified document is an app, and a lookalike stays apart", async () => {
   const { groupGrantAccessByApp } = await import("../../apps/app-access.ts");
   const inputs = base({ grants: [grant("a", "Atlas")] });
   const [template] = appsReadsOf(inputs).appRegistrations!;
@@ -1268,7 +1275,7 @@ test("Home counts apps the way Apps does: client ids on one verified origin are 
   ];
   const home = buildHomeViewModel(withApps(inputs, { appRegistrations }));
   const apps = groupGrantAccessByApp(appRegistrations, NOW.getTime()).filter((app) => app.state === "reading");
-  assert.equal(apps.length, 2);
+  assert.equal(apps.length, 4);
   assert.equal(home.apps.length, apps.length);
 });
 test("Home never names apps from opaque or URL identifiers and stopped access is not readable", () => {
@@ -1543,7 +1550,9 @@ test("unread apps are not read-and-empty: three distinct states, and unread apps
   const failed = buildHomeViewModel(base({ sourcePage, grantsFailed: true }));
   assert.deepEqual([unread.appsState, empty.appsState, failed.appsState], ["not-read", "empty", "failed"]);
   assert.deepEqual(unread.apps, []);
-  assert.equal(unread.activeTokenCount, 0);
+  // Unread is not zero: a count Home has not read must not look like "no tokens".
+  assert.equal(unread.activeTokenCount, null);
+  assert.equal(empty.activeTokenCount, 0, "a read that found none is zero");
   assert.equal(unread.allAppsLink, null);
   assert.equal(unread.allTokensLink, false);
   // With no source and the apps unread, Home cannot call this a first run: first run says no app has ever read.
@@ -1695,9 +1704,29 @@ test("the subtitle names an app only when every grant and trace was read", () =>
   const reads = appsReadsOf(inputs);
   assert.deepEqual(homeActivityApps(reads, NOW.getTime())?.map((app) => app.name), ["ChatGPT"]);
   // A newer read could be missing from a page that was cut short or a trace read that failed.
-  for (const patch of [{ grantsHaveMore: true }, { tracesFailed: true }, { grantsFailed: true }]) {
+  for (const patch of [{ grantsHaveMore: true }, { tracesHaveMore: true }, { tracesFailed: true }, { grantsFailed: true }]) {
     assert.equal(homeActivityApps({ ...reads, ...patch }, NOW.getTime()), null, JSON.stringify(patch));
   }
+});
+
+test("a read dated in the future is not the newest activity, in either clock mode, and cannot hide a real read", () => {
+  const future = new Date(NOW.getTime() + 25 * 3_600_000).toISOString();
+  const real = new Date(NOW.getTime() - 5 * 60_000).toISOString();
+  const line = (grants: GrantSummary[], offset: number | null) =>
+    homeActivityLine({ apps: homeAppGroups(appsReadsOf(base({ grants })), NOW.getTime()), records: null, counts: "counts", now: NOW.getTime(), offset, clock: null });
+  for (const offset of [null, 0]) {
+    // Control: a normal read from the same day is named.
+    assert.equal(line([readingGrant("ChatGPT", "Slack", real)], offset), "ChatGPT read your Slack 5 minutes ago.", `offset ${offset}`);
+    // Alone, a read 25 hours ahead is no activity at all.
+    assert.equal(line([readingGrant("Claude", "Gmail", future)], offset), "counts", `offset ${offset}`);
+    // Beside a real read, it neither wins nor hides the real one.
+    assert.equal(line([readingGrant("Claude", "Gmail", future), readingGrant("ChatGPT", "Slack", real)], offset), "ChatGPT read your Slack 5 minutes ago.", `offset ${offset}`);
+  }
+  // Within one app too: its future read on one source does not hide its real read on another.
+  assert.equal(
+    line([readingGrant("ChatGPT", "Gmail", future), readingGrant("ChatGPT", "Slack", real)], null),
+    "ChatGPT read your Slack 5 minutes ago."
+  );
 });
 
 test("phone order: subtitle, recent needs, new records, apps, the quiet line, then the Data sources line", () => {

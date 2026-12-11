@@ -50,24 +50,24 @@ test("newly allowed and unknown-age apps never enter bulk removal", () => {
   assert.deepEqual(unusedApps(apps, now), [apps[2]]);
 });
 
-test("removing a verified app removes every client id in it and never an unverified lookalike", async () => {
+test("removing a joined app removes every registration in it and never a same-name app that returns elsewhere", async () => {
   const [template] = buildAppPractice("one").registrations as [Registration];
   const make = (client_id: string, domain_control_verified: boolean): Registration => ({
     ...template, client_id, client_name: "ChatGPT", return_host: "chatgpt.com", domain_control_verified,
     sources: template.sources.map((row) => ({ ...row, grant_ids: [`grant-${client_id}`], active_grant_ids: [`grant-${client_id}`] })),
   });
   const apps = groupGrantAccessByApp([
-    make("https://chatgpt.com/oauth/a/client.json", true),
-    make("cli_lookalike", false),
-    make("https://chatgpt.com/oauth/b/client.json", true),
+    make("cli_a", false),
+    { ...make("cli_lookalike", false), return_host: "lookalike.example" },
+    make("cli_b", false),
   ]);
-  const verified = apps.filter((app) => app.verified);
+  const verified = apps.filter((app) => app.clientIds.includes("cli_a"));
   assert.equal(verified.length, 1);
   let input: { client_ids: string[] } | undefined;
   await removeUnusedApps(verified, async (value) => {
     input = value;
     return { ok: true, message: null };
   });
-  assert.deepEqual(input?.client_ids.sort(), ["https://chatgpt.com/oauth/a/client.json", "https://chatgpt.com/oauth/b/client.json"]);
-  assert.equal(apps.find((app) => !app.verified)?.clientIds.includes("cli_lookalike"), true);
+  assert.deepEqual(input?.client_ids.sort(), ["cli_a", "cli_b"]);
+  assert.equal(apps.find((app) => app.clientIds.includes("cli_lookalike"))?.clientIds.includes("cli_a"), false);
 });

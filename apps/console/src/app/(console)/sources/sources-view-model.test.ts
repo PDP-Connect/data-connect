@@ -49,13 +49,13 @@ const CHURN_CLASSIFIED_RE = /classified/;
 const CHURN_NEEDS_REVIEW_RE = /needs review/;
 const RECORDS_42_RE = /42 records/;
 const RECORDS_0_RE = /0 records/;
-const RECORDS_42_UNVERIFIED_RE = /42 records \(unverified\)/;
+const RECORDS_42_UNVERIFIED_RE = /42 records \(being recounted\)/;
 const RECORDS_42_BARE_RE = /42 records ·/;
-const RECORDS_0_UNVERIFIED_RE = /0 records \(unverified\)/;
+const RECORDS_0_UNVERIFIED_RE = /0 records \(being recounted\)/;
 const RECORDS_UNAVAILABLE_RE = /records unavailable/;
 const NUMERIC_RECORDS_RE = /\d records/;
-const PASSPORT_42_UNVERIFIED_RE = /42.*unverified/;
-const PASSPORT_0_UNVERIFIED_RE = /0.*unverified/;
+const PASSPORT_42_UNVERIFIED_RE = /42.*being recounted/;
+const PASSPORT_0_UNVERIFIED_RE = /0.*being recounted/;
 const BANNED_WORDS_RE = /\b(verdict|coverage|fleet|projection|grant|bearer|manifest|run|stream|connector|instance|reference server)\b/i;
 
 const EMPTY_AXES = {

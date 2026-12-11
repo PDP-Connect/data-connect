@@ -147,11 +147,13 @@ export function sourcesEmptyLine(input: { needingSources: readonly { name: strin
   return "The rest are not active.";
 }
 
-export type HomeAppsState = "not-read" | "failed" | "empty" | "some";
+/** `incomplete`: the reads worked but did not finish and listed no app, so Home can say neither "some" nor "none". */
+export type HomeAppsState = "not-read" | "failed" | "empty" | "incomplete" | "some";
 
 export interface HomeData {
   addSourceHref: string;
-  activeTokenCount: number;
+  /** Full-access sign-ins in use. Null while the apps are unread or the read was short: not zero, not known. */
+  activeTokenCount: number | null;
   allAppsHref: string;
   allAppsLink: string | null;
   allTokensLink: boolean;
@@ -384,10 +386,11 @@ export function homeAppGroups(reads: HomeAppsReads, now: number): ProjectedApp[]
 
 /**
  * The apps the subtitle may name. The newest read is only known when every grant and trace was read: with a
- * failed read or more grants than the page holds, a newer read could be missing, so Home says nothing about apps.
+ * failed read, or more grants or traces than the page holds, a newer read could be missing, so Home says nothing
+ * about apps.
  */
 export function homeActivityApps(reads: HomeAppsReads, now: number): ProjectedApp[] | null {
-  return reads.grantsFailed || reads.grantsHaveMore || reads.tracesFailed ? null : homeAppGroups(reads, now);
+  return reads.grantsFailed || reads.grantsHaveMore || reads.tracesFailed || reads.tracesHaveMore ? null : homeAppGroups(reads, now);
 }
 
 export function buildHomeViewModel(input: HomeInputs): HomeData {
@@ -466,7 +469,8 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
     !reads.grantsHaveMore &&
     !reads.tracesFailed &&
     !tokenReadIncomplete;
-  const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : "some";
+  const appsIncomplete = reads !== null && apps.length === 0 && (reads.grantsHaveMore || tokenReadIncomplete);
+  const appsState: HomeAppsState = reads === null ? "not-read" : appError ? "failed" : appsEmpty ? "empty" : appsIncomplete ? "incomplete" : "some";
   const needsReadFailed = input.approvalsFailed;
   const needsReadIncomplete = needsReadFailed || input.approvalsHaveMore;
   // Older needs are folded out of `needs`, but they are still needs: Home is neither first run nor empty with one waiting.
@@ -529,7 +533,7 @@ export function buildHomeViewModel(input: HomeInputs): HomeData {
       ? `All ${counted(preparedSources.length, "data source", "data sources")}`
       : null;
   return {
-    activeTokenCount: tokenReadIncomplete ? 0 : activeTokenCount,
+    activeTokenCount: reads === null || tokenReadIncomplete ? null : activeTokenCount,
     allAppsHref: input.hrefs.grants,
     allAppsLink: reads !== null && !reads.grantsFailed && (reads.grantsHaveMore || apps.length > HOME_APP_LIMIT)
       ? homeAllApps(reads.grantsHaveMore ? null : apps.length) : null,

@@ -110,14 +110,21 @@ fn resolve_reference_server_target(
     }
 }
 
+/// The database file the spawned server will open: `PDPP_DB_PATH`, else `DB_PATH`, as the server reads them.
+fn configured_database_path() -> Option<PathBuf> {
+    std::env::var_os("PDPP_DB_PATH")
+        .or_else(|| std::env::var_os("DB_PATH"))
+        .map(PathBuf::from)
+}
+
 fn health_check_url(origin: &str) -> String {
     format!("{}{}", origin.trim_end_matches('/'), HEALTH_CHECK_PATH)
 }
 
-async fn wait_for_health(origin: String) -> bool {
+async fn wait_for_health(origin: String, timeout: Duration) -> bool {
     let url = health_check_url(&origin);
     let client = reqwest::Client::new();
-    let deadline = tokio::time::Instant::now() + HEALTH_WAIT_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + timeout;
     while tokio::time::Instant::now() < deadline {
         if let Ok(resp) = client.get(&url).send().await {
             if resp.status().is_success() {
@@ -211,7 +218,7 @@ async fn start_reference_server_internal(
             "PDPP_REFERENCE_CHECKOUT not set; attaching to already-running reference server at {}",
             origin
         );
-        if wait_for_health(origin.clone()).await {
+        if wait_for_health(origin.clone(), HEALTH_WAIT_TIMEOUT).await {
             if let Ok(mut guard) = REF_SERVER_ORIGIN.lock() {
                 *guard = Some(origin.clone());
             }
@@ -259,7 +266,7 @@ async fn start_reference_server_internal(
                 "PDPP_REFERENCE_CHECKOUT not set; attaching to explicitly configured reference server at {}",
                 origin
             );
-            if wait_for_health(origin.clone()).await {
+            if wait_for_health(origin.clone(), HEALTH_WAIT_TIMEOUT).await {
                 if let Ok(mut guard) = REF_SERVER_ORIGIN.lock() {
                     *guard = Some(origin.clone());
                 }
@@ -372,8 +379,14 @@ async fn start_reference_server_internal(
     // assuming the process coming up means the HTTP server is serving.
     let health_origin = origin.clone();
     let app_handle = app.clone();
+    // The server may build its record lookups once before it listens, which takes time in proportion to the
+    // database (see startup_wait.rs); a larger database gets a longer wait so this stays "starting", not an error.
+    let health_timeout = crate::startup_wait::startup_wait_for_database(
+        HEALTH_WAIT_TIMEOUT,
+        configured_database_path().as_deref(),
+    );
     tokio::spawn(async move {
-        if wait_for_health(health_origin.clone()).await {
+        if wait_for_health(health_origin.clone(), health_timeout).await {
             log::info!("Reference server healthy at {}", health_origin);
             let _ = app_handle.emit(
                 "reference-server-ready",
@@ -382,7 +395,7 @@ async fn start_reference_server_internal(
         } else {
             log::error!(
                 "Reference server did not become healthy within {:?}",
-                HEALTH_WAIT_TIMEOUT
+                health_timeout
             );
             let _ = app_handle.emit(
                 "reference-server-error",

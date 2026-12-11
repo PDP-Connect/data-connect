@@ -26,6 +26,7 @@ import { executeAsDcrDelete } from "../operations/as-dcr-delete/index.ts";
 import { executeAsDcrRegister, summarizeDcrRegisterRequest } from "../operations/as-dcr-register/index.ts";
 import { executeAsDeviceAuthInit } from "../operations/as-device-authorization-init/index.ts";
 import { executeAsDeviceDecision } from "../operations/as-device-decision/index.ts";
+import { createFakeCodeGuessBudget } from "./helpers/fake-code-guess-budget.ts";
 import { executeAsDeviceTokenExchange } from "../operations/as-device-token-exchange/index.ts";
 import { executeAsDiscoveryIndex } from "../operations/as-discovery-index/index.ts";
 import { executeAsGrantRevoke } from "../operations/as-grant-revoke/index.ts";
@@ -471,16 +472,25 @@ test("as.device.token.exchange strips trace_context from public envelope", async
 
 // ─── as.device.decision (approve / deny) ────────────────────────────────
 
+function deviceDecisionLimits() {
+  return {
+    codeGuessBudget: createFakeCodeGuessBudget(),
+    recordWrongCode: () => ({ closed: false }),
+  };
+}
+
 test("as.device.decision resolves approval_id to user_code via dependency", async () => {
   let approvedWith: unknown;
   const outcome = await executeAsDeviceDecision(
     {
       action: "approve",
       approvalId: "app_1",
+      budgetKey: "owner",
       subjectId: "owner",
-      userCode: null,
+      userCode: "UC1",
     },
     {
+      ...deviceDecisionLimits(),
       approve: (uc, sub) => {
         approvedWith = { sub, uc };
       },
@@ -501,10 +511,12 @@ test("as.device.decision rejects approval_id with non-pending status as 404 not_
     {
       action: "deny",
       approvalId: "app_1",
+      budgetKey: "owner",
       subjectId: "owner",
       userCode: null,
     },
     {
+      ...deviceDecisionLimits(),
       approve: () => {
         // no-op
       },
@@ -521,8 +533,9 @@ test("as.device.decision rejects approval_id with non-pending status as 404 not_
 
 test("as.device.decision requires user_code or approval_id", async () => {
   const outcome = await executeAsDeviceDecision(
-    { action: "approve", approvalId: null, subjectId: "s", userCode: null },
+    { action: "approve", approvalId: null, budgetKey: "s", subjectId: "s", userCode: null },
     {
+      ...deviceDecisionLimits(),
       approve: () => {
         // no-op
       },
@@ -540,8 +553,9 @@ test("as.device.decision requires user_code or approval_id", async () => {
 test("as.device.decision deny dispatches to dependency.deny", async () => {
   let denied: unknown;
   await executeAsDeviceDecision(
-    { action: "deny", approvalId: null, subjectId: "s", userCode: "UC" },
+    { action: "deny", approvalId: null, budgetKey: "s", subjectId: "s", userCode: "UC" },
     {
+      ...deviceDecisionLimits(),
       approve: () => assert.fail("not reached"),
       deny: (uc, sub) => {
         denied = { sub, uc };

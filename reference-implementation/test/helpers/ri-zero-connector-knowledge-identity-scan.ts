@@ -52,6 +52,7 @@ import {
   parseFailureViolation,
   parseSource,
   walk,
+  walkWithAncestors,
 } from "./ri-zero-connector-knowledge-ast-shared.ts";
 
 export interface IdentityViolation {
@@ -665,7 +666,7 @@ function objectPropertyKeyPositions(
 ): { decidedKeys: Set<Node>; sites: LiteralPosition[] } {
   const decidedKeys = new Set<Node>();
   const sites: LiteralPosition[] = [];
-  walk(program, (node, parent, ancestors) => {
+  walkWithAncestors(program, (node, parent, ancestors) => {
     if (node.type !== "ObjectProperty" && node.type !== "ObjectMethod") {
       return;
     }
@@ -718,7 +719,7 @@ function collectLiteralPositions(program: Node, analysis: FileAnalysis): Literal
   const { decidedKeys, sites } = objectPropertyKeyPositions(program, dispatchTables);
   const fieldNameLists = arrayExpressionsUsedAsFieldNameLists(program, analysis);
   const decidedFieldNameElements = fieldNameListElementPositions(fieldNameLists);
-  walk(program, (node, _parent, ancestors) => {
+  walkWithAncestors(program, (node, _parent, ancestors) => {
     if (
       decidedKeys.has(node) ||
       decidedFieldNameElements.has(node) ||
@@ -818,7 +819,7 @@ function scanDynamicImportSpecifiers(
   isConnectorModulePath: (resolvedRelPath: string) => boolean,
   report: ReportFn
 ): void {
-  walk(program, (node, _parent, ancestors) => {
+  walkWithAncestors(program, (node, _parent, ancestors) => {
     const enclosingFunctionName = enclosingFunctionNameOf(ancestors);
 
     if (node.type === "ImportExpression") {

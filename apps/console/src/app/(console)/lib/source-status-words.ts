@@ -378,8 +378,9 @@ function lifecycleRow(
       tone: "attention",
       action: waitingForCode ? action("server_cta", ENTER_THE_CODE, true) : isDevice ? (deviceHasSteps ? action("server_cta", DEVICE_STEPS_LABEL, true) : null) : unknownStep || !requiredAction ? (canStartSync(source) ? action("sync_now", "Try again", true) : null) : requiredAction ? action("server_cta", surface === "stored_credential" ? savedSecretUpdateLabel(options.credentialKind) : requiredAction.cta, true) : null,
     } satisfies Omit<MatchedStatus, "stop">;
-    // The server's required action for the owner stands whatever the newest run did, so a finished sync keeps the step.
-    return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained", true) : row;
+    // A finished sync keeps the owner's step only on concrete, current evidence: the server's own required action. A stale
+    // needs_owner resolver with no required action proves no step, so it reads as synced and is not under Needs you.
+    return !waitingForCode && !isDevice && (unknownStep || !requiredAction) ? saysSyncStopped(row, "unexplained", Boolean(requiredAction)) : row;
   }
   if (resolver === "setup_in_progress") {
     return { row: 9, words: "Setup in progress", tone: "attention", action: action("continue_setup", "Continue setup", true) , sentence: { text: "Setup is in progress.", slot: null }, problem: true };
@@ -477,9 +478,9 @@ export function scheduleArmed(source: RefConnectorSummary, now: Date): boolean {
  */
 function wordedStopAnswer(source: RefConnectorSummary, run: RefConnectorRunSummary, stop: WordedStop, name: string, now: Date): MatchedStatus {
   const copied = recordCount(run.records_accepted);
-  const retryByItself = scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
-  const sentence = stopSentence(stop, name, { copied, retryByItself });
-  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", syncAgainLabel(stop.kept ? copied : null), false) : null;
+  const retryByItself = !stop.connectorTerminal && scheduleArmed(source, now) && startedBySchedule(run.trigger_kind);
+  const sentence = stopSentence(stop, name, { copied, retryByItself, fileExport: source.source_kind === "manual" });
+  const syncAgain = offersSyncAgain(stop, retryByItself) && canStartSync(source) ? action("sync_now", stop.connectorTerminal ? RETRY_AFTER_FAILURE_LABEL : syncAgainLabel(stop.kept ? copied : null), false) : null;
   return saysSyncStopped({ row: retryByItself ? 12 : 16, words: sentence, tone: "plain", action: syncAgain, sentence: { text: sentence, slot: null }, problem: stop.failure }, isUnknownStop(stop) ? "unexplained" : "explained");
 }
 
@@ -876,6 +877,10 @@ export const firstSyncWords = {
   stoppedSetup: "You stopped setup.",
   stopQuestion: (name: string | null) => name ? `Stop syncing ${name}?` : "Stop the sync?",
   copyingProgress: "Syncing",
+  importing: (name: string | null) => name ? `Importing ${name}.` : "Importing.",
+  importQueued: (name: string | null) => name ? `Getting ready to import ${name}.` : "Getting ready to import.",
+  importingProgress: "Importing",
+  leaveImport: "You can leave this page. DataConnect will keep importing.",
   queuedProgress: "Getting ready",
   browserBusy: "DataConnect was busy with another sign-in.",
   connectApp: "Connect an app",

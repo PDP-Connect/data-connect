@@ -1,0 +1,385 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { mock, test } from "node:test";
+import * as React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { chatgptStreams } from "../../../../sources/lib/reading-view-fixture.ts";
+
+// Risks: a conversation's page shows raw fields and no conversation; a message's page shows raw
+// fields instead of the message in its conversation; a long conversation loads whole.
+// Oracle: the markup a person reads, and the reads the page makes.
+
+Object.assign(globalThis, { React });
+mock.module("server-only", { namedExports: {} });
+mock.module(new URL("../../../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
+  namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
+});
+mock.module(new URL("../../../../history/server-day.ts", import.meta.url).href, { namedExports: { readPersonOffset: async () => 0, readPersonZone: async () => 0 } });
+
+// The pinned ChatGPT manifest with the declarations the connector repo still has to add.
+const manifest = { streams: chatgptStreams() };
+let manifestStreams = manifest.streams;
+const TOTAL = 5000;
+const at = (n: number) => new Date(Date.UTC(2026, 11, 4, 0, 0, n)).toISOString();
+const conversation = {
+  data: { create_time: at(0), current_node: "43ec1ea4-node", id: "conv-big", is_archived: false, model_counts: { "gpt-x": 2 }, title: "Whey isolate deals", update_time: at(TOTAL) },
+  emitted_at: at(TOTAL), id: "conv-big", object: "record", stream: "conversations", warnings: [],
+};
+const messages = [
+  { content: "", create_time: null, role: "system" },
+  // user, assistant, then two tool steps, repeating; every tenth row is an empty tool row.
+  ...Array.from({ length: TOTAL }, (_, n) => ({ content: n % 10 === 9 ? "" : `message-number-${n}`, create_time: at(n + 1), role: ["user", "assistant", "tool", "tool"][n % 4] })),
+].map((data, n) => ({
+  data: { ...data, children_ids: ["x"], conversation_id: "conv-big", id: `conv-big:node-${n}`, node_id: `node-${n}`, on_current_branch: true },
+  emitted_at: at(TOTAL), id: `conv-big:node-${n}`, object: "record", stream: "messages", warnings: [],
+}));
+// A regenerated reply: in the conversation, off the path read.
+messages.push({
+  data: { children_ids: [], content: "regenerated-reply-text", conversation_id: "conv-big", create_time: at(40), id: "conv-big:alt-1", node_id: "alt-1", on_current_branch: false, role: "assistant" },
+  emitted_at: at(TOTAL), id: "conv-big:alt-1", object: "record", stream: "messages", warnings: [],
+});
+// A conversation whose opened message sits in a run of one timestamp longer than the scan reaches:
+// twenty earlier, four hundred at one time, then a hundred more.
+const tieConversation = { ...conversation, data: { ...conversation.data, id: "conv-tie", title: "Long tie" }, id: "conv-tie" };
+const tieTime = at(9000);
+const tieRows = [
+  ...Array.from({ length: 20 }, (_, n) => ({ id: `conv-tie:a-${String(n).padStart(3, "0")}`, time: at(8000 + n) })),
+  ...Array.from({ length: 400 }, (_, n) => ({ id: `conv-tie:b-${String(n).padStart(3, "0")}`, time: tieTime })),
+  ...Array.from({ length: 100 }, (_, n) => ({ id: `conv-tie:c-${String(n).padStart(3, "0")}`, time: at(9100 + n) })),
+];
+for (const [n, row] of tieRows.entries()) {
+  messages.push({
+    data: { children_ids: ["x"], content: `text-${row.id}`, conversation_id: "conv-tie", create_time: row.time, id: row.id, node_id: `tie-${n}`, on_current_branch: true, role: n % 2 ? "assistant" : "user" },
+    emitted_at: at(TOTAL), id: row.id, object: "record", stream: "messages", warnings: [],
+  });
+}
+// Messages the reading view cannot draw: attachments only (no text), no time, and one the ordered read
+// does not return although it is on the path.
+const onPath = { children_ids: ["x"], conversation_id: "conv-big", on_current_branch: true };
+const extra = [
+  { ...onPath, content: " \n ", create_time: new Date(Date.UTC(2026, 11, 4, 0, 0, 100, 500)).toISOString(), id: "conv-big:attach-1", node_id: "attach-1", role: "user" },
+  { ...onPath, content: "no time", create_time: null, id: "conv-big:notime-1", node_id: "notime-1", role: "user" },
+  { children_ids: ["x"], content: "ghost-text", conversation_id: "conv-tie", create_time: at(20000), id: "conv-tie:z-ghost", node_id: "ghost", on_current_branch: true, role: "user" },
+];
+const hiddenFromQueries = new Set(["conv-tie:z-ghost"]);
+for (const data of extra) messages.push({ data, emitted_at: at(TOTAL), id: data.id, object: "record", stream: "messages", warnings: [] });
+// A conversation whose messages all have blank bodies: the reading view has nothing to read in it.
+const conversationBlank = { ...conversation, data: { ...conversation.data, id: "conv-blank", title: "Attachments only" }, id: "conv-blank" };
+for (let n = 0; n < 3; n++) {
+  const id = `conv-blank:node-${n}`;
+  messages.push({ data: { children_ids: ["x"], content: n === 1 ? null : " \n ", conversation_id: "conv-blank", create_time: at(100 + n), id, node_id: `node-${n}`, on_current_branch: true, role: "user" } as never, emitted_at: at(TOTAL), id, object: "record", stream: "messages", warnings: [] });
+}
+const queries: { filter?: Record<string, string>; limit?: number; range?: unknown }[] = [];
+class OwnerRecordHandleUnavailableError extends Error {}
+class OwnerRecordConnectionEndedError extends Error {}
+
+mock.module(new URL("../../../../sources/connection-route.ts", import.meta.url).href, {
+  namedExports: {
+    connectorInstanceIdForConnection: () => "inst-1",
+    resolveConnectionForRecordsRoute: async () => ({ connection_id: "cin_1", connector_display_name: "ChatGPT", connector_id: "c", display_name: null }),
+  },
+});
+mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
+  namedExports: {
+    getRecord: async (_c: string, stream: string, id: string) => {
+      if (id === "retry record") throw new OwnerRecordHandleUnavailableError();
+      const found = (stream === "conversations" ? [conversation, tieConversation, conversationBlank] : messages).find((record) => record.id === id);
+      if (!found) throw Object.assign(new Error("not found"), { name: "ResourceServerHttpError", status: 404 });
+      return found;
+    },
+    OwnerRecordConnectionEndedError,
+    OwnerRecordHandleUnavailableError,
+    getStreamMetadata: async (_c: string, stream: string) => ({
+      expand_capabilities: [],
+      field_capabilities: stream === "conversations" ? { title: { role: "primary-title", type: "text" } } : {},
+    }),
+    listConnectorManifests: async () => [{ connector_id: "c", streams: manifestStreams }],
+    queryRecords: async (_c: string, _s: string, options: { cursor?: string; filter?: Record<string, string>; limit?: number; order?: "asc" | "desc"; range?: Record<string, { gte?: string; lt?: string }> }) => {
+      queries.push({ filter: options.filter, limit: options.limit, range: options.range });
+      let rows = messages.filter((m) => m.data.conversation_id === options.filter?.conversation_id && typeof m.data.create_time === "string");
+      rows = rows.filter((m) => !hiddenFromQueries.has(m.id));
+      if (options.filter?.on_current_branch) rows = rows.filter((m) => String(m.data.on_current_branch) === options.filter?.on_current_branch);
+      const bounds = options.range?.create_time;
+      if (bounds) rows = rows.filter((m) => (bounds.gte === undefined || (m.data.create_time as string) >= bounds.gte) && (bounds.lt === undefined || (m.data.create_time as string) < bounds.lt));
+      const order = (a: { id: string; data: Record<string, unknown> }, b: { id: string; data: Record<string, unknown> }) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id);
+      rows = [...rows].sort(order);
+      if (options.order === "desc") rows = [...rows].reverse();
+      // A keyset cursor, as the server issues: the last record's order value and id, and the query it belongs to.
+      const query = JSON.stringify([options.filter, options.range ?? null]);
+      let start = 0;
+      if (options.cursor) {
+        const [time, id, issuedFor] = JSON.parse(Buffer.from(options.cursor, "base64url").toString()) as [string, string, string];
+        if (issuedFor !== query) throw Object.assign(new Error("cursor does not match this query"), { name: "ResourceServerHttpError", status: 400 });
+        const after = rows.findIndex((m) => order(m, { data: { create_time: time }, id }) > 0);
+        start = after < 0 ? rows.length : after;
+      }
+      const limit = options.limit ?? 50;
+      const more = start + limit < rows.length;
+      const lastRow = rows.slice(start, start + limit).at(-1);
+      return { data: rows.slice(start, start + limit), has_more: more, next_cursor: more && lastRow ? Buffer.from(JSON.stringify([lastRow.data.create_time, lastRow.id, query])).toString("base64url") : undefined, object: "list", warnings: [] };
+    },
+  },
+});
+
+async function render(stream: string, recordKey: string, searchParams: Record<string, string | string[]> = {}) {
+  const { default: Page } = await import("./page.tsx");
+  const element = await Page({ params: Promise.resolve({ connector: "cin_1", recordKey, stream }), searchParams: Promise.resolve(searchParams) });
+  return renderToStaticMarkup(element as React.ReactElement);
+}
+
+test("the rendered missing-handle retry keeps only scalar reading keys on the record route", async () => {
+  const html = await render("conversations", "retry%20record", {
+    around: "m/1?x=2",
+    cursor: ["cursor-one", "cursor-two"],
+    from: "range+1",
+    own: "1",
+    technical: "1",
+    redirect: "https://elsewhere.invalid/",
+  });
+  const href = html.match(/<a href="([^"]+)">Try again<\/a>/)?.[1];
+  assert.ok(href);
+  assert.ok(href.startsWith("/data-sources/"));
+  const retry = new URL(href.replaceAll("&amp;", "&"), "https://console.invalid");
+  assert.equal(retry.origin, "https://console.invalid");
+  assert.equal(retry.pathname, "/data-sources/cin_1/conversations/retry%20record");
+  assert.deepEqual([...retry.searchParams], [
+    ["technical", "1"], ["around", "m/1?x=2"], ["from", "range+1"], ["own", "1"],
+  ]);
+});
+
+test("a repeated around value does not prevent a message redirecting to its reader", async () => {
+  const id = "conv-big:node-4322";
+  await assert.rejects(render("messages", id, { around: ["stale", "other"] }), (error: { digest?: string }) => {
+    assert.match(String(error.digest), /NEXT_REDIRECT/);
+    assert.ok(String(error.digest).includes("/data-sources/cin_1/conversations/conv-big?around=conv-big%3Anode-4322"));
+    return true;
+  });
+});
+
+test("a message opens inside its conversation, at that message", async () => {
+  queries.length = 0;
+  await assert.rejects(render("messages", "conv-big:node-4322"), (error: { digest?: string }) => {
+    assert.match(String(error.digest), /NEXT_REDIRECT/);
+    assert.ok(String(error.digest).includes("/data-sources/cin_1/conversations/conv-big?around=conv-big%3Anode-4322"));
+    return true;
+  });
+});
+
+test("a message off the path read stays on its own page, with a link to the conversation", async () => {
+  queries.length = 0;
+  const html = await render("messages", "conv-big:alt-1");
+  assert.ok(html.includes("regenerated-reply-text"));
+  assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-big"[^>]*>[\s\S]*?Open the conversation/);
+  assert.equal(queries.length, 0);
+  // The same message on the path is read inside its conversation, so it has no such link.
+  await assert.rejects(render("messages", "conv-big:node-4322"), (error: { digest?: string }) => /NEXT_REDIRECT/.test(String(error.digest)));
+});
+
+test("a conversation page reads the conversation, with the fields nobody named folded under Details", async () => {
+  queries.length = 0;
+  const html = await render("conversations", "conv-big");
+  assert.ok(html.includes("Whey isolate deals"));
+  assert.ok(html.includes("message-number-0<") && html.includes("message-number-37<"));
+  assert.ok(!html.includes("message-number-60<"));
+  // The person is You and the service is the source's name, each with the time the shipped manifest declares
+  // (create_time is its event time); the words User and Assistant are never printed.
+  assert.ok(html.includes(">You · <time") && html.includes(">ChatGPT · <time"));
+  assert.ok(!html.includes("User") && !html.includes("Assistant") && !html.includes("System"));
+  // Two tool rows between messages are one quiet line that holds them; a run with one empty row is "1 step".
+  assert.ok(html.includes("2 steps not shown") && html.includes("1 step not shown"));
+  assert.ok(html.indexOf("2 steps not shown") < html.indexOf("message-number-2<") && html.indexOf("message-number-2<") < html.indexOf("</details>"));
+  assert.ok(!html.includes("message-number-9<"));
+  // Raw fields sit under one fold, after the conversation.
+  const fold = html.lastIndexOf("<details");
+  assert.ok(fold > html.indexOf("message-number-37<"));
+  assert.ok(html.indexOf(">Details<") > fold);
+  assert.ok(!html.includes("Other details"));
+  // Details keeps dates and a yes/no value read as Yes or No; an identifier and a structured value are left to the technical details page.
+  assert.ok(html.indexOf("Create time") > fold && html.indexOf("Update time") > fold);
+  assert.ok(/Archived<[\s\S]*?>No</.test(html.slice(fold)) && !html.includes("Is archived") && !html.includes(">false<"));
+  assert.ok(!html.includes("Current node") && !html.includes("43ec1ea4") && !html.includes("Model counts") && !html.includes("gpt-x"));
+  assert.ok(html.indexOf("Technical details") > fold);
+});
+
+test("a manifest that declares no actor values names no author and hides no step", async () => {
+  manifestStreams = chatgptStreams({ actorValues: false });
+  try {
+    const html = await render("conversations", "conv-big");
+    assert.ok(html.includes("message-number-0") && html.includes("message-number-2"));
+    // The declared event time still shows above each message, with no author beside it.
+    assert.ok(!html.includes("reading__who\">You") && !html.includes("reading__who\">ChatGPT") && !html.includes("steps not shown"));
+    assert.ok(html.includes('<p class="rr-g-reading__who"><time'));
+    assert.ok(!html.includes("User") && !html.includes("Assistant"));
+  } finally {
+    manifestStreams = manifest.streams;
+  }
+});
+
+test("a message deep in a long conversation shows a page around it and never the whole conversation", async () => {
+  queries.length = 0;
+  const html = await render("conversations", "conv-big", { around: "conv-big:node-4322" });
+  assert.ok(html.includes("message-number-4321"));
+  assert.ok((html.match(/<li /g) ?? []).length <= 40);
+  assert.ok(html.includes("Earlier messages") && html.includes("Later messages"));
+  assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+  assert.ok(queries.length <= 2 && queries.every((query) => (query.limit ?? 0) <= 40));
+});
+
+test("a manifest that declares no author on its children leaves both pages as they were", async () => {
+  const withoutAuthor = chatgptStreams();
+  const childProperties = withoutAuthor.find((stream) => stream.name === "messages")?.schema?.properties;
+  assert.ok(childProperties);
+  delete childProperties.role?.x_pdpp_role;
+  manifestStreams = withoutAuthor;
+  try {
+    queries.length = 0;
+    const parent = await render("conversations", "conv-big");
+    assert.ok(!parent.includes("message-number-0"));
+    assert.ok(!parent.includes("<details") && !parent.includes("Later messages"));
+    assert.ok(parent.includes("Current node"));
+    // The message is not sent into a conversation either: its own page is drawn.
+    const child = await render("messages", "conv-big:node-4322");
+    assert.ok(child.includes("message-number-4321"));
+    assert.equal(queries.length, 0);
+  } finally {
+    manifestStreams = manifest.streams;
+  }
+});
+
+test("a manifest with no reading-path field still reads the conversation, without a path filter", async () => {
+  manifestStreams = chatgptStreams({ readingPath: false });
+  try {
+    queries.length = 0;
+    const html = await render("conversations", "conv-big");
+    assert.ok(html.includes("message-number-0"));
+    assert.deepEqual(queries[0]?.filter, { conversation_id: "conv-big" });
+  } finally {
+    manifestStreams = manifest.streams;
+  }
+});
+
+const texts = (html: string) => [...html.matchAll(/text-(conv-tie:[abc]-\d+)</g)].map((match) => match[1]);
+const laterParams = (html: string) => {
+  const href = /href="([^"]*cursor=[^"]*)"/.exec(html)?.[1]?.replaceAll("&amp;", "&");
+  assert.ok(href, "a later page is offered");
+  return Object.fromEntries(new URL(href, "http://x").searchParams);
+};
+
+test("a message past the scan is shown first and marked, then one line and a link to read from the start", async () => {
+  const target = "conv-tie:b-399";
+  const html = await render("conversations", "conv-tie", { around: target });
+  assert.deepEqual(texts(html), [target]);
+  assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+  assert.ok(html.indexOf(`text-${target}<`) < html.indexOf("This message is far into a long conversation."));
+  assert.ok(html.indexOf("far into a long conversation") < html.indexOf("Read the conversation from the start"));
+  // Nothing else is offered: no cursor was issued for this query, so there is no earlier or later page.
+  assert.ok(!html.includes("Earlier messages") && !html.includes("Later messages"));
+  assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-tie"[^>]*>[\s\S]*?Read the conversation from the start/);
+});
+
+test("the link to read from the start is a plain first page, and its next page carries on from it with no gap", async () => {
+  const far = await render("conversations", "conv-tie", { around: "conv-tie:b-399" });
+  const href = /href="([^"]*)"[^>]*>[\s\S]*?Read the conversation from the start/.exec(far)?.[1] ?? "";
+  assert.equal(new URL(href, "http://x").search, "");
+  const first = await render("conversations", "conv-tie");
+  assert.equal(texts(first)[0], "conv-tie:a-000");
+  assert.ok(!first.includes("far into"));
+  const params = laterParams(first);
+  assert.equal(params.around, undefined);
+  const second = await render("conversations", "conv-tie", params);
+  assert.equal(texts(first).at(-1), "conv-tie:b-019");
+  assert.equal(texts(second)[0], "conv-tie:b-020", "the second page starts at the message after the first page's last");
+  assert.equal(texts(second).length, 40);
+});
+
+test("a message inside the scan is marked, with no notice, and its next link carries the time bound it was issued under", async () => {
+  const html = await render("conversations", "conv-tie", { around: "conv-tie:b-010" });
+  assert.ok(html.includes("text-conv-tie:b-010<"));
+  assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+  assert.ok(!html.includes("is further in"));
+  assert.equal(laterParams(html).from, tieTime);
+  assert.equal(laterParams(html).around, undefined);
+});
+
+test("opening a behind-the-scenes step shows the conversation title and plain explanation, not a redirect", async () => {
+  const html = await render("messages", "conv-big:attach-1");
+  assert.ok(html.includes("Whey isolate deals"));
+  assert.ok(html.includes("This is a behind-the-scenes step in this conversation. It has no text."));
+  assert.ok(!html.includes("Children ids"));
+  assert.match(html, /<a [^>]*href="\/data-sources\/cin_1\/conversations\/conv-big"[^>]*>[\s\S]*?Open the conversation/);
+  assert.match(html, /href="\/data-sources\/cin_1\/messages\/conv-big%3Aattach-1\?technical=1">Technical details<\/a>/);
+});
+
+test("a message with no time stays on its own page", async () => {
+  const html = await render("messages", "conv-big:notime-1");
+  assert.ok(html.includes("no time"));
+  assert.ok(html.includes("Open the conversation"));
+});
+
+test("a conversation opened at a message it cannot draw shows its first page, marks nothing and does not say far into", async () => {
+  const html = await render("conversations", "conv-big", { around: "conv-big:attach-1" });
+  assert.ok(html.includes("message-number-0<"));
+  assert.equal((html.match(/data-focus/g) ?? []).length, 0);
+  assert.ok(!html.includes("far into"));
+});
+
+test("a message the ordered read does not return is not called far into; the person is sent to its own page", async () => {
+  await assert.rejects(render("conversations", "conv-tie", { around: "conv-tie:z-ghost" }), (error: { digest?: string }) => {
+    assert.match(String(error.digest), /NEXT_REDIRECT/);
+    assert.ok(String(error.digest).includes("/data-sources/cin_1/messages/conv-tie%3Az-ghost?own=1"));
+    return true;
+  });
+  // That page keeps the message on its own page instead of sending it back.
+  const html = await render("messages", "conv-tie:z-ghost", { own: "1" });
+  assert.ok(html.includes("ghost-text"));
+  assert.ok(html.includes("Open the conversation"));
+});
+
+test("a true/false field on a record page reads Yes or No under a label without Is, on a page that is not a conversation too", async () => {
+  const html = await render("messages", "conv-big:alt-1");
+  assert.ok(!html.includes(">false<"));
+  assert.match(html, /On current branch<[\s\S]*?>No</);
+});
+
+test("a conversation whose messages have nothing to read draws no reading view, so the page stays the plain record page", async () => {
+  const html = await render("conversations", "conv-blank");
+  assert.ok(html.includes("Attachments only"));
+  assert.ok(!html.includes("rr-g-reading"));
+  // The page is the plain record page, with whatever list of its messages that page already offers.
+  assert.ok(html.includes("Technical details"));
+});
+
+test("a page reached by a redirect from a child is not sent on again", async () => {
+  // A message page carrying `around` came from a parent redirect: it renders, it does not redirect back or on.
+  const html = await render("messages", "conv-big:node-4322", { around: "conv-big:node-4322" });
+  assert.ok(html.includes("message-number-4321") || html.includes("Open the conversation"));
+});
+
+test("the next page of a window still reads when the message it was opened at is gone, because the bound travels in the link", async () => {
+  const first = await render("conversations", "conv-tie", { around: "conv-tie:b-010" });
+  const shown = texts(first);
+  const params = laterParams(first);
+  const at = messages.findIndex((m) => m.id === "conv-tie:b-010");
+  const [anchor] = messages.splice(at, 1);
+  try {
+    const second = await render("conversations", "conv-tie", params);
+    assert.ok(texts(second).length > 0, "the next page is still drawn");
+    const order = messages.filter((m) => m.data.conversation_id === "conv-tie" && typeof m.data.create_time === "string").sort((a, b) => String(a.data.create_time).localeCompare(String(b.data.create_time)) || a.id.localeCompare(b.id)).map((m) => m.id);
+    assert.equal(`conv-tie:${texts(second)[0]?.split(":")[1]}`, order[order.indexOf(shown.at(-1) ? `conv-tie:${shown.at(-1)?.split(":")[1]}` : "") + 1]);
+  } finally {
+    messages.splice(at, 0, anchor as never);
+  }
+});
+
+test("a cursor with a bound that is not a date is dropped, and the conversation restarts at its start", async () => {
+  const html = await render("conversations", "conv-big", { cursor: "bogus-cursor", from: "not-a-date" });
+  assert.ok(html.includes("message-number-0<"), "the first page is drawn, not nothing");
+  assert.ok(!html.includes("Earlier messages"));
+});
+
+test("an old link with a cursor and the opened message but no bound restarts at that message", async () => {
+  const html = await render("conversations", "conv-big", { around: "conv-big:node-4322", cursor: "bogus-cursor" });
+  assert.ok(html.includes("message-number-4321"));
+  assert.equal((html.match(/data-focus/g) ?? []).length, 1);
+});

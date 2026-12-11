@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { UNKNOWN_VALUE_SENTENCE } from "../../lib/enum-labels.ts";
 import type { RecordRejectionReceiptPage, RunRecordOutcomes } from "../../lib/ref-client.ts";
 
 const REJECTION_SENTENCES: Readonly<Record<string, string>> = {
@@ -9,7 +8,7 @@ const REJECTION_SENTENCES: Readonly<Record<string, string>> = {
 };
 
 export function rejectionSentence(code: string): string {
-  return REJECTION_SENTENCES[code] ?? UNKNOWN_VALUE_SENTENCE;
+  return REJECTION_SENTENCES[code] ?? "";
 }
 
 function plural(count: number, noun: string): string {
@@ -58,7 +57,7 @@ export function RejectedRecordsSection({
                   <div className="pdpp-caption flex flex-wrap items-baseline gap-x-2 gap-y-1">
                     <span className="text-muted-foreground">Type of data:</span>
                     <code>{receipt.stream}</code>
-                    <span>{rejectionSentence(receipt.reasonCode)}</span>
+                    {rejectionSentence(receipt.reasonCode) ? <span>{rejectionSentence(receipt.reasonCode)}</span> : null}
                     <span className="text-muted-foreground">Code:</span>
                     <code>{receipt.reasonCode}</code>
                     {receipt.firstInputIndex === null ? null : (

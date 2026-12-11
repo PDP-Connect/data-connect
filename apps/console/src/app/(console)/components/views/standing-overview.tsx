@@ -219,7 +219,7 @@ export function AppsBlock({ data }: { data: HomeData }) {
           {data.allAppsLink}
         </Link>
       ) : null}
-      {data.activeTokenCount > 0 ? (
+      {data.activeTokenCount !== null && data.activeTokenCount > 0 ? (
         // Lead decision (home-pictures 7): a quiet line under the apps, not set like an app name.
         <Link
           className={`${SECOND_LINE} block py-3 tabular-nums underline underline-offset-4 hover:text-foreground   `}
@@ -231,6 +231,14 @@ export function AppsBlock({ data }: { data: HomeData }) {
       {data.appsState === "empty" && !lead ? (
         <Text as="p" className={`${SECOND_LINE} py-3`}>
           No app can read your data yet.
+        </Text>
+      ) : null}
+      {data.appsState === "incomplete" ? (
+        <Text as="p" className={SECOND_LINE}>
+          Some apps may not be listed here.{" "}
+          <Link className="text-primary underline-offset-4 hover:underline" href={data.allAppsHref}>
+            See all apps.
+          </Link>
         </Text>
       ) : null}
       {data.appsState === "failed" ? <ReadFailure href={data.reloadHref} message="Couldn’t check app access." /> : null}

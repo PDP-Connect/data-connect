@@ -26,17 +26,17 @@ test("declared dates and event times use the record's human time, not raw ISO", 
   const { recordDateText } = await import("./record-fields.ts");
   const value = "2026-11-28T12:00:00Z";
   const now = Date.parse("2026-11-28T13:00:00Z");
-  assert.equal(recordDateText(value, {format: "date-time"}, undefined, now), "1 hour ago");
-  assert.equal(recordDateText(value, undefined, "event-time", now), "1 hour ago");
-  assert.equal(recordDateText(value, {}, undefined, now), null);
-  assert.equal(recordDateText("broken", {format: "date-time"}, undefined, now), null);
+  assert.equal(recordDateText(value, {format: "date-time"}, undefined, now, 0), "1 hour ago");
+  assert.equal(recordDateText(value, undefined, "event-time", now, 0), "1 hour ago");
+  assert.equal(recordDateText(value, {}, undefined, now, 0), null);
+  assert.equal(recordDateText("broken", {format: "date-time"}, undefined, now, 0), null);
 });
 
 test("the time already shown in the heading is not repeated among fields", () => {
   assert.deepEqual(recordFieldEntries({subject: "Hi", sent_at: "2026-11-28T12:00:00Z", received_at: "2026-11-29T12:00:00Z"}, [], undefined, "Hi", "sent_at"), [["received_at", "2026-11-29T12:00:00Z"]]);
 });
 test("date-only schema values use the console date formatter", () => {
-  assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z")), "Jan 15, 2026");
+  assert.equal(recordDateText("2026-01-15", {format:"date"}, undefined, Date.parse("2026-11-28T13:00:00Z"), 0), "Jan 15, 2026");
 });
 
 test("zoned and zoneless event fields show the same day as Explore", () => {

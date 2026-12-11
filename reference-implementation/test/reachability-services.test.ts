@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { ReachabilityError } from "../server/reachability/approvals.ts";
 import { ReachabilityService } from "../server/reachability/service.ts";
-import { ReachabilitySetups } from "../server/reachability/setups.ts";
+import { ABANDONED_MAX_AGE_MS, ReachabilitySetups, SETUP_RESERVATION_DEADLINE_MS } from "../server/reachability/setups.ts";
 import { mountOwnerReachability } from "../server/routes/owner-reachability.ts";
 
 type Handler = (request: unknown, response: unknown) => Promise<unknown>;
@@ -33,15 +33,16 @@ function setupView(operationId: string, state: string, resources: unknown[] = []
 }
 
 // Mounts the real routes over a fake host service and a real journal.
-async function harness(dir: string, setups = new ReachabilitySetups(dir), passwordSet?: () => Promise<boolean>) {
+async function harness(dir: string, setups = new ReachabilitySetups(dir), passwordSet?: () => Promise<boolean>, setupReservationDeadlineMs?: number) {
   const routes = new Map<string, Handler>();
   const app = {
     get: (path: string, ...args: Handler[]) => routes.set(`GET ${path}`, args.at(-1) as Handler),
     post: (path: string, ...args: Handler[]) => routes.set(`POST ${path}`, args.at(-1) as Handler),
   };
-  const hooks: { cancel: (operationId: string) => unknown; readError: string | null } = {
+  const hooks: { cancel: (operationId: string) => unknown; readError: string | null; label: (() => Promise<string>) | null } = {
     cancel: (operationId) => setupView(operationId, "cancelled"),
     readError: null,
+    label: null,
   };
   const calls = { begin: 0, resume: 0, setupRuns: [] as string[], discards: 0 };
   const known = new Set<string>();
@@ -50,7 +51,7 @@ async function harness(dir: string, setups = new ReachabilitySetups(dir), passwo
   const service = {
     withProvider: queue.withProvider.bind(queue),
     withDraft: <T>(_id: string, run: () => Promise<T>) => queue.withProvider("svc", run),
-    providerLabel: async () => "Tunnel service",
+    providerLabel: async () => (hooks.label ? hooks.label() : "Tunnel service"),
     begin: async () => {
       calls.begin++;
       return draftFor(`d${++draftCounter}`);
@@ -96,6 +97,7 @@ async function harness(dir: string, setups = new ReachabilitySetups(dir), passwo
     operations: { scan: async () => ({ records: [], unreadable: 0 }) } as never,
     setups,
     passwordSet,
+    ...(setupReservationDeadlineMs === undefined ? {} : { setupReservationDeadlineMs }),
     requireToken: pass,
     requireOwner: pass,
     requireCsrf: pass,
@@ -137,6 +139,282 @@ test("a second start for the same service reuses the setup operation id", async 
     assert.equal(calls.setupRuns.length, 1, "the setup effect runs once");
     const state = (await call("GET", "/state")).payload.data;
     assert.equal(state.services.length, 1);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a setup keeps the attempt id of the console request that created it, and a later start does not take it over", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, setups } = await harness(dir);
+    const first = (await call("POST", "/setups", { ...start, attemptId: "attempt-a" })).payload.data;
+    assert.equal(first.created, true);
+    assert.equal(first.entry.setup.attemptId, "attempt-a");
+    const second = (await call("POST", "/setups", { ...start, attemptId: "attempt-b" })).payload.data;
+    assert.equal(second.created, false);
+    assert.equal(second.entry.setup.attemptId, "attempt-a", "the setup stays the first attempt's");
+    const state = (await call("GET", "/state")).payload.data;
+    assert.equal(state.services[0].setup.attemptId, "attempt-a");
+    assert.equal((await setups.list())[0]!.setup!.attemptId, "attempt-a", "it is saved with the setup");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("an attempt id that is not a short plain token is not kept", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call } = await harness(dir);
+    const started = (await call("POST", "/setups", { ...start, attemptId: "has spaces and <markup>" })).payload.data;
+    assert.equal(started.created, true);
+    assert.equal(started.entry.setup.attemptId, undefined);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a request for an attempt that was abandoned first reserves nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, calls, setups } = await harness(dir);
+    const abandoned = await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "attempt-a" });
+    assert.deepEqual(abandoned.payload.data, { abandoned: true, cancelled: false });
+    const late = (await call("POST", "/setups", { ...start, attemptId: "attempt-a" })).payload.data;
+    assert.equal(late.created, false);
+    assert.equal(late.abandoned, true);
+    assert.deepEqual(await setups.list(), [], "nothing was reserved");
+    assert.deepEqual(calls.setupRuns, [], "no setup was run");
+    // Another attempt is not affected.
+    const other = (await call("POST", "/setups", { ...start, attemptId: "attempt-b" })).payload.data;
+    assert.equal(other.created, true);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a request waiting on the provider lane when its attempt is abandoned reserves nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, setups, service } = await harness(dir);
+    let release!: () => void;
+    const held = service.withProvider("svc", () => new Promise<void>((resolve) => (release = resolve)));
+    // The request queues behind the lane; the abandon records the attempt without the lane.
+    const waiting = call("POST", "/setups", { ...start, attemptId: "attempt-a" });
+    await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "attempt-a" });
+    release();
+    await held;
+    const late = (await waiting).payload.data;
+    assert.equal(late.abandoned, true);
+    assert.deepEqual(await setups.list(), []);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("abandoning an attempt cancels the setup that attempt reserved, and only that one", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, setups } = await harness(dir);
+    const first = (await call("POST", "/setups", { ...start, attemptId: "attempt-a" })).payload.data;
+    assert.equal(first.created, true);
+    // Another tab's attempt does not cancel it.
+    const elsewhere = await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "attempt-b" });
+    assert.equal(elsewhere.payload.data.cancelled, false);
+    assert.equal((await setups.list())[0]!.setup!.operationId, first.entry.setup.operationId);
+    const own = await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "attempt-a" });
+    assert.deepEqual(own.payload.data, { abandoned: true, cancelled: true });
+    assert.equal((await setups.list())[0]?.setup ?? null, null, "the cancelled setup is dropped");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+const reserveInput = { providerId: "svc", providerLabel: "S", draftId: "d1", usage: null, actionId: "a", expectedConfigurationRevision: "r0" };
+
+test("an abandoned attempt is remembered across a restart, for a day", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    await new ReachabilitySetups(dir).abandonAttempt({ providerId: "svc", attemptId: "attempt-a" });
+    const restarted = new ReachabilitySetups(dir);
+    assert.equal((await restarted.reserveSetup({ ...reserveInput, attemptId: "attempt-a" })).abandoned, true);
+    assert.equal((await restarted.reserveSetup({ ...reserveInput, attemptId: "attempt-z" })).created, true);
+    // Older than a day, the id is gone and is dropped the next time the list is written.
+    const now = Date.now();
+    const file = join(dir, "abandoned-attempts.json");
+    await writeFile(file, JSON.stringify([{ attemptId: "old", at: now - 25 * 60 * 60 * 1000 }, { attemptId: "recent", at: now - 23 * 60 * 60 * 1000 }]));
+    const later = new ReachabilitySetups(dir);
+    assert.equal((await later.reserveSetup({ ...reserveInput, providerId: "other", attemptId: "recent" })).abandoned, true, "within a day: still refused");
+    await later.abandonAttempt({ providerId: "svc", attemptId: "next" });
+    const kept = JSON.parse(await readFile(file, "utf8")) as { attemptId: string }[];
+    assert.deepEqual(kept.map((item) => item.attemptId), ["recent", "next"], "past a day: dropped");
+    assert.equal((await later.reserveSetup({ ...reserveInput, providerId: "other", attemptId: "old" })).created, true);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a full list of live ids refuses a new abandon and never evicts a live id", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const setups = new ReachabilitySetups(dir);
+    const file = join(dir, "abandoned-attempts.json");
+    const now = Date.now();
+    const full = JSON.stringify(Array.from({ length: 4096 }, (_, index) => ({ attemptId: `live-${index}`, at: now })));
+    await writeFile(file, full);
+    await assert.rejects(() => setups.abandonAttempt({ providerId: "svc", attemptId: "one-more" }), (error: { code?: string }) => error.code === "setups_abandoned_full");
+    assert.equal(await readFile(file, "utf8"), full, "nothing was evicted or rewritten");
+    assert.equal((await setups.reserveSetup({ ...reserveInput, attemptId: "live-0" })).abandoned, true, "the oldest live id still holds");
+    await setups.abandonAttempt({ providerId: "svc", attemptId: "live-0" });
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a list of abandoned attempts that cannot be read reserves nothing, is kept as it is, and is logged", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  const logged = mock.method(console, "error", () => undefined);
+  try {
+    const setups = new ReachabilitySetups(dir);
+    const file = join(dir, "abandoned-attempts.json");
+    for (const damaged of ["{not json", JSON.stringify({ not: "a list" }), JSON.stringify([{ attemptId: 5 }])]) {
+      await writeFile(file, damaged);
+      await assert.rejects(() => setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a" }), (error: { code?: string }) => error.code === "setups_abandoned_unreadable");
+      await assert.rejects(() => setups.abandonAttempt({ providerId: "svc", attemptId: "attempt-a" }), (error: { code?: string }) => error.code === "setups_abandoned_unreadable");
+      assert.equal(await readFile(file, "utf8"), damaged, "the list was left as it is");
+      assert.deepEqual(await setups.list(), [], "nothing was reserved");
+    }
+    assert.ok(logged.mock.callCount() >= 6, "each refusal is logged");
+    // A request with no attempt id has nothing to look up.
+    assert.equal((await setups.reserveSetup({ ...reserveInput })).created, true);
+  } finally {
+    logged.mock.restore();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a setup request queued on the provider lane past its deadline is refused and reserves nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, calls, setups, service } = await harness(dir, undefined, undefined, 30);
+    let release!: () => void;
+    const held = service.withProvider("svc", () => new Promise<void>((resolve) => (release = resolve)));
+    const late = await call("POST", "/setups", { ...start, attemptId: "attempt-a" });
+    assert.equal(late.payload.error?.code, "operation_in_progress");
+    release();
+    await held;
+    assert.deepEqual(await setups.list(), [], "nothing was reserved, even once the lane was free");
+    assert.deepEqual(calls.setupRuns, []);
+    // The lane still works, and a request that is not late reserves.
+    assert.equal((await call("POST", "/setups", { ...start, attemptId: "attempt-b" })).payload.data.created, true);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a setup request that waits too long for the provider's label is refused and reserves nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call, hooks, setups } = await harness(dir, undefined, undefined, 30);
+    let answerLabel!: (label: string) => void;
+    hooks.label = () => new Promise<string>((resolve) => (answerLabel = resolve));
+    const late = await call("POST", "/setups", { ...start, attemptId: "attempt-a" });
+    assert.equal(late.payload.error?.code, "operation_in_progress");
+    // The label arrives after the refusal: nothing continues from it.
+    answerLabel("Slow");
+    for (let turn = 0; turn < 10; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(await setups.list(), []);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+// The clock is the test's own: the deadline passes at a chosen step, not after a real wait.
+function withClock(at: number) {
+  const clock = { now: at };
+  const restore = mock.method(Date, "now", () => clock.now);
+  return { clock, restore: () => restore.mock.restore() };
+}
+
+test("a reservation that waits in the journal queue past its deadline commits nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  const { clock, restore } = withClock(1_000_000);
+  try {
+    const setups = new ReachabilitySetups(dir);
+    const queue = setups as unknown as { enqueue: <T>(work: () => Promise<T>) => Promise<T>; load: () => Promise<unknown[]> };
+    const reads = mock.method(queue, "load");
+    let release!: () => void;
+    const blocker = queue.enqueue(() => new Promise<void>((resolve) => (release = resolve)));
+    const late = setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a", notAfter: clock.now + 30 });
+    const outcome = late.then(() => "reserved", (error: { code?: string }) => error.code);
+    await new Promise((resolve) => setImmediate(resolve));
+    clock.now += 100;
+    release();
+    await blocker;
+    assert.equal(await outcome, "operation_in_progress");
+    assert.equal(reads.mock.callCount(), 0, "a request already late when its turn comes reads nothing");
+    assert.deepEqual(await setups.list(), []);
+    // Not late: reserves as before.
+    assert.equal((await setups.reserveSetup({ ...reserveInput, attemptId: "attempt-b", notAfter: clock.now + 60_000 })).created, true);
+  } finally {
+    restore();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a reservation whose journal reads take it past the deadline commits nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  const { clock, restore } = withClock(1_000_000);
+  try {
+    const setups = new ReachabilitySetups(dir);
+    const slow = setups as unknown as { load: () => Promise<unknown[]> };
+    const load = slow.load.bind(setups);
+    // The deadline is still ahead when the section starts, and behind when the read returns.
+    slow.load = async () => {
+      clock.now += 100;
+      return load();
+    };
+    await assert.rejects(setups.reserveSetup({ ...reserveInput, attemptId: "attempt-a", notAfter: clock.now + 30 }), { code: "operation_in_progress" });
+    slow.load = load;
+    assert.deepEqual(await setups.list(), []);
+  } finally {
+    restore();
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("a caller that gave up on the provider lane does not let those behind it jump the line", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { service } = await harness(dir);
+    const order: string[] = [];
+    let release!: () => void;
+    const first = service.withProvider("svc", async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      order.push("first");
+    });
+    const gaveUp = service.withProvider("svc", async () => void order.push("gave-up"), { waitMs: 10 }).then(() => "ran", (error: { code?: string }) => error.code);
+    const behind = service.withProvider("svc", async () => void order.push("behind"));
+    assert.equal(await gaveUp, "operation_in_progress");
+    assert.deepEqual(order, [], "the one behind still waits for the first");
+    release();
+    await Promise.all([first, behind]);
+    assert.deepEqual(order, ["first", "behind"]);
+  } finally {
+    await rm(dir, { recursive: true });
+  }
+});
+
+test("an abandoned attempt is remembered far longer than a setup request can wait", () => {
+  assert.ok(ABANDONED_MAX_AGE_MS >= 100 * SETUP_RESERVATION_DEADLINE_MS, "retention is at least a hundred times the deadline");
+});
+
+test("an attempt id that is not a short plain token cannot be abandoned", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "svc-journal-"));
+  try {
+    const { call } = await harness(dir);
+    const refused = await call("POST", "/setups/abandon", { providerId: "svc", attemptId: "has spaces" });
+    assert.ok(refused.payload.error, "refused");
   } finally {
     await rm(dir, { recursive: true });
   }

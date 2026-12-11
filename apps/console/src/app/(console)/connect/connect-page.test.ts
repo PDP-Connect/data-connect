@@ -457,7 +457,7 @@ test("desktop keeps its address options and public or unknown addresses omit the
   const base = { apps: [] };
   const desktop = render({ ...base, origin: "http://localhost:18700", appId: "chatgpt", serverAddress: loopbackDesktop, remoteAccess: "Desktop address options" });
   assert.match(desktop, /Desktop address options/);
-  assert.match(desktop, /Other ways/);
+  assert.doesNotMatch(desktop, /Other ways/, "More ways is part of the list; it no longer links away");
   assert.ok(desktop.includes("Claude Code and other apps on this computer can connect now."));
   for (const html of [
     render({ ...base, origin: "http://192.168.2.1:18700", appId: "chatgpt" }),

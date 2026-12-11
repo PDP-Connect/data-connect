@@ -32,6 +32,7 @@ interface WebPushUpsertMetadata {
   readonly device_label: string | null;
   readonly platform: string | null;
   readonly user_agent: string | null;
+  readonly web_origin: string | null;
 }
 
 interface WebPushStore {
@@ -77,6 +78,7 @@ interface AppLike {
 }
 
 export interface MountRefWebPushContext {
+  configuredWebBaseUrl?: () => string | null;
   fanoutTestWebPush: FanoutTestWebPush;
   getOwnerSubjectId: (req: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
@@ -95,8 +97,13 @@ export function mountRefWebPushConfig(app: AppLike, ctx: MountRefWebPushContext)
   // when web push is configured; otherwise reports the cause code and its
   // operator message.
   app.get("/_ref/web-push/config", ctx.requireOwnerSession, (_req: RouteRequest, res: RouteResponse) => {
+    const configured = URL.parse(ctx.configuredWebBaseUrl?.() ?? "");
+    const origin = configured?.protocol === "https:" && !configured.username && !configured.password
+      ? configured.origin
+      : null;
     res.json({
       enabled: ctx.webPushConfig.enabled,
+      ...(origin ? { current_web_origin: origin } : {}),
       object: "web_push_config",
       public_key: ctx.webPushConfig.enabled ? ctx.webPushConfig.publicKey : null,
       unavailable_cause: ctx.webPushConfig.enabled ? null : ctx.webPushConfig.unavailableCause,
@@ -140,6 +147,8 @@ export function mountRefWebPushCreateSubscription(app: AppLike, ctx: MountRefWeb
         device_label: deviceLabel,
         platform,
         user_agent: req.get("user-agent") || null,
+        // Use the browser-supplied page origin, never the push service endpoint or configured base.
+        web_origin: req.get("origin") || null,
       });
       res.status(201).json({ object: "web_push_subscription", subscription: record });
     } catch (err) {

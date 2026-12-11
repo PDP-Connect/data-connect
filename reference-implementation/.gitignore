@@ -1,6 +1,8 @@
 node_modules/
 *.tsbuildinfo
 .pdpp-data/
+# Default server storage when PDPP_DATA_DIR is unset (server/index.ts).
+/data/
 .cache/
 report.*.json
 

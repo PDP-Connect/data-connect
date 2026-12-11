@@ -1,7 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { UNKNOWN_VALUE_SENTENCE } from "../lib/enum-labels.ts";
 
 /**
  * Trace kind → human "Type" label.
@@ -48,11 +47,11 @@ function firstKindOf(kinds: string[] | null | undefined): string | undefined {
   return (kinds ?? []).map((k) => (typeof k === "string" ? k.trim() : "")).find(Boolean);
 }
 
-/** The label for the first kind. A kind with no entry reads the shared unknown sentence; the page prints the kind beside it as a labelled code. */
+/** The label for the first kind. A kind with no entry reads "Unclassified"; the page prints the kind beside it as a labelled code. */
 export function traceKindLabel(kinds: string[] | null | undefined): string {
   const firstKind = firstKindOf(kinds);
   if (!firstKind) {
     return "Unclassified";
   }
-  return (Object.hasOwn(TRACE_KIND_LABELS, firstKind) ? TRACE_KIND_LABELS[firstKind] : undefined) ?? UNKNOWN_VALUE_SENTENCE;
+  return (Object.hasOwn(TRACE_KIND_LABELS, firstKind) ? TRACE_KIND_LABELS[firstKind] : undefined) ?? "Unclassified";
 }

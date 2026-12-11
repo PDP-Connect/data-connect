@@ -80,6 +80,39 @@ test("the console distinguishes reference startup from a failed service", async 
   assert.equal(body.error?.message, "Cannot reach PDPP AS service.");
 });
 
+test("the proxy's startup page says why a large store makes Starting long, escaped, only while the note exists", async (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), "pdpp-reference-proxy-"));
+  const startFile = path.join(directory, "start");
+  const preparingFile = path.join(directory, "preparing");
+  const names = ["PDPP_AS_URL", "PDPP_REFERENCE_READY_FILE", "PDPP_REFERENCE_START_FILE", "PDPP_REFERENCE_PREPARING_FILE"] as const;
+  const previous = names.map((name) => process.env[name]);
+  process.env.PDPP_AS_URL = UNREACHABLE_AS;
+  process.env.PDPP_REFERENCE_READY_FILE = path.join(directory, "ready");
+  process.env.PDPP_REFERENCE_START_FILE = startFile;
+  process.env.PDPP_REFERENCE_PREPARING_FILE = preparingFile;
+  writeFileSync(startFile, JSON.stringify({ attempt: "attempt-1", started_at: new Date().toISOString() }));
+  t.after(() => {
+    names.forEach((name, index) => {
+      const value = previous[index];
+      if (value === undefined) {
+        delete process.env[name];
+      } else {
+        process.env[name] = value;
+      }
+    });
+  });
+  const request = new Request("http://console.test/owner/login", { headers: { accept: "text/html" } });
+  const sentence = "Preparing your records. This happens once and can take a minute.";
+  const without = await (await proxyReferenceRequest(request, "as", ["owner"])).text();
+  assert.doesNotMatch(without, /Preparing your records/);
+  writeFileSync(preparingFile, `${sentence}\n`);
+  const withNote = await (await proxyReferenceRequest(request, "as", ["owner"])).text();
+  assert.ok(withNote.includes(`<p>${sentence}</p>`), withNote);
+  writeFileSync(preparingFile, "<script>alert(1)</script>");
+  const escaped = await (await proxyReferenceRequest(request, "as", ["owner"])).text();
+  assert.doesNotMatch(escaped, /<script>alert/);
+});
+
 test("owner login proxy stamps Cloudflare CF-Connecting-IP for the private limiter marker", (t) => {
   withActiveTunnelProvider(t, "cloudflare_tunnel");
   const headers = buildProxyHeaders(

@@ -37,6 +37,8 @@ import {
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { RUN_HISTORY_DEVICE_RUN_PROVENANCE_MIGRATION_ID } from "./postgres-migration-ledger.ts";
 import { rewriteRetiredSourceFieldActivation, rewriteRetiredSourceFieldManifest } from "./retired-source-field-migration.ts";
+import { systemScope } from "./person-scope.ts";
+import { installSqliteRecordLiveCounts } from "./record-live-counts.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { SqliteDriver } from "./sqlite-driver.ts";
 import {
@@ -66,11 +68,13 @@ interface SqliteStatement {
 interface SqliteDatabase {
   close: () => SqliteDatabase;
   exec: (source: string) => SqliteDatabase;
+  function: (name: string, options: { deterministic?: boolean }, fn: (...args: unknown[]) => unknown) => SqliteDatabase;
   loadExtension: (file: string, entrypoint?: string) => void;
   pragma: (source: string, options?: { simple?: boolean }) => unknown;
   prepare: (sql: string) => SqliteStatement;
   transaction: <T>(fn: () => T) => (() => T) & { immediate: () => T };
   serialize: () => Buffer;
+  readonly inTransaction: boolean;
 }
 type VectorIndexKind = "sqlite-vec" | "blob-flat";
 type DatabaseHandle = SqliteDatabase & { vectorIndexKind: VectorIndexKind };
@@ -1146,6 +1150,9 @@ CREATE TABLE IF NOT EXISTS owner_device_auth (
   request_id         TEXT,
   trace_id           TEXT,
   scenario_id        TEXT,
+  -- Wrong user codes typed against this request. The limit-th one moves the row
+  -- to 'expired' in the same statement (see record-wrong-code.sql).
+  wrong_attempts     INTEGER NOT NULL DEFAULT 0,
   -- approval_id mirrors the column on pending_consents — see comment there.
   -- The owner-device flow's device_code is the literal bearer for
   -- POST /oauth/token; projecting it to operator surfaces is a
@@ -1195,6 +1202,15 @@ CREATE TABLE IF NOT EXISTS owner_password_verifier (
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
   ON owner_device_auth(status, expires_at);
 
+-- One window per owner for device user codes typed with no approval_id (they name no request when wrong, so
+-- there is no request row to count them on). window_started_at is epoch seconds on the database's clock;
+-- reserved is the places taken in the window. See server/queries/auth/owner-device-code-guesses/.
+CREATE TABLE IF NOT EXISTS owner_device_code_guesses (
+  owner_subject_id  TEXT PRIMARY KEY,
+  window_started_at INTEGER NOT NULL,
+  reserved          INTEGER NOT NULL CHECK (reserved >= 0)
+);
+
 CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   id                  TEXT PRIMARY KEY,
   owner_subject_id    TEXT NOT NULL,
@@ -1210,7 +1226,8 @@ CREATE TABLE IF NOT EXISTS web_push_subscriptions (
   last_used_at        TEXT,
   user_agent          TEXT,
   platform            TEXT,
-  device_label        TEXT
+  device_label        TEXT,
+  web_origin          TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_web_push_subscriptions_owner_active
@@ -2770,6 +2787,12 @@ CREATE TABLE IF NOT EXISTS provider_app_config (
 );
 `;
 
+/** Test seam: called with the text of every statement the server prepares (the first time it prepares it). */
+let sqlitePrepareObserver: ((text: string) => void) | null = null;
+export function __setSqlitePrepareObserverForTest(observer: typeof sqlitePrepareObserver): void {
+  sqlitePrepareObserver = observer;
+}
+
 /**
  * Wrap a `better-sqlite3` Database so `db.prepare(text)` returns a cached
  * Statement keyed on the SQL text. Other methods (exec, pragma, transaction,
@@ -2786,6 +2809,7 @@ function withCachedPrepare(raw: SqliteDatabase): DatabaseHandle {
         return (text: string): SqliteStatement => {
           let stmt = cache.get(text);
           if (!stmt) {
+            sqlitePrepareObserver?.(text);
             stmt = target.prepare(text) as unknown as SqliteStatement;
             cache.set(text, stmt);
           }
@@ -6765,6 +6789,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "pending_consents", "interval_seconds", "INTEGER NOT NULL DEFAULT 2");
   addColumnIfMissing(raw, "pending_consents", "last_polled_at", "TEXT");
   addColumnIfMissing(raw, "owner_device_auth", "approval_id", "TEXT");
+  addColumnIfMissing(raw, "owner_device_auth", "wrong_attempts", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "consent_exchange_codes", "proof_hash", "TEXT");
   // Add the v0.1 refresh-family columns without reconstructing legacy token
   // state. The fail-closed migration below revokes families and bound bearers
@@ -6874,6 +6899,7 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
       .prepare(`UPDATE browser_surface_leases SET schedule_generation = ? WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`)
       .run(PRE_UPGRADE_SCHEDULE_GENERATION);
   }
+  addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_mode", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_subject_id", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_source", "TEXT");
@@ -7271,7 +7297,12 @@ CREATE TABLE IF NOT EXISTS cimd_client_documents (
   // (safe baseline — the column default also ensures new rows without an
   // explicit value start at 1). See docs/research/slvp-ideal-stuck-run-liveness-2026-06-14.md §2.6 / §8.
   addColumnIfMissing(raw, "controller_active_runs", "run_generation", "INTEGER NOT NULL DEFAULT 1");
-  raw.transaction(() => ensureConnectorSummarySourceRevisionPrimitive(raw)).immediate();
+  raw
+    .transaction(() => {
+      ensureConnectorSummarySourceRevisionPrimitive(raw);
+      installSqliteRecordLiveCounts(systemScope("record live count triggers"), raw);
+    })
+    .immediate();
 }
 
 /**

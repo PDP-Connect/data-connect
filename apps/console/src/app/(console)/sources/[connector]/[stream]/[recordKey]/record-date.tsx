@@ -1,12 +1,13 @@
-"use client";
-
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
 import { exploreRecordCalendarDate, exploreRecordTime } from "../../../../explore/explore-presentation.ts";
-import { useViewerTimeZone } from "../../../../explore/use-viewer-time-zone.ts";
+import type { ViewerTimeZone } from "../../../../explore/record-calendar-day.ts";
 
-export function RecordDate({ initialOffset, value, now }: { initialOffset: number; value: string; now?: number }) {
-  const zone = useViewerTimeZone(initialOffset);
+/**
+ * A record's date, read in the person's own zone. The zone is an input, never read from the browser here:
+ * the server render and the hydrated render are the same text, and it is the zone the part rows beside it use.
+ */
+export function RecordDate({ zone, value, now }: { zone: ViewerTimeZone; value: string; now?: number }) {
   return now === undefined ? exploreRecordCalendarDate(value, zone) : exploreRecordTime(value, now, zone);
 }

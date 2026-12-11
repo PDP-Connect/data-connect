@@ -7,7 +7,9 @@
 // change `split-reference-server-by-route-family` (§6).
 //
 // Covers:
-//   GET  /device          — owner-session-gated verification code entry / approval form
+//   GET  /device          — owner-session-gated code-entry page; it looks nothing up and counts nothing
+//   POST /device/lookup   — owner-session + CSRF gated: checks the typed code (one place in the owner's
+//                           budget, given back on a right code) and shows the approval form
 //   POST /device/approve  — owner-session + CSRF gated device-code approval
 //   POST /device/deny     — owner-session + CSRF gated device-code denial
 //   POST /oauth/owner_bearer — owner-session + CSRF gated one-step owner bearer for the
@@ -22,10 +24,12 @@
 
 import {
   type AsDeviceDecisionDependencies,
+  executeAsDeviceCodeLookup,
   executeAsDeviceDecision,
 } from "../../operations/as-device-decision/index.ts";
 import type { RouteArg } from "./_route-contract.ts";
 import { getRegisteredClient } from "../auth.ts";
+import { OWNER_CSRF_FIELD_NAME } from "../owner-csrf.ts";
 
 // ─── Minimal structural types ────────────────────────────────────────────────
 
@@ -50,12 +54,34 @@ interface AppLike {
   post: (path: string, ...args: RouteArg<RouteHandler | MiddlewareFn>[]) => AppLike;
 }
 
-function deviceErrorSentence(action: "approve" | "deny", code: string): string {
+type DeviceAction = "approve" | "deny" | "lookup";
+
+/** A wait in words a person can plan around: "about 7 minutes", never a bare count of seconds. */
+function formatWait(seconds: number): string {
+  if (seconds < 60) {
+    return "less than a minute";
+  }
+  const minutes = Math.ceil(seconds / 60);
+  return `about ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+}
+
+function deviceErrorSentence(action: DeviceAction, code: string, retryAfterSeconds?: number): string {
   if (code === "owner_session_required") {
     return "Sign in again to continue.";
   }
+  if (code === "too_many_attempts") {
+    const wait =
+      retryAfterSeconds === undefined
+        ? "Wait a few minutes, then try again."
+        : `You can try again in ${formatWait(retryAfterSeconds)}.`;
+    // The request itself can still be decided by id from the console's list of waiting requests.
+    return `Too many wrong codes. ${wait} You can also allow or deny the request from the list of waiting requests in the DataConnect console.`;
+  }
   if (code === "invalid_grant" || code === "not_found" || code === "expired_token") {
     return "This request is no longer available.";
+  }
+  if (action === "lookup") {
+    return "We could not check this code. Please try again.";
   }
   return `We could not ${action} this request. Please try again.`;
 }
@@ -67,14 +93,18 @@ function replyDeviceError(
   status: number,
   code: string,
   message: string,
-  action: "approve" | "deny"
+  action: DeviceAction,
+  retryAfterSeconds?: number
 ): void {
+  if (status === 429 && retryAfterSeconds !== undefined) {
+    res.setHeader("Retry-After", String(retryAfterSeconds));
+  }
   if (!req.headers?.accept?.includes("text/html")) {
     ctx.oauthError(res, status, code, message);
     return;
   }
 
-  const safeMessage = ctx.ui.escapeHtml(deviceErrorSentence(action, code));
+  const safeMessage = ctx.ui.escapeHtml(deviceErrorSentence(action, code, retryAfterSeconds));
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.status(status).send(
     ctx.ui.renderHostedDocument({
@@ -129,6 +159,7 @@ export interface HostedUiRenderer {
     form?: {
       method: string;
       action: string;
+      hidden?: Array<{ name: string; value: string }>;
       submitLabel: string;
       fields: Array<{
         name: string;
@@ -198,44 +229,90 @@ export interface MountAsDeviceUiContext {
 // ─── Route mount ─────────────────────────────────────────────────────────────
 
 export function mountAsDeviceUi(app: AppLike, ctx: MountAsDeviceUiContext): void {
-  const getHandler: RouteHandler = async (req, res): Promise<void> => {
-    const { ui } = ctx;
-    const userCode = typeof req.query?.user_code === "string" ? req.query.user_code : "";
-    const pending = userCode ? await ctx.getByUserCode(userCode) : null;
+  // The owner whose code-guess budget a check spends: the session's owner, or the one default owner when sign-in
+  // is off. It never comes from a request body, so a caller cannot get a fresh budget by changing a name.
+  const lookupSubjectId = (): string => (ctx.ownerAuthEnabled ? ctx.ownerSubjectId : ctx.ownerAuthDefaultSubjectId);
+  const deciderSubjectId = (named: unknown): string =>
+    ctx.ownerAuthEnabled ? ctx.ownerSubjectId : (typeof named === "string" && named) || ctx.ownerAuthDefaultSubjectId;
 
-    if (!(userCode && pending)) {
-      const emptyBody = [
-        ui.renderPageIntro({
-          lede: "Enter the code shown on your device.",
-          title: "Connect a device",
-        }),
-        ui.renderEmptyState({
-          form: {
-            action: "/device",
-            fields: [
-              {
-                autocomplete: "one-time-code",
-                autofocus: true,
-                label: "Code",
-                name: "user_code",
-                value: userCode || "",
-              },
-            ],
-            method: "GET",
-            submitLabel: "Continue",
-          },
-        }),
-      ].join("\n");
-      res.send(
-        ui.renderHostedDocument({
-          body: emptyBody,
-          consoleStyle: true,
-          providerName: ctx.providerName,
-          title: "Connect a device",
-        })
-      );
+  // The code-entry form. It posts to /device/lookup with the CSRF token, so only a person's own click checks a
+  // code: a page that a prefetch, a link preview or a crafted link opens shows this form and spends nothing.
+  const sendCodeEntryPage = (
+    req: RouteRequest,
+    res: RouteResponse,
+    userCode: string,
+    notice?: { readonly message: string; readonly status: number }
+  ): void => {
+    const { ui } = ctx;
+    const csrfToken = ctx.ensureCsrfToken(req, res);
+    const body = [
+      ui.renderPageIntro({
+        lede: userCode
+          ? "Check that this is the code your device shows, then continue."
+          : "Enter the code shown on your device.",
+        title: "Connect a device",
+      }),
+      notice ? `<p class="hosted-ui-error" role="alert">${ui.escapeHtml(notice.message)}</p>` : "",
+      ui.renderEmptyState({
+        form: {
+          action: "/device/lookup",
+          fields: [
+            {
+              autocomplete: "one-time-code",
+              autofocus: true,
+              label: "Code",
+              name: "user_code",
+              value: userCode,
+            },
+          ],
+          hidden: [{ name: OWNER_CSRF_FIELD_NAME, value: csrfToken }],
+          method: "POST",
+          submitLabel: "Continue",
+        },
+      }),
+    ].join("\n");
+    res.status(notice?.status ?? 200).send(
+      ui.renderHostedDocument({
+        body,
+        consoleStyle: true,
+        providerName: ctx.providerName,
+        title: "Connect a device",
+      })
+    );
+  };
+
+  const getHandler: RouteHandler = async (req, res): Promise<void> => {
+    const userCode = typeof req.query?.user_code === "string" ? req.query.user_code : "";
+    // A GET changes nothing and looks nothing up: no database read for the code, no place taken in the
+    // owner's budget. The same page comes back for a right code, a wrong one and none, so the page is not a
+    // way to test codes either. The code is checked when the owner submits the form (/device/lookup).
+    sendCodeEntryPage(req, res, userCode);
+  };
+
+  const lookupHandler: RouteHandler = async (req, res): Promise<void> => {
+    const { ui } = ctx;
+    const userCode = typeof req.body?.user_code === "string" ? req.body.user_code : "";
+    if (!userCode.trim()) {
+      sendCodeEntryPage(req, res, "", { message: "Enter the code shown on your device.", status: 400 });
       return;
     }
+    // Looking a code up checks it, so it shares the owner's budget with approve and deny by code.
+    const looked = await executeAsDeviceCodeLookup(
+      { subjectId: lookupSubjectId(), userCode },
+      { codeGuessBudget: ctx.deviceDecision.codeGuessBudget, getByUserCode: ctx.getByUserCode }
+    );
+    if (looked.outcome === "too_many_attempts") {
+      replyDeviceError(req, res, ctx, 429, "too_many_attempts", "Too many wrong codes.", "lookup", looked.retryAfterSeconds);
+      return;
+    }
+    if (looked.outcome !== "found") {
+      sendCodeEntryPage(req, res, userCode, {
+        message: "We could not find that code. Check it against your device and try again.",
+        status: 404,
+      });
+      return;
+    }
+    const pending = looked.row;
 
     const registeredClient = await getRegisteredClient(pending.client_id).catch(() => null);
     const registeredName = registeredClient?.metadata.client_name;
@@ -303,9 +380,9 @@ ${ui.renderKeyValueList(detailRows)}
   // result rendering.
   const approveHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    const subjectId = ctx.ownerAuthEnabled
-      ? ctx.ownerSubjectId
-      : (req.body?.subject_id as string) || ctx.ownerAuthDefaultSubjectId;
+    // Who the grant is for: the session's owner, or, with sign-in off, the account named in the form. How many
+    // codes may be tried is a separate matter (`budgetKey`): one budget for the whole install, never the form's.
+    const subjectId = deciderSubjectId(req.body?.subject_id);
     const authorizationFence = ctx.ownerAuthEnabled ? await ctx.readOwnerAuthorizationFence(req) : null;
     if (ctx.ownerAuthEnabled && !authorizationFence) {
       replyDeviceError(
@@ -325,6 +402,7 @@ ${ui.renderKeyValueList(detailRows)}
         action: "approve",
         ...(authorizationFence === null ? {} : { authorizationFence }),
         approvalId: req.body?.approval_id as string | null | undefined,
+        budgetKey: lookupSubjectId(),
         subjectId,
         userCode: req.body?.user_code as string | null | undefined,
       },
@@ -357,18 +435,28 @@ ${ui.renderKeyValueList(detailRows)}
     if (outcome.traceId) {
       ctx.setReferenceTraceId(res, outcome.traceId);
     }
-    replyDeviceError(req, res, ctx, outcome.status, outcome.errorCode, outcome.errorMessage, "approve");
+    replyDeviceError(
+      req,
+      res,
+      ctx,
+      outcome.status,
+      outcome.errorCode,
+      outcome.errorMessage,
+      "approve",
+      outcome.retryAfterSeconds
+    );
   };
 
   const denyHandler: RouteHandler = async (req, res): Promise<void> => {
     const { ui } = ctx;
-    const subjectId = ctx.ownerAuthEnabled
-      ? ctx.ownerSubjectId
-      : (req.body?.subject_id as string) || ctx.ownerAuthDefaultSubjectId;
+    // Who the grant is for: the session's owner, or, with sign-in off, the account named in the form. How many
+    // codes may be tried is a separate matter (`budgetKey`): one budget for the whole install, never the form's.
+    const subjectId = deciderSubjectId(req.body?.subject_id);
     const outcome = await executeAsDeviceDecision(
       {
         action: "deny",
         approvalId: req.body?.approval_id as string | null | undefined,
+        budgetKey: lookupSubjectId(),
         subjectId,
         userCode: req.body?.user_code as string | null | undefined,
       },
@@ -400,7 +488,16 @@ ${ui.renderKeyValueList(detailRows)}
     if (outcome.traceId) {
       ctx.setReferenceTraceId(res, outcome.traceId);
     }
-    replyDeviceError(req, res, ctx, outcome.status, outcome.errorCode, outcome.errorMessage, "deny");
+    replyDeviceError(
+      req,
+      res,
+      ctx,
+      outcome.status,
+      outcome.errorCode,
+      outcome.errorMessage,
+      "deny",
+      outcome.retryAfterSeconds
+    );
   };
 
   // One step for the console's own sign-in: the bearer comes back, or nothing
@@ -437,6 +534,12 @@ ${ui.renderKeyValueList(detailRows)}
   };
 
   app.get("/device", ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>, getHandler);
+  app.post(
+    "/device/lookup",
+    ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,
+    ctx.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
+    lookupHandler
+  );
   app.post(
     "/device/approve",
     ctx.requireOwnerSession as RouteArg<RouteHandler | MiddlewareFn>,

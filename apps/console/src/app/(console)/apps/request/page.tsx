@@ -16,6 +16,7 @@ import {
   loadConnectionPinOptions,
 } from "../../lib/operator-grant-request.ts";
 import { getOwnerLoginPath } from "../../lib/owner-token.ts";
+import { stagedConsentHref } from "./authorization-link.ts";
 import {
   approveGrantRequestAction,
   denyGrantRequestAction,
@@ -241,13 +242,20 @@ function DraftSection({
   );
 }
 
-function StagedRequestAuthorizationLink({ url }: { url: unknown }) {
+function StagedRequestAuthorizationLink({ requestUri, url }: { requestUri: unknown; url: unknown }) {
   if (typeof url !== "string") {
     return <>—</>;
   }
+  // The address comes from the request. Only this server's consent page for the staged request becomes a link, and
+  // the link written is the console's own path to it, never the address that was sent. Any other address, a non-http
+  // one or an http one for something else, is shown as text.
+  const href = stagedConsentHref(url, typeof requestUri === "string" ? requestUri : null);
+  if (!href) {
+    return <span className="break-all">{url}</span>;
+  }
   return (
-    <a className="underline-offset-2 hover:underline" href={url}>
-      {url}
+    <a className="break-all underline-offset-2 hover:underline" href={href}>
+      {href}
     </a>
   );
 }
@@ -257,7 +265,10 @@ function StagedRequestCard({ staged }: { staged: NonNullable<Workspace["stagedRe
     <DetailCard title="Staged request">
       <div className="space-y-1.5">
         <DetailRow label="request uri" value={<code className="break-all">{String(staged.request_uri ?? "—")}</code>} />
-        <DetailRow label="authorization" value={<StagedRequestAuthorizationLink url={staged.authorization_url} />} />
+        <DetailRow
+          label="authorization"
+          value={<StagedRequestAuthorizationLink requestUri={staged.request_uri} url={staged.authorization_url} />}
+        />
         <DetailRow label="request id" value={String(staged.request_id ?? "—")} />
         <DetailRow label="trace" value={String(staged.reference_trace_id ?? "—")} />
       </div>

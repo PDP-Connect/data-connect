@@ -459,6 +459,29 @@ export type RunManagedConnectorViaController = (
 ) => ManagedConnectorRun | null | Promise<ManagedConnectorRun | null>;
 
 export interface SchedulerOptions {
+  /** Test clock hooks for periodic dispatch; production defaults to Node timers. */
+  setInterval?: typeof globalThis.setInterval;
+  clearInterval?: typeof globalThis.clearInterval;
+  /** Test clock for the schedule due/backoff decision; defaults to Date.now. */
+  now?: () => number;
+  /** Test observer for a dispatch tick after its async work settles. */
+  onDispatchSettled?: () => void;
+  /** Test observer after an admitted run clears its active-run guard. */
+  onRunSettledForTest?: (connectorInstanceId: string) => void;
+  /** Test observer for whether start() found the scheduler already running. */
+  onStartDecisionForTest?: (alreadyRunning: boolean) => void;
+  /** Test-only clock seam for retry backoff; production keeps the configured delay. */
+  retryBackoffForTest?: (ms: number) => Promise<void>;
+  /** Test-only clock seam for token-renewal deadlines; production keeps Node timers. */
+  dispatchLivenessTimers?: { setTimeout: (callback: () => void, ms: number) => () => void };
+  /** Test-only runtime ingest backoff; production keeps the runtime's real delay. */
+  ingestRetrySleepForTest?: (ms: number) => Promise<void>;
+  /** Test-only observer after each connector progress message refreshes the watchdog. */
+  onProgressForTest?: () => void;
+  /** Test-only watchdog timer seam; production keeps the executor's Node timer. */
+  watchdogTimers?: { setTimeout: (callback: () => void, ms: number) => () => void };
+  /** Test-only notification when a directly launched connector child has spawned. */
+  onConnectorSpawnedForTest?: (pid: number) => void;
   admitRunConnection?: (input: {
     connectorId: string;
     connectorInstanceId: string | null;

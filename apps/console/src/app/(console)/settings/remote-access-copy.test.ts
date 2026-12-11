@@ -134,6 +134,8 @@ const allowedBannedLiterals = new Set<string>([
   "reachability-client.ts: /api/reachability",
   // The sign-in address the browser is sent to; never displayed.
   "reachability-client.ts: /owner/login?return_to=",
+  // The key of the host's report of its own operating system; never displayed.
+  "remote-access-setting.tsx: host.platform",
 ]);
 
 export function bannedLiteralsAnywhere(fileName: string, code: string): string[] {
@@ -388,7 +390,7 @@ function world(overrides: Partial<Record<string, Result>> = {}): Handler {
       observedAt: isoA,
       schemaVersion: 1,
       providers: [
-        provider("p-tunnel", "Tunnel for reachability", "internet"),
+        provider("localhost-run", "Tunnel for reachability", "internet"),
         provider("p-lan", "Local network", "lan"),
       ],
     }),
@@ -403,6 +405,7 @@ function world(overrides: Partial<Record<string, Result>> = {}): Handler {
     }),
     "/host-settings": ok(host),
     "/host-capabilities": ok({
+      "host.platform": { known: true, value: "linux" },
       "installer.execute": { known: true, value: false },
       "runtime.durable": { known: false, reason: "host-capability-undeclared" },
     }),
@@ -412,7 +415,7 @@ function world(overrides: Partial<Record<string, Result>> = {}): Handler {
 }
 
 const readyCandidate = {
-  providerId: "p-tunnel",
+  providerId: "localhost-run",
   display: { label: "Tunnel service", description: "", needs: "" },
   consentFactsDigest: "digest-1",
   expiresAt: "2999-01-01T00:00:00.000Z",
@@ -509,11 +512,11 @@ test("the default way opens at Turn on, in plain words, with no old setup screen
     assertClean("ready to turn on", text);
     // RAISE rule 2: the first choice names the person's outcome instead of a setup step.
     assert.match(text, /Choose a way/);
-    assert.match(text, /Tunnel service/);
+    assert.match(text, /Temporary address/);
     // One line per kind under the caption naming the selected way.
-    assert.match(text, /For Tunnel for remote access:/);
+    assert.match(text, /For Temporary address:/);
     assert.match(text, /People who open the address must sign in with your password\. Apps also need your permission\./);
-    assert.match(text, /Tunnel service can see what passes through\./);
+    assert.match(text, /The service that provides the temporary address can see what passes through\./);
     assert.match(text, /Free\. The address changes each time and turns off by itself\./);
     assert.doesNotMatch(text, /\b\d+\s*(seconds?|minutes?|hours?)\b|1 hour|15 minutes/);
     assert.match(text, /Turn on remote access/);
@@ -959,7 +962,7 @@ test("the Tailscale setup card names the family, not the way", () => {
     setup: { operationId: `op-${providerId}`, actionId: "tailscale-setup", expectedConfigurationRevision: "r" },
   });
   const cards = setupCards([entry("tailscale-funnel", "Tailscale Funnel"), entry("localhost-run", "localhost.run trial")]);
-  assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "localhost.run trial"]);
+  assert.deepEqual(cards.map((card) => card.providerLabel), ["Tailscale", "Temporary address"]);
 });
 
 test("copied details show a local time, never an ISO time", () => {
@@ -973,7 +976,7 @@ test("provider detection shows its checked time and stale state; subsequent cata
   const paths: string[] = [];
   const base = world({
     "/catalog": ok({ catalogRevision: "c1", observedAt: isoA, schemaVersion: 1, providers: [{
-      ...provider("p-tunnel", "Tunnel for reachability", "public"),
+      ...provider("localhost-run", "Tunnel for reachability", "public"),
       detection: { checkedAt: isoA, fresh: false, refreshing: false },
     }] }),
   });
@@ -1026,12 +1029,13 @@ test("the password-store messages read as plain sentences", async () => {
 	for (const message of Object.values(ERROR_MESSAGES)) { assert.ok(!/the this /i.test(message), message); }
 });
 
-test("an unknown value reads as the neutral sentence with its code labelled", async () => {
+test("an unknown value reads as its code alone, labelled, once", async () => {
   await withScreen(world(), async ({ container, settle }) => {
     await settle();
     const text = container.textContent ?? "";
-    assert.match(text, /Connection: DataConnect doesn't have a name for this value yet\. Code: https_tunnel/);
-    assert.match(text, /Reach: DataConnect doesn't have a name for this value yet\. Code: /);
+    assert.match(text, /Connection: Code: https_tunnel/);
+    assert.match(text, /Reach: The internet/);
+    assert.doesNotMatch(text, /doesn't have a name/);
     assert.doesNotMatch(text, /Observed binding|Local confinement/);
   }, true);
 });
