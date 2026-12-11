@@ -1417,6 +1417,11 @@ test("a set-aside item is worded once, in the Details fold, and ordinary gaps ha
   model.latestKnownGaps = [setAside];
   const page = await sourcePage(model);
   const main = page.window.document;
+  const footerControls = [...main.querySelectorAll(".rr-g-page__foot a, .rr-g-page__foot summary")];
+  const technical = footerControls.filter((node) => node.textContent?.trim() === "Technical details");
+  assert.equal(technical.length, 1, "one Technical details control even when failure notes are present");
+  assert.equal(technical[0]?.tagName, "A");
+  assert.equal(main.querySelector("[data-testid=gap-details]")?.closest("details")?.querySelector("summary")?.textContent, "What went wrong");
   assert.doesNotMatch(visibleOutsideDetails(page), /could not be copied\./, "not in the main area");
   assert.doesNotMatch(main.body.textContent ?? "", new RegExp(`${GONE_WORDS.source}|quarantined|not_retriable`));
   assert.deepEqual(detailSentences(page), ["1 message could not be copied."]);
