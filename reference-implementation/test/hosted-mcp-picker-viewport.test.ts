@@ -134,6 +134,37 @@ before(async () => {
 });
 after(() => browser.close());
 
+test("hosted first paint does not preload fonts", () => {
+  assert.doesNotMatch(html, /<link[^>]*rel="preload"[^>]*as="font"/u);
+  assert.match(HOSTED_UI_CSS, /font-display:\s*optional/u);
+});
+
+test("the phone picker remains usable before the enhancement script runs", async () => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { height: 844, width: 390 } });
+  try {
+    const page = await context.newPage();
+    await page.route("https://picker.test/**", (route) => route.fulfill({ body: html, contentType: "text/html" }));
+    await page.goto("https://picker.test/oauth/authorize/mcp-package");
+    const row = page.locator("[data-hosted-mcp-source]").first();
+    const offered = await row.locator("[data-hosted-mcp-stream-checkbox]").count();
+    assert.equal(await row.locator("[data-hosted-mcp-type-count]").innerText(), offered === 1 ? "1 data type available" : `${offered} data types available`);
+    const source = row.locator("[data-hosted-mcp-source-checkbox]");
+    assert.equal(await source.isEnabled(), true);
+    assert.equal(await source.isChecked(), false);
+    assert.equal(await row.locator("[data-hosted-mcp-disclosure]").isVisible(), false);
+    const disclosure = row.locator("[data-hosted-mcp-native-details]");
+    assert.equal(await disclosure.isVisible(), true);
+    await disclosure.click();
+    await source.check();
+    const stream = row.locator("[data-hosted-mcp-stream-checkbox]").first();
+    await stream.check();
+    assert.equal(await stream.isChecked(), true);
+    assert.equal(await page.locator("[data-length-for]:visible").count(), 1, "chosen access duration is still shown");
+  } finally {
+    await context.close();
+  }
+});
+
 /** The moment the page believes it is, and the person's time zone, so a date in the bar can be checked. */
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 

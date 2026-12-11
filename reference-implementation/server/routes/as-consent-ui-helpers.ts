@@ -3770,8 +3770,9 @@ export async function renderHostedMcpSourceSelection(
             ? `<div class="hosted-ui-service-head" data-hosted-mcp-service-head data-service="${ui.escapeHtml(row.connectorId)}">${renderConsentSourceMark(row.icon?.svg)}<span><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span><span class="pdpp-caption">${ui.escapeHtml(approvalSourceCount(serviceAccounts))}</span></div>`
             : "";
           const offered = Array.isArray(row.streams) ? row.streams.length : 0;
+          const availableTypes = offered === 1 ? "1 data type available" : `${offered} data types available`;
           const countBlock = offered > 0
-            ? `<span class="hosted-ui-option-meta" id="${summaryId}" data-hosted-mcp-type-count><bdi>${ui.escapeHtml(approvalTypeCount(0, offered))}</bdi></span>`
+            ? `<span class="hosted-ui-option-meta" id="${summaryId}" data-hosted-mcp-type-count><bdi>${ui.escapeHtml(availableTypes)}</bdi></span>`
             : "";
           const sourceKey = ui.escapeHtml(row.sourceKey);
           const sourceDisabled = !Array.isArray(row.streams) || row.streams.length === 0;
@@ -3831,6 +3832,7 @@ export async function renderHostedMcpSourceSelection(
                   ${sourceKindBlock}
                 </span>
               </label>
+              <span class="pdpp-caption" data-hosted-mcp-native-details>Choose data</span>
               <span class="hosted-ui-disclosure" role="button" tabindex="0" aria-expanded="false" aria-label="${ui.escapeHtml(disclosureLabel)}" data-hosted-mcp-disclosure>
                 <span class="hosted-ui-disclosure-label" aria-hidden="true">Choose data</span>
                 <svg class="hosted-ui-disclosure-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M3 1 L7 5 L3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -4019,6 +4021,10 @@ export async function renderHostedMcpSourceSelection(
 .hosted-ui-option-summary > .hosted-ui-option {
   flex: 1 1 auto;
   min-width: 0;
+}
+[data-hosted-mcp-picker-form]:not([data-hosted-mcp-picker-enhanced]) :is(.hosted-ui-picker-filter, .hosted-ui-picker-toolbar, [data-hosted-mcp-disclosure]),
+[data-hosted-mcp-picker-enhanced] [data-hosted-mcp-native-details] {
+  display: none;
 }
 .hosted-ui-option-source[open] .hosted-ui-option-preview {
   display: none;
@@ -4734,6 +4740,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   for (const source of sources) {
     syncSource(source);
   }
+  form.setAttribute("data-hosted-mcp-picker-enhanced", "");
   refreshDecision();
 })();
 </script>`
