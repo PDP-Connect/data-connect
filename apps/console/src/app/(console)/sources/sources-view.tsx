@@ -17,7 +17,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Suspense, useActionState, useCallback, useEffect, useState, useTransition } from "react";
+import { Suspense, useActionState, useCallback, useState, useSyncExternalStore, useTransition } from "react";
 import { ConnectorMark } from "../components/connector-mark.tsx";
 import type { RevokeConnectionFailure } from "./[connector]/actions.ts";
 import type { RunConnectorNowOptions, RunNowResult } from "./actions.ts";
@@ -56,6 +56,27 @@ type RevokeAction = (formData: FormData) => Promise<RevokeConnectionFailure | vo
 type FormAction = (formData: FormData) => void | Promise<void>;
 type RunNowAction = (connectorId: string, connectionId?: string | null, options?: RunConnectorNowOptions) => Promise<RunNowResult>;
 
+// The list order is a per-browser preference. The server renders by name; the browser reads the stored choice after hydration.
+const SOURCE_SORT_KEY = "data-sources-sort";
+const sourceSortListeners = new Set<() => void>();
+let sessionSourceSort: SourceListSort | null = null;
+
+function subscribeSourceSort(listener: () => void): () => void {
+  sourceSortListeners.add(listener);
+  return () => { sourceSortListeners.delete(listener); };
+}
+
+function readSourceSort(): SourceListSort {
+  if (sessionSourceSort) return sessionSourceSort;
+  try { return localStorage.getItem(SOURCE_SORT_KEY) === "last-synced" ? "last-synced" : "name"; } catch { return "name"; /* a blocked preference does not block the list */ }
+}
+
+function changeSourceSort(value: SourceListSort): void {
+  sessionSourceSort = value;
+  try { localStorage.setItem(SOURCE_SORT_KEY, value); } catch { /* the choice still works in this session */ }
+  for (const listener of sourceSortListeners) listener();
+}
+
 export function SourcesView({
   instances: incomingInstances,
   interactive,
@@ -71,14 +92,7 @@ export function SourcesView({
 }: SourcesViewProps) {
   const { language } = usePersonDate();
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<SourceListSort>("name");
-  useEffect(() => {
-    try { if (localStorage.getItem("data-sources-sort") === "last-synced") setSort("last-synced"); } catch { /* a blocked preference does not block the list */ }
-  }, []);
-  const changeSort = (value: SourceListSort) => {
-    setSort(value);
-    try { localStorage.setItem("data-sources-sort", value); } catch { /* the choice still works in this session */ }
-  };
+  const sort = useSyncExternalStore(subscribeSourceSort, readSourceSort, () => "name" as const);
   const instances = incomingInstances.filter((instance) => !instance.setupFailed);
   const setupAttempts = instances.filter((instance) => instance.setupUnfinished && !instance.archived);
   const archived = instances.filter((instance) => instance.archived && !instance.setupUnfinished);
@@ -145,7 +159,7 @@ export function SourcesView({
           {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}
         {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={
-          <label>Sort: <select aria-label="Sort scheduled sources" value={sort} onChange={(event) => changeSort(event.target.value === "last-synced" ? "last-synced" : "name")}>
+          <label>Sort: <select aria-label="Sort scheduled sources" value={sort} onChange={(event) => changeSourceSort(event.target.value === "last-synced" ? "last-synced" : "name")}>
             <option value="name">Name</option><option value="last-synced">Last synced</option>
           </select></label>
         }><ul className="rr-s-list">

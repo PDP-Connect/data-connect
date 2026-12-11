@@ -4,7 +4,7 @@ import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { before, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import * as React from "react";
@@ -27,7 +27,6 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
 import { newRecordsBadge } from "./home-copy.ts";
-import { NeedsBlock, StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
   buildHomeViewModel,
@@ -38,6 +37,14 @@ import {
   type HomeHrefs,
   type HomeInputs,
 } from "./standing-view-model.ts";
+
+// The Home view reaches server actions (sync now, codes); the stub lets this file load them outside Next.
+mock.module("server-only", { exports: {} });
+let NeedsBlock: typeof import("./standing-overview.tsx").NeedsBlock;
+let StandingOverview: typeof import("./standing-overview.tsx").StandingOverview;
+before(async () => {
+  ({ NeedsBlock, StandingOverview } = await import("./standing-overview.tsx"));
+});
 
 const NOW = new Date("2026-11-24T12:00:00Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
@@ -1668,7 +1675,7 @@ test("a need from 3 days ago leads Home as a row, and the quiet line stays away"
 test("needs from 20 and 95 days ago fold into one quiet line with the right count, linking to the Data sources list", () => {
   const home = homeOf([needSince(ago(3), "Library"), needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
   assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week’s need is a row");
-  assert.deepEqual(home.olderNeeds, [{ href: "/sources", line: "2 data sources have been waiting more than a week" }]);
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources#older-source-needs", line: "2 data sources have been waiting more than a week" }]);
 
   const onlyOld = homeOf([needSince(ago(95), "Photos")]);
   assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
@@ -1682,7 +1689,7 @@ test("a need is recent for exactly seven days, and a request is dated by when it
   const home = homeOf([needSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
   assert.deepEqual(home.needs.map((need) => need.kind), ["approval"]);
   assert.deepEqual(home.olderNeeds, [
-    { href: "/sources", line: "1 data source has been waiting more than a week" },
+    { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
     { href: "/apps", line: "1 request has been waiting more than a week" },
   ], "one line per kind, each linking to the page that lists that kind, so the request can be reached");
   const requestOnly = homeOf([], { approvals: [approval("a-old", "Northstar", ago(10))] });
