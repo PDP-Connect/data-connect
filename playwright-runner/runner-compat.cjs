@@ -56,7 +56,7 @@ function inferLegacyErrorClass(reason) {
   if (/(login|sign in|sign-in|authenticate|authentication|auth|2fa|password|captcha|verification)/.test(normalizedReason)) {
     return 'auth_failed';
   }
-  if (/(rate limit|too many requests|429)/.test(normalizedReason)) {
+  if (/(rate limit|too many requests|(?<!\d)429(?!\d))/.test(normalizedReason)) {
     return 'rate_limited';
   }
   if (/(timeout|timed out)/.test(normalizedReason)) {

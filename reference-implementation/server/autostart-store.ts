@@ -123,8 +123,12 @@ export function createAutostartStore(dataDir: string, onWrite: () => void = () =
     for (const name of names) {
       if (!isCommandFileName(name)) continue
       const commandId = name.slice(0, -5)
-      const command = await readJson(join(directory, name)) as { createdAt?: unknown; desiredEnabled?: unknown } | null
-      if (typeof command?.createdAt !== "string" || typeof command.desiredEnabled !== "boolean") continue
+      const command = await readJson(join(directory, name)) as {
+        commandId?: unknown; kind?: unknown; createdAt?: unknown; desiredEnabled?: unknown
+      } | null
+      // Match the desktop consumer: a command with a different kind or file ID is never applied.
+      if (command?.commandId !== commandId || command.kind !== "set_autostart_enabled" ||
+          typeof command.createdAt !== "string" || typeof command.desiredEnabled !== "boolean") continue
       const createdAt = Date.parse(command.createdAt)
       if (!Number.isFinite(createdAt) || Date.now() - createdAt >= 600_000) continue
       if (!parseAutostartResult(await readJson(join(dataDir, "autostart-results", name)),
