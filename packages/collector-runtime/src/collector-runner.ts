@@ -814,11 +814,12 @@ export interface CollectorRunResult {
    * intentionally not committed because the scan boundary is incomplete.
    */
   scanBudgetExceeded: boolean;
+  /** The per-run batch limit that stopped this scan or still blocks a later scan. */
+  scanBudgetLimit?: number;
   sentBatches: number;
   /**
-   * True when the runner skipped scanning a source for new work because
-   * durable work was already pending/retrying/leased/dead-letter for the
-   * source instance. The connector child does not spawn in this case.
+   * True when durable work or a previous per-run batch limit blocks a new
+   * scan for this source instance. The connector child does not spawn.
    */
   skippedScanForBacklog: boolean;
   /** True when the runner failed to persist accumulated STATE after a successful drain. */
@@ -1139,20 +1140,23 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
     });
     const recordsPending = pendingOutboxWorkCount(finalSummary);
 
+    const scanBudgetLimit = streamResult.scanBudgetExceeded ? policy.maxEnqueuedBatchesPerRun : null;
     if (!checkpointResult.statePutFailed) {
-      const finalDeadLetterError = buildHeartbeatDeadLetterError(outbox, config.sourceInstanceId);
+      const finalError =
+        buildHeartbeatDeadLetterError(outbox, config.sourceInstanceId) ?? scanBudgetHeartbeatError(scanBudgetLimit);
       await client.heartbeat({
         agent_version: COLLECTOR_AGENT_VERSION,
         connector_id: config.connector.connector_id,
-        ...(finalDeadLetterError ? { last_error: finalDeadLetterError } : {}),
+        ...(finalError ? { last_error: finalError } : {}),
         outbox: buildHeartbeatOutboxDiagnostics(finalSummary, {
           backlogOpen: countOpenBacklogGaps(outbox, config.sourceInstanceId),
         }),
         records_pending: recordsPending,
         source_instance_id: config.sourceInstanceId,
-        status: streamResult.scanBudgetExceeded
-          ? "retrying"
-          : heartbeatStatusForSummary(finalSummary, policy, countOpenBacklogGaps(outbox, config.sourceInstanceId)),
+        status:
+          scanBudgetLimit !== null
+            ? "blocked"
+            : heartbeatStatusForSummary(finalSummary, policy, countOpenBacklogGaps(outbox, config.sourceInstanceId)),
       });
     }
 
@@ -1168,6 +1172,7 @@ export async function runCollectorConnector(config: CollectorRunConfig): Promise
       recoveredLeases,
       satisfiedBindings,
       scanBudgetExceeded: streamResult.scanBudgetExceeded,
+      ...(scanBudgetLimit === null ? {} : { scanBudgetLimit }),
       sentBatches: (preScanDrain.sentByKind.record_batch ?? 0) + (recordDrain.sentByKind.record_batch ?? 0),
       skippedScanForBacklog: false,
       statePutFailed: checkpointResult.statePutFailed,
@@ -1264,7 +1269,16 @@ interface MaybeSkipScanInput {
 }
 
 async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<CollectorRunResult | null> {
-  if (!hasScanBlockingOutboxWork(input.outbox, input.config.sourceInstanceId, input.policy)) {
+  const { batchLimit: scanBudgetLimit, malformedPending } = inspectScanBudgetGaps(
+    input.outbox,
+    input.config.sourceInstanceId,
+    input.policy.maxEnqueuedBatchesPerRun
+  );
+  if (
+    scanBudgetLimit === null &&
+    !malformedPending &&
+    !hasScanBlockingOutboxWork(input.outbox, input.config.sourceInstanceId)
+  ) {
     return null;
   }
   const recordsPending = pendingOutboxWorkCount(input.postDrainSummary);
@@ -1303,19 +1317,17 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
     sourceInstanceId: input.config.sourceInstanceId,
   });
   const recordsPendingAfterGap = pendingOutboxWorkCount(summaryAfterGap);
+  const lastError =
+    buildHeartbeatDeadLetterError(input.outbox, input.config.sourceInstanceId) ?? scanBudgetHeartbeatError(scanBudgetLimit);
+  const backlogOpen = countOpenBacklogGaps(input.outbox, input.config.sourceInstanceId);
   await input.client.heartbeat({
     agent_version: COLLECTOR_AGENT_VERSION,
     connector_id: input.config.connector.connector_id,
-    outbox: buildHeartbeatOutboxDiagnostics(summaryAfterGap, {
-      backlogOpen: countOpenBacklogGaps(input.outbox, input.config.sourceInstanceId),
-    }),
+    ...(lastError ? { last_error: lastError } : {}),
+    outbox: buildHeartbeatOutboxDiagnostics(summaryAfterGap, { backlogOpen }),
     records_pending: recordsPendingAfterGap,
     source_instance_id: input.config.sourceInstanceId,
-    status: heartbeatStatusForSummary(
-      summaryAfterGap,
-      input.policy,
-      countOpenBacklogGaps(input.outbox, input.config.sourceInstanceId)
-    ),
+    status: scanBudgetLimit === null ? heartbeatStatusForSummary(summaryAfterGap, input.policy, backlogOpen) : "blocked",
   });
   return {
     autoRecoveredTransientDeadLetters: input.autoRecoveredTransientDeadLetters,
@@ -1329,6 +1341,7 @@ async function maybeSkipScanForBacklog(input: MaybeSkipScanInput): Promise<Colle
     recoveredLeases: input.recoveredLeases,
     satisfiedBindings: input.satisfiedBindings,
     scanBudgetExceeded: false,
+    ...(scanBudgetLimit === null ? {} : { scanBudgetLimit }),
     sentBatches: input.preScanDrain.sentByKind.record_batch ?? 0,
     skippedScanForBacklog: true,
     statePutFailed: false,
@@ -2077,6 +2090,7 @@ function maybeRecordScanBudgetGap(input: {
     clock: () => new Date(),
     connectorId: input.input.config.connector.connector_id,
     details: `enqueued ${input.enqueuedBatches} batches >= run batch limit ${input.input.policy.maxEnqueuedBatchesPerRun}`,
+    scanBatchLimit: input.input.policy.maxEnqueuedBatchesPerRun,
     outbox: input.input.outbox,
     reason: "policy_budget",
     retryable: true,
@@ -2594,6 +2608,8 @@ export interface GapPayload {
    * outbox row status still moves only via leases.
    */
   retryable: boolean;
+  /** Local-only numeric marker. Never relies on parsing redacted diagnostic text. */
+  scanBatchLimit?: number;
   sourceInstanceId: string;
   /** Optional stream name when the runner can attribute the gap. */
   stream?: string;
@@ -2612,6 +2628,7 @@ interface EnsureGapInput {
   reason: GapReason;
   retryable: boolean;
   runId?: string;
+  scanBatchLimit?: number;
   sourceInstanceId: string;
   stream?: string;
   streamBoundary?: string;
@@ -2633,6 +2650,9 @@ function ensureCollectorGapRow(input: EnsureGapInput): LocalDeviceOutboxItem {
     input.reason,
     input.stream ?? null,
     input.streamBoundary ?? null,
+    // A queue-depth gap (or a previous smaller cap) cannot consume the slot
+    // for the cap this scan actually reached. Same-cap attempts still dedupe.
+    ...(input.scanBatchLimit === undefined ? [] : [input.scanBatchLimit]),
   ];
   const id = buildLocalDeviceOutboxId({
     kind: "gap",
@@ -2671,6 +2691,9 @@ export function buildCollectorGapPayload(
   }
   if (input.runId) {
     payload.firstSeenRunId = input.runId;
+  }
+  if (input.scanBatchLimit !== undefined) {
+    payload.scanBatchLimit = input.scanBatchLimit;
   }
   const details = input.details ? sanitizeCollectorGapDetails(input.details) : null;
   if (details) {
@@ -3344,7 +3367,8 @@ function assertGapPayload(payload: unknown, id: string): GapPayload {
     (payload.stream !== undefined && typeof payload.stream !== "string") ||
     (payload.streamBoundary !== undefined && typeof payload.streamBoundary !== "string") ||
     (payload.firstSeenRunId !== undefined && typeof payload.firstSeenRunId !== "string") ||
-    (payload.details !== undefined && typeof payload.details !== "string")
+    (payload.details !== undefined && typeof payload.details !== "string") ||
+    (payload.scanBatchLimit !== undefined && !isScanBatchLimit(payload.scanBatchLimit))
   ) {
     throw new OutboxPayloadShapeError(`gap payload missing or invalid fields: ${id}`);
   }
@@ -3367,6 +3391,9 @@ function assertGapPayload(payload: unknown, id: string): GapPayload {
   }
   if (typeof payload.details === "string") {
     gap.details = payload.details;
+  }
+  if (isScanBatchLimit(payload.scanBatchLimit)) {
+    gap.scanBatchLimit = payload.scanBatchLimit;
   }
   return gap;
 }
@@ -3511,61 +3538,68 @@ function pendingOutboxWorkCount(summary: LocalDeviceOutboxSummary): number {
   return summary.ready + summary.leased;
 }
 
-function hasScanBlockingOutboxWork(
-  outbox: LocalDeviceOutbox,
-  sourceInstanceId: string,
-  policy: Pick<CollectorOutboxPolicy, "maxEnqueuedBatchesPerRun">
-): boolean {
-  if (
-    outbox.hasNonSucceededWork({
-      excludeKinds: ["gap", "terminal_run_commit"],
-      sourceInstanceId,
-    })
-  ) {
-    return true;
-  }
-  if (outbox.hasNonSucceededWork({ kinds: ["terminal_run_commit"], sourceInstanceId, statuses: ["ready", "leased"] })) {
-    return true;
-  }
-  return outbox.listByKind({ kind: "gap", sourceInstanceId }).some((item) => isUnresolvedScanBudgetGap(item, policy));
+function hasScanBlockingOutboxWork(outbox: LocalDeviceOutbox, sourceInstanceId: string): boolean {
+  return (
+    outbox.hasNonSucceededWork({ excludeKinds: ["gap", "terminal_run_commit"], sourceInstanceId }) ||
+    outbox.hasNonSucceededWork({ kinds: ["terminal_run_commit"], sourceInstanceId, statuses: ["ready", "leased"] })
+  );
 }
 
 function hasCheckpointBlockingOutboxWork(outbox: LocalDeviceOutbox, sourceInstanceId: string): boolean {
   return outbox.hasNonSucceededWork({ sourceInstanceId });
 }
 
-function isUnresolvedScanBudgetGap(
-  item: LocalDeviceOutboxItem,
-  policy: Pick<CollectorOutboxPolicy, "maxEnqueuedBatchesPerRun">
-): boolean {
-  if (item.status === "dead_letter") {
-    return false;
+function isScanBatchLimit(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+function scanBatchLimitForGap(payload: GapPayload): number | null {
+  if (payload.reason !== "policy_budget" || !payload.retryable) {
+    return null;
   }
-  let payload: GapPayload;
-  try {
-    payload = assertGapPayload(item.payload, item.id);
-  } catch {
-    return item.status !== "succeeded";
+  // Read old published outboxes as well as newly written structured rows.
+  const limit = payload.scanBatchLimit ?? Number(payload.details?.match(SCAN_BATCH_LIMIT_DETAIL_RE)?.groups?.limit);
+  return isScanBatchLimit(limit) ? limit : null;
+}
+
+function inspectScanBudgetGaps(
+  outbox: Pick<LocalDeviceOutbox, "listByKind">,
+  sourceInstanceId: string,
+  currentLimit: number
+): { batchLimit: number | null; malformedPending: boolean } {
+  let batchLimit: number | null = null;
+  let malformedPending = false;
+  for (const item of outbox.listByKind({ kind: "gap", sourceInstanceId })) {
+    if (item.status === "dead_letter") {
+      continue;
+    }
+    let payload: GapPayload;
+    try {
+      payload = assertGapPayload(item.payload, item.id);
+    } catch {
+      // Preserve the existing fail-closed behavior, but do not call it a budget stop.
+      malformedPending ||= item.status !== "succeeded";
+      continue;
+    }
+    const limit = scanBatchLimitForGap(payload);
+    if (limit !== null && currentLimit <= limit) {
+      batchLimit = Math.max(batchLimit ?? 0, limit);
+    }
   }
-  if (payload.reason !== "policy_budget" || !payload.retryable || !payload.details) {
-    return false;
-  }
-  const match = payload.details.match(SCAN_BATCH_LIMIT_DETAIL_RE);
-  if (!match?.[1]) {
-    return false;
-  }
-  return policy.maxEnqueuedBatchesPerRun <= Number(match[1]);
+  return { batchLimit, malformedPending };
+}
+
+function scanBudgetHeartbeatError(batchLimit: number | null): HeartbeatLastError | null {
+  return batchLimit === null ? null : { kind: "scan_budget_exhausted" };
 }
 
 /**
  * The mutually exclusive lifecycle states a local collector lane can be in,
- * derived from the durable outbox alone. This is the single axis the
- * status/doctor surface and the runbook describe so an operator (or an
- * agent) reading a `pdpp-local-collector doctor` JSON never has to infer
- * the situation from raw counts.
+ * derived from durable outbox evidence. Run output also knows whether its
+ * effective policy still blocks scans, rather than inferring that from counts.
  *
  * Priority order (most-actionable first) when several conditions overlap:
- * `dead_letter` > `stale_lease` > `retryable_backlog` > `draining` >
+ * `dead_letter` > `stale_lease` > `scan_budget_blocked` > active outbox work >
  * `healthy_idle`.
  *
  * - `dead_letter`: at least one row exhausted retries and needs operator
@@ -3573,6 +3607,7 @@ function isUnresolvedScanBudgetGap(
  * - `stale_lease`: a previous runner instance crashed mid-drain and left a
  *   lease past its expiry. The next run recovers it automatically; surfaced
  *   so a stuck lane is visible before then.
+ * - `scan_budget_blocked`: a new scan cannot make progress at its configured limit.
  * - `retryable_backlog`: ready work remains but every ready row is waiting
  *   on its retry backoff (nothing claimable this instant). Self-heals on the
  *   next scheduled run; no operator action required.
@@ -3586,11 +3621,13 @@ export const LOCAL_COLLECTOR_LIFECYCLE_STATES = [
   "retryable_backlog",
   "dead_letter",
   "stale_lease",
+  "scan_budget_blocked",
 ] as const;
 
 export type LocalCollectorLifecycleState = (typeof LOCAL_COLLECTOR_LIFECYCLE_STATES)[number];
 
 export interface LocalCollectorLifecycleInput {
+  scanBudgetLimit?: number;
   summary: LocalDeviceOutboxSummary;
 }
 
@@ -3607,6 +3644,9 @@ export function deriveLocalCollectorLifecycleState(input: LocalCollectorLifecycl
   }
   if (summary.staleLeases > 0) {
     return "stale_lease";
+  }
+  if (input.scanBudgetLimit !== undefined) {
+    return "scan_budget_blocked";
   }
   const claimableNow = Math.max(0, summary.ready - summary.retrying);
   if (summary.leased > 0 || claimableNow > 0) {

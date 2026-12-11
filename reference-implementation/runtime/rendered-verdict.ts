@@ -205,6 +205,7 @@ export type ActionRemediationKind = "local_collector_recovery";
 
 export type ActionRemediationCause =
   | "dead_letter_backlog"
+  | "scan_budget_exhausted"
   | "stale_heartbeat"
   | "stale_pending"
   | "state_read_failed"
@@ -1554,6 +1555,8 @@ function isMinorityDeadLetterStall(snapshot: ConnectionHealthSnapshot): boolean 
 
 /** Stalled-outbox reasons that describe a collector that cannot run at all. */
 const NON_DEAD_LETTER_STALL_REASONS: ReadonlySet<string> = new Set([
+  CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_SCAN_BUDGET_EXHAUSTED,
+  CONNECTION_CONDITION_REASONS.OUTBOX_SCAN_BUDGET_EXHAUSTED,
   CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_STATE_READ_FAILED,
   CONNECTION_CONDITION_REASONS.OUTBOX_STATE_READ_FAILED,
   CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_STALE_PENDING,
@@ -1762,6 +1765,12 @@ function stalledOutboxCause(snapshot: ConnectionHealthSnapshot): ActionRemediati
     return "transient_upload_failure";
   }
   if (
+    reasons.has(CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_SCAN_BUDGET_EXHAUSTED) ||
+    reasons.has(CONNECTION_CONDITION_REASONS.OUTBOX_SCAN_BUDGET_EXHAUSTED)
+  ) {
+    return "scan_budget_exhausted";
+  }
+  if (
     reasons.has(CONNECTION_CONDITION_REASONS.LOCAL_EXPORTER_STATE_READ_FAILED) ||
     reasons.has(CONNECTION_CONDITION_REASONS.OUTBOX_STATE_READ_FAILED)
   ) {
@@ -1785,6 +1794,16 @@ function stalledOutboxCause(snapshot: ConnectionHealthSnapshot): ActionRemediati
 function stalledOutboxRemediation(snapshot: ConnectionHealthSnapshot): ActionRemediation {
   const cause = stalledOutboxCause(snapshot);
   switch (cause) {
+    case "scan_budget_exhausted":
+      return {
+        cause,
+        commands: [],
+        kind: "local_collector_recovery",
+        label: "Raise the collection limit on that computer",
+        summary:
+          "Collection is paused at the limit for one run. Raise the limit on that computer before running again.",
+        target: LOCAL_COLLECTOR_REMEDIATION_TARGET,
+      };
     case "state_read_failed":
       return {
         cause,

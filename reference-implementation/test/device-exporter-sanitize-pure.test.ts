@@ -48,6 +48,12 @@ function mustExist<T>(value: T | null | undefined, description: string): T {
 // sanitizeDeviceExporterDiagnostic
 // ---------------------------------------------------------------------------
 
+test("sanitizeDeviceExporterDiagnostic preserves the fixed collector scan-budget reason", () => {
+  assert.deepEqual(sanitizeDeviceExporterDiagnostic({ kind: "scan_budget_exhausted" }), {
+    kind: "scan_budget_exhausted",
+  });
+});
+
 test("sanitizeDeviceExporterDiagnostic: sensitive keys are redacted (recursively)", () => {
   const out = asRecord(
     sanitizeDeviceExporterDiagnostic({
