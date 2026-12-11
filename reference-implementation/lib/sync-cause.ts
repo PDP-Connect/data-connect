@@ -325,9 +325,11 @@ export function recordCount(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
-/** For a stop that gave no reason at all. */
+const STOPPED_WITHOUT_KNOWN_CAUSE = "The last sync stopped. DataConnect couldn’t tell why.";
+
+/** An absent and an unrecognised reason say the same thing to the person. */
 export function unknownSyncStop(): string {
-  return "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
+  return STOPPED_WITHOUT_KNOWN_CAUSE;
 }
 
 function recordOf(value: unknown): Readonly<Record<string, unknown>> | undefined {
@@ -349,7 +351,7 @@ export function runFailureRetryability(gaps: unknown): boolean | null {
 }
 
 /** For a stop where the data source gave a reason DataConnect has no words for. The reason itself is shown in the folded details. */
-export const UNRECOGNISED_REASON_STOP = "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.";
+export const UNRECOGNISED_REASON_STOP = STOPPED_WITHOUT_KNOWN_CAUSE;
 
 /** The `recovery_hint` actions a connector's error (or the gaps passed as its error) declares, from the closed vocabulary: a bare string or `{ action }`. */
 function recoveryActionsOf(value: unknown, depth = 0): string[] {

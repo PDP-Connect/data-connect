@@ -1469,27 +1469,27 @@ test("a blocked stop with a retry armed hides only the row’s own button; the m
   for (const trigger_kind of ["scheduled", "manual"]) assert.equal(blocked(trigger_kind).action, null, trigger_kind);
 });
 
-test("a reason the source gave and DataConnect does not recognise is called that, and is labelled in the details", () => {
+test("an unrecognised stop uses the plain fallback and keeps the bounded code in technical details", () => {
   const given = { code: "some_new_source_code", retryable: false };
   const answer = sourceAnswer(failedAfterSource(given), { now: NOW });
-  assert.match(answer.sentence.text, /^The last sync stopped\. DataConnect doesn’t recognise the reason this data source gave\./);
-  assert.doesNotMatch(answer.sentence.text, /know why|some_new_source_code/);
+  assert.equal(answer.sentence.text, "The last sync stopped. DataConnect couldn’t tell why.");
+  assert.doesNotMatch(answer.sentence.text, /some_new_source_code/);
   assert.equal(unrecognisedStopReason(failedAfterSource(given)), "some_new_source_code");
   // An identifier-shaped message is still free text: it is a reason given, but never shown.
   assert.equal(unrecognisedStopReason(failedAfterSource({ message: "some_new_source_code", retryable: false })), null);
   // Free text is a reason too, so the sentence is the same, but it is never shown: only a bounded identifier is.
   const prose = { message: "the upstream said: boom-7731 for jane@example.test", retryable: false };
-  assert.match(sourceAnswer(failedAfterSource(prose), { now: NOW }).sentence.text, /recognise the reason/);
+  assert.equal(sourceAnswer(failedAfterSource(prose), { now: NOW }).sentence.text, "The last sync stopped. DataConnect couldn’t tell why.");
   assert.equal(unrecognisedStopReason(failedAfterSource(prose)), null);
   assert.equal(unrecognisedStopReason(failedAfterSource({ code: "Has Spaces And Caps", message: "x".repeat(200) })), null);
   assert.equal(unrecognisedStopReason(failedAfterSource({ code: "a".repeat(81) })), null);
   assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: given }, "Example").sentence, UNRECOGNISED_REASON_STOP);
 });
 
-test("'doesn’t know why' is for a stop with no reason at all", () => {
+test("a stop with no reason uses the same plain sentence as an unrecognised reason", () => {
   for (const connector_error of [null, undefined, {}, { code: null, message: "  " }]) {
     const answer = sourceAnswer(failedAfterSource(connector_error), { now: NOW });
-    assert.match(answer.sentence.text, /doesn’t know why/);
+    assert.equal(answer.sentence.text, "The last sync stopped. DataConnect couldn’t tell why.");
     assert.equal(unrecognisedStopReason(failedAfterSource(connector_error)), null);
   }
 });
