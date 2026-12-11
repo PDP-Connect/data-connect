@@ -117,8 +117,8 @@ export function focusedProofFaults(
 			if (!/startPeopleWorld|eachBackend|personActor|mintReadAuthority/.test(source)) {
 				faults.push(`${file}: set up two people with the shared people helpers`);
 			}
-			if (!/sameRefusal|hashPersonRows|mintReadAuthority|redDrift/.test(source)) {
-				faults.push(`${file}: assert with sameRefusal, hashPersonRows or mintReadAuthority`);
+			if (!/sameRefusal|samePublicReply|hashPersonRows|mintReadAuthority|redDrift/.test(source)) {
+				faults.push(`${file}: assert with sameRefusal, samePublicReply, hashPersonRows or mintReadAuthority`);
 			}
 			if (/backend\s*[:=]+\s*"(sqlite|postgres)"/.test(source)) {
 				faults.push(`${file}: do not pin one backend; the runner supplies both`);
