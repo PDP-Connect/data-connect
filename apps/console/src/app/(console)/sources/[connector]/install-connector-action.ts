@@ -22,10 +22,8 @@ export async function installConnectorForSourceAction(
 ): Promise<InstallConnectorForSourceResult> {
   // Loaded here, not at the top: the install prompt imports this file, and Home renders that prompt
   // through Sync now; the server modules below must not load where Home renders outside Next (tests).
-  const [{ updateConnector }, { requireDashboardAccess }] = await Promise.all([
-    import("../../lib/connector-install-client.ts"),
-    import("../../lib/dashboard-access.ts"),
-  ]);
+  const { updateConnector } = await import("../../lib/connector-install-client.ts");
+  const { requireDashboardAccess } = await import("../../lib/dashboard-access.ts");
   await requireDashboardAccess(`/data-sources/${encodeURIComponent(routeId)}`);
   const key = connectorKey.trim();
   if (!key) {

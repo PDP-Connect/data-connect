@@ -55,8 +55,9 @@ export async function runConnectorNowAction(
 ): Promise<RunNowResult> {
   // Loaded here, not at the top: Home and the source pages import this file for the button, and the
   // server-only modules below must not load wherever that button is rendered outside Next (tests).
-  const [{ CONNECTOR_NOT_INSTALLED_CODE, runNowRejectionFromError }, { runConnectionNow, runConnectorNow }, { ReferenceServerUnreachableError }] =
-    await Promise.all([import("../lib/connector-implementation.ts"), import("../lib/operator-runs.ts"), import("../lib/owner-token.ts")]);
+  const { CONNECTOR_NOT_INSTALLED_CODE, runNowRejectionFromError } = await import("../lib/connector-implementation.ts");
+  const { runConnectionNow, runConnectorNow } = await import("../lib/operator-runs.ts");
+  const { ReferenceServerUnreachableError } = await import("../lib/owner-token.ts");
   try {
     const runOptions = { force: options.force === true };
     const body = (await (connectionId

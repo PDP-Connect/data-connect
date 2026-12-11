@@ -365,6 +365,7 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-derived-index-maintenance.test.ts",
   "test/postgres-hnsw-postlisten.test.ts",
   "test/postgres-run-history-index-maintenance.test.ts",
+  "test/postgres-semantic-startup-proof.test.ts",
   // Boots the real server entry point and the storage bootstrap on an unmarked, empty database.
   "test/postgres-process-role-guard.test.ts",
   "test/postgres-orphan-blob-reclaim.test.ts",
