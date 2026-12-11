@@ -61,6 +61,7 @@ import {
   testDatabaseAdmissionRequired,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
+import { hasPostgresSemanticCKeyIndex, POSTGRES_SEMANTIC_FRESH_TABLE_SQL } from "./postgres-semantic-key-index.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { RECORD_REJECTION_GENERATION, recordRejectionReplayKey } from "./record-rejection-replay-key.ts";
 import { installPostgresRecordLiveCounts } from "./record-live-counts.ts";
@@ -4087,15 +4088,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       );
       ALTER TABLE lexical_search_meta ADD COLUMN IF NOT EXISTS indexed_through_version BIGINT;
 
-      CREATE TABLE IF NOT EXISTS semantic_search_blob (
-        connector_id TEXT NOT NULL,
-        connector_instance_id TEXT NOT NULL,
-        scope_key TEXT NOT NULL,
-        record_key TEXT NOT NULL,
-        embedding JSONB NOT NULL,
-        input_identity TEXT,
-        PRIMARY KEY(connector_instance_id, scope_key, record_key)
-      );
+      ${POSTGRES_SEMANTIC_FRESH_TABLE_SQL}
       ALTER TABLE semantic_search_blob ADD COLUMN IF NOT EXISTS input_identity TEXT;
       CREATE TABLE IF NOT EXISTS semantic_search_snapshots (
         snapshot_id TEXT PRIMARY KEY,
@@ -7724,15 +7717,17 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
       expectedFragments: ["blob_bindings USING btree (connector_instance_id, stream, record_key)"],
       name: "idx_pg_blob_bindings_record",
     });
-    // Keep the separate binary index: repair uses a binary JSON-prefix range.
-    await ensurePostgresIndexDefinition(client, {
-      createSql:
-        'CREATE INDEX IF NOT EXISTS idx_pg_semantic_search_scope_c ON semantic_search_blob(connector_instance_id, (scope_key COLLATE "C"), (record_key COLLATE "C"))',
-      expectedFragments: [
-        'semantic_search_blob USING btree (connector_instance_id, scope_key COLLATE "C", record_key COLLATE "C")',
-      ],
-      name: "idx_pg_semantic_search_scope_c",
-    });
+    // Do not resurrect the old byte-ordered index after cutover.
+    if (!(await hasPostgresSemanticCKeyIndex(client))) {
+      await ensurePostgresIndexDefinition(client, {
+        createSql:
+          'CREATE INDEX IF NOT EXISTS idx_pg_semantic_search_scope_c ON semantic_search_blob(connector_instance_id, (scope_key COLLATE "C"), (record_key COLLATE "C"))',
+        expectedFragments: [
+          'semantic_search_blob USING btree (connector_instance_id, scope_key COLLATE "C", record_key COLLATE "C")',
+        ],
+        name: "idx_pg_semantic_search_scope_c",
+      });
+    }
   });
 }
 

@@ -3,6 +3,7 @@
 
 import type { PoolClient } from "pg";
 import { getPostgresLockPool, POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK } from "./postgres-storage.ts";
+import { migratePostgresSemanticCKeys, type SemanticKeyMaintenance } from "./postgres-semantic-key-index.ts";
 
 const DERIVED_INDEX_MAINTENANCE_WINDOW_ENV = "PDPP_POSTGRES_DERIVED_INDEX_MAINTENANCE_WINDOW";
 const DERIVED_INDEX_MAINTENANCE_LOCK = [482_571, 153] as const;
@@ -50,6 +51,7 @@ export interface PostgresDerivedIndexMaintenanceReceipt {
   error?: string;
   reindexedIndexNames: string[];
   startedAt: string;
+  semanticKeyMaintenance?: SemanticKeyMaintenance;
   status:
     | "already-attempted"
     | "already-completed"
@@ -335,6 +337,12 @@ export async function runPostgresDerivedIndexMaintenance(
     }
     windowClaimed = true;
 
+    // Enable only once all writers are upgraded and a private PostgreSQL 16
+    // canary has covered concurrent semantic upserts during the build.
+    const semanticKeyMaintenance = process.env.PDPP_POSTGRES_SEMANTIC_KEY_C_CUTOVER === "1"
+      ? await migratePostgresSemanticCKeys(client)
+      : undefined;
+
     const stats = await readTableStats(client);
     const tables = stats.map((table) => ({
       ...table,
@@ -369,6 +377,7 @@ export async function runPostgresDerivedIndexMaintenance(
       completedAt: new Date().toISOString(),
       reindexedIndexNames,
       startedAt,
+      ...(semanticKeyMaintenance === undefined ? {} : { semanticKeyMaintenance }),
       status: "completed",
       tables,
       window,
@@ -408,6 +417,7 @@ export async function runPostgresDerivedIndexMaintenance(
         }
       );
     await cleanUp("RESET lock_timeout");
+    await cleanUp("RESET statement_timeout");
     if (bootstrapExclusionHeld) {
       await cleanUp("SELECT pg_advisory_unlock_shared($1, $2)", POSTGRES_BOOTSTRAP_SERIALIZATION_LOCK);
     }

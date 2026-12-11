@@ -20,7 +20,7 @@ test("the repair range includes only the exact stream even with punctuation and 
 test("point deletion steps distinct scopes, then binds both exact PK columns and keep exceptions", () => {
   assert.match(POSTGRES_SEMANTIC_EXACT_DELETE_SQL, /WITH RECURSIVE stream_scopes/);
   assert.match(POSTGRES_SEMANTIC_EXACT_DELETE_SQL, /scope_key COLLATE "C" > prior.scope_key COLLATE "C"/);
-  assert.match(POSTGRES_SEMANTIC_EXACT_DELETE_SQL, /scope_key = ANY\(ARRAY\(SELECT scope_key FROM stream_scopes\)\)/);
-  assert.match(POSTGRES_SEMANTIC_EXACT_DELETE_SQL, /record_key = ANY\(\$4::text\[\]\)/);
-  assert.match(POSTGRES_SEMANTIC_EXACT_DELETE_SQL, /scope_key <> ALL\(\$5::text\[\]\)/);
+  assert.match(POSTGRES_SEMANTIC_EXACT_DELETE_SQL, /scope_key COLLATE "C" = ANY\(ARRAY\(SELECT scope_key FROM stream_scopes\)\)/);
+  assert.match(POSTGRES_SEMANTIC_EXACT_DELETE_SQL, /record_key COLLATE "C" = ANY\(\$4::text\[\]\)/);
+  assert.match(POSTGRES_SEMANTIC_EXACT_DELETE_SQL, /scope_key COLLATE "C" <> ALL\(\$5::text\[\]\)/);
 });

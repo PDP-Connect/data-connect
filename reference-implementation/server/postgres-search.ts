@@ -12,6 +12,7 @@
  */
 
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { semanticScopeByteBounds, SEMANTIC_KEY_CONFLICT_TARGET } from "./postgres-semantic-key-index.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
   isPostgresSemanticInstanceHnswUsable,
@@ -24,6 +25,8 @@ import {
 import { sumCountRows } from "./search-index-counts.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
 
+export { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
+
 export const POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL = `WITH ann AS MATERIALIZED (
            SELECT connector_id, connector_instance_id, scope_key, record_key,
                   (embedding::vector(384) <=> $3::vector(384))::float8 AS distance
@@ -35,7 +38,7 @@ export const POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL = `WITH ann AS MATERIALIZED 
          ), scoped AS (
            SELECT connector_id, connector_instance_id, scope_key, record_key, distance
              FROM ann
-            WHERE scope_key = ANY($2::text[])
+            WHERE scope_key COLLATE "C" = ANY($2::text[])
             ORDER BY distance ASC, connector_id ASC, scope_key ASC, record_key ASC
             LIMIT $5
          )
@@ -818,12 +821,6 @@ export async function postgresLexicalSearch({
   return result.rows;
 }
 
-/** Use byte order, matching the existing repair index and the exact serialized stream prefix. */
-export function semanticScopeByteBounds(stream: string): [string, string] {
-  const prefix = `[${JSON.stringify(stream)},`;
-  return [prefix, `${prefix.slice(0, -1)}-`];
-}
-
 export const POSTGRES_SEMANTIC_EXACT_DELETE_SQL = `WITH RECURSIVE stream_scopes(scope_key) AS (
   (SELECT scope_key
      FROM semantic_search_blob
@@ -842,9 +839,9 @@ export const POSTGRES_SEMANTIC_EXACT_DELETE_SQL = `WITH RECURSIVE stream_scopes(
 )
 DELETE FROM semantic_search_blob
  WHERE connector_instance_id = $1
-   AND scope_key = ANY(ARRAY(SELECT scope_key FROM stream_scopes))
-   AND record_key = ANY($4::text[])
-   AND scope_key <> ALL($5::text[])`;
+   AND scope_key COLLATE "C" = ANY(ARRAY(SELECT scope_key FROM stream_scopes))
+   AND record_key COLLATE "C" = ANY($4::text[])
+   AND scope_key COLLATE "C" <> ALL($5::text[])`;
 
 export interface SemanticIndexCandidate {
   scope_key: string;
@@ -919,7 +916,7 @@ export async function postgresSemanticDeleteCandidatesWithClient(
     `DELETE FROM semantic_search_blob b
      USING unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[])
        AS c(scope_key, record_key, input_identity, index_version, version)
-     WHERE b.connector_instance_id = $1 AND b.scope_key = c.scope_key AND b.record_key = c.record_key
+     WHERE b.connector_instance_id = $1 AND b.scope_key COLLATE "C" = c.scope_key AND b.record_key COLLATE "C" = c.record_key
        AND b.xmin::text = c.index_version
        AND b.input_identity IS NOT DISTINCT FROM c.input_identity
        AND (SELECT r.version FROM records r
@@ -1036,7 +1033,7 @@ export async function postgresCountSemanticIndexByScope({
   const result = await postgresQuery(
     `SELECT COUNT(*) AS n
      FROM semantic_search_blob
-     WHERE connector_id = $1 AND connector_instance_id = $2 AND scope_key = $3`,
+     WHERE connector_id = $1 AND connector_instance_id = $2 AND scope_key COLLATE "C" = $3`,
     [connectorId, connectorInstanceId, scopeKey]
   );
   return Number(result.rows[0]?.n || 0);
@@ -1084,8 +1081,8 @@ export async function postgresListExistingSemanticKeysForRecords({
      FROM semantic_search_blob
      WHERE connector_id = $1
        AND connector_instance_id = $2
-       AND scope_key = ANY($3)
-       AND record_key = ANY($4)`,
+       AND scope_key COLLATE "C" = ANY($3)
+       AND record_key COLLATE "C" = ANY($4)`,
     [connectorId, connectorInstanceId, [...scopeKeys], [...recordKeys]]
   );
   return new Set(
@@ -1112,8 +1109,8 @@ export async function postgresListExistingSemanticIdentitiesForRecords({
        FROM semantic_search_blob
       WHERE connector_id = $1
         AND connector_instance_id = $2
-        AND scope_key = ANY($3)
-        AND record_key = ANY($4)`,
+        AND scope_key COLLATE "C" = ANY($3)
+        AND record_key COLLATE "C" = ANY($4)`,
     [connectorId, connectorInstanceId, [...scopeKeys], [...recordKeys]]
   );
   return new Map(
@@ -1191,7 +1188,7 @@ async function insertSemanticRows(
      SELECT rows.connector_id, rows.connector_instance_id, rows.scope_key, rows.record_key, rows.embedding::${vectorMode ? "vector" : "jsonb"}, rows.input_identity
      FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
        AS rows(connector_id, connector_instance_id, scope_key, record_key, embedding, input_identity)
-     ON CONFLICT (connector_instance_id, scope_key, record_key) DO UPDATE
+     ON CONFLICT ${SEMANTIC_KEY_CONFLICT_TARGET} DO UPDATE
        SET embedding = EXCLUDED.embedding, input_identity = EXCLUDED.input_identity
        WHERE semantic_search_blob.embedding IS DISTINCT FROM EXCLUDED.embedding
           OR semantic_search_blob.input_identity IS DISTINCT FROM EXCLUDED.input_identity`,
@@ -1275,7 +1272,7 @@ export async function postgresSemanticIndexInsertManyGuarded({
       AND r.record_key = rows.record_key
       AND r.version = rows.version
       AND r.deleted = FALSE
-     ON CONFLICT (connector_instance_id, scope_key, record_key) DO UPDATE
+     ON CONFLICT ${SEMANTIC_KEY_CONFLICT_TARGET} DO UPDATE
        SET embedding = EXCLUDED.embedding, input_identity = EXCLUDED.input_identity
        WHERE semantic_search_blob.input_identity IS DISTINCT FROM EXCLUDED.input_identity`,
     [
@@ -1341,7 +1338,7 @@ export async function postgresSemanticIndexPublishWithClient(
   const rows = semanticInsertManyRows(connectorId, connectorInstanceId, entries);
   for (const entry of retained) {
     const current = await client.query(
-      "SELECT 1 FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key = $2 AND record_key = $3 AND input_identity = $4",
+      'SELECT 1 FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" = $2 AND record_key COLLATE "C" = $3 AND input_identity = $4',
       [connectorInstanceId, entry.scopeKey, recordKey, entry.inputIdentity]
     );
     if (!current.rowCount) throw new Error("semantic retained input changed before publication");
@@ -1827,7 +1824,7 @@ async function postgresSemanticSearchVector({
       return [];
     }
     params.push(recordKeys);
-    recordClause = `AND record_key = ANY($${params.length}::text[])`;
+    recordClause = `AND record_key COLLATE "C" = ANY($${params.length}::text[])`;
   }
   const broadProductionSearch = dims === 384 && !Array.isArray(recordKeys);
   const retainedEstimate = broadProductionSearch
@@ -1859,7 +1856,7 @@ async function postgresSemanticSearchVector({
               (embedding::vector(${dims}) <=> $3::vector(${dims}))::float8 AS distance
        FROM semantic_search_blob
        WHERE connector_instance_id = $1
-         AND scope_key = ANY($2::text[])
+         AND scope_key COLLATE "C" = ANY($2::text[])
          AND vector_dims(embedding) = ${dims}
          ${recordClause}
        ORDER BY embedding::vector(${dims}) <=> $3::vector(${dims})
@@ -1941,13 +1938,13 @@ export async function postgresSemanticSearch({
       return [];
     }
     params.push(recordKeys);
-    recordClause = `AND record_key = ANY($${params.length}::text[])`;
+    recordClause = `AND record_key COLLATE "C" = ANY($${params.length}::text[])`;
   }
   const result = await postgresQuery(
     `SELECT connector_id, connector_instance_id, scope_key, record_key, embedding
      FROM semantic_search_blob
      WHERE connector_instance_id = $1
-       AND scope_key = ANY($2::text[])
+       AND scope_key COLLATE "C" = ANY($2::text[])
        ${recordClause}
      LIMIT $3`,
     params
