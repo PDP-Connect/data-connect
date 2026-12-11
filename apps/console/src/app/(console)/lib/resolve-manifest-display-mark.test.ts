@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { ConnectorIcon } from "@pdpp/brand-react";
+import { ConnectorMark } from "../components/connector-mark.tsx";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,22 +72,30 @@ test("a declared backdrop that is not a six-digit hex colour is dropped", async 
   });
 });
 
-test("without an own mark, the bundled mark for the identity is used with its own backdrop", async () => {
+test("a manifest without artwork sends a coloured letter instead of a bundled icon", async () => {
   await withDir(async (dir) => {
     const mark = await resolveManifestDisplayMark(
       { brand: { background_color: "#000001" }, connector_id: "https://registry.pdpp.dev/connectors/amazon", connector_key: "amazon" },
       dir
     );
-    assert.equal(mark.source, "bundled");
-    assert.equal(mark.icon?.backgroundColor, "#FF9900");
+    assert.equal(mark.source, undefined);
+    assert.equal(mark.icon?.backgroundColor, "#000001");
+    for (const tileSize of ["list", "subject"] as const) {
+      const html = renderToStaticMarkup(React.createElement(ConnectorMark, { connectorId: "amazon", name: "Amazon", icon: mark.icon, tileSize }));
+      assert.match(html, /background-color:#000001/);
+      assert.match(html, new RegExp(`pdpp-connector-icon--${tileSize}`));
+      assert.match(html, />A<\/span>/);
+      assert.doesNotMatch(html, SVG_TAG);
+    }
   });
 });
 
 for (const key of ["instagram", "zz-unknown", "figma", "f-igma", "GITHUB"]) {
   test(`a connector without a declared or bundled icon renders a monogram: ${key}`, async () => {
     const mark = await resolveManifestDisplayMark({ connector_id: key, connector_key: key }, null);
-    assert.deepEqual(mark, { icon: null, source: undefined });
-    const rendered = renderToStaticMarkup(React.createElement(ConnectorIcon, { icon: mark.icon, name: "Example source" }));
+    assert.deepEqual(mark, { icon: { kind: "letter-tile" }, source: undefined });
+    const rendered = renderToStaticMarkup(React.createElement(ConnectorMark, { connectorId: key, icon: mark.icon, name: "Example source" }));
+    assert.match(rendered, /background-color:#475569/);
     assert.match(rendered, MONOGRAM_CLASS);
     assert.doesNotMatch(rendered, SVG_TAG);
   });

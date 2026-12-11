@@ -3,7 +3,7 @@
 
 import { ConnectorIcon, type ConnectorIconLike } from "@pdpp/brand-react";
 import { createElement, type CSSProperties, type ReactNode } from "react";
-import { connectorMarkLetter, resolveConnectorIcon, resolveSourceIcon } from "../lib/resolve-connector-icon.ts";
+import { connectorMarkLetter, LETTER_TILE_KIND, resolveConnectorIcon, resolveSourceIcon } from "../lib/resolve-connector-icon.ts";
 
 const TEXT_SPACING_CLASSES = { after: "mr-2", around: "mx-1" } as const;
 
@@ -66,7 +66,15 @@ export function ConnectorMark({
   const className = [spacing ? TEXT_SPACING_CLASSES[spacing] : undefined, finish ? `pdpp-connector-icon--${finish}` : undefined].filter(Boolean).join(" ");
   const resolvedIcon = sourceId === undefined ? resolveConnectorIcon(connectorId, icon) : resolveSourceIcon(sourceId, icon);
   if (!resolvedIcon && fallback !== undefined) return fallback;
-  if (resolvedIcon && !resolvedIcon.backgroundColor && isSingleColorConnectorIcon(resolvedIcon)) {
+  if (!resolvedIcon || resolvedIcon.kind === LETTER_TILE_KIND) {
+    return createElement("span", {
+      "aria-hidden": true,
+      className: ["pdpp-connector-icon", className].filter(Boolean).join(" "),
+      style: { backgroundColor: resolvedIcon?.backgroundColor ?? "#475569", color: "#fff" },
+    }, createElement("span", { className: "pdpp-monogram", style: { backgroundColor: "transparent", color: "inherit" } },
+      connectorMarkLetter(name).toLocaleUpperCase()));
+  }
+  if (!resolvedIcon.backgroundColor && isSingleColorConnectorIcon(resolvedIcon)) {
     const mask = `url("data:image/svg+xml,${encodeURIComponent(resolvedIcon.svg ?? "")}")`;
     return createElement("span", {
       "aria-hidden": true,
@@ -88,6 +96,6 @@ export function ConnectorMark({
   return createElement(ConnectorIcon, {
     className: className || undefined,
     icon: resolvedIcon,
-    name: resolvedIcon ? name : connectorMarkLetter(name),
+    name,
   });
 }

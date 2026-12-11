@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ConnectorIconLike } from "@pdpp/brand-react";
-import { resolveConnectorIcon, validatedConnectorIcon } from "./resolve-connector-icon.ts";
+import { connectorLetterTile, resolveConnectorIcon, validatedConnectorIcon } from "./resolve-connector-icon.ts";
 import { resolveConnectorIconFromManifestPath } from "./resolve-connector-icon-path.ts";
 import type { ConnectorManifest } from "./rs-client.ts";
 
@@ -58,6 +58,9 @@ export async function resolveManifestDisplayMark(
   manifestsDir: string | null
 ): Promise<{ icon: ConnectorIconLike | null; source: DisplayMarkSource | undefined }> {
   const declaredBackground = manifest.brand?.background_color;
+  // A manifest that deliberately publishes no artwork supplies a letter, even if a legacy bundled icon exists.
+  const ownsArtwork = (manifest.icon?.kind === "inline_svg" && typeof manifest.icon.svg === "string" && manifest.icon.svg.trim() !== "") || Boolean(manifest.brand?.icon);
+  if (!ownsArtwork) return { icon: connectorLetterTile(declaredBackground), source: undefined };
   const inline = validatedConnectorIcon(manifest.icon, declaredBackground);
   const fromPath =
     !inline && manifestsDir && manifest.brand?.icon
