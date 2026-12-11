@@ -15,6 +15,8 @@ import { ConnectorMark } from "../connector-mark.tsx";
 import { NewRecords } from "./new-records.tsx";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-you.tsx";
+import { getWebPushConfig } from "../../lib/ref-client.ts";
+import { WebPushSettings } from "../web-push-settings.tsx";
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
@@ -72,7 +74,7 @@ export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" |
   </>;
 }
 
-function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
+function HomeNeedItemRow({ need, offerNotifications = false }: { need: HomeNeedItem; offerNotifications?: boolean }) {
   const second = need.status && need.source ? (
     <span data-source-id={need.source.connection_id} data-status-row={need.status.row}>
       <SourceStatusText status={need.status} />
@@ -103,13 +105,20 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
           retryOlderItems={action.retryOlderItems}
         />
       ) : actionLink}
+      {offerNotifications ? <Suspense fallback={null}><WaitingSyncNotificationOffer /></Suspense> : null}
     </NeedListRow>
   );
 }
 
-function homeNeedEntry(need: HomeNeedRow): NeedEntry {
+async function WaitingSyncNotificationOffer() {
+  // An optional offer can never keep Needs you from rendering.
+  const config = await getWebPushConfig().catch(() => null);
+  return config?.enabled ? <WebPushSettings config={config} subscriptions={[]} offerOnWait /> : null;
+}
+
+function homeNeedEntry(need: HomeNeedRow, offerId: string | undefined): NeedEntry {
   if (need.kind !== "group") {
-    return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} /> };
+    return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} offerNotifications={need.id === offerId} /> };
   }
   return {
     id: need.id,
@@ -119,15 +128,17 @@ function homeNeedEntry(need: HomeNeedRow): NeedEntry {
     links: need.items.map((item) => ({ name: item.name, href: item.href })),
     nameLimit: 2,
     note: need.syncNote,
-    items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} /> })),
+    items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} offerNotifications={item.id === offerId} /> })),
   };
 }
 
 export function NeedsBlock({ data }: { data: HomeData }) {
   if (!data.needsVisible) return null;
+  const firstWaiting = data.needs.flatMap((need) => need.kind === "group" ? need.items : [need])
+    .find((item) => item.kind === "waiting_sync");
 
   return (
-    <NeedsYou entries={data.needs.map(homeNeedEntry)} id="home-needs-heading" label={NEEDS_YOU}>
+    <NeedsYou entries={data.needs.map((need) => homeNeedEntry(need, firstWaiting?.id))} id="home-needs-heading" label={NEEDS_YOU}>
       {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
       {data.moreSourceNeeds ? (
         <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
