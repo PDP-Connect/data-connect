@@ -1,0 +1,63 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { appConfigPath } from "./app-config-store.ts";
+
+export const EARLY_FEATURES = ["chat", "developmentSources", "deviceSources"] as const;
+export type EarlyFeature = typeof EARLY_FEATURES[number];
+export type EarlyFlags = Record<EarlyFeature, boolean>;
+type SavedFlags = Partial<EarlyFlags>;
+
+export function earlyFlags(saved: SavedFlags, chatDefault = process.env.PDPP_ENABLE_CHAT === "1"): EarlyFlags {
+  return {chat: saved.chat ?? chatDefault, developmentSources: saved.developmentSources ?? false, deviceSources: saved.deviceSources ?? false};
+}
+
+export function parseEarlyFeatureChange(input: unknown): { feature: EarlyFeature; enabled: boolean } | null {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return null;
+  const change = input as Record<string, unknown>;
+  const feature = EARLY_FEATURES.find(name => name === change.feature);
+  if (Object.keys(change).length !== 2 || !feature || typeof change.enabled !== "boolean") return null;
+  return {feature, enabled: change.enabled};
+}
+
+export function createEarlyFeatureStore(path = join(dirname(appConfigPath()), "early-features.json")) {
+  let queue: Promise<unknown> = Promise.resolve();
+
+  async function loadSaved(): Promise<SavedFlags> {
+    let value: unknown;
+    try {
+      value = JSON.parse(await readFile(path, "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw error;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid early-feature settings");
+    const stored = value as Record<string, unknown>;
+    const saved: SavedFlags = {};
+    for (const k of EARLY_FEATURES) {
+      if (typeof stored[k] === "boolean") saved[k] = stored[k];
+    }
+    return saved;
+  }
+
+  function save(change: { feature: EarlyFeature; enabled: boolean }): Promise<EarlyFlags> {
+    const next = queue.then(async () => {
+      const previous = await loadSaved();
+      const updated = { ...previous, [change.feature]: change.enabled };
+      await mkdir(dirname(path), { recursive: true });
+      const temporary = path + "." + randomUUID() + ".tmp";
+      try {
+        await writeFile(temporary, JSON.stringify(updated) + "\n", {flag:"wx", mode:0o600});
+        await rename(temporary, path);
+      } finally {
+        await rm(temporary, {force:true});
+      }
+      return earlyFlags(updated);
+    });
+    queue = next.catch(() => undefined);
+    return next;
+  }
+  return {read: async () => earlyFlags(await loadSaved()), save};
+}
