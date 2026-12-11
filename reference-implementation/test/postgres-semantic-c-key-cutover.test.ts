@@ -107,8 +107,9 @@ test("semantic C keys: fresh bootstrap, busy legacy cutover, reboot, uniqueness 
     ] as const) {
       const explain = await plan(client, sql, [...args]);
       assert.match(explain, new RegExp(`"Index Name":"${SEMANTIC_C_KEY_INDEX}"`));
-      assert.match(explain, /"Index Cond":"[^"]*connector_instance_id/);
-      assert.match(explain, /scope_key.*COLLATE/);
+      // The columns use a non-C collation, so the byte-ordered index can serve these conditions only
+      // through their explicit C collation. EXPLAIN on PostgreSQL 18 prints them without COLLATE.
+      assert.match(explain, /"Index Cond":"[^"]*connector_instance_id[^"]*scope_key/);
     }
     assert.match(await plan(client, upsert, [key, "a-b"]),
       new RegExp(`"Conflict Arbiter Indexes":\\["${SEMANTIC_C_KEY_INDEX}"\\]`));
