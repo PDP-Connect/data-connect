@@ -517,6 +517,25 @@ async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>)
   return { document, manualStarts, resumes, text: document.body.textContent ?? "" };
 }
 
+test("the source page shows one Early sentence under the name only for a known early tier", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  for (const tier of ["supported", "preview", "development", undefined] as const) {
+    const model = {
+      ...base,
+      manifest: {
+        ...base.manifest,
+        display_name: "Example Source",
+        capabilities: { ...base.manifest.capabilities, public_listing: tier === undefined ? {} : { tier } },
+      },
+    };
+    const { document } = await renderModelPage(model);
+    const notices = [...document.querySelectorAll("header .rr-g-page__intro")]
+      .filter((node) => node.textContent?.includes("is an early data source."));
+    assert.equal(notices.length, tier === "preview" || tier === "development" ? 1 : 0);
+    if (notices[0]) assert.equal(notices[0].textContent, "Example Source is an early data source. It may stop working.");
+  }
+});
+
 // A failure back-off schedules the next automatic attempt; the server still admits a manual start, so the page keeps its Sync now.
 // Only the server's own refusal (`manual_start`, here a provider-pressure cooldown) hides it.
 function coolingModel(manual_start: RefConnectorSummary["manual_start"]) {

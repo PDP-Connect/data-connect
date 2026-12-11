@@ -119,6 +119,7 @@ import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } fr
 import { findManifestForConnectorId } from "../lib/relationships.ts";
 import { readConnectorUpdates } from "../connector-updates-read.ts";
 import { readAddSourceCatalog } from "../add/add-source-catalog-read.ts";
+import { earlyConnectorNotice } from "../../lib/source-setup-development.ts";
 import { readUpdateReadyFor } from "../update-ready-for.ts";
 import { readSourceDefinition } from "./source-definition.ts";
 import { definitionOriginNote } from "../../lib/connector-definition.ts";
@@ -1016,6 +1017,7 @@ export function ConnectorPageView({
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         sourceHeading={{ under: header.account }}
+        intro={earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier)}
         mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} tileSize="subject" />}
         state={
           <>
