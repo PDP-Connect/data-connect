@@ -5539,17 +5539,25 @@ function semanticHotWorkMemKiB(rows: number): number {
   return Math.min(Math.max(estimate, 256 * 1024), ceiling);
 }
 
+export function semanticHnswCandidateBudgetMs(rows: number, measured: number | null, floor: number): number {
+  const rate = measured !== null && Number.isFinite(measured) && measured > 0 ? Math.max(1, measured) : 400;
+  return Math.min(12 * 60 * 60 * 1_000, Math.max(floor, Math.ceil((Math.max(0, rows) / rate) * 2_000)));
+}
+
 async function ensureSemanticHotHnswIndexes(
   scope: SystemScope,
   client: PoolClient,
   log: StorageLog,
-  deadline: number
+  metadataBudgetMs: number,
+  initialRowsPerSecond: number | null
 ): Promise<void> {
   requireSystemScope(scope);
   // An explicit zero is the off setting. A positive legacy count cap no longer limits coverage.
   if (process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS?.trim() === "0" || !(await hasPgvectorExtension(client))) {
     return;
   }
+  let rowsPerSecond = initialRowsPerSecond;
+  let deadline = Date.now() + metadataBudgetMs;
   await setSemanticHnswStatementTimeout(client, deadline);
   // Candidates come from the per-stream size table, not a count over
   // semantic_search_blob: that count reads the whole vector table on every boot.
@@ -5559,7 +5567,7 @@ async function ensureSemanticHotHnswIndexes(
        FROM retained_size_stream
       GROUP BY connector_instance_id
      HAVING SUM(record_count) >= $1::bigint
-      ORDER BY SUM(record_count) DESC, connector_instance_id ASC`,
+      ORDER BY SUM(record_count) ASC, connector_instance_id ASC`,
     [semanticHotHnswMinRows()]
   );
   const names = new Map<string, number>();
@@ -5573,6 +5581,8 @@ async function ensureSemanticHotHnswIndexes(
     const instance = row.connector_instance_id;
     const indexName = semanticHotHnswIndexName(instance);
     const predicate = semanticHotHnswPredicate(instance);
+    const estimatedRows = Number(row.indexed_rows);
+    deadline = Date.now() + metadataBudgetMs;
     try {
       await setSemanticHnswStatementTimeout(client, deadline);
       const readMatching = () => client.query(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
@@ -5608,10 +5618,12 @@ async function ensureSemanticHotHnswIndexes(
       const workMem = semanticHotWorkMemKiB(Number(row.indexed_rows));
       log(`[PDPP] Semantic index maintenance: building hot-source index ${indexName} (${row.indexed_rows} rows, maintenance_work_mem=${workMem}kB)`);
       let buildError: unknown;
+      let buildElapsed = 0;
       try {
         await client.query(`SET maintenance_work_mem = '${workMem}kB'`);
         await client.query("SET max_parallel_maintenance_workers = 0");
-        await setSemanticHnswStatementTimeout(client, deadline);
+        const buildStarted = Date.now();
+        await setSemanticHnswStatementTimeout(client, buildStarted + semanticHnswCandidateBudgetMs(estimatedRows, rowsPerSecond, metadataBudgetMs));
         await client.query(
           `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(indexName)}
              ON semantic_search_blob
@@ -5619,6 +5631,7 @@ async function ensureSemanticHotHnswIndexes(
              WHERE connector_instance_id = ${sqlLiteral(instance)}
                AND vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}`
         );
+        buildElapsed = Math.max(1, Date.now() - buildStarted);
       } catch (error) {
         buildError = error;
       } finally {
@@ -5628,6 +5641,7 @@ async function ensureSemanticHotHnswIndexes(
           await client.query("RESET maintenance_work_mem");
         }
       }
+      deadline = Date.now() + metadataBudgetMs;
       await setSemanticHnswStatementTimeout(client, deadline);
       const built = await readMatching();
       if (!built.rows.some((r) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(r), predicate))) {
@@ -5637,6 +5651,14 @@ async function ensureSemanticHotHnswIndexes(
           await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(indexName)}`);
         }
         throw buildError ?? new Error(`hot-source index ${indexName} did not pass the read gate after build`);
+      }
+      if (buildElapsed > 0 && estimatedRows > 0 && Number.isFinite(estimatedRows)) {
+        const measured = estimatedRows / (buildElapsed / 1_000);
+        // Keep the slower observed rate; a tiny build must not reset the
+        // budget for a candidate large enough to spill to disk.
+        rowsPerSecond = rowsPerSecond === null ? measured : Math.min(rowsPerSecond, measured);
+        await client.query("UPDATE semantic_hnsw_index_build SET build_rows_per_second = $1 WHERE build_key = 'semantic_hnsw'", [rowsPerSecond]);
+        log(`[PDPP] Semantic index maintenance: completed ${indexName}: ~${estimatedRows} rows in ${(buildElapsed / 1_000).toFixed(1)}s (~${measured.toFixed(1)} rows/s)`);
       }
     } catch (error) {
       failures.push(error);
@@ -5722,14 +5744,15 @@ export async function runPostgresSemanticHnswMaintenance({
     }
 
     const timeoutMs = resolvePostgresSemanticHnswBuildTimeoutMs();
-    const deadline = Date.now() + timeoutMs;
     await client.query(`SET statement_timeout = ${timeoutMs}`);
     sessionSettingsApplied = true;
     await client.query(`SET lock_timeout = ${POSTGRES_SEMANTIC_HNSW_BUILD_LOCK_TIMEOUT_MS}`);
     const vectorTable = await client.query("SELECT to_regclass('semantic_search_blob') IS NOT NULL AS available");
     if (vectorTable.rows[0]?.available !== true) throw new Error("relation semantic_search_blob does not exist");
-    await ensureSemanticHotHnswIndexes(scope, client, log, deadline);
-    await retireGlobalSemanticEmbeddingHnswIndex(client, log, deadline);
+    await client.query("ALTER TABLE semantic_hnsw_index_build ADD COLUMN IF NOT EXISTS build_rows_per_second DOUBLE PRECISION");
+    const measured = await client.query<{ build_rows_per_second: number | null }>("SELECT build_rows_per_second FROM semantic_hnsw_index_build WHERE build_key = 'semantic_hnsw'");
+    await ensureSemanticHotHnswIndexes(scope, client, log, timeoutMs, measured.rows[0]?.build_rows_per_second ?? null);
+    await retireGlobalSemanticEmbeddingHnswIndex(client, log, Date.now() + timeoutMs);
     await updateSemanticHnswBuildState(client, {
       completedAt: new Date().toISOString(),
       lastError: null,
