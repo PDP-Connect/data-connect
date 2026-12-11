@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { rebuildRetainedSize } from "../server/retained-size-read-model.ts";
 import { createPeopleStore, PERSON_REMOVAL_RETENTION_SECONDS } from "../server/stores/people-store.ts";
 import { startPeopleWorld } from "./helpers/people/world.ts";
 import { managementPath, peoplePath, requestPeople } from "./helpers/people/roster-request.ts";
@@ -14,6 +15,7 @@ test("People roster contract", async (t) => {
 
   await t.test("the management roster has only the targets an admin needs", async () => {
     const { A, B } = world.people;
+    await rebuildRetainedSize();
     const person = await createPeopleStore().findBySubject(B.subject);
     assert.ok(person);
     assert.equal((await requestPeople(world.asUrl, managementPath, "")).status, 401);
@@ -27,7 +29,7 @@ test("People roster contract", async (t) => {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get("Cache-Control"), "no-store");
     const { people } = (await response.json()) as {
-      people: Array<{ id: string; current: boolean; canRestore: boolean; state: string }>;
+      people: Array<{ id: string; current: boolean; canRestore: boolean; state: string; storageMeasuredAt: string | null }>;
     };
     assert.equal(people.filter((p) => p.current).length, 1);
     assert.equal(people.find((p) => p.current)?.canRestore, false);
@@ -50,7 +52,10 @@ test("People roster contract", async (t) => {
       "signInWays",
       "state",
       "storageBytes",
+      "storageMeasuredAt",
     ]);
+    const value = member.storageMeasuredAt;
+    assert.ok(value === null || (typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value), "storageMeasuredAt must be an ISO timestamp or null");
     assert.equal(member.current, false);
     assert.equal(member.state, "paused");
     assert.equal(member.canRestore, true);
