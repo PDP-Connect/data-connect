@@ -84,24 +84,31 @@ test("schedule deletion asks before calling the existing delete action", async (
 
 test("Cancel on the delete confirmation sends nothing; only Delete schedule calls the delete action", async () => {
   // RAISE-RULES 5: a destructive action asks first, and backing out changes nothing.
-  const { ScheduleRow } = await import("./schedule-row.tsx");
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/schedules", pretendToBeVisual: true });
   const descriptors = new Map<string, PropertyDescriptor | undefined>();
-  for (const name of ["Node", "MutationObserver", "CustomEvent", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
+  const names = ["document", "window", "self", "IS_REACT_ACT_ENVIRONMENT", "Node", "Element", "HTMLElement",
+    "Event", "MouseEvent", "PointerEvent", "KeyboardEvent", "FocusEvent", "CustomEvent", "ShadowRoot",
+    "DocumentFragment", "HTMLInputElement", "HTMLButtonElement", "SVGElement", "CSS", "MutationObserver",
+    "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"];
+  for (const name of names) {
     descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
-    const value = Reflect.get(dom.window, name);
+    const value = name === "IS_REACT_ACT_ENVIRONMENT" ? true : name === "self" ? dom.window : Reflect.get(dom.window, name);
     Object.defineProperty(globalThis, name, { configurable: true, writable: true,
-      value: /^[a-z]/u.test(name) ? value.bind(dom.window) : value });
+      value: typeof value === "function" && /^[a-z]/u.test(name) ? value.bind(dom.window) : value });
   }
-  Object.assign(globalThis, {
-    document: dom.window.document,
-    Element: dom.window.Element,
-    HTMLElement: dom.window.HTMLElement,
-    IS_REACT_ACT_ENVIRONMENT: true,
-    // next/link schedules prefetch through `self.requestIdleCallback`.
-    self: dom.window,
-    window: dom.window,
-  });
+  // Base UI's DOM-dependent modules must initialize in the client harness,
+  // just as in filter-pill.test.tsx, rather than in the Node/SSR environment.
+  const { ScheduleRow } = await import("./schedule-row.tsx");
+  const pointer = (type: string, buttons: number) => {
+    const init = { bubbles: true, cancelable: true, button: 0, buttons, detail: 1 };
+    if (typeof dom.window.PointerEvent === "function") {
+      return new dom.window.PointerEvent(type, { ...init, pointerType: "mouse", width: 1, height: 1 });
+    }
+    const event = new dom.window.MouseEvent(type, init);
+    Object.defineProperty(event, "pointerType", { value: "mouse" });
+    return event;
+  };
+  const frame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
   const container = dom.window.document.getElementById("root");
   assert.ok(container);
   const root = createRoot(container);
@@ -133,12 +140,25 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     assert.ok(cadence, "the frequency menu is visible without clicking Change");
     assert.equal(cadence.getAttribute("aria-expanded"), "false");
     assert.equal(deleteCalls.length, 1, "opening the row never changes the schedule");
-    await act(async () => cadence.click());
+    await act(async () => { cadence.focus(); });
+    await act(async () => {
+      cadence.dispatchEvent(pointer("pointerdown", 1));
+      cadence.dispatchEvent(new dom.window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, buttons: 1, detail: 1 }));
+      // SelectRoot uses useClick("mousedown"), which opens on the next frame.
+      await frame();
+    });
+    assert.equal(cadence.getAttribute("aria-expanded"), "true", "the actual Select opened");
     const manual = [...dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')]
       .find((option) => option.textContent?.replace("✓", "").trim() === "Only when I press Sync now");
     assert.ok(manual, "the portalled menu offers a manual cadence");
     assert.equal(deleteCalls.length, 1, "opening the cadence menu does not change the schedule");
-    await act(async () => manual.click());
+    await act(async () => {
+      // SelectItem deliberately ignores a mouse click that did not start on it.
+      cadence.dispatchEvent(pointer("pointerup", 0));
+      manual.dispatchEvent(pointer("pointerdown", 1));
+      manual.dispatchEvent(pointer("pointerup", 0));
+      manual.dispatchEvent(pointer("click", 0));
+    });
     assert.equal(cadence.textContent?.trim(), "Only when I press Sync now",
       "the acknowledged stop remains selected with the old server summary");
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"], ["sample", "source-test-id"]]);
@@ -151,6 +171,7 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);
     }
+    dom.window.close();
   }
 });
 

@@ -292,7 +292,7 @@ function SourceRow({
     });
   }, [instance.connectionId, instance.connectorId, instance.connectorInstanceId, instance.detailHref, instance.displayName, router, runNowAction]);
   const last = instance.listSync?.at;
-  const syncAge = last && Number.isFinite(Date.parse(last)) ? <time className="rr-s-row__last-sync" data-overdue={instance.listSync?.overdue || undefined} dateTime={last}>Last synced {formatRelative(Date.parse(last), now, dates)}</time> : undefined;
+  const syncAge = last && Number.isFinite(Date.parse(last)) ? <time className="rr-s-row__last-sync" data-overdue={instance.listSync?.overdue || undefined} dateTime={last}>Last synced {formatRelative(last, now, dates)}</time> : undefined;
   const count = instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? null : countWords(instance.totalRecords, { one: "record", other: "records" }, language);
   return (
     <NeedListRow menu sourceId={instance.id}>
