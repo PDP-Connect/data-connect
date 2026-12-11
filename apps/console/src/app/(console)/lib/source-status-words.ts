@@ -163,6 +163,21 @@ function ownerAction(source: RefConnectorSummary): RefRequiredAction | null {
   return source.rendered_verdict?.required_actions.find((item) => item.audience === "owner") ?? null;
 }
 
+function pendingProviderCodeRunId(source: RefConnectorSummary): string | null {
+  const required = ownerAction(source);
+  if (source.owner_state?.resolver !== "needs_owner" || required?.surface?.kind !== "provider_interaction" ||
+      required.target?.kind !== "sync") return null;
+  const needsCode = source.connection_health.conditions?.some(condition =>
+    condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true");
+  return needsCode ? required.target.run_id : null;
+}
+
+export function activePendingCodeRunId(source: RefConnectorSummary): string | null {
+  const target = pendingProviderCodeRunId(source);
+  const running = source.last_run;
+  return target && running?.run_id === target && isActiveRunStatus(running.status) ? target : null;
+}
+
 /**
  * The server refused a manual start (`manual_start.admitted === false`: a provider-pressure cooldown, a run already
  * going, a connector it cannot run). It is that fact and no other: no stop, hint or retry schedule decides it.
@@ -393,12 +408,8 @@ function lifecycleRow(
   const activeRun = lastRun && isActiveRunStatus(lastRun.status);
   const requiredAction = ownerAction(source);
   // The server names the pending step in the health conditions (AttentionClear
-  // with reason otp_required). A code is a step for the person, not a failure.
-  const waitingForCode = resolver === "needs_owner" && requiredAction?.surface?.kind === "provider_interaction" &&
-    requiredAction.target?.kind === "sync" &&
-    Boolean(source.connection_health.conditions?.some(condition =>
-      condition.type === "AttentionClear" && condition.reason === "otp_required" && condition.status !== "true"));
-  const waitingOnActiveRun = waitingForCode && requiredAction.target?.run_id === lastRun?.run_id;
+  const waitingForCode = pendingProviderCodeRunId(source) !== null;
+  const waitingOnActiveRun = activePendingCodeRunId(source) !== null;
   if (!projection.paused && activeRun && !waitingOnActiveRun) {
     return syncingStatus(lastRun.started_at ?? null, options, Boolean(lastRun.waiting_for_save));
   }

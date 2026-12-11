@@ -35,6 +35,13 @@ export interface CurrentRunAssistance {
   timeoutLabel: string | null;
 }
 
+/** Only a current value prompt belongs in the inline code form, not a browser step or passive approval. */
+export function pendingCodeAssistance(assistance: CurrentRunAssistance | null | undefined): CurrentRunAssistance | null {
+  return assistance?.kind === "otp" && assistance.progressPosture === "blocked" &&
+    assistance.ownerAction === "provide_value" && assistance.responseContract === "response_required"
+    ? assistance : null;
+}
+
 const ASSISTANCE_TERMINAL_EVENTS = new Set([
   "run.assistance_cancelled",
   "run.assistance_escalated",
