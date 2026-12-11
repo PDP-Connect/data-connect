@@ -1093,7 +1093,13 @@ test("picker asks how long as one list, with the same four words as the console"
   assert.doesNotMatch(html, /When this access ends|Access duration|Ongoing access|No end date/);
   // The labels come from the shared approval words, in this order.
   const labels = Array.from(html.matchAll(/name="grant_duration" value="[^"]+"[^>]*\/>\s*<span class="hosted-ui-access-mode-body">\s*<span class="hosted-ui-access-mode-label"><bdi>([^<]+)<\/bdi>/g)).map((match) => match[1]);
-  assert.deepEqual(labels, Object.values(approvalDurationChoiceLabels));
+  assert.deepEqual(labels, [
+    approvalDurationChoiceLabels["24h"],
+    approvalDurationChoiceLabels["90d"],
+    approvalDurationChoiceLabels["1y"],
+    approvalDurationChoiceLabels.never,
+    approvalDurationChoiceLabels.custom,
+  ]);
   assert.deepEqual(labels, ["24 hours", "90 days", "1 year", "Until I remove it", "Pick a date"]);
   // The default is bounded, so a forgotten grant closes by itself.
   assert.match(html, /name="grant_duration" value="90d"[^>]*checked \/>/);
