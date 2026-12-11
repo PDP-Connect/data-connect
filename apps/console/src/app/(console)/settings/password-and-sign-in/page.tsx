@@ -92,7 +92,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
           </RowGroup>
         ) : null}
         {ownerSessions.enabled ? (
-          <RowGroup label="Signed-in devices">
+          <RowGroup id="signed-in-devices" label="Signed-in devices">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
           </RowGroup>
         ) : ownerSessions.isAdmin ? (
