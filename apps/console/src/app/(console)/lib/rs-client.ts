@@ -511,7 +511,7 @@ export class OwnerRecordHandleUnavailableError extends Error {
 /** The owner listing shows the connection was revoked or is no longer active: its records are gone, not unavailable. */
 export class OwnerRecordConnectionEndedError extends Error {
   constructor() {
-    super("The record's connection has ended.");
+    super("The record’s connection has ended.");
   }
 }
 

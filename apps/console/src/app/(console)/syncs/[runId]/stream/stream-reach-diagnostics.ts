@@ -51,9 +51,9 @@ export const STREAM_REACH_MESSAGE: Record<StreamReachReason, string> = {
   invalid_token: "This browser link isn't valid. Try again.",
   session_consumed: "This browser was already opened elsewhere. Try again.",
   session_expired: "This browser link expired. Try again.",
-  unknown: "Couldn't open the browser after several tries.",
+  unknown: "Couldn’t open the browser after several tries.",
   unreachable_origin:
-    "Couldn't reach DataConnect. Check your connection, then try again.",
+    "Couldn’t reach DataConnect. Check your connection, then try again.",
 };
 
 function unknownTroubleMessage(probeStatus: number | null): string {

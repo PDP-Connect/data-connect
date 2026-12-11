@@ -82,7 +82,7 @@ export async function runConnectorNowAction(
     if (err instanceof ReferenceServerUnreachableError) {
       return {
         message:
-          "Couldn't reach the reference server, so the sync was not started. Check the deployment is running, then retry.",
+          "Couldn’t reach the reference server, so the sync was not started. Check the deployment is running, then retry.",
         ok: false,
         phase: "before_server",
         reached_server: false,
@@ -96,7 +96,7 @@ export async function runConnectorNowAction(
     if (rejection.code === CONNECTOR_NOT_INSTALLED_CODE) {
       return {
         connector_id: rejection.connectorId ?? connectorId,
-        message: "This connector isn't installed on this server yet, so it can't sync.",
+        message: "This data source isn’t installed on this server yet, so it can’t sync.",
         ok: false,
         reason: "connector_not_installed",
       };
@@ -107,7 +107,7 @@ export async function runConnectorNowAction(
     if (rejection.code === "connector_install_invalid" && message.startsWith("Active connector install is invalid for ")) {
       return {
         connector_id: rejection.connectorId ?? connectorId,
-        message: "DataConnect couldn't verify the installed files.",
+        message: "DataConnect couldn’t verify the installed files.",
         ok: false,
         reason: "connector_install_invalid",
       };

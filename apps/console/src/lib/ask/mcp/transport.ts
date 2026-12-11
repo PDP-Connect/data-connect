@@ -66,7 +66,7 @@ export function createConsoleMcpTransport(
       }
       const body = (await response.json().catch(() => null)) as JsonRpcResponse | null;
       if (!(body && body.jsonrpc === "2.0")) {
-        throw new ConsoleMcpHttpError(response.status, `Chat's connection answered ${response.status}.`);
+        throw new ConsoleMcpHttpError(response.status, `Chat’s connection answered ${response.status}.`);
       }
       return body;
     },

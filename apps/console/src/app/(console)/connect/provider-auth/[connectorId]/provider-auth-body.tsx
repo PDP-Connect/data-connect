@@ -11,7 +11,7 @@ export function ProviderAuthBody({ connectorId, displayName, connectorIcon, erro
       <ExistingAccountsNote accounts={accounts} connectorKey={connectorId} />
       {kinds.length > 0 ? <p className="text-muted-foreground">It will copy: {kinds.join(", ")}.</p> : null}
       <NewServiceNote name={displayName} tier={tier} />
-      {error ? <StartFailed message={error} sentence={`${displayName} couldn't be reached. Try again.`} /> : null}
+      {error ? <StartFailed message={error} sentence={`${displayName} couldn’t be reached. Try again.`} /> : null}
       <form action={`/connect/provider-auth/${encodeURIComponent(connectorId)}/start`} method="post">
         <PendingButton tone="filled" pendingLabel="Working…">Continue to {displayName}</PendingButton>
       </form>

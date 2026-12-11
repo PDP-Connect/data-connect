@@ -174,7 +174,7 @@ export function createMcpClient(options: {
 		);
 		if (!reply) {
 			throw new McpTransportError(
-				"The server's reply was not understood.",
+				"The server’s reply was not understood.",
 				"unknown",
 			);
 		}

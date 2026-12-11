@@ -155,7 +155,7 @@ async function detectExistingSubscription(dispatch: (action: DeviceAction) => vo
   } catch {
     if (!isCancelled()) {
       dispatch({
-        status: "Could not inspect this browser's Web Push subscription.",
+        status: "Could not inspect this browser’s Web Push subscription.",
         swState: "unknown",
         type: "swState",
       });
@@ -492,7 +492,7 @@ function setupSubscriptionDetail({
   matchesThisBrowser: boolean;
 }): string {
   if (matchesThisBrowser) {
-    return "The server recognizes this browser's push subscription.";
+    return "The server recognizes this browser’s push subscription.";
   }
   if (endpoint) {
     return "The browser has a local subscription, but the server needs it re-registered.";
@@ -1109,8 +1109,8 @@ function WebPushSetupDetails({
       {endpoint && !matchesThisBrowser ? (
         <div className="mt-4 grid gap-2 border-border/60 border-t pt-3">
           {confirmingEndpoint === endpoint ? (
-            <div aria-label="Remove this browser's old subscription" className="grid gap-2" role="alertdialog">
-              <p className="rr-g-text-small text-muted-foreground">Remove this browser&apos;s old subscription?</p>
+            <div aria-label="Remove this browser’s old subscription" className="grid gap-2" role="alertdialog">
+              <p className="rr-g-text-small text-muted-foreground">Remove this browser’s old subscription?</p>
               <div className="flex gap-2">
                 <Button tone="danger" disabled={busy} onClick={() => onDisable(endpoint)} type="button">Remove subscription</Button>
                 <Button tone="outlined" onClick={onCancelRemoval} type="button">Cancel</Button>
@@ -1118,7 +1118,7 @@ function WebPushSetupDetails({
             </div>
           ) : (
             <Button tone="link" disabled={busy} onClick={onRemoveOldSubscription} type="button">
-              Remove this browser&apos;s old subscription
+              Remove this browser’s old subscription
             </Button>
           )}
         </div>

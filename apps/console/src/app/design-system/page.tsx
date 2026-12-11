@@ -105,7 +105,7 @@ function GrammarSpecimens() {
     <div style={{ display: "grid", gap: "3rem" }}>
       <Spec name="ListPage" use="A page that lists things (Data sources, Apps, Tokens, Settings). At most one head button: the add.">
         <ListPage action={<a className={buttonClass()} href="#add">Add a data source</a>} summary={`3 sources, ${needsYouOf("1")}`} technical="#technical" title="List page">
-          <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing" note="A group's one optional line under its label.">
+          <RowGroup action={<a href="#all">See all</a>} label="Rows: every trailing" note="A group’s one optional line under its label.">
             <Row href="#source" mark={<Tile letter="V" />} name="Link row with a mark" second={<StateMark tone="attention">Sign in again</StateMark>} />
             <Row href="#time" name="Link row with a time" second="Second line" time={demoAgo(2 * 3_600_000)} />
             <Row action={<Button tone="outlined">Pause</Button>} name="Row with one action" second={<StateMark tone="accent">Syncing now</StateMark>} />
@@ -154,7 +154,7 @@ function GrammarSpecimens() {
           </RowGroup>
         </TaskPage>
       </Spec>
-      <Spec name="CheckPage" use="What went wrong or how things stand (Server, What arrived). A one-sentence verdict, then a row per check; a check that is not fine carries its fix as the row's action.">
+      <Spec name="CheckPage" use="What went wrong or how things stand (Server, What arrived). A one-sentence verdict, then a row per check; a check that is not fine carries its fix as the row’s action.">
         <CheckPage technical="#technical" title="Check page" verdict={`${needsYouOf("One thing")}: the background service is stopped.`}>
           <RowGroup label="Checks">
             <Row action={<Button tone="outlined">Start it</Button>} name="Background service" second={<StateMark tone="danger">Stopped</StateMark>} />
@@ -178,7 +178,7 @@ function GrammarSpecimens() {
           <p>Only what you choose to share, with the apps you choose.</p>
         </DocumentPage>
       </Spec>
-      <Spec name="Button" use="Regular (36px) for every button; large (44px) only for a Task's one filled button and the action of a needs-you row. Tone: filled is the page's one main action; outlined for the rest; danger for removal; quiet for a toggle or Show all; link for an action inside a sentence. Width is the label's. A link drawn as a button takes buttonClass({ size, tone }).">
+      <Spec name="Button" use="Regular (36px) for every button; large (44px) only for a Task’s one filled button and the action of a needs-you row. Tone: filled is the page’s one main action; outlined for the rest; danger for removal; quiet for a toggle or Show all; link for an action inside a sentence. Width is the label’s. A link drawn as a button takes buttonClass({ size, tone }).">
         <div className="rr-g-buttons">
           <Button size="large" tone="filled">Large filled</Button>
           <Button size="large" tone="outlined">Large outlined</Button>

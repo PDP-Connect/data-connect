@@ -69,7 +69,7 @@ export function changeSentence(change: AccessChange, app: AppAccess, sources: Hi
   const knownSource = names.length ? limitedSourceList(names, 3, language) : null;
   if (OWN_SYNC_CLIENT_IDS.has(change.client_id) || app.clientIds.some((id) => OWN_SYNC_CLIENT_IDS.has(id))) {
     // An own-sync line that cannot name the source says nothing a person can use: "" means do not show it.
-    return knownSource ? `DataConnect's own sync was set up for ${knownSource}.` : "";
+    return knownSource ? `DataConnect’s own sync was set up for ${knownSource}.` : "";
   }
   if (change.change === "not_allowed") { return approvalRefused(app.name); }
   if (change.change === "removed") { return knownSource ? `You stopped ${app.name} reading ${knownSource}.` : `You removed ${app.name}’s access.`; }

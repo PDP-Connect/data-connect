@@ -46,7 +46,7 @@ const DEFAULT_MAX_TOKENS = 6144;
 export const MODELS: readonly ModelEntry[] = [
 	{
 		description:
-			"Liquid's small model for this kind of work. It picked the right tool on the first call more often than the others we tried.",
+			"Liquid’s small model for this kind of work. It picked the right tool on the first call more often than the others we tried.",
 		engineModel: "LiquidAI/LFM3-1.7B-GGUF",
 		id: "liquid-lfm3-1.7b-qad-q4_0",
 		label: "Liquid LFM3 1.7B (QAD Q4_0)",

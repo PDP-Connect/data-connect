@@ -268,7 +268,7 @@ function OwnerScopeCallout() {
       tone="warning"
     >
       <Caption as="p" className="text-callout-warning-fg/80">
-        Owner-agent credentials are owner bearers — they grant the operator's
+        Owner-agent credentials are owner bearers — they grant the operator’s
         full read access to <code className="font-mono">/v1/*</code>. Use them
         for the operator themselves, for CLI tools and scripts you wrote, and
         for trusted local agents that run on your behalf.

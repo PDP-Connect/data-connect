@@ -242,7 +242,7 @@ function ThreadBody({
 									{blocked}
 								</p>
 							) : null}
-							<p>Chats aren't saved.</p>
+							<p>Chats aren’t saved.</p>
 						</div>
 					</ThreadPrimitive.Empty>
 					<div ref={content}>
@@ -385,7 +385,7 @@ function ExchangeView({
 	const note = recencyNote(exchange);
 	const words =
 		emptyAnswer && records.length > 0
-			? `${EMPTY_ANSWER_MESSAGE} Here's what I found:`
+			? `${EMPTY_ANSWER_MESSAGE} Here’s what I found:`
 			: notice(exchange, records.length > 0);
 	return (
 		<>
@@ -395,7 +395,7 @@ function ExchangeView({
 					data-ask-memory-note=""
 					role="status"
 				>
-					Earlier messages are no longer in the model's memory.
+					Earlier messages are no longer in the model’s memory.
 				</p>
 			) : null}
 			{lead.length > 0 ? (
@@ -478,7 +478,7 @@ function notice(exchange: Exchange, foundRecords: boolean): string | null {
 			return exchange.message ?? CHAT_ACCESS_ENDED_NOTICE;
 		case "step-cap":
 			return foundRecords
-				? `${exchange.message} Here's what I found:`
+				? `${exchange.message} Here’s what I found:`
 				: (exchange.message ?? null);
 		case "error":
 			return exchange.message ?? null;

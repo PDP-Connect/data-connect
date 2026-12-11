@@ -162,7 +162,7 @@ function statusSample(row: SourceStatusRow): RefConnectorSummary {
     case 7: Object.assign(result, { terminal_setup_disposition: "verified_empty" }); break;
     case 8: Object.assign(result, {
       owner_state: { ...HEALTHY_OWNER_STATE, owner_of_state: "owner", resolver: "needs_owner" },
-      rendered_verdict: verdict("cannot_collect", "Can't collect", [requiredAction("Review this data source")]),
+      rendered_verdict: verdict("cannot_collect", "Can’t collect", [requiredAction("Review this data source")]),
     }); break;
     case 9: Object.assign(result, { owner_state: { ...HEALTHY_OWNER_STATE, owner_of_state: "owner", resolver: "setup_in_progress" } }); break;
     case 10: Object.assign(result, { status: "paused" }); break;
@@ -308,7 +308,7 @@ const GMAIL = summary({
 
 const CHATGPT = summary({
   owner_state: { ...HEALTHY_OWNER_STATE, owner_of_state: "owner", resolver: "needs_owner" },
-  rendered_verdict: verdict("cannot_collect", "Can't collect", [requiredAction("Review this data source")]),
+  rendered_verdict: verdict("cannot_collect", "Can’t collect", [requiredAction("Review this data source")]),
   connection_health: health("needs_attention", {
     next_action: {
       action_target: "open_detail",
@@ -332,7 +332,7 @@ const CHATGPT = summary({
 
 const CHASE = summary({
   owner_state: { ...HEALTHY_OWNER_STATE, owner_of_state: "owner", resolver: "needs_owner" },
-  rendered_verdict: verdict("cannot_collect", "Can't collect", [requiredAction("Update saved sign-in details")]),
+  rendered_verdict: verdict("cannot_collect", "Can’t collect", [requiredAction("Update saved sign-in details")]),
   connection_health: health("blocked", { reason_code: "reauthorize_required" }),
   connection_id: "conn_chase_01",
   connector_id: "chase",

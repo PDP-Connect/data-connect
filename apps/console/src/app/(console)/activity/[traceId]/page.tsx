@@ -326,7 +326,7 @@ export default async function TraceDetailPage({
             {appWord ? <KVRow k="App">{appWord}</KVRow> : null}
             <KVRow k={`What${pageNote}`}>{what}</KVRow>
             <KVRow k={`When${pageNote}`}>{first ? relativeTime(first.occurred_at, clock) : TIME_NOT_AVAILABLE}</KVRow>
-            {summaryRead.kind === "unreadable" ? <KVRow k="Summary">This summary couldn't be read</KVRow> : null}
+            {summaryRead.kind === "unreadable" ? <KVRow k="Summary">This summary couldn’t be read</KVRow> : null}
           </KV>
         </SheetBody>
       </Sheet>
@@ -488,7 +488,7 @@ export default async function TraceDetailPage({
                 {cliCommand}
               </pre>
             ) : (
-              <Caption>This id can't be used in a command.</Caption>
+              <Caption>This id can’t be used in a command.</Caption>
             )}
           </SheetBody>
         </Sheet>

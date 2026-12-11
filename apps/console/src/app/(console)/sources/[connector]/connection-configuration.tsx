@@ -317,7 +317,7 @@ function CurrentSettings({
           </dl>
         </div>
       ))}
-      {!revision ? <p className="pdpp-body text-muted-foreground">These are the data source's own defaults.</p> : null}
+      {!revision ? <p className="pdpp-body text-muted-foreground">These are the data source’s own defaults.</p> : null}
       <div>
         <Button tone="outlined" onClick={onEdit} type="button">
           Change settings

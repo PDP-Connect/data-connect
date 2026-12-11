@@ -130,7 +130,7 @@ export function formatNextAction(action: RefNextAction | null | undefined): Form
   }
 
   const caveat =
-    action.source === "schedule_fallback" ? "Details unavailable — open the connection to see what's needed." : null;
+    action.source === "schedule_fallback" ? "Details unavailable — open the connection to see what’s needed." : null;
 
   return {
     actionTarget: action.action_target ?? null,

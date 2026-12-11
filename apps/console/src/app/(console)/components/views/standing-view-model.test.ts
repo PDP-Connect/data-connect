@@ -216,7 +216,7 @@ function statusSource(row: number, name: string, overrides: Partial<RefConnector
           owner_of_state: "owner",
           resolver: "needs_owner",
         },
-        rendered_verdict: verdict("Can't collect", [requiredAction()]),
+        rendered_verdict: verdict("Can’t collect", [requiredAction()]),
         ...overrides,
       };
     case 9:
@@ -1185,7 +1185,7 @@ test("a failed source in Needs you says what happens next, with the same cause s
   const failed = statusSource(20, "Steam", {
     last_run: { event_count: 0, failure_reason: null, finished_at: SUCCESS, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "failed", terminal_reason: "connector_reported_failed", connector_error: unavailable } as never,
     owner_state: { ...HEALTHY_STATE, owner_of_state: "maintainer", resolver: "blocked_maintainer" },
-    rendered_verdict: verdict("Can't collect", [requiredAction({ audience: "maintainer", kind: "code_fix", surface: { kind: "maintainer" }, satisfied_when: { kind: "none" } })]),
+    rendered_verdict: verdict("Can’t collect", [requiredAction({ audience: "maintainer", kind: "code_fix", surface: { kind: "maintainer" }, satisfied_when: { kind: "none" } })]),
   });
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources: [failed] } })), language: "en-US" });
   const need = data.needs[0];

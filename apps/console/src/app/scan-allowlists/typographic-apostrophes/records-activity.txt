@@ -1,5 +1,2 @@
 # Files in records-activity that still break "typographic-apostrophes". Delete a line when its file is fixed; never add one.
-apps/console/src/app/(console)/activity/[traceId]/page.tsx
-apps/console/src/app/(console)/activity/activity-view.tsx
-apps/console/src/app/(console)/activity/day/read-sentence.ts
 apps/console/src/app/(console)/explore/compiled-console-css.harness.ts

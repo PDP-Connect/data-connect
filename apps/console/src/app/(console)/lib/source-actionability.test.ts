@@ -59,7 +59,7 @@ function verdict(overrides: Partial<RefRenderedVerdict> = {}): RefRenderedVerdic
     channel: "attention",
     detail: {},
     forward_statement: "Reconnect this account and collection resumes.",
-    pill: { label: "Can't collect", tone: "red" },
+    pill: { label: "Can’t collect", tone: "red" },
     progress: {
       gaps_drained_last_run: null,
       headline: "Needs owner action.",
@@ -525,7 +525,7 @@ test("source actionability excludes a hidden_from_sources pure recovered fragmen
     display_name: "ChatGPT (historical archive 2 of 2)",
     rendered_verdict: verdict({
       forward_statement: "Reconnect this account and collection resumes.",
-      pill: { label: "Can't collect", tone: "red" },
+      pill: { label: "Can’t collect", tone: "red" },
       required_actions: [action({ cta: "Reconnect this account", kind: "reauth" })],
     }),
     source_visibility: "hidden_from_sources",
@@ -556,7 +556,7 @@ test("source actionability still surfaces a visible needs_owner connection with 
       connection_id: "cin_live_needs_owner",
       rendered_verdict: verdict({
         forward_statement: "Reconnect this account and collection resumes.",
-        pill: { label: "Can't collect", tone: "red" },
+        pill: { label: "Can’t collect", tone: "red" },
         required_actions: [action({ cta: "Reconnect this account", kind: "reauth" })],
       }),
       source_visibility: "active",
@@ -992,7 +992,7 @@ test("recovery grouping: a connector-defect verdict with recoverable gaps stays 
       rendered_verdict: deferredRecoveryVerdict({
         channel: "advisory",
         forward_statement: "This connector needs a code fix before it can collect again.",
-        pill: { label: "Can't collect", tone: "red" },
+        pill: { label: "Can’t collect", tone: "red" },
         required_actions: [
           action({
             audience: "maintainer",

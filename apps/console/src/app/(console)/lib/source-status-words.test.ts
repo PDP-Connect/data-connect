@@ -137,7 +137,7 @@ function fixture(row: SourceStatusRow): RefConnectorSummary {
     case 5: return source({ ...base, owner_state: { ...healthyState, resolver: "needs_owner" }, terminal_setup_disposition: "unverified_missing_counts" });
     case 6: return source({ ...base, terminal_setup_disposition: "unverified_zero" });
     case 7: return source({ ...base, terminal_setup_disposition: "verified_empty" });
-    case 8: return source({ ...base, owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" }, rendered_verdict: verdict("Can't collect", [requiredAction()]) });
+    case 8: return source({ ...base, owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" }, rendered_verdict: verdict("Can’t collect", [requiredAction()]) });
     case 9: return source({ ...base, owner_state: { ...healthyState, owner_of_state: "owner", resolver: "setup_in_progress" } });
     case 10: return source({ ...base, owner_state: { ...healthyState, owner_of_state: "owner", resolver: "owner_paused" }, status: "paused" });
     case 11: return source({ ...base, last_run: { event_count: 0, failure_reason: null, finished_at: null, first_at: SUCCESS, last_at: SUCCESS, run_id: "run-test", started_at: SUCCESS, status: "started" }, owner_state: { ...healthyState, resolver: "collecting" } });
@@ -191,13 +191,13 @@ test("row 5 uses the server action or starts a sync when no server action exists
 
   const serverAction = sourceStatusWords(source({
     ...fixture(5),
-    rendered_verdict: verdict("Can't collect", [requiredAction({ cta: "Review setup" })]),
+    rendered_verdict: verdict("Can’t collect", [requiredAction({ cta: "Review setup" })]),
   }), { now: NOW });
   assert.deepEqual(serverAction.action, { kind: "review_setup", label: "Review setup", filled: true });
 
   const unavailableServerAction = sourceStatusWords(source({
     ...fixture(5),
-    rendered_verdict: verdict("Can't collect", [requiredAction({ satisfied_when: { kind: "none" } })]),
+    rendered_verdict: verdict("Can’t collect", [requiredAction({ satisfied_when: { kind: "none" } })]),
   }), { now: NOW });
   assert.deepEqual(unavailableServerAction.action, { kind: "sync_now", label: "Try again", filled: true });
 
@@ -222,7 +222,7 @@ test("a lifecycle-paused source stays out of needs-you when an owner action is s
   const result = sourceStatusWords(source({
     status: "paused",
     owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
-    rendered_verdict: verdict("Can't collect", [requiredAction({ kind: "reauth", surface: { kind: "browser_session" } })]),
+    rendered_verdict: verdict("Can’t collect", [requiredAction({ kind: "reauth", surface: { kind: "browser_session" } })]),
   }), { now: NOW });
   assert.deepEqual(result, { row: 10, words: "Paused · last synced 2 hours ago", tone: "faint", action: { kind: "resume", label: "Resume", filled: false }, needsYou: false });
 });
@@ -369,7 +369,7 @@ test("row 8 chooses words from each owner action surface and preserves its CTA",
     const cta = `Keep CTA from ${surface}`;
     const result = sourceStatusWords(source({
       owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
-      rendered_verdict: verdict("Can't collect", [requiredAction({ cta, surface: { kind: surface } })]),
+      rendered_verdict: verdict("Can’t collect", [requiredAction({ cta, surface: { kind: surface } })]),
     }), { now: NOW });
     assert.equal(result.words, expected);
     assert.deepEqual(result.action, surface === "local_device" ? null : surface === "provider_interaction" ? { kind: "sync_now", label: "Try again", filled: true } : { kind: "server_cta", label: surface === "stored_credential" ? "Update sign-in details" : cta, filled: true });
@@ -446,7 +446,7 @@ test("first matching row wins for overlapping evidence", () => {
     [source({ status: "revoked", connector_implementation: { connector_id: "sample", state: "not_installed" } }), 3],
     [source({ connector_implementation: { connector_id: "sample", state: "not_installed" }, terminal_setup_disposition: "verified_empty" }), 4],
     [source({ terminal_setup_disposition: "unverified_missing_counts", owner_state: { ...healthyState, resolver: "needs_owner" } }), 5],
-    [source({ status: "paused", owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" }, rendered_verdict: verdict("Can't collect", [requiredAction()]) }), 10],
+    [source({ status: "paused", owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" }, rendered_verdict: verdict("Can’t collect", [requiredAction()]) }), 10],
     [source({ status: "paused", source_binding_kind: "historical_archive", schedule: fixture(12).schedule, owner_state: { ...healthyState, resolver: "owner_paused" } }), 10],
     [source({ last_run: fixture(11).last_run, schedule: fixture(12).schedule, owner_state: { ...healthyState, resolver: "collecting" } }), 11],
     [source({ schedule: fixture(12).schedule, owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), 12],
@@ -555,7 +555,7 @@ test("all returned screen strings omit raw dates, ids, and internal vocabulary",
 
   const serverCtaSource = source({
     owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
-    rendered_verdict: verdict("Can't collect", [requiredAction({ cta: "Review account" })]),
+    rendered_verdict: verdict("Can’t collect", [requiredAction({ cta: "Review account" })]),
   });
   const serverCta = sourceStatusWords(serverCtaSource, { now: NOW });
   assert.equal(serverCta.row, 8);
@@ -598,7 +598,7 @@ test("a run waiting for a security code is not a failure and leads to the place 
   const waiting = source({
     owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
     connection_health: health({ conditions: [{ expires_at: null, id: "AttentionClear:otp_required", message: "Owner action is required before collection can continue.", observed_at: null, origin: "runtime", reason: "otp_required", remediation: null, sensitivity: "owner", severity: "blocked", status: "false", type: "AttentionClear" } as never] }),
-    rendered_verdict: verdict("Can't collect", [requiredAction({ cta: "Complete the requested action", kind: "add_info", surface: { kind: "provider_interaction" }, target: { kind: "sync", run_id: "run-test" }, satisfied_when: { kind: "attention_resolved" } })]),
+    rendered_verdict: verdict("Can’t collect", [requiredAction({ cta: "Complete the requested action", kind: "add_info", surface: { kind: "provider_interaction" }, target: { kind: "sync", run_id: "run-test" }, satisfied_when: { kind: "attention_resolved" } })]),
     connector_display_name: "Venmo",
   });
   const result = sourceStatusWords(waiting, { now: NOW });
@@ -617,7 +617,7 @@ const maintainerAction = requiredAction({ audience: "maintainer", kind: "code_fi
 
 test("a service that was unavailable is not a wait on the maintainers", () => {
   const unavailable = { code: "upstream_unavailable", message: "Steam answered 503", origin: null, retryable: true };
-  const base = { connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(unavailable), rendered_verdict: verdict("Can't collect", [maintainerAction]) };
+  const base = { connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(unavailable), rendered_verdict: verdict("Can’t collect", [maintainerAction]) };
   const withSchedule = sourceStatusWords(source({ ...base, schedule: automaticSchedule }), { now: NOW });
   assert.equal(withSchedule.words, "Steam was not available.");
   assert.deepEqual(withSchedule.action, { kind: "sync_now", label: "Try again", filled: true });
@@ -646,7 +646,7 @@ test("a stale schedule cannot promise a retry after the schedule read failed", (
     connector_display_name: "Steam",
     owner_state: blockedByMaintainer,
     last_run: failedRun(unavailable),
-    rendered_verdict: verdict("Can't collect", [maintainerAction]),
+    rendered_verdict: verdict("Can’t collect", [maintainerAction]),
     schedule: automaticSchedule,
   });
   assert.equal(sourceAnswer(value, { now: NOW, scheduleConfirmed: false }).sentence.text,
@@ -657,27 +657,27 @@ test("a stale schedule cannot promise a retry after the schedule read failed", (
 
 test("a rejected saved key asks for the key, never for another sync", () => {
   const rejected = { code: "invalid_credentials", message: "Steam rejected the key", origin: null, retryable: false };
-  const result = sourceStatusWords(source({ connector_display_name: "Steam", source_binding_kind: "static_secret", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW });
+  const result = sourceStatusWords(source({ connector_display_name: "Steam", source_binding_kind: "static_secret", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.words, "Steam no longer accepts the saved key.");
   assert.deepEqual(result.action, { kind: "repair_sign_in", label: "Enter the key again", filled: true });
 });
 
 test("a rejected saved username and password agrees with first sync: sign in again, not the key", () => {
   const rejected = { code: "invalid_credentials", message: "Venmo rejected the password", origin: null, retryable: false };
-  const result = sourceStatusWords(source({ connector_display_name: "Venmo", source_binding_kind: "static_secret", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW, credentialKind: "username_password" });
+  const result = sourceStatusWords(source({ connector_display_name: "Venmo", source_binding_kind: "static_secret", owner_state: blockedByMaintainer, last_run: failedRun(rejected), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW, credentialKind: "username_password" });
   assert.equal(result.words, "Venmo didn’t accept the sign-in.");
   assert.deepEqual(result.action, { kind: "repair_sign_in", label: "Sign in again", filled: true });
 });
 
 test("only a fault in DataConnect’s own program keeps the maintainers sentence", () => {
-  const result = sourceStatusWords(source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "connector_protocol_violation"), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW });
+  const result = sourceStatusWords(source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "connector_protocol_violation"), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.row, 13);
   assert.equal(result.words, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
 });
 
 test("a sign-in that expired is the person’s step even when the server blames the program", () => {
   const expired = { code: "session_expired", message: "Venmo ended the session", origin: null, retryable: false };
-  const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: failedRun(expired), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW });
+  const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: failedRun(expired), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.words, "Venmo asked for a new sign-in.");
   assert.equal(result.action?.label, "Sign in again");
 });
@@ -689,7 +689,7 @@ test("a sign-in failure still needs the owner when this computer cannot start it
     source_kind: "local_device",
     owner_state: blockedByMaintainer,
     last_run: failedRun(expired),
-    rendered_verdict: verdict("Can't collect", [maintainerAction]),
+    rendered_verdict: verdict("Can’t collect", [maintainerAction]),
   });
   const answer = sourceAnswer(device, { now: NOW });
   assert.equal(answer.row, 16);
@@ -722,24 +722,24 @@ function partialRun(known_gaps: unknown[], status = "succeeded_with_gaps") {
 const sessionGap = { kind: "skip_result", stream: "transactions", reason: "session_expired", message: "Venmo ended the session (session_expired) before transactions were read" };
 
 test("a partial sync with a known cause gives that cause and next step, as the first-sync page does", () => {
-  const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: partialRun([sessionGap]), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW });
+  const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: partialRun([sessionGap]), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.words, "Venmo asked for a new sign-in.");
   assert.equal(result.action?.label, "Sign in again");
 });
 
 test("a partial sync with no known cause gives no cause and does not say it stopped", () => {
-  const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: partialRun([{ kind: "skip_result", stream: "transactions", reason: "unknown_thing" }]), rendered_verdict: verdict("Can't collect", [maintainerAction]) }), { now: NOW });
+  const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: blockedByMaintainer, last_run: partialRun([{ kind: "skip_result", stream: "transactions", reason: "unknown_thing" }]), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.row, 13);
   assert.equal(result.words, "Synced 2 hours ago.");
 });
 
 test("a partial sync with a known cause reads it when the server says only that something stopped", () => {
-  const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: { ...healthyState, resolver: "system_degraded" }, last_run: partialRun([sessionGap]), rendered_verdict: verdict("Can't collect") }), { now: NOW });
+  const result = sourceStatusWords(source({ connector_display_name: "Venmo", owner_state: { ...healthyState, resolver: "system_degraded" }, last_run: partialRun([sessionGap]), rendered_verdict: verdict("Can’t collect") }), { now: NOW });
   assert.equal(result.words, "Venmo asked for a new sign-in.");
 });
 
 test("an enabled schedule alone does not establish that a failed sync will be retried", () => {
-  const unknown = source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "connector_protocol_violation"), rendered_verdict: verdict("Can't collect", [maintainerAction]) });
+  const unknown = source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "connector_protocol_violation"), rendered_verdict: verdict("Can’t collect", [maintainerAction]) });
   const without = sourceStateSentence({ ...unknown, schedule: null }, { now: NOW, name: "Steam" }).text;
   assert.equal(without, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
   const withSchedule = sourceStateSentence({ ...unknown, schedule: automaticSchedule }, { now: NOW, name: "Steam" }).text;
@@ -1305,7 +1305,7 @@ test("a source whose newest sync succeeded, with no kind named as not copied, sa
 
 test("no resolver, verdict and newest-succeeded combination ever shows a stop line", () => {
   const resolvers = ["healthy", "needs_owner", "blocked_maintainer", "system_degraded", "refresh_due", "not_measured", "collecting"] as const;
-  const labels = ["Healthy", "Missing data", "Missing optional data", "Some records stuck", "Needs refresh", "Can't collect", "Collected, not independently checked"] as const;
+  const labels = ["Healthy", "Missing data", "Missing optional data", "Some records stuck", "Needs refresh", "Can’t collect", "Collected, not independently checked"] as const;
   for (const resolver of resolvers) for (const label of labels) for (const status of ["succeeded", "succeeded_with_gaps"]) {
     const candidate = source({ ...fixture(19), last_run: succeededRun({ status }), owner_state: { ...healthyState, resolver }, rendered_verdict: verdict(label) });
     const text = sourceAnswer(candidate, { now: NOW }).sentence.text;
@@ -1318,7 +1318,7 @@ const JELLYFIN_FAILURE = { code: null, message: "jellyfin_auth_failed", retryabl
 const CHALLENGE_FAILURE = { message: "amazon_empty_list_page_source_auth_or_challenge", retryable: false };
 
 function failedAfterSource(connector_error: unknown, overrides: Partial<RefConnectorSummary> = {}): RefConnectorSummary {
-  return source({ ...fixture(13), last_run: failedRun(connector_error), rendered_verdict: verdict("Can't collect", [maintainerAction]), owner_state: blockedByMaintainer, ...overrides });
+  return source({ ...fixture(13), last_run: failedRun(connector_error), rendered_verdict: verdict("Can’t collect", [maintainerAction]), owner_state: blockedByMaintainer, ...overrides });
 }
 
 test("a source that reports a refused sign-in, with its own prefix on the code, shows Sign in again", () => {
@@ -1732,7 +1732,7 @@ function finishedUnderNeedsOwner(requiredActions: ReturnType<typeof requiredActi
     last_run: succeededRun(),
     last_successful_run: succeededRun(),
     owner_state: { ...healthyState, owner_of_state: "owner", resolver: "needs_owner" },
-    rendered_verdict: verdict("Can't collect", requiredActions),
+    rendered_verdict: verdict("Can’t collect", requiredActions),
     ...overrides,
   });
 }
