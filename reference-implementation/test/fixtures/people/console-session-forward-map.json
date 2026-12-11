@@ -674,6 +674,7 @@
 			"AS POST /oauth/authorize/mcp-package"
 		],
 		"console page /": [
+			"AS DELETE /_ref/web-push/subscriptions",
 			"AS GET /_ref/app-access",
 			"AS GET /_ref/app-history/last-read",
 			"AS GET /_ref/approvals",
@@ -684,11 +685,15 @@
 			"AS GET /_ref/runs/:runId",
 			"AS GET /_ref/runs/:runId/timeline",
 			"AS GET /_ref/server-address",
+			"AS GET /_ref/web-push/config",
+			"AS GET /_ref/web-push/subscriptions",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS GET /owner/sign-in-help",
 			"AS POST /_ref/runs/:runId/interaction",
+			"AS POST /_ref/web-push/subscriptions",
+			"AS POST /_ref/web-push/test",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
