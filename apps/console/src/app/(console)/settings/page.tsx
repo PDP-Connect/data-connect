@@ -26,14 +26,10 @@ import { readPersonLanguage } from "../history/server-day.ts"
 import { isInvitedPerson } from "./invited-person.ts"
 import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
+import { SCRIPT_ACCESS_LABEL } from "../deployment/tokens/script-access-label.ts"
 
 export const metadata: Metadata = {
   title: "Settings",
-}
-
-/** The server checks are for the admin; a member's page holds their own tokens, webhooks and early features. */
-function developersSecond(isAdmin: boolean): string {
-  return isAdmin ? "Tokens, webhooks, server checks and early features" : "Tokens, webhooks and early features"
 }
 
 export default async function SettingsPage({ searchParams }: { searchParams?: Promise<{ demo?: string }> }) {
@@ -61,30 +57,33 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || canManageServer}>
       <LegacyDeveloperModeLink />
-      <ListPage technical="/settings/technical" title="Settings">
-        <RowGroup label="Access and alerts">
-          {canManageServer ? (managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />) : null}
+      <ListPage title="Settings">
+        <RowGroup label="Your account">
           <Row href="/settings/password-and-sign-in" name="My sign-in" second={signInWords} />
-          {/* Pairing a desktop is an admin action, like the other server rows on this page. */}
-          {ownerSessions.enabled && canManageServer ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
+          <Row href="/settings/password-and-sign-in#signed-in-devices" name="Signed-in devices" second={signedIn ?? undefined} />
           <NotificationsRow practice={!!practice} />
+          <Row href="/privacy" name="Privacy" />
         </RowGroup>
         {canManageServer ? (
-          <RowGroup label="Updates">
-            <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
-            <Row href="/settings/data-source-updates" name="Data source updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : "All up to date"} />
-          </RowGroup>
-        ) : null}
-        {canManageServer ? (
-          <RowGroup label="Server">
+          <RowGroup label="This server" note="Only admins see this part.">
             <Row href="/settings/people" name="People" second="Who can sign in to this server" />
             <Row href="/settings/how-people-sign-in" name="How people sign in" second="Set up a sign-in service for invited people" />
+            {managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />}
             <Row href="/settings/storage" name="Storage" second="Space used by each person" />
+            <Row href="/settings/data-source-updates" name="Updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : "All up to date"} />
+            <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
+            <Row href="/settings/for-developers#early-features" name="Early features" />
+            <Row href="/settings/troubleshooting" name="Troubleshooting" second="See whether DataConnect itself is working." />
+            {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           </RowGroup>
         ) : null}
         {!ownerSessions.enabled && !canManageServer ? <TurnOnServerSignIn /> : null}
-        <RowGroup label="More">
-          <Row href="/settings/for-developers" name="For developers" second={developersSecond(canManageServer)} />
+        <RowGroup label="For developers">
+          <Row href="/server-checks/access-for-scripts-and-tools" name={SCRIPT_ACCESS_LABEL} />
+          {canManageServer ? <Row href="/server-checks/sign-in-apps-for-data-sources" name="Sign-in apps for data sources" /> : null}
+          <Row href="/webhooks" name="Webhooks" />
+          <Row href="/device-exporters" name="Collectors on your devices" />
+          <Row href="/settings/for-developers" name="More developer settings" />
         </RowGroup>
         {managedDesktopHost && inDesktopApp && canManageServer ? (
           <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">

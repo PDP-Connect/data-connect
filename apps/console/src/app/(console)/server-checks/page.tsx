@@ -31,7 +31,7 @@ interface DeploymentPageParams {
 export default async function DeploymentPage({ searchParams }: { searchParams: Promise<DeploymentPageParams> }) {
   const params = await searchParams;
   const practice = process.env.NODE_ENV !== "production" && params.demo ? buildServerPractice(params.demo) : null;
-  if (practice) return <RecordroomShellWithPalette><CheckPage technical="/server-checks/technical" title="Server checks" trail={developersTrail({ label: "Server checks" })}><ServerChecks inputs={practice.inputs} practice={practice} /></CheckPage></RecordroomShellWithPalette>;
+  if (practice) return <RecordroomShellWithPalette><CheckPage technical="/server-checks/technical" title="Troubleshooting" trail={developersTrail({ label: "Troubleshooting" })}><ServerChecks inputs={practice.inputs} practice={practice} /></CheckPage></RecordroomShellWithPalette>;
   await requireAdminConsolePage("/server-checks");
   let report: DeploymentDiagnostics | null = null;
   let unreachable = false;
@@ -48,8 +48,8 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
   if (unreachable || !report) {
     return (
       <RecordroomShellWithPalette>
-        <CheckPage technicalFold={<SupportCopy kind="load_failed" />} title="Server checks" trail={developersTrail({ label: "Server checks" })}>
-          <p>Server checks couldn’t load. <a href="/server-checks">Try again</a>.</p>
+        <CheckPage technicalFold={<SupportCopy kind="load_failed" />} title="Troubleshooting" trail={developersTrail({ label: "Troubleshooting" })}>
+          <p>Server checks couldn’t load. <a href="/settings/troubleshooting">Try again</a>.</p>
         </CheckPage>
       </RecordroomShellWithPalette>
     );
@@ -60,8 +60,8 @@ export default async function DeploymentPage({ searchParams }: { searchParams: P
       <CheckPage
         technical="/server-checks/technical"
         technicalFold={params.error ? <SupportCopy kind="load_failed" /> : null}
-        title="Server checks"
-        trail={developersTrail({ label: "Server checks" })}
+        title="Troubleshooting"
+        trail={developersTrail({ label: "Troubleshooting" })}
       >
         {params.error ? (
           <p role="status">
