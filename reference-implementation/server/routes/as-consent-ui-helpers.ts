@@ -1674,7 +1674,11 @@ const REQUEST_ALLOW_FORM_ID = "hosted-ui-request-allow";
  * `formId` is the form Allow submits: the tick is a field of that form, and the script finds Allow through it.
  */
 function renderApprovalTick(formId: string): string {
-  return `<label class="hosted-ui-source-toggle" data-approval-foot="confirmation"><input form="${formId}" type="checkbox" name="${APPROVAL_CONFIRMATION_FIELD}" value="1" required /> ${approvalConfirmation}</label>
+  // Grey tracks the tick without scripts via :has on the bar (the common ancestor of tick and Allow);
+  // the :disabled rule covers the script-set state, including a batch Allow outside the form element
+  // (form= at renderBatchConsentHtml), which form-scoped disabled styling misses. No static disabled.
+  return `<style>[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) button[form="${formId}"][data-variant="primary"],[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) #${formId} button[data-variant="primary"],[data-approval-bar] button[data-variant="primary"]:disabled{opacity:0.55}</style>` +
+  `<label class="hosted-ui-source-toggle" data-approval-foot="confirmation"><input form="${formId}" type="checkbox" name="${APPROVAL_CONFIRMATION_FIELD}" value="1" required /> ${approvalConfirmation}</label>
 <script>
 (() => {
   // The buttons come after this line in the page, so wire up once it has been read.
@@ -2589,12 +2593,6 @@ function buildSourceNarrowingControls(card: PendingConsentCard, ui: ConsentUiRen
 ${choiceMarker}${streamRows}</details>`;
 }
 
-const APPROVE_ALL_SUPPRESSION_LABELS: Record<string, string> = {
-  continuous_all_streams: "a source requests continuous access to all types of data",
-  sensitive_no_time_bound: "a sensitive source has no time bound",
-  three_or_more_sensitive_sources: "three or more sources are sensitive",
-};
-
 function buildPerSourceConfirmForm(
   requestUri: string,
   reviewRevision: string | null | undefined,
@@ -2897,17 +2895,6 @@ function renderBatchConsentHtml(
   const clientDisplay = buildConsentClientDisplay(client, ui);
   const cards = Array.isArray(pending.cards) ? pending.cards : [];
   const csrfHidden = csrfToken ? [{ name: csrfFieldName, value: csrfToken }] : [];
-  const approveAllSuppressed = pending.approveAllGate?.approve_all_suppressed === true;
-  const suppressionReasons = Array.isArray(pending.approveAllGate?.suppression_reasons)
-    ? pending.approveAllGate.suppression_reasons
-    : [];
-  const suppressionNote = approveAllSuppressed
-    ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">Per-source confirmation required</span><span class="hosted-ui-warning-body"><bdi>${ui.escapeHtml(
-        `This request is too broad for a single approve-all (${suppressionReasons
-          .map((reason) => APPROVE_ALL_SUPPRESSION_LABELS[reason] || reason)
-          .join("; ")}). Confirm each source individually below.`
-      )}</bdi></span></div>`
-    : "";
   const broadWarning = pending.softCapWarning
     ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">Broad setup</span><span class="hosted-ui-warning-body">This request is at or above the reference warning threshold.</span></div>`
     : "";
@@ -2980,7 +2967,6 @@ function renderBatchConsentHtml(
     overCapWarning,
     broadWarning,
     buildBatchRiskHeader(pending.cumulativeRisk, ui),
-    suppressionNote,
     hasReviewedDecision ? sourceCards : "",
   ]
     .filter(Boolean)
