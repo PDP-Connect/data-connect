@@ -65,7 +65,7 @@ const page = (input: Ended, options: { viewerIsRunOwner?: boolean } = {}) => sou
 const CLOSED = "DataConnect closed while this sync was running.";
 const SAVE_FAULT = "This sync stopped because of a fault in DataConnect, not in Northwind.";
 const START_FAULT = "This sync could not start because of a fault in DataConnect, not in Northwind.";
-const DOESNT_KNOW_WHY = "The last sync stopped and DataConnect doesn’t know why. Your records are kept.";
+const DOESNT_KNOW_WHY = "The last sync stopped. DataConnect couldn’t tell why.";
 const WAS_STOPPED = "This sync was stopped.";
 const YOU_STOPPED = "You stopped this sync.";
 const VERSION = "Northwind can’t sync with this version of DataConnect.";
@@ -531,7 +531,7 @@ test("the runtime’s two catch-all failure reasons have words as typed reasons,
   assert.match(relay.sentence, /fault in DataConnect, not in Northwind/);
   const generic = resolveSyncCause({ reason: "runtime_error" }, "Northwind");
   assert.equal(generic.known, true);
-  assert.match(generic.sentence, /doesn’t know why/);
+  assert.match(generic.sentence, /couldn’t tell why/);
   for (const code of ["interaction_handler_invalid_response", "runtime_error"]) {
     const spoof = resolveSyncCause({ error: `upstream said ${code}`, connector_error: { code, message: code } }, "Northwind");
     assert.equal(spoof.known, false, `${code} in a connector’s text is not DataConnect’s`);
