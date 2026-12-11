@@ -18,6 +18,7 @@ import {
   webPushUnavailableCause,
 } from "../lib/web-push-availability.ts";
 import { BoundedLoading } from "./bounded-loading.tsx";
+import { canOfferSyncNotifications, SYNC_NOTIFICATION_OFFER_KEY } from "./sync-notification-offer.ts";
 import type { PersonZone } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { deviceNameWithDates, webPushDeviceDates } from "./web-push-device-dates.ts";
@@ -139,7 +140,6 @@ async function detectExistingSubscription(dispatch: (action: DeviceAction) => vo
     if (isCancelled()) {
       return;
     }
-    dispatch({ swState: registration ? "registered" : "absent", type: "swState" });
     try {
       await registration?.update();
     } catch {
@@ -152,6 +152,7 @@ async function detectExistingSubscription(dispatch: (action: DeviceAction) => vo
     if (existing) {
       dispatch({ endpoint: existing.endpoint, status: "Web Push is enabled for this browser.", type: "subscribed" });
     }
+    dispatch({ swState: registration ? "registered" : "absent", type: "swState" });
   } catch {
     if (!isCancelled()) {
       dispatch({
@@ -632,11 +633,13 @@ export function WebPushSettings({
   config,
   subscriptions,
   plain = false,
+  offerOnWait = false,
   practice,
   deviceZone = 0,
   deviceNow,
 }: {
   plain?: boolean;
+  offerOnWait?: boolean;
   practice?: string;
   deviceZone?: PersonZone;
   deviceNow?: number;
@@ -661,6 +664,7 @@ export function WebPushSettings({
     ? (PRACTICE_CAUSES[practice] ?? null)
     : webPushUnavailableCause({ config, device: capabilities, permission });
   const [busy, setBusy] = useState(false);
+  const [offerShown, setOfferShown] = useState(false);
   const [testStatus, setTestStatus] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [confirmingEndpoint, setConfirmingEndpoint] = useState<string | null>(null);
@@ -738,9 +742,8 @@ export function WebPushSettings({
     setBusy(true);
     setTestStatus(null);
     try {
-      const registration = await navigator.serviceWorker.register("/pdpp-dashboard-sw.js");
-      dispatch({ swState: "registered", type: "swState" });
-      const result = await Notification.requestPermission();
+      // Ask in the button gesture, before any asynchronous worker registration.
+      const result = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
       dispatch({ permission: result, type: "permission" });
       if (result !== "granted") {
         dispatch({
@@ -752,6 +755,8 @@ export function WebPushSettings({
         });
         return;
       }
+      const registration = await navigator.serviceWorker.register("/pdpp-dashboard-sw.js");
+      dispatch({ swState: "registered", type: "swState" });
       const subscription =
         (await registration.pushManager.getSubscription()) ??
         (await registration.pushManager.subscribe({
@@ -895,6 +900,32 @@ export function WebPushSettings({
     ? <a className={buttonClass({ tone: "outlined" })} href={switchAddress}>Turn on alerts here</a>
     : <Button tone="outlined" disabled={busy || Boolean(practice) || !config.enabled} onClick={enable} type="button">Turn on alerts here</Button>;
   const cleanupNotice = pendingLocalCleanup ? <div role="alert"><p>Off on this browser. Could not confirm removal from the server.</p><Button tone="outlined" disabled={busy} onClick={() => disable(pendingLocalCleanup)}>Retry removal</Button></div> : null;
+
+  useEffect(() => {
+    if (!offerOnWait) return;
+    try {
+      if (!canOfferSyncNotifications({
+        checked: swState === "registered" || swState === "absent",
+        canSubscribe: config.enabled && Boolean(config.public_key) && !unavailable && !switchAddress,
+        subscribed: endpoint !== null,
+        permission,
+        offered: localStorage.getItem(SYNC_NOTIFICATION_OFFER_KEY) !== null,
+      })) return;
+      localStorage.setItem(SYNC_NOTIFICATION_OFFER_KEY, "1");
+      setOfferShown(true);
+    } catch {
+      // If remembering the choice is unavailable, do not repeatedly offer it.
+    }
+  }, [config.enabled, config.public_key, endpoint, offerOnWait, permission, swState, switchAddress, unavailable]);
+
+  if (offerOnWait) {
+    if (!offerShown || permission === "denied" || endpoint !== null || unavailable) return null;
+    return <div className="rr-g-stack">
+      <p>Want a message on this device the next time a data source needs you?</p>
+      <Button tone="outlined" disabled={busy} onClick={enable} type="button">Turn on notifications</Button>
+      {!busy && permission === "granted" ? <a href="/notifications">Finish setting up notifications</a> : null}
+    </div>;
+  }
 
   if (plain || practice) {
     const on = practice ? ["on", "devices"].includes(practice) : enabled;
