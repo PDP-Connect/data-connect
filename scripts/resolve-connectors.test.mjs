@@ -17,19 +17,19 @@ import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { describe, expect, it } from "vitest"
-import { installFromLock } from "@opendatalabs/data-connectors-tools/installer-core"
+import { installFromLock as legacyInstallFromLock } from "data-connectors-legacy-installer/installer-core"
 import {
   artifactCertificateIdentityResolver,
   authorOciLock,
   authorOciProfile,
   checkInstalledLock,
-  createReleaseAssetRetryFetch,
   installConnectorsAtomically,
-  loadIndexWithReleaseRetry,
   ociCertificateIdentityResolver,
   LOCKED_ARTIFACT_SOURCE,
+  PRE_DECLARATION_OCI_CONNECTORS,
   resolveIndexUrl,
   recoverInterruptedInstall,
+  usesEarlierInstallerCore,
 } from "./resolve-connectors.js"
 
 const require = createRequire(import.meta.url)
@@ -37,6 +37,9 @@ const installerCorePath =
   require.resolve("@opendatalabs/data-connectors-tools/installer-core")
 const { readTarGzEntries } = await import(
   pathToFileURL(join(dirname(installerCorePath), "tar-stream.mjs")).href
+)
+const { buildSourceDeclaration, serializeSourceDeclaration } = await import(
+  pathToFileURL(join(dirname(installerCorePath), "source-declaration.mjs")).href
 )
 
 const lock = JSON.parse(readFileSync("connectors/lock.json", "utf8"))
@@ -49,7 +52,11 @@ const legacyArtifacts = lock.connectors.filter(connector =>
 // This is the reviewed data-connectors main commit containing the duplicate
 // normalized-member guard. Keep the ancestry check local and deterministic;
 // acceptance must not turn into a live git or network lookup.
-const DATA_CONNECTORS_MAIN_ANCESTOR = "6c71697a1523926fe8d475cd243a8219ea21aa5b"
+const DATA_CONNECTORS_MAIN_ANCESTOR = "708a6cc17d6821fad222a652084f2bc270c40052"
+// Last commit whose installer core still reads the 12 retired tarball entries
+// and the one OCI release that predates signed source declarations.
+const EARLIER_INSTALLER_CORE_ANCESTOR =
+  "e1e497f3bca842c0489c472c1ca286630eef5078"
 
 describe("connector artifact signer identities", () => {
   it("trusts only the six exact legacy artifact URLs retained by the lock", () => {
@@ -76,110 +83,6 @@ describe("connector artifact signer identities", () => {
 
     for (const artifactUrl of hostileUrls) {
       expect(artifactCertificateIdentityResolver({ artifactUrl })).toBeNull()
-    }
-  })
-})
-
-describe("GitHub release asset retry", () => {
-  const ORIGINAL =
-    "https://github.com/PDP-Connect/data-connectors/releases/download/x/a.tgz"
-  const SIGNED = "https://release-assets.githubusercontent.com/blob?jwt=signed"
-  // `Response` refuses a status outside 200-599, and the asset host sends 618.
-  const answer = (status, url, statusText = "") => ({
-    status,
-    statusText,
-    url,
-    ok: status >= 200 && status < 300,
-    body: { cancel: async () => {} },
-  })
-  const harness = answers => {
-    const requested = []
-    const retried = []
-    const fetchImpl = async url => {
-      requested.push(String(url))
-      return answers.shift()
-    }
-    const fetch = createReleaseAssetRetryFetch({
-      fetchImpl,
-      sleep: async () => {},
-      onRetry: info => retried.push(info),
-    })
-    return { fetch, requested, retried }
-  }
-
-  it("re-requests the original github.com URL after the asset host reports an expired link", async () => {
-    const { fetch, requested, retried } = harness([
-      answer(618, SIGNED, "jwt:expired"),
-      answer(618, SIGNED, "jwt:expired"),
-      answer(200, SIGNED),
-    ])
-    const response = await fetch(ORIGINAL)
-    expect(response.status).toBe(200)
-    expect(requested).toEqual([ORIGINAL, ORIGINAL, ORIGINAL])
-    expect(retried.map(r => r.status)).toEqual([618, 618])
-  })
-
-  it("returns the last answer after the attempt limit", async () => {
-    const { fetch, requested } = harness([
-      answer(618, SIGNED),
-      answer(618, SIGNED),
-      answer(618, SIGNED),
-    ])
-    expect((await fetch(ORIGINAL)).status).toBe(618)
-    expect(requested).toHaveLength(3)
-  })
-
-  it("recovers when the release index initially returns 618", async () => {
-    let calls = 0
-    const result = await loadIndexWithReleaseRetry({
-      indexUrl: ORIGINAL,
-      allowUnsignedRemote: true,
-      fetchImpl: async () => {
-        calls += 1
-        if (calls === 1) return answer(618, SIGNED)
-        return { ...answer(200, SIGNED), arrayBuffer: async () => Buffer.from('{"connectors":[]}') }
-      },
-      retryOptions: { sleep: async () => {} },
-    })
-    expect(result.doc.connectors).toEqual([])
-    expect(calls).toBe(2)
-  })
-
-  it("passes an asset-host 404 through after one request", async () => {
-    const { fetch, requested } = harness([answer(404, SIGNED)])
-    expect((await fetch(ORIGINAL)).status).toBe(404)
-    expect(requested).toHaveLength(1)
-  })
-
-  it("does not retry a 404 from github.com, a 5xx, or another host", async () => {
-    for (const [url, response] of [
-      [ORIGINAL, answer(404, ORIGINAL)],
-      [ORIGINAL, answer(503, SIGNED)],
-      [ORIGINAL, answer(429, SIGNED)],
-      ["https://example.com/a.tgz", answer(618, "https://example.com/a.tgz")],
-    ]) {
-      const { fetch, requested } = harness([response])
-      await fetch(url)
-      expect(requested).toHaveLength(1)
-    }
-  })
-
-  it("is what an atomic install hands the installer unless a caller overrides it", async () => {
-    const seen = []
-    const install = async options => {
-      seen.push(options.fetchImpl)
-      return { connectorCount: 0, filesWritten: 0 }
-    }
-    const root = mkdtempSync(join(tmpdir(), "release-retry-"))
-    try {
-      await installConnectorsAtomically({
-        lock: { lockVersion: "1.0", connectors: [] },
-        installRoot: join(root, "connectors"),
-        install,
-      }).catch(() => {})
-      expect(typeof seen[0]).toBe("function")
-    } finally {
-      rmSync(root, { recursive: true, force: true })
     }
   })
 })
@@ -309,6 +212,32 @@ describe("resolved connector-installer archive acceptance", () => {
     expect(lockCommit).toBe(DATA_CONNECTORS_MAIN_ANCESTOR)
   })
 
+  it("pins the earlier installer core to one commit in package.json and the lockfile", () => {
+    const dependency = "data-connectors-legacy-installer"
+    const packageCommit =
+      npmPackage.devDependencies[dependency]?.match(/#([0-9a-f]{40})$/)?.[1]
+    const lockCommit = npmLock.packages[`node_modules/${dependency}`]?.resolved?.match(
+      /#([0-9a-f]{40})$/
+    )?.[1]
+    expect(packageCommit).toBe(EARLIER_INSTALLER_CORE_ANCESTOR)
+    expect(lockCommit).toBe(EARLIER_INSTALLER_CORE_ANCESTOR)
+  })
+
+  it("keeps one current-core pin across the root, reference implementation and collector packages", () => {
+    const dependency = "@opendatalabs/data-connectors-tools"
+    const read = path => JSON.parse(readFileSync(path, "utf8"))
+    const specs = [
+      npmPackage.devDependencies[dependency],
+      read("reference-implementation/package.json").dependencies?.[dependency] ??
+        read("reference-implementation/package.json").devDependencies?.[dependency],
+      read("packages/local-collector/package.json").dependencies?.[dependency] ??
+        read("packages/local-collector/package.json").devDependencies?.[dependency],
+    ]
+    for (const spec of specs) {
+      expect(spec).toMatch(new RegExp(`#${DATA_CONNECTORS_MAIN_ANCESTOR}$`))
+    }
+  })
+
   it("refuses two differing collection-profile.mjs archive members through the resolved reader", async () => {
     await temporary(async root => {
       const archive = archiveMembers(root, "duplicate-entrypoint", [
@@ -368,7 +297,7 @@ describe("resolved connector-installer archive acceptance", () => {
       }
       const installRoot = join(root, "installed")
 
-      await installFromLock({
+      await legacyInstallFromLock({
         lock: { connectors: [entry] },
         source: { mode: "local", rootDir: root, doc: {} },
         installRoot,
@@ -400,17 +329,36 @@ describe("resolved connector-installer archive acceptance", () => {
 // Reproduce PR A's OCI wire fixture. The core still parses manifests, checks
 // digests, extracts archives and assembles the cosign bundle. Only registry I/O
 // and Fulcio/Rekor are replaced; the test verifier checks a real EC signature.
-function fixture(root) {
-  const key = "ynab",
-    connectorId = `${key}-pdpp`,
+function fixture(root, { key = "ynab", withDeclaration = true } = {}) {
+  const connectorId = `${key}-pdpp`,
     version = "0.3.0"
   const profile = json({
     connector_key: key,
     connector_id: `https://github.com/PDP-Connect/data-connectors/connector/${key}`,
     version,
     protocol_version: "1.0",
-    display_name: "YNAB",
+    display_name: key,
+    source: {
+      id: `https://registry.pdpp.dev/sources/${key}`,
+      display: { name: key },
+    },
+    streams: [
+      {
+        name: "budgets",
+        primary_key: ["id"],
+        semantics: "mutable_state",
+        selection: { fields: true, resources: true },
+        schema: {
+          type: "object",
+          properties: { id: { type: "string" } },
+          required: ["id"],
+        },
+      },
+    ],
   })
+  const declaration = serializeSourceDeclaration(
+    buildSourceDeclaration([JSON.parse(profile)])
+  )
   const code = Buffer.from("export const collect = () => {};\n")
   const provenance = json({ connector_key: key, version })
   const files = {
@@ -422,7 +370,7 @@ function fixture(root) {
   const entry = {
     connectorId,
     connectorKey: key,
-    company: "YNAB",
+    company: key,
     version,
     resolvedFrom: version,
     artifactKind: "pdpp-collection-profile",
@@ -443,6 +391,9 @@ function fixture(root) {
     ...JSON.parse(profile),
     config_version: "1.0",
     profile_digest: digest(profile),
+    ...(withDeclaration
+      ? { source_declaration_digest: digest(declaration) }
+      : {}),
     entrypoint: "code/collection-profile.mjs",
   })
   const manifest = json({
@@ -460,6 +411,14 @@ function fixture(root) {
         "application/vnd.pdpp.connector.licenses.v1.tar+gzip"
       ),
       layer(provenance, "application/vnd.pdpp.connector.provenance.v1+json"),
+      ...(withDeclaration
+        ? [
+            layer(
+              declaration,
+              "application/vnd.pdpp.connector.source-declaration.v1+json"
+            ),
+          ]
+        : []),
     ],
   })
   const manifestDigest = digest(manifest)
@@ -894,6 +853,186 @@ describe("OCI consumer acceptance", () => {
           ociCertificateIdentityResolver({ registry: "ghcr.io", repository })
         ).toBeNull()
       }
+    }))
+
+  it("B-T10 the earlier core installs exactly the 13 connectors resolve-connectors.js names", () => {
+    const named = [
+      "chatgpt-playwright",
+      "claude-export-playwright",
+      "github-playwright",
+      "heb-playwright",
+      "instagram-ads-playwright",
+      "instagram-playwright",
+      "linkedin-playwright",
+      "oura-playwright",
+      "shop-playwright",
+      "spotify-playwright",
+      "wholefoods-playwright",
+      "youtube-playwright",
+      "github-pdpp",
+    ].sort()
+    const routed = lock.connectors
+      .filter(usesEarlierInstallerCore)
+      .map(connector => connector.connectorId)
+      .sort()
+    expect(routed).toEqual(named)
+    // The comment above PRE_DECLARATION_OCI_CONNECTORS is the one list of them.
+    const source = readFileSync("scripts/resolve-connectors.js", "utf8")
+    for (const id of named) expect(source).toContain(id)
+  })
+
+  it("B-T9 a mixed lock installs through the default install: tarball by the earlier core, declaration-bearing OCI by the current core, declaration-less listed OCI by the earlier core; an unlisted declaration-less OCI is refused", async () =>
+    temporary(async root => {
+      // `ynab` stands for a lock-delivered connector that has no generated
+      // local-collector pin: it must install and resolve the same way.
+      const pins = readFileSync(
+        "packages/local-collector/src/generated/collection-profile-pins.generated.ts",
+        "utf8"
+      )
+      expect(pins).not.toContain('"connectorKey": "ynab"')
+      const signed = fixture(join(root, "signed"), { key: "ynab" })
+      const listed = fixture(join(root, "listed"), {
+        key: "github",
+        withDeclaration: false,
+      })
+      expect(PRE_DECLARATION_OCI_CONNECTORS.has(listed.oci.connectorId)).toBe(
+        true
+      )
+
+      const tarballUrl = legacyArtifacts[0].artifactUrl
+      const bundleUrl = `${tarballUrl}.sigstore.json`
+      const manifest = json({
+        connector_id: "acme-tarball",
+        version: "1.0.0",
+        name: "Acme",
+      })
+      const script = Buffer.from("export const run = () => {};\n")
+      const tar = archive(join(root, "tarball"), "legacy", {
+        "manifest.json": manifest,
+        "script.js": script,
+      })
+      const tarballEntry = {
+        connectorId: "acme-tarball",
+        company: "acme",
+        version: "1.0.0",
+        resolvedFrom: "1.0.0",
+        sourceFiles: {
+          metadata: "acme/acme-tarball.json",
+          script: "acme/acme-tarball.js",
+        },
+        artifactUrl: tarballUrl,
+        artifactSha256: digest(tar),
+        artifactSignature: {
+          type: "sigstoreBundle",
+          bundlePath: "acme-tarball.tgz.sigstore.json",
+          bundleUrl,
+        },
+        manifestSha256: digest(manifest),
+        scriptSha256: digest(script),
+      }
+
+      const verified = []
+      const options = {
+        fetchImpl: async url => {
+          if (url === tarballUrl)
+            return new Response(tar, { status: 200 })
+          if (url === bundleUrl)
+            return new Response(JSON.stringify({ bundle: "legacy" }), {
+              status: 200,
+            })
+          const repository = new URL(url).pathname
+          const owner = [signed, listed].find(f =>
+            repository.startsWith(`/v2/${f.oci.oci.repository}/`)
+          )
+          if (!owner) throw new Error(`Unexpected request: ${url}`)
+          return owner.options.fetchImpl(url)
+        },
+        sigstoreVerifier: async (bundle, bytes, policy) => {
+          if (bundle.bundle === "legacy") {
+            expect(bytes).toEqual(tar)
+            verified.push("tarball")
+            return
+          }
+          let failure
+          for (const f of [signed, listed]) {
+            try {
+              await f.options.sigstoreVerifier(bundle, bytes, policy)
+              verified.push(f.oci.connectorId)
+              return
+            } catch (error) {
+              failure = error
+            }
+          }
+          throw failure
+        },
+      }
+      const lock = {
+        lockVersion: "2.0",
+        dependencies: {
+          "acme-tarball": "1.0.0",
+          [signed.oci.connectorId]: "0.3.0",
+          [listed.oci.connectorId]: "0.3.0",
+        },
+        connectors: [tarballEntry, signed.oci, listed.oci],
+      }
+      const installRoot = join(root, "installed")
+
+      const result = await installConnectorsAtomically({
+        lock,
+        installRoot,
+        ...options,
+      })
+
+      // Summed across both cores: 3 connectors, 2 tarball files + 4 files for
+      // the declaration-less release + 5 for the signed one.
+      expect(result.connectorCount).toBe(3)
+      const paths = tree(installRoot).map(([path]) => path)
+      expect(paths).toEqual([
+        "acme/acme-tarball.js",
+        "acme/acme-tarball.json",
+        "collection-profiles/github-pdpp/dist/collection-profile.mjs",
+        "collection-profiles/github-pdpp/licenses/LICENSE",
+        "collection-profiles/github-pdpp/profile/collection-profile.json",
+        "collection-profiles/github-pdpp/provenance.json",
+        "collection-profiles/ynab-pdpp/dist/collection-profile.mjs",
+        "collection-profiles/ynab-pdpp/licenses/LICENSE",
+        "collection-profiles/ynab-pdpp/profile/collection-profile.json",
+        "collection-profiles/ynab-pdpp/provenance.json",
+        // Only the signed release carries a source declaration.
+        "collection-profiles/ynab-pdpp/source-declaration.json",
+        "lock.json",
+      ])
+      expect(result.filesWritten).toBe(11)
+      expect(verified.sort()).toEqual(
+        ["github-pdpp", "tarball", "ynab-pdpp"].sort()
+      )
+      expect(
+        checkInstalledLock({
+          lock,
+          dependencies: { connectors: lock.dependencies },
+          installRoot,
+        }).ok
+      ).toBe(true)
+
+      // The same declaration-less release under an id the stopgap does not
+      // list is refused by the current core, and nothing is published.
+      const unlisted = fixture(join(root, "unlisted"), {
+        key: "gitlab",
+        withDeclaration: false,
+      })
+      const before = tree(installRoot)
+      await expect(
+        installConnectorsAtomically({
+          lock: {
+            lockVersion: "2.0",
+            dependencies: { [unlisted.oci.connectorId]: "0.3.0" },
+            connectors: [unlisted.oci],
+          },
+          installRoot,
+          ...unlisted.options,
+        })
+      ).rejects.toThrow(/no signed source declaration layer or referrer/)
+      expect(tree(installRoot)).toEqual(before)
     }))
 
   it("B-T8 generate-platform-registry output is unchanged by a mixed v2 lock", async () =>

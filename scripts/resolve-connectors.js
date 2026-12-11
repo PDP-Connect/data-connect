@@ -17,17 +17,29 @@ import {
 import { basename, dirname, join, relative, resolve, sep } from "path"
 import { fileURLToPath } from "url"
 import {
-  DEFAULT_CONNECTOR_INDEX_URL,
   DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY,
   fetchResolvedArtifact,
-  generateLock,
   installFromLock,
-  loadConnectorIndex,
   readJson,
-  satisfies,
   sha256Buffer,
   verifyInstalled,
 } from "@opendatalabs/data-connectors-tools/installer-core"
+// STOPGAP, removed when the legacy tarball connectors move to Collection
+// Profiles (tracked in #633). The current installer core installs only signed
+// OCI Collection Profiles that carry a signed source declaration. The bundled tarball
+// connectors, and the one OCI release published before source declarations
+// existed (see PRE_DECLARATION_OCI_CONNECTORS), still need the earlier core,
+// which is pinned under its own name so it cannot be mistaken for the current
+// one.
+import {
+  DEFAULT_CONNECTOR_INDEX_URL,
+  fetchResolvedArtifact as legacyFetchResolvedArtifact,
+  generateLock,
+  installFromLock as legacyInstallFromLock,
+  loadConnectorIndex,
+  satisfies,
+  verifyInstalled as legacyVerifyInstalled,
+} from "data-connectors-legacy-installer/installer-core"
 import { isMainModule } from "./is-main-module.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -55,58 +67,98 @@ const NON_CONNECTOR_FILES = new Set([
   "types",
 ])
 
+// What the earlier installer core reads in place of a connector index.
 export const LOCKED_ARTIFACT_SOURCE = Object.freeze({
   mode: "locked",
   doc: Object.freeze({}),
 })
 
-const RELEASE_ASSET_HOST = "release-assets.githubusercontent.com"
-const RELEASE_FETCH_ATTEMPTS = 3
-const RELEASE_FETCH_RETRY_DELAY_MS = 1000
+// STOPGAP. The earlier installer core installs exactly 13 lock entries, and
+// this is the one place that names them. A guard test in
+// resolve-connectors.test.mjs fails if connectors/lock.json and this list
+// disagree.
+//
+//   held back by                       connectors                    released by
+//   not an OCI artifact (tarball)      chatgpt-playwright,           #633
+//                                      claude-export-playwright,
+//                                      github-playwright,
+//                                      heb-playwright,
+//                                      instagram-ads-playwright,
+//                                      instagram-playwright,
+//                                      linkedin-playwright,
+//                                      oura-playwright,
+//                                      shop-playwright,
+//                                      spotify-playwright,
+//                                      wholefoods-playwright,
+//                                      youtube-playwright
+//   no signed source declaration       github-pdpp                   #634
+//
+// The tarballs are picked out by `!entry.oci`. github-pdpp has to be named:
+// nothing a lock entry or the catalog carries says its release lacks a signed
+// source declaration. A lock entry holds the OCI digests and checksums, and a
+// catalog release holds a digest and a version; the declaration is a layer of
+// the artifact itself, and the catalog has no github entry at all. Reading it
+// would need a registry fetch per entry on every install and `--check`, or a
+// new lock field. Delete the id here when #634 re-pins github-pdpp to a release
+// that carries a declaration.
+export const PRE_DECLARATION_OCI_CONNECTORS = Object.freeze(
+  new Set(["github-pdpp"])
+)
 
-// A GitHub release URL answers with a 302 to a signed link on
-// release-assets.githubusercontent.com that is valid for five minutes. That
-// host sometimes refuses a link it just issued (status 618, "jwt:expired").
-// The installer treats only 429 and 5xx as retryable, so one such answer ends
-// the install. Asking github.com again returns a fresh signed link, so retry
-// the ORIGINAL url, never the redirect target. Any other host, and any answer
-// other than 618 from the release-asset host is returned unchanged.
-export function createReleaseAssetRetryFetch({
-  fetchImpl = fetch,
-  attempts = RELEASE_FETCH_ATTEMPTS,
-  delayMs = RELEASE_FETCH_RETRY_DELAY_MS,
-  sleep = ms => new Promise(done => setTimeout(done, ms)),
-  onRetry = ({ url, status }) =>
-    console.warn(`[resolve-connectors] retrying ${url} after HTTP ${status}`),
-} = {}) {
-  return async (url, options) => {
-    const requested = new URL(url instanceof Request ? url.url : String(url))
-    const isGithubRelease =
-      requested.hostname === "github.com" &&
-      requested.pathname.includes("/releases/download/")
-    for (let attempt = 1; ; attempt += 1) {
-      const response = await fetchImpl(url, options)
-      if (!isGithubRelease || response.status !== 618 || attempt >= attempts)
-        return response
-      let finalHost = null
-      try {
-        finalHost = new URL(response.url).hostname
-      } catch {}
-      if (finalHost !== RELEASE_ASSET_HOST) return response
-      try {
-        await response.body?.cancel()
-      } catch {}
-      await onRetry({ url: String(requested), status: response.status, attempt })
-      await sleep(delayMs * attempt)
-    }
+export const usesEarlierInstallerCore = entry =>
+  !entry.oci || PRE_DECLARATION_OCI_CONNECTORS.has(entry.connectorId)
+
+function splitLockByInstallerCore(lock) {
+  const earlier = lock.connectors.filter(usesEarlierInstallerCore)
+  const current = lock.connectors.filter(
+    entry => !usesEarlierInstallerCore(entry)
+  )
+  return {
+    earlier: { ...lock, connectors: earlier },
+    current: { ...lock, connectors: current },
   }
 }
 
-export function loadIndexWithReleaseRetry({ fetchImpl = fetch, ...options }) {
-  return loadConnectorIndex({
-    ...options,
-    fetchImpl: createReleaseAssetRetryFetch({ fetchImpl }),
-  })
+// Install each entry with the core that accepts it. The two cores write
+// disjoint paths (`<company>/...` and `collection-profiles/<id>/...`).
+export async function installLockedConnectors({ lock, source, ...options }) {
+  const { earlier, current } = splitLockByInstallerCore(lock)
+  const results = []
+  if (earlier.connectors.length > 0) {
+    results.push(
+      await legacyInstallFromLock({ lock: earlier, source, ...options })
+    )
+  }
+  if (current.connectors.length > 0) {
+    // The current core takes no connector index; `source` stays null.
+    results.push(
+      await installFromLock({ lock: current, source: null, ...options })
+    )
+  }
+  return {
+    connectorCount: results.reduce((n, r) => n + r.connectorCount, 0),
+    filesWritten: results.reduce((n, r) => n + r.filesWritten, 0),
+  }
+}
+
+async function verifyLockedConnectors({ lock, source, ...options }) {
+  const { earlier, current } = splitLockByInstallerCore(lock)
+  const results = []
+  if (earlier.connectors.length > 0) {
+    results.push(
+      await legacyVerifyInstalled({ lock: earlier, source, ...options })
+    )
+  }
+  if (current.connectors.length > 0) {
+    results.push(
+      await verifyInstalled({ lock: current, source: null, ...options })
+    )
+  }
+  return {
+    ok: results.every(r => r.ok),
+    missing: results.flatMap(r => r.missing),
+    mismatched: results.flatMap(r => r.mismatched),
+  }
 }
 
 // Absent an explicit `--index-url`, stay pinned to whatever the existing lock
@@ -329,7 +381,7 @@ export async function installConnectorsAtomically({
   lock,
   source = LOCKED_ARTIFACT_SOURCE,
   installRoot,
-  install = installFromLock,
+  install = installLockedConnectors,
   ...options
 }) {
   recoverInterruptedInstall(installRoot)
@@ -369,7 +421,6 @@ export async function installConnectorsAtomically({
       layout: "source",
       artifactCertificateIdentityResolver,
       ociCertificateIdentityResolver,
-      fetchImpl: createReleaseAssetRetryFetch(),
       ...options,
     })
     assertInstalled(checkInstalledLock({ lock, installRoot: staged }))
@@ -482,11 +533,18 @@ export async function authorOciProfile(
       repository: `pdp-connect/connector/${connectorKey}`,
     },
   }
-  const artifact = await fetchResolvedArtifact(
-    LOCKED_ARTIFACT_SOURCE,
-    candidate,
-    { allowTagResolution: true, ociCertificateIdentityResolver, ...options }
-  )
+  const fetchOptions = {
+    allowTagResolution: true,
+    ociCertificateIdentityResolver,
+    ...options,
+  }
+  const artifact = PRE_DECLARATION_OCI_CONNECTORS.has(connectorId)
+    ? await legacyFetchResolvedArtifact(
+        LOCKED_ARTIFACT_SOURCE,
+        candidate,
+        fetchOptions
+      )
+    : await fetchResolvedArtifact(null, candidate, fetchOptions)
   const { registry, repository, digest, configDigest } = artifact.oci
   return {
     ...candidate,
@@ -627,7 +685,7 @@ async function main() {
     )
     return
   }
-  const source = await loadIndexWithReleaseRetry({
+  const source = await loadConnectorIndex({
     fromLocal,
     indexUrl: resolveIndexUrl({
       checkMode,
@@ -680,7 +738,7 @@ async function main() {
     }
     if (
       !reportInstalledCheck(
-        await verifyInstalled({
+        await verifyLockedConnectors({
           lock,
           source,
           installRoot: CONNECTORS_DIR,

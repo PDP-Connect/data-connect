@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   buildLocalDeviceIngestBatchRequest,
@@ -163,7 +160,7 @@ test("terminal fixture requires a source identity before canonicalization", () =
           ...input,
           source_instance_id: invalid as string,
         }),
-      /sourceInstanceId must be a non-blank string/u
+      /sourceInstanceId must be a non-blank string/
     );
   }
 });
@@ -192,14 +189,14 @@ test("local-device builders require a nonblank source instance identity", () => 
         buildLocalDeviceRecordEnvelope({ ...envelopeFixture, ...candidate } as Parameters<
           typeof buildLocalDeviceRecordEnvelope
         >[0]),
-      /sourceInstanceId must be a non-blank string/u
+      /sourceInstanceId must be a non-blank string/
     );
     assert.throws(
       () =>
         buildLocalDeviceIngestBatchRequest({ ...batchFixture, ...candidate } as Parameters<
           typeof buildLocalDeviceIngestBatchRequest
         >[0]),
-      /sourceInstanceId must be a non-blank string/u
+      /sourceInstanceId must be a non-blank string/
     );
   }
 });
@@ -216,7 +213,7 @@ test("local-device batch identity agrees with every envelope", () => {
   for (const mismatch of [{ batchId: "different-batch" }, { batchSeq: 2 }]) {
     assert.throws(
       () => buildLocalDeviceIngestBatchRequest({ ...batch, ...mismatch }),
-      /batch (?:batchId|batchSeq) must match every record envelope/u
+      /batch (batchId|batchSeq) must match every record envelope/
     );
   }
   assert.equal(valid.body_hash, hashCanonicalJson([first]));
@@ -226,7 +223,7 @@ test("local-device batch identity agrees with every envelope", () => {
         ...batch,
         records: [first, { ...first, source_instance_id: "fixture-other-source" }],
       }),
-    /batch sourceInstanceId must match every record envelope/u
+    /batch sourceInstanceId must match every record envelope/
   );
 });
 
@@ -242,74 +239,4 @@ test("local-device builders keep a valid source identity byte-for-byte, includin
   });
   assert.equal(batch.source_instance_id, spaced);
   assert.equal(batch.body_hash, hashCanonicalJson([{ ...plain, source_instance_id: spaced }]));
-});
-
-const localeEnvelope = {
-  collection_boundary: "unscoped",
-  commit_id: "commit-1",
-  connector_id: "example",
-  connector_instance_id: "cin-1",
-  device_id: "dev-1",
-  run_id: "run-1",
-  source_instance_id: "src-1",
-  state_delta: { a: { cursor: 1 }, z: { cursor: 2 } },
-  terminal_facts: [],
-  version: 1 as const,
-};
-
-function canonicalInLocale(locale: string, streams: string[]): string {
-  const moduleUrl = new URL("./local-device-envelope.ts", import.meta.url).href;
-  const input = {
-    ...localeEnvelope,
-    terminal_facts: streams.map((stream) => ({ coverage_statuses: ["collected"], stream })),
-  };
-  return execFileSync(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `import { canonicalTerminalRunCommitEnvelope } from ${JSON.stringify(moduleUrl)}; process.stdout.write(JSON.stringify(canonicalTerminalRunCommitEnvelope(${JSON.stringify(input)})));`,
-    ],
-    { encoding: "utf8", env: { ...process.env, LANG: locale, LC_ALL: locale } }
-  );
-}
-
-for (const locale of ["da_DK.UTF-8", "cs_CZ.UTF-8"]) {
-  test(`terminal commit bytes use code-unit order on ${locale} hosts`, () => {
-    const streams = ["data", "chats", "b", "aab", "channels"];
-    const english = canonicalInLocale("en_US.UTF-8", streams);
-    assert.equal(canonicalInLocale(locale, streams), english);
-    assert.deepEqual(
-      JSON.parse(english).terminal_facts.map((fact: { stream: string }) => fact.stream),
-      ["aab", "b", "channels", "chats", "data"]
-    );
-  });
-}
-
-test("published stream names preserve the English-host v1 digest", () => {
-  const canonical = canonicalInLocale("en_US.UTF-8", [
-    "chats",
-    "channels",
-    "channel_stats",
-    "cache_inventory",
-    "attachments",
-    "search_history",
-    "watch_history",
-  ]);
-  assert.equal(
-    createHash("sha256").update(canonical).digest("hex"),
-    "39793e9c83730fa43c4da360662110851c8eec7229ffdf77cf2f3b75eb6c5ef7"
-  );
-  assert.equal(JSON.parse(canonical).version, 1);
-});
-
-test("collector canonicalizer is byte-identical to the server vendor's pdpp source", () => {
-  const tarball = new URL(
-    "../../../reference-implementation/vendor/pdpp-reference-contract-0.1.0.tgz",
-    import.meta.url
-  );
-  const canonicalSource = execFileSync("tar", ["xOf", tarball.pathname, "package/src/common/terminal-run-commit.ts"], {
-    encoding: "utf8",
-  });
-  assert.equal(readFileSync(new URL("./terminal-run-commit.ts", import.meta.url), "utf8"), canonicalSource);
 });

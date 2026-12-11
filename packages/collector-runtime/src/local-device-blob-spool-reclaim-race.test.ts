@@ -27,8 +27,13 @@ import { existsSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import type { CollectorOutboxPolicy, DrainBlobUploadFn } from "./collector-runner.ts";
-import { DEFAULT_COLLECTOR_OUTBOX_POLICY, drainCollectorOutbox } from "./collector-runner.ts";
+
+import {
+  type CollectorOutboxPolicy,
+  DEFAULT_COLLECTOR_OUTBOX_POLICY,
+  type DrainBlobUploadFn,
+  drainCollectorOutbox,
+} from "./collector-runner.ts";
 import { captureBlobArtifact } from "./local-device-blob-capture.ts";
 import { assertSpoolReferenceAuthorityIsComplete, LocalDeviceBlobSpool } from "./local-device-blob-spool.ts";
 import { LocalDeviceOutbox } from "./local-device-outbox.ts";
@@ -88,7 +93,7 @@ function makeHarness(): Harness {
 
 function capture(h: Harness, body: Buffer, recordKey: string) {
   return captureBlobArtifact({
-    connectorId: "claude_code",
+    connectorId: "claude-code",
     content: [body],
     mimeType: "text/plain",
     outbox: h.outbox,
@@ -157,7 +162,7 @@ describe("spool reclamation is disabled because it races capture", () => {
     const delivered = await drainCollectorOutbox({
       blobUpload: acceptUpload,
       client: inertClient,
-      connectorId: "claude_code",
+      connectorId: "claude-code",
       holderId: "holder-1",
       outbox: h.outbox,
       policy,
@@ -217,7 +222,7 @@ describe("spool reclamation is disabled because it races capture", () => {
     const delivered = await drainCollectorOutbox({
       blobUpload: acceptUpload,
       client: inertClient,
-      connectorId: "claude_code",
+      connectorId: "claude-code",
       holderId: "holder-1",
       outbox: h.outbox,
       policy,
@@ -239,7 +244,7 @@ describe("spool reclamation is disabled because it races capture", () => {
         drainCollectorOutbox({
           blobUpload: () => Promise.reject(new Error("network down")),
           client: inertClient,
-          connectorId: "claude_code",
+          connectorId: "claude-code",
           holderId: "holder-1",
           outbox: h.outbox,
           policy,
@@ -267,7 +272,7 @@ describe("spool reclamation is disabled because it races capture", () => {
     const result = await drainCollectorOutbox({
       blobUpload: acceptUpload,
       client: inertClient,
-      connectorId: "claude_code",
+      connectorId: "claude-code",
       holderId: "holder-1",
       outbox: h.outbox,
       policy,
@@ -294,7 +299,7 @@ describe("spool reclamation is disabled because it races capture", () => {
             reclaimUnreferencedUnsafe: (input: unknown) => Promise<unknown>;
           }
         ).reclaimUnreferencedUnsafe({ outstandingDigests: new Set<string>() }),
-      /acknowledgeUnsafe/u,
+      /acknowledgeUnsafe/,
       "no caller reaches this sweep without naming the hazard"
     );
     h.outbox.close();
@@ -306,7 +311,7 @@ describe("spool reference authority", () => {
     // The shape `resolveCollectorQueuePath` produces: one directory, one file
     // per connection, and a spool beside them serving all of them.
     const dir = "/state/pdpp/collectors";
-    const sharing = [`${dir}/claude_code.src-1.sqlite`, `${dir}/claude_code.src-2.sqlite`];
+    const sharing = [`${dir}/claude-code.src-1.sqlite`, `${dir}/claude-code.src-2.sqlite`];
 
     assert.throws(
       () =>
@@ -314,14 +319,14 @@ describe("spool reference authority", () => {
           consultedQueuePaths: [sharing[0] as string],
           sharingQueuePaths: sharing,
         }),
-      /incomplete/u,
+      /incomplete/,
       "one drain's outbox is not the reference authority for a shared spool"
     );
   });
 
   it("accepts a reference set covering every queue that shares the spool", () => {
     const dir = "/state/pdpp/collectors";
-    const sharing = [`${dir}/claude_code.src-1.sqlite`, `${dir}/claude_code.src-2.sqlite`];
+    const sharing = [`${dir}/claude-code.src-1.sqlite`, `${dir}/claude-code.src-2.sqlite`];
 
     assert.doesNotThrow(() =>
       assertSpoolReferenceAuthorityIsComplete({

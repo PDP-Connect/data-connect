@@ -3,8 +3,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { CollectorBuildInfo } from "./collector-build-info.ts";
-import { buildAgentVersion, COLLECTOR_BUILD_INFO, COLLECTOR_BUILD_SOURCE_SENTINEL } from "./collector-build-info.ts";
+
+import {
+  buildAgentVersion,
+  COLLECTOR_BUILD_INFO,
+  COLLECTOR_BUILD_SOURCE_SENTINEL,
+  type CollectorBuildInfo,
+} from "./collector-build-info.ts";
 
 /**
  * The committed source module is the dev/`tsx`/test identity. It must report the
@@ -38,7 +43,7 @@ test("buildAgentVersion composes version+revision", () => {
  */
 test("the default agent version is redaction-safe and well-formed", () => {
   const value = buildAgentVersion();
-  assert.match(value, /^[^+]+\+(?:[0-9a-f]{7,40}|source)$/u);
+  assert.match(value, /^[^+]+\+([0-9a-f]{7,40}|source)$/);
   assert.ok(!value.includes("/"), "must not carry a path separator");
   assert.ok(!value.includes("\\"), "must not carry a path separator");
   assert.ok(!value.toLowerCase().includes("token"), "must not carry a token");

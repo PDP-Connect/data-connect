@@ -185,7 +185,7 @@ export function noStoredCredentialReason(connectorName: string, missing: readonl
 
 // ─── Built-in strategy: environment variables ──────────────────────────
 
-const SECRET_NAME = /PASSWORD|SECRET|TOKEN/iu;
+const SECRET_NAME = /PASSWORD|SECRET|TOKEN/i;
 
 interface CredentialProperty {
   description: string;

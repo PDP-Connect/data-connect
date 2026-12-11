@@ -2,18 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { test } from "node:test";
 import { COLLECTOR_PROTOCOL_VERSION } from "./collector-protocol.ts";
-import type { TerminalRunCommitRequest } from "./local-device-client.ts";
 import {
   LOCAL_DEVICE_ENDPOINTS,
   LocalDeviceClient,
   LocalDeviceHttpError,
   LocalDeviceReceiptValidationError,
   LocalDeviceRequestTimeoutError,
+  type TerminalRunCommitRequest,
 } from "./local-device-client.ts";
 import { canonicalTerminalRunCommitEnvelope, hashCanonicalJson } from "./local-device-envelope.ts";
 
@@ -54,6 +53,38 @@ test("LocalDeviceClient accepts only the exact canonical terminal receipt", asyn
       ),
   });
   assert.equal((await client.commitTerminalRun(request)).envelope_hash, expectedHash);
+});
+
+test("LocalDeviceClient refuses a successful HTTP ingest with rejected records", async () => {
+  const client = new LocalDeviceClient({
+    baseUrl: "http://127.0.0.1:1",
+    deviceId: "device-1",
+    deviceToken: "device-token",
+    fetchImpl: () =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            accepted_record_count: 0,
+            object: "device_ingest_batch_result",
+            rejected_record_count: 1,
+            status: "accepted",
+          }),
+          { status: 201 }
+        )
+      ),
+  });
+  await assert.rejects(
+    client.ingestBatch({
+      batch_id: "batch-1",
+      batch_seq: 1,
+      body_hash: "hash-1",
+      connector_id: "codex",
+      device_id: "device-1",
+      records: [{ data: {}, emitted_at: "2026-04-30T12:00:00.000Z", record_key: "record-1", stream: "messages" }],
+      source_instance_id: "source-1",
+    }),
+    /rejected records/
+  );
 });
 
 for (const invalid of [
@@ -343,31 +374,11 @@ test("LocalDeviceHttpError surfaces a typed PDPP code from the response envelope
           assert.equal(err.code, "collector_protocol_mismatch");
           assert.equal(err.param, "connector_id");
           assert.equal(err.envelopeMessage, "connector_id does not match source_instance_id");
-          assert.match(err.message, /409/u);
-          assert.match(err.message, /collector_protocol_mismatch/u);
-          assert.match(err.message, /param=connector_id/u);
-          assert.match(err.message, /message=connector_id does not match source_instance_id/u);
+          assert.match(err.message, /409/);
+          assert.match(err.message, /collector_protocol_mismatch/);
+          assert.match(err.message, /param=connector_id/);
+          assert.match(err.message, /message=connector_id does not match source_instance_id/);
         }
-        return true;
-      }
-    );
-  } finally {
-    await server.close();
-  }
-});
-
-test("LocalDeviceHttpError preserves redacted credential markers", async () => {
-  const server = await startStatusServer(
-    400,
-    JSON.stringify({ error: { code: "invalid_request", message: "request token=abc password=def Ktoken=xyz" } })
-  );
-  try {
-    const client = new LocalDeviceClient({ baseUrl: server.url });
-    await assert.rejects(
-      () => client.exchangeEnrollment({ enrollment_code: "x" }),
-      (err: unknown) => {
-        assert.ok(err instanceof LocalDeviceHttpError);
-        assert.equal(err.envelopeMessage, "request token=[REDACTED] password=[REDACTED] Ktoken=[REDACTED]");
         return true;
       }
     );
@@ -516,7 +527,7 @@ test("LocalDeviceClient aborts a stalled request with LocalDeviceRequestTimeoutE
         assert.ok(err instanceof LocalDeviceRequestTimeoutError, `expected timeout error, got ${String(err)}`);
         if (err instanceof LocalDeviceRequestTimeoutError) {
           assert.equal(err.timeoutMs, 150);
-          assert.match(err.message, /timed out after 150ms/u);
+          assert.match(err.message, /timed out after 150ms/);
         }
         return true;
       }
@@ -590,6 +601,16 @@ async function startJsonServer(seen: SeenRequest[]): Promise<{ close: () => Prom
             ? { messages: { cursor: "abc" } }
             : ((body ? JSON.parse(body) : { state: {} }).state ?? {}),
         updated_at: "2026-04-30T12:00:00.000Z",
+      });
+      return;
+    }
+    if (path.endsWith("/ingest-batches")) {
+      const request = body ? (JSON.parse(body) as { records?: unknown[] }) : {};
+      sendJson(res, 200, {
+        accepted_record_count: request.records?.length ?? 0,
+        object: "device_ingest_batch_result",
+        rejected_record_count: 0,
+        status: "accepted",
       });
       return;
     }

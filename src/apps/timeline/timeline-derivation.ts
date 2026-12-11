@@ -187,7 +187,7 @@ export function filterTimeline(
 function getTimestampCandidates(stream: TimelineStream): TimestampCandidate[] {
   const fields = new Map(stream.fields.map(field => [field.name, field]))
   const candidates = new Map<string, TimestampCandidate>()
-  const addCandidate = (name: string, field?: TimelineField, declaredTimestamp = false) => {
+  const addCandidate = (name: string, field?: TimelineField) => {
     if (candidates.has(name)) {
       return
     }
@@ -198,7 +198,6 @@ function getTimestampCandidates(stream: TimelineStream): TimestampCandidate[] {
     candidates.set(name, {
       name,
       acceptsEpoch:
-        declaredTimestamp ||
         hasDateFormat ||
         knownTimestampFields.has(normalizedName) ||
         normalizedName.includes("timestamp") ||
@@ -207,7 +206,7 @@ function getTimestampCandidates(stream: TimelineStream): TimestampCandidate[] {
   }
 
   for (const fieldName of stream.timestampFields) {
-    addCandidate(fieldName, fields.get(fieldName), true)
+    addCandidate(fieldName, fields.get(fieldName))
   }
   for (const field of stream.fields) {
     if (field.format === "date" || field.format === "date-time") {
@@ -254,7 +253,7 @@ function parseTimestamp(
   const dateOnlyMatch = value.match(dateOnlyPattern)
   if (dateOnlyMatch) {
     const [, year, month, day] = dateOnlyMatch
-    const milliseconds = Date.parse(`${year}-${month}-${day}T00:00:00Z`)
+    const milliseconds = utcCalendarDay(year, month, day)
     return isValidCalendarDay(year, month, day, milliseconds)
       ? milliseconds
       : null
@@ -348,11 +347,17 @@ function isDateLikeFieldName(name: string): boolean {
   )
 }
 
+// Date.UTC treats years 0–99 as 1900–1999. This input already has a four-digit year.
+function utcCalendarDay(year: string, month: string, day: string): number {
+  const date = new Date(0)
+  return date.setUTCFullYear(Number(year), Number(month) - 1, Number(day))
+}
+
 function isValidCalendarDay(
   year: string,
   month: string,
   day: string,
-  milliseconds = Date.parse(`${year}-${month}-${day}T00:00:00Z`)
+  milliseconds = utcCalendarDay(year, month, day)
 ): boolean {
   if (!isValidTimestamp(milliseconds)) {
     return false

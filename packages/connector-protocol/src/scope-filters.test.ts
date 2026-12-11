@@ -99,15 +99,14 @@ test("makeEmitGate fails closed on invalid timestamps and bounds", () => {
   assert.equal(invalidUntilGate("events", { id: "valid", occurred_at: "2026-05-02T00:00:00Z" }), false);
   assert.equal(emitted, 0);
 
-  const countEmit = () => {
-    emitted += 1;
-  };
   for (const time_range of [
     { since: "2026-05-02T12:00:00Z", until: "2026-05-02T12:00:00Z" },
     { since: "2026-05-02T13:00:00Z", until: "2026-05-02T12:00:00Z" },
   ]) {
     const emptyRangeGate = makeEmitGate(
-      countEmit,
+      () => {
+        emitted += 1;
+      },
       { time_range },
       {
         consentTimeField: "occurred_at",

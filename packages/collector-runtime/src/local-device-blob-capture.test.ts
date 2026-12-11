@@ -4,8 +4,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import type { CaptureBlobArtifactInput } from "./local-device-blob-capture.ts";
-import { captureBlobArtifact, isBlobUploadPayload } from "./local-device-blob-capture.ts";
+import {
+  type CaptureBlobArtifactInput,
+  captureBlobArtifact,
+  isBlobUploadPayload,
+} from "./local-device-blob-capture.ts";
 import { hashCanonicalJson } from "./local-device-envelope.ts";
 import { LocalDeviceOutbox } from "./local-device-outbox.ts";
 
@@ -81,7 +84,7 @@ test("same digest with contradictory size or MIME cannot mutate the existing row
     { ...input, mimeType: "text/plain" },
   ]) {
     // biome-ignore lint/performance/noAwaitInLoops: each case inspects the shared outbox after its own rejection.
-    await assert.rejects(captureBlobArtifact(contradictory), /local outbox id collision with different payload/u);
+    await assert.rejects(captureBlobArtifact(contradictory), /local outbox id collision with different payload/);
     assert.deepEqual(outbox.list(), original);
   }
 });
@@ -96,7 +99,7 @@ test("a rejected spool write never queues an upload", async (t) => {
   } satisfies Pick<CaptureSpool, "put">;
   await assert.rejects(
     captureBlobArtifact({ ...fixture(outbox), spool: spool as unknown as CaptureSpool }),
-    /synthetic spool failure/u
+    /synthetic spool failure/
   );
   assert.deepEqual(outbox.list(), []);
 });
@@ -114,7 +117,7 @@ test("capture rejects a legacy field path before spooling or queue admission", a
   const input = fixture(outbox);
   const spoolWrites = t.mock.method(input.spool, "put");
 
-  await assert.rejects(captureBlobArtifact({ ...input, jsonPath: "legacy.field" }), /RFC 6901 JSON pointer/u);
+  await assert.rejects(captureBlobArtifact({ ...input, jsonPath: "legacy.field" }), /RFC 6901 JSON pointer/);
   assert.equal(spoolWrites.mock.callCount(), 0);
   assert.deepEqual(outbox.list(), []);
 });
