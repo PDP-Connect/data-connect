@@ -415,8 +415,10 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
         for (const { name, bytes, shown } of storageFixtures) {
           assert.equal(people.find((person) => person.name === name)?.storageBytes, bytes);
           const row = rows.find((row) => row.textContent?.includes(name));
-          assert.ok([...row?.querySelectorAll("p") ?? []].some((cell) => cell.textContent?.endsWith(shown)),
-            `${name} shows their own last measured figure, ${shown}`);
+          const measured = [...row?.querySelectorAll("p") ?? []].find((cell) =>
+            cell.textContent?.replace(/\s/gu, " ").includes(`${shown} · measured `)
+          );
+          assert.ok(measured, `${name} shows their own last measured figure, ${shown}, with its date`);
         }
       } finally {
         view.window.close();

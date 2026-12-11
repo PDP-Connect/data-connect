@@ -135,24 +135,24 @@ test("a member keeps Access for scripts and tools, without the link to the serve
 
 test("a member’s Settings has no Data source updates row and a For developers line that promises no server checks", async () => {
   const member = await settings(false)
-  assert.doesNotMatch(member, /Data source updates/)
+  assert.doesNotMatch(member, /href="\/settings\/data-source-updates"/u)
   assert.match(member, /For developers/)
-  assert.match(member, /Tokens, webhooks and early features/)
-  assert.doesNotMatch(member, /server checks/)
+  assert.match(member, /More developer settings/)
+  assert.doesNotMatch(member, /Troubleshooting/)
   const adminHtml = await settings(true)
-  assert.match(adminHtml, /Data source updates/)
-  assert.match(adminHtml, /Tokens, webhooks, server checks and early features/)
+  assert.match(adminHtml, /href="\/settings\/data-source-updates"/u)
+  assert.match(adminHtml, /Troubleshooting/)
 })
 
 test("the For developers page gives a member their own tokens, webhooks and devices, and no server-wide rows", async () => {
   const { default: Page } = await import("./for-developers/page.tsx")
   const member = await as(false, async () => renderToStaticMarkup(await Page()))
-  assert.doesNotMatch(member, /Server checks/)
+  assert.doesNotMatch(member, /Troubleshooting/)
   assert.doesNotMatch(member, /Sign-in apps for data sources/)
   assert.match(member, /Webhooks/)
   assert.match(member, /Collectors on your devices/)
   const adminHtml = await as(true, async () => renderToStaticMarkup(await Page()))
-  assert.match(adminHtml, /Server checks/)
+  assert.match(adminHtml, /Troubleshooting/)
   assert.match(adminHtml, /Sign-in apps for data sources/)
 })
 

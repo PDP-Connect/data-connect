@@ -161,21 +161,21 @@ test("each server management page opens for the admin and answers Page not found
     const technical = () => import("./technical/page.tsx") as never;
 
     const memberSettings = await render(member, settings);
-    assert.doesNotMatch(memberSettings, /Data source updates/);
+    assert.doesNotMatch(memberSettings, /href="\/settings\/data-source-updates"/u);
     assert.doesNotMatch(memberSettings, /How people sign in/);
-    assert.match(memberSettings, /Tokens, webhooks and early features/);
-    assert.doesNotMatch(memberSettings, /server checks/);
+    assert.match(memberSettings, /More developer settings/);
+    assert.doesNotMatch(memberSettings, /Troubleshooting/);
     const adminSettings = await render(admin, settings);
-    assert.match(adminSettings, /Data source updates/);
+    assert.match(adminSettings, /href="\/settings\/data-source-updates"/u);
     assert.match(adminSettings, /How people sign in/);
-    assert.match(adminSettings, /Tokens, webhooks, server checks and early features/);
+    assert.match(adminSettings, /Troubleshooting/);
 
     const memberDevelopers = await render(member, developers);
-    assert.doesNotMatch(memberDevelopers, /Server checks/);
+    assert.doesNotMatch(memberDevelopers, /Troubleshooting/);
     assert.doesNotMatch(memberDevelopers, /Sign-in apps for data sources/);
     assert.match(memberDevelopers, /Webhooks/);
     const adminDevelopers = await render(admin, developers);
-    assert.match(adminDevelopers, /Server checks/);
+    assert.match(adminDevelopers, /Troubleshooting/);
     assert.match(adminDevelopers, /Sign-in apps for data sources/);
 
     const memberTechnical = await render(member, technical);

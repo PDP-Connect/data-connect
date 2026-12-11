@@ -34,14 +34,14 @@ test("deployment page leaves the sibling links to For developers and goes back t
   // The pages for someone who runs a server are listed once, on /settings/developers.
   const src = await readFile(PAGE_FILE, "utf8");
   assert.doesNotMatch(src, /href="\/server-checks\/access-for-scripts-and-tools"/);
-  assert.match(src, /developersTrail\(\{ label: "Server checks" \}\)/);
+  assert.match(src, /developersTrail\(\{ label: "Troubleshooting" \}\)/);
 });
 
 test("server page leads with reachability and folds diagnostics under Details", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // Brief settings-pages, decision 2: plain server status comes before the checks and technical details.
   // Settings repair brief, decision 1: reachability comes from the browser-side address check.
-  assert.ok(src.includes('title="Server checks"'));
+  assert.ok(src.includes('title="Troubleshooting"'));
   assert.doesNotMatch(src, /The server is reachable/);
   assert.match(src, /<ServerChecks[^>]+inputs=\{extractReadinessInputs\(report\)\} \/>/);
   assert.doesNotMatch(src, /<details/);
