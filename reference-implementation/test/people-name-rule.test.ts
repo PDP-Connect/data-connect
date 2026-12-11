@@ -306,31 +306,7 @@ test("a removed person's sessions and sign-in stop at once, and nobody else's do
 	}
 });
 
-test("one recovery code sent twice at once works exactly once", async () => {
-	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
-	const made = await send(bCookie, "/owner/recovery-code", { currentPassword: B_PASSWORD });
-	const code = (made.body as { recoveryCode?: string }).recoveryCode;
-	assert.equal(typeof code, "string");
-	const sendRecover = (newPassword: string) =>
-		send("", "/owner/recover", { newPassword, recoveryCode: code, signInName: SIGN_IN_NAMES.B });
-	const [first, second] = await Promise.all([
-		sendRecover("first concurrent recovery password"),
-		sendRecover("second concurrent recovery password"),
-	]);
-	const statuses = [first.status, second.status].sort();
-	assert.deepEqual(statuses, [200, 401], "one wins, the other is refused");
-	const winnerPassword =
-		first.status === 200
-			? "first concurrent recovery password"
-			: "second concurrent recovery password";
-	const loserPassword =
-		first.status === 200
-			? "second concurrent recovery password"
-			: "first concurrent recovery password";
-	assert.equal((await attempt(SIGN_IN_NAMES.B, winnerPassword)).setsSession, true);
-	assert.equal((await attempt(SIGN_IN_NAMES.B, loserPassword)).setsSession, false);
-});
-
+// Runs before the recovery test below, which changes B's password.
 test("going back to the service's name acts only on the signed-in person, whoever the request names", async () => {
 	const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
 	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
@@ -355,4 +331,29 @@ test("going back to the service's name acts only on the signed-in person, whoeve
 	const after = await createPeopleStore().findBySubject(world.people.B.subject);
 	assert.equal(after?.name, "Bee Service");
 	assert.equal(after?.nameSource, "provider");
+});
+
+test("one recovery code sent twice at once works exactly once", async () => {
+	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const made = await send(bCookie, "/owner/recovery-code", { currentPassword: B_PASSWORD });
+	const code = (made.body as { recoveryCode?: string }).recoveryCode;
+	assert.equal(typeof code, "string");
+	const sendRecover = (newPassword: string) =>
+		send("", "/owner/recover", { newPassword, recoveryCode: code, signInName: SIGN_IN_NAMES.B });
+	const [first, second] = await Promise.all([
+		sendRecover("first concurrent recovery password"),
+		sendRecover("second concurrent recovery password"),
+	]);
+	const statuses = [first.status, second.status].sort();
+	assert.deepEqual(statuses, [200, 401], "one wins, the other is refused");
+	const winnerPassword =
+		first.status === 200
+			? "first concurrent recovery password"
+			: "second concurrent recovery password";
+	const loserPassword =
+		first.status === 200
+			? "second concurrent recovery password"
+			: "first concurrent recovery password";
+	assert.equal((await attempt(SIGN_IN_NAMES.B, winnerPassword)).setsSession, true);
+	assert.equal((await attempt(SIGN_IN_NAMES.B, loserPassword)).setsSession, false);
 });

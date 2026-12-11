@@ -50,7 +50,7 @@ async function postOwnName(path: string, body: Record<string, unknown>): Promise
     revalidatePath(MY_SIGN_IN_PATH)
     return { ok: true }
   }
-  const body = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null
-  const message = body?.error?.message
+  const answer = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null
+  const message = answer?.error?.message
   return { ok: false, message: typeof message === "string" ? message : YOUR_NAME_SAVE_FAILED }
 }
