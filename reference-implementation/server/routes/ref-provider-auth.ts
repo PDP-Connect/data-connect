@@ -31,6 +31,7 @@
 // Injectable interfaces allow deterministic test coverage without live provider
 // credentials (see spec requirement: "No live provider credentials").
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { COUNT_LANGUAGE, countWords } from "@pdpp/display/plain-words";
 import { buildConnectionSetupPlan, type ProofProvenance } from "../connection-setup-plan.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
@@ -171,6 +172,11 @@ export interface PendingAuthEntry {
    */
   readonly heldCode?: string | null;
   /**
+   * SHA-256 of the one-time secret handed to the desktop app through its deep link when the return was held. When
+   * set, only a claim that presents the secret takes the code.
+   */
+  readonly claimSecretHash?: string | null;
+  /**
    * Set when the provider's return was refused only because remote access is on (it came from this device, but
    * with a relay or LAN-wide bind nothing can be proven to). The claim reports it, so the app can say why.
    */
@@ -213,10 +219,28 @@ export interface PendingAuthStore {
    * to be claimed. The read and the removal are one step, so two claims never finish the same sign-in.
    */
   takeHeld: (match: {
+    claimSecret?: string | null;
     connectorId: string;
     now: string;
     ownerSessionIdHash: string | null;
   }) => { entry: PendingAuthEntry; stateToken: string } | null;
+}
+
+export function hashClaimSecret(secret: string): string {
+  return createHash("sha256").update(secret).digest("hex");
+}
+
+/** A sign-in held with a secret is taken only by a claim that presents it; one held without is taken by the session. */
+function claimSecretMatches(storedHash: string | null | undefined, presented: string | null | undefined): boolean {
+  if (!storedHash) {
+    return true;
+  }
+  if (!presented) {
+    return false;
+  }
+  const a = Buffer.from(storedHash, "hex");
+  const b = Buffer.from(hashClaimSecret(presented), "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** Default in-process pending-auth store backed by a plain Map. */
@@ -253,13 +277,14 @@ export function createInProcessPendingAuthStore(): PendingAuthStore {
       }
       return taken;
     },
-    takeHeld({ connectorId, now, ownerSessionIdHash }) {
+    takeHeld({ claimSecret, connectorId, now, ownerSessionIdHash }) {
       for (const [stateToken, entry] of map) {
         if (
           entry.heldCode &&
           entry.connectorId === connectorId &&
           entry.ownerSessionIdHash === ownerSessionIdHash &&
-          entry.expiresAt >= now
+          entry.expiresAt >= now &&
+          claimSecretMatches(entry.claimSecretHash, claimSecret)
         ) {
           map.delete(stateToken);
           return { entry, stateToken };
@@ -275,6 +300,7 @@ export function createInProcessPendingAuthStore(): PendingAuthStore {
 // ---------------------------------------------------------------------------
 
 interface RouteRequest {
+  readonly body?: unknown;
   ownerSession?: { readonly sub?: string | null } | null;
   readonly params: Readonly<Record<string, string>>;
   readonly query?: Readonly<Record<string, string | string[] | undefined>>;
@@ -381,6 +407,11 @@ export interface MountRefProviderAuthContext {
   requestIsFromThisDevice: (req: unknown) => boolean;
   /** Whether the install has a configured public address (AS_PUBLIC_URL, a tunnel or a relay's), never from a request. */
   publicAddressConfigured: () => boolean;
+  /**
+   * True when the desktop app runs this server. Its provider sign-in finishes in the system browser, which holds no
+   * session, and the app takes the result through its deep link (see `holdCode`).
+   */
+  desktopAppRunsServer: () => boolean;
   /** Whether remote access is on right now, from the owner's saved setting and the public address, never from a request. */
   remoteAccessIsOn: () => Promise<boolean>;
   requireOwnerSession: MiddlewareHandler;
@@ -754,9 +785,10 @@ async function rejectWithProviderError(
   ctx: MountRefProviderAuthContext,
   res: RouteResponse,
   params: CallbackParams,
-  pending: PendingAuthEntry | null
+  pending: PendingAuthEntry | null,
+  keepState = false
 ): Promise<"rejected"> {
-  if (params.stateToken && pending) {
+  if (params.stateToken && pending && !keepState) {
     ctx.pendingAuthStore.delete(params.stateToken);
   }
   await emitCallbackAudit(ctx, res, {
@@ -865,13 +897,15 @@ export function addressIsOutsideThisDevice(address: string | null | undefined): 
  * - `own`: it is that session (or the install has no sign-in at all);
  * - `absent`: it carries no session but comes from this device, as the system browser a desktop app opens does,
  *   and the install has no public address that a proxy on this device could be using;
+ * - `handoff`: it carries no session and the desktop app runs this server, so the system browser's return is held
+ *   and the one-time secret goes to the app through its deep link, from wherever the browser is;
  * - `remote_access`: it carries no session and is not proven to be this device's, while remote access is on in any
  *   form. It finishes nothing, and its refusal says why and what to do;
  * - `other`: anything else, which finishes nothing. That is another person's session, and also a return with no
  *   session from anywhere but this device: a person elsewhere cannot reach this device, so a link passed to
  *   them (who completes it in a browser with no session) cannot be held for the sender to claim.
  */
-type SessionRelation = "absent" | "other" | "own" | "remote_access";
+type SessionRelation = "absent" | "handoff" | "other" | "own" | "remote_access";
 
 async function relateSession(
   ctx: MountRefProviderAuthContext,
@@ -882,8 +916,12 @@ async function relateSession(
   if (!pending || hash === pending.ownerSessionIdHash) {
     return "own";
   }
-  if (hash !== null) {
-    return "other";
+  return hash === null ? await relateWithoutSession(ctx, req) : "other";
+}
+
+async function relateWithoutSession(ctx: MountRefProviderAuthContext, req: RouteRequest): Promise<SessionRelation> {
+  if (ctx.desktopAppRunsServer()) {
+    return "handoff";
   }
   // A public address means a proxy may stand in front of this server, and one on this machine reaches it from a
   // loopback address with the client's own headers gone, so "from this device" proves nothing there. Hold nothing.
@@ -967,6 +1005,8 @@ interface ValidatedCallbackState {
   connectorId: string;
   /** False when the provider's return carried no session: the code waits for the session that started the sign-in. */
   fromOwnSession: boolean;
+  /** The return came from the system browser the desktop app opened, and goes back to the app by deep link. */
+  handoff: boolean;
   now: string;
   ownerSubjectId: string;
   pending: PendingAuthEntry;
@@ -995,7 +1035,8 @@ async function validateCallbackStateAndCode(
   }
 
   if (providerError) {
-    return rejectWithProviderError(ctx, res, params, pending);
+    // A refusal from a browser with no session that holds the state token must not cancel the sign-in.
+    return rejectWithProviderError(ctx, res, params, pending, relation === "handoff");
   }
 
   if (!(stateToken && pending)) {
@@ -1031,7 +1072,7 @@ async function validateCallbackStateAndCode(
     return rejectWithCodeMissing(ctx, res, stateToken, connectorId, ownerSubjectId);
   }
 
-  return { code, connectorId, fromOwnSession: relation === "own", now, ownerSubjectId, pending, stateToken };
+  return { code, connectorId, fromOwnSession: relation === "own", handoff: relation === "handoff", now, ownerSubjectId, pending, stateToken };
 }
 
 // The provider's return consumed this sign-in: each answer below says to start a new one.
@@ -1313,22 +1354,54 @@ const HELD_PAGE =
   "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Almost done</title></head>" +
   "<body><h1>Almost done</h1><p>Go back to DataConnect to finish connecting. You can close this page.</p></body></html>";
 
+/** The scheme the desktop app registers for its deep links (RFC 8252 section 7.1). */
+export const DEEP_LINK_SCHEME = "dataconnect";
+
 /**
- * The provider's return carries no session and comes from this device (a desktop app opens the provider in the
- * system browser, which has none). The code is kept with the sign-in and nothing is
- * exchanged or connected: only the session that started the sign-in can claim it, so the return can never attach
- * to anyone else.
+ * The page that hands the desktop app a one-time secret. It opens the deep link by itself and shows no address and
+ * no "copy link" fallback: the link goes to the app on the computer that runs this browser. If the app does not
+ * open, the words send the person back to the app.
+ */
+function deepLinkPage(deepLink: string): string {
+  const target = JSON.stringify(deepLink).replace(/</g, "\\u003c");
+  return (
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Opening DataConnect</title></head>" +
+    "<body><h1>Opening DataConnect</h1>" +
+    "<p>If DataConnect does not open by itself, go back to the DataConnect app to finish connecting. You can close this page.</p>" +
+    `<script>window.location.replace(${target});</script></body></html>`
+  );
+}
+
+/**
+ * The provider's return carries no session. The code is kept with the sign-in and nothing is exchanged or connected:
+ * only the session that started the sign-in can claim it, so the return can never attach to anyone else.
+ *
+ * Where the desktop app runs the server (`handoff`), the return came from the system browser the app opened, and
+ * is held from wherever that browser is (remote access may be on). The claim also needs a one-time secret, which
+ * goes to the app only through its deep link, so it reaches the computer the browser runs on. Otherwise the return
+ * came from this device, and the starting session's claim is enough.
  */
 async function holdCode(
   ctx: MountRefProviderAuthContext,
   res: RouteResponse,
   validated: ValidatedCallbackState
 ): Promise<void> {
-  ctx.pendingAuthStore.put(validated.stateToken, { ...validated.pending, heldCode: validated.code });
+  const secret = validated.handoff ? ctx.generateReferenceSecret("pcs", 32) : null;
+  ctx.pendingAuthStore.put(validated.stateToken, {
+    ...validated.pending,
+    claimSecretHash: secret ? hashClaimSecret(secret) : null,
+    heldCode: validated.code,
+  });
   res.status(200);
   res.setHeader("cache-control", "no-store");
   res.setHeader("content-type", "text/html; charset=utf-8");
-  res.send(HELD_PAGE);
+  res.send(
+    secret
+      ? deepLinkPage(
+          `${DEEP_LINK_SCHEME}://provider-auth/claim?connector=${encodeURIComponent(validated.connectorId)}&secret=${encodeURIComponent(secret)}`
+        )
+      : HELD_PAGE
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1363,6 +1436,12 @@ export function mountRefProviderAuthCallback(app: AppLike, ctx: MountRefProvider
 // POST /_ref/connectors/:connectorId/provider-auth-claim
 // ---------------------------------------------------------------------------
 
+/** The one-time secret a claim presents (the desktop app's handoff), or null when it presents none. */
+function presentedClaimSecret(req: RouteRequest): string | null {
+  const presented = (req.body as { secret?: unknown } | null | undefined)?.secret;
+  return typeof presented === "string" && presented.length > 0 ? presented : null;
+}
+
 /**
  * The session that started a sign-in finishes it when the provider's return reached the server through a browser
  * with no session (see `holdCode`). Answers 200 `claimed: false` when this session has nothing waiting, and
@@ -1379,7 +1458,12 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
       try {
         const now = ctx.now ? ctx.now() : new Date().toISOString();
         const ownerSessionIdHash = await ctx.getOwnerSessionIdHash(req);
-        const held = ctx.pendingAuthStore.takeHeld({ connectorId, now, ownerSessionIdHash });
+        const held = ctx.pendingAuthStore.takeHeld({
+          claimSecret: presentedClaimSecret(req),
+          connectorId,
+          now,
+          ownerSessionIdHash,
+        });
         if (!held) {
           const marked = ctx.pendingAuthStore.takeRefusedForRemoteAccess({ connectorId, now, ownerSessionIdHash });
           const blocked = marked && (await ctx.remoteAccessIsOn());
@@ -1397,6 +1481,7 @@ export function mountRefProviderAuthClaim(app: AppLike, ctx: MountRefProviderAut
           code: entry.heldCode ?? "",
           connectorId,
           fromOwnSession: true,
+          handoff: false,
           now,
           ownerSubjectId: entry.ownerSubjectId,
           pending: entry,

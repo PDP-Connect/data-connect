@@ -151,6 +151,15 @@ describe("tauri manual-install config", () => {
     }
   })
 
+  it("registers the dataconnect link scheme the provider sign-in return opens", () => {
+    const filePath = resolve(process.cwd(), "src-tauri/tauri.conf.json")
+    const document = JSON.parse(readFileSync(filePath, "utf-8")) as {
+      plugins?: { "deep-link"?: { desktop?: { schemes?: string[] } } }
+    }
+
+    expect(document.plugins?.["deep-link"]?.desktop?.schemes).toEqual(["dataconnect"])
+  })
+
   it("disables updater artifacts and ships no updater endpoint", () => {
     const filePath = resolve(process.cwd(), "src-tauri/tauri.conf.json")
     const document = JSON.parse(readFileSync(filePath, "utf-8")) as {
