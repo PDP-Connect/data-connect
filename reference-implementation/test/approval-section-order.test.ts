@@ -61,9 +61,15 @@ test("the request page of an unreviewed batch shows the shared section order and
   } as unknown as Parameters<typeof renderPendingGrantConsentHtml>[0];
   const html = renderPendingGrantConsentHtml(pending, "request-uri", null, "csrf", "Example", ui, ["Source A"]);
   assert.doesNotMatch(html, /Allow every data source/);
-  const at = [approvalLabels.identity, approvalLabels.duration, approvalLabels.after, approvalLabels.read].map(text => html.indexOf(`>${text}</h2>`));
+  // One list on the batch page: "Choose data sources" carries the types under each
+  // source card, so there is no second "What it can read" list or heading.
+  const at = [approvalLabels.identity, approvalLabels.duration, approvalLabels.after].map(text => html.indexOf(`>${text}</h2>`));
   assert.ok(at.every(index => index >= 0), `all four sections appear: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at);
+  assert.ok(html.includes(">Choose data sources</h2>"));
+  assert.ok(!html.includes(`>${approvalLabels.read}</h2>`), "no second list heading");
+  assert.ok(!html.includes("hosted-ui-consent-kinds"), "no second list");
+  assert.equal([...html.matchAll(/data-approval-type=/g)].length, 1, "the type is named once, under its source card");
 });
 
 test("a browser form uses the form branch without consulting response preferences", () => {

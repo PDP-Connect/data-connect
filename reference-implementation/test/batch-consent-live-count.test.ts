@@ -108,8 +108,8 @@ function change(page: BatchPage, box: PageElement, checked: boolean) {
   box.dispatchEvent(new page.document.defaultView.Event("change", { bubbles: true }));
 }
 
-// The review screen's "What it can read" caption says how many data sources the person is still
-// sharing. The page script hides the sources they untick; the caption has to follow it.
+// The "Choose data sources" caption says how many data sources the person is still
+// sharing. The page script hides the type list under each source they untick; the caption has to follow it.
 test("batch review: the data-source count follows the sources still selected, down to none", async () => {
   await withBatchPage(async (page) => {
     const { document } = page;
@@ -117,6 +117,7 @@ test("batch review: the data-source count follows the sources still selected, do
     const shown = () => [...document.querySelectorAll("[data-approval-source]")].filter((group) => !group.hidden).length;
     const boxes = [...document.querySelectorAll('input[name="approved_source_indexes"]')];
     assert.equal(boxes.length, 3);
+    assert.equal(document.querySelector(".hosted-ui-consent-kinds"), null, "one list: no second kinds list");
     assert.equal(caption()?.textContent, "3 data sources");
 
     change(page, boxes[0]!, false);
