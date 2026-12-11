@@ -164,10 +164,12 @@ test("settings keeps the required section order and leaves the developer pages t
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right))
-  for (const href of ["/settings/for-developers", "/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters"]) {
+  for (const href of ["/settings/for-developers", "/server-checks/access-for-scripts-and-tools", "/webhooks"]) {
     assert.ok(html.includes(`href="${href}"`), href)
   }
   assert.doesNotMatch(html, /id="developer-mode"/u)
+  // With the early features unread here, the device collectors stay hidden.
+  assert.doesNotMatch(html, /href="\/device-exporters"/u)
 })
 
 test("only an admin can open the server sign-in settings and Storage", async () => {
