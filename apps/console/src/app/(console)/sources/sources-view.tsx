@@ -134,6 +134,7 @@ export function SourcesView({
             label={recent.length > 0 ? "Waiting more than a week" : sourcesNeedsLabel(pagingInPlay ? null : older.length)}
           /> : null}
         </div>
+        {groups.running.length > 0 ? <RowGroup label="Syncing now"><ul className="rr-s-list">
           {groups.running.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}
         {groups.manual.length > 0 ? <RowGroup label="You sync these yourself"><ul className="rr-s-list">
