@@ -688,11 +688,14 @@
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
+			"AS GET /_ref/runs/:runId",
+			"AS GET /_ref/runs/:runId/timeline",
 			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS GET /owner/sign-in-help",
+			"AS POST /_ref/runs/:runId/interaction",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
@@ -704,6 +707,7 @@
 			"RS GET /v1/owner/connector-install/status",
 			"RS GET /v1/owner/connector-templates",
 			"RS GET /v1/owner/show-on-today",
+			"RS POST /v1/owner/connector-install/update",
 			"RS POST /v1/owner/show-on-today"
 		],
 		"console page /activity": [
@@ -1184,11 +1188,14 @@
 			"AS GET /_ref/connectors/:connectorId/static-secret-setup",
 			"AS GET /_ref/device-exporters",
 			"AS GET /_ref/device-exporters/source-instances",
+			"AS GET /_ref/runs/:runId",
+			"AS GET /_ref/runs/:runId/timeline",
 			"AS GET /_ref/server-address",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /_ref/runs/:runId/cancel",
+			"AS POST /_ref/runs/:runId/interaction",
 			"AS POST /oauth/owner_bearer",
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
@@ -1592,9 +1599,17 @@
 		],
 		"console page /settings/technical": [
 			"AS GET /owner/login",
+			"AS GET /owner/people",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
+			"AS POST /owner/logout"
+		],
+		"console page /settings/troubleshooting": [
+			"AS GET /.well-known/oauth-authorization-server",
+			"AS GET /_ref/deployment",
+			"AS GET /owner/session",
+			"AS GET /owner/sessions",
 			"AS POST /owner/logout"
 		],
 		"console page /sign-in-help": [
@@ -2213,10 +2228,13 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/consent/load-challenge.ts#loadChallenge)"
 		],
 		"console page /": [
+			"/run",
 			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/components/views/new-records.tsx#moreFromName)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-runs.ts#fetchAs)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/show-on-today.ts#request)"
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/show-on-today.ts#request)",
+			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)"
 		],
 		"console page /activity": [
 			"a call to readSourceName, imported by a name the walk cannot resolve to a function (app/(console)/activity/activity-view.tsx#readSourcesPhrase)",
@@ -2367,7 +2385,8 @@
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#resumeConnection)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#revokeConnection)",
 			"a path handed to fetchAs that the walk cannot read (app/(console)/lib/operator-runs.ts#setConnectionDisplayName)",
-			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)"
+			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getConnectorSchedule)",
+			"a path handed to refFetch that the walk cannot read (app/(console)/lib/ref-client.ts#getRunTimeline)"
 		],
 		"console page /data-sources/:connector/:stream": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
@@ -2493,9 +2512,13 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
 		],
 		"console page /settings/technical": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
+		],
+		"console page /settings/troubleshooting": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console page /stream-playground": [
 			"a fetch to an address the walk cannot read (it may be a Request with its own headers) (app/(console)/syncs/[runId]/stream/stream-viewer-remote-surface-transport.ts#createPdppRemoteSurfaceTransport)",
@@ -3115,6 +3138,7 @@
 		"console page /": [
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@1",
 			"app/(console)/lib/connector-install-client.ts#connectorInstallFetch@2",
+			"app/(console)/lib/operator-runs.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
@@ -3456,7 +3480,13 @@
 		"console page /settings/technical": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
+		],
+		"console page /settings/troubleshooting": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /sign-in-help": [],
 		"console page /stream-playground": [
