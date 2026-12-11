@@ -29,6 +29,7 @@ import {
   approvalLabels,
   approvalPickerNeedsSource,
   approvalSummaryWords,
+  approvalTypeCount,
 } from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
@@ -142,7 +143,7 @@ test("the phone picker remains usable before the enhancement script runs", async
     await page.goto("https://picker.test/oauth/authorize/mcp-package");
     const row = page.locator("[data-hosted-mcp-source]").first();
     const offered = await row.locator("[data-hosted-mcp-stream-checkbox]").count();
-    assert.equal(await row.locator("[data-hosted-mcp-type-count]").innerText(), offered === 1 ? "1 data type available" : `${offered} data types available`);
+    assert.equal(await row.locator("[data-hosted-mcp-type-count]").innerText(), approvalTypeCount(0, offered), "nothing is ticked before the script runs, and the count says so");
     const source = row.locator("[data-hosted-mcp-source-checkbox]");
     assert.equal(await source.isEnabled(), true);
     assert.equal(await source.isChecked(), false);
