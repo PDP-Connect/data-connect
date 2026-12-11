@@ -65,7 +65,8 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
         <RowGroup label="Access and alerts">
           {canManageServer ? (managedDesktopHost ? <RemoteAccessRow practiceName={practice?.name} /> : <Row href="/settings/remote-access" name="Remote access" />) : null}
           <Row href="/settings/password-and-sign-in" name="My sign-in" second={signInWords} />
-          {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
+          {/* Pairing a desktop is an admin action, like the other server rows on this page. */}
+          {ownerSessions.enabled && canManageServer ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           <NotificationsRow practice={!!practice} />
         </RowGroup>
         {canManageServer ? (
