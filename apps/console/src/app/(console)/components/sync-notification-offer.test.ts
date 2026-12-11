@@ -16,8 +16,11 @@ test("offer once on a checked, capable device that has not made its choice", () 
 
 test("a waiting sync reuses the notification settings button", async () => {
   const home = await readFile(new URL("./views/standing-overview.tsx", import.meta.url), "utf8");
+  const route = await readFile(new URL("../page.tsx", import.meta.url), "utf8");
   const push = await readFile(new URL("./web-push-settings.tsx", import.meta.url), "utf8");
   assert.match(home, /find\(\(item\) => item.kind === "waiting_sync"\)/);
-  assert.match(home, /<WebPushSettings[^>]*offerOnWait/);
+  assert.doesNotMatch(home, /getWebPushConfig|\.\.\/\.\.\/lib\/ref-client/);
+  assert.match(route, /<WebPushSettings[^>]*offerOnWait/);
+  assert.match(route, /notificationOffer=\{<Suspense/);
   assert.match(push, /onClick=\{enable\}[^>]*>Turn on notifications<\/Button>/);
 });

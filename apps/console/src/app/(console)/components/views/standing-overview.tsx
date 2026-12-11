@@ -15,8 +15,7 @@ import { ConnectorMark } from "../connector-mark.tsx";
 import { NewRecords } from "./new-records.tsx";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import { NeedActionLink, NeedListRow, NeedsYou, type NeedEntry } from "../needs-you.tsx";
-import { getWebPushConfig } from "../../lib/ref-client.ts";
-import { WebPushSettings } from "../web-push-settings.tsx";
+
 import { Row, RowGroup } from "../row.tsx";
 import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
@@ -74,7 +73,7 @@ export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" |
   </>;
 }
 
-function HomeNeedItemRow({ need, offerNotifications = false }: { need: HomeNeedItem; offerNotifications?: boolean }) {
+function HomeNeedItemRow({ need, notificationOffer }: { need: HomeNeedItem; notificationOffer?: ReactNode }) {
   const second = need.status && need.source ? (
     <span data-source-id={need.source.connection_id} data-status-row={need.status.row}>
       <SourceStatusText status={need.status} />
@@ -105,20 +104,14 @@ function HomeNeedItemRow({ need, offerNotifications = false }: { need: HomeNeedI
           retryOlderItems={action.retryOlderItems}
         />
       ) : actionLink}
-      {offerNotifications ? <Suspense fallback={null}><WaitingSyncNotificationOffer /></Suspense> : null}
+      {notificationOffer}
     </NeedListRow>
   );
 }
 
-async function WaitingSyncNotificationOffer() {
-  // An optional offer can never keep Needs you from rendering.
-  const config = await getWebPushConfig().catch(() => null);
-  return config?.enabled ? <WebPushSettings config={config} subscriptions={[]} offerOnWait /> : null;
-}
-
-function homeNeedEntry(need: HomeNeedRow, offerId: string | undefined): NeedEntry {
+function homeNeedEntry(need: HomeNeedRow, offerId: string | undefined, offer: ReactNode): NeedEntry {
   if (need.kind !== "group") {
-    return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} offerNotifications={need.id === offerId} /> };
+    return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} notificationOffer={need.id === offerId ? offer : null} /> };
   }
   return {
     id: need.id,
@@ -128,17 +121,17 @@ function homeNeedEntry(need: HomeNeedRow, offerId: string | undefined): NeedEntr
     links: need.items.map((item) => ({ name: item.name, href: item.href })),
     nameLimit: 2,
     note: need.syncNote,
-    items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} offerNotifications={item.id === offerId} /> })),
+    items: need.items.map((item) => ({ id: item.id, row: <HomeNeedItemRow need={item} notificationOffer={item.id === offerId ? offer : null} /> })),
   };
 }
 
-export function NeedsBlock({ data }: { data: HomeData }) {
+export function NeedsBlock({ data, notificationOffer }: { data: HomeData; notificationOffer?: ReactNode }) {
   if (!data.needsVisible) return null;
   const firstWaiting = data.needs.flatMap((need) => need.kind === "group" ? need.items : [need])
     .find((item) => item.kind === "waiting_sync");
 
   return (
-    <NeedsYou entries={data.needs.map((need) => homeNeedEntry(need, firstWaiting?.id))} id="home-needs-heading" label={NEEDS_YOU}>
+    <NeedsYou entries={data.needs.map((need) => homeNeedEntry(need, firstWaiting?.id, notificationOffer))} id="home-needs-heading" label={NEEDS_YOU}>
       {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
       {data.moreSourceNeeds ? (
         <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
@@ -301,7 +294,7 @@ function OlderNeedsLine({ data }: { data: HomeData }) {
   );
 }
 
-export function StandingOverview({ data, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timeZone, timezoneOffset = null, language }: { data: HomeData; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timeZone?: string; timezoneOffset?: number | null }) {
+export function StandingOverview({ data, notificationOffer, notice, records = [], recordsSlot, appsSlot, summarySlot, activitySlot, recordsFailed = false, hiddenTodayKinds = [], todayChoicesUnavailable = false, now = data.now, sources = [], timeZone, timezoneOffset = null, language }: { data: HomeData; notificationOffer?: ReactNode; language: string; notice?: string; records?: ExplorerFeedEntry[]; recordsSlot?: ReactNode; appsSlot?: ReactNode; summarySlot?: ReactNode; activitySlot?: ReactNode; recordsFailed?: boolean; hiddenTodayKinds?: readonly { connectionId: string; stream: string }[]; todayChoicesUnavailable?: boolean; now?: number; sources?: HistorySource[]; timeZone?: string; timezoneOffset?: number | null }) {
   if (data.serverUnreachable) {
     return <ListPage title={productPageNames.today}>
       <ReadFailure href={data.reloadHref} message="Home couldn’t load because DataConnect couldn’t reach your server." />
@@ -337,7 +330,7 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
       {/* One column on a phone, in this order: what needs you, new records, apps, the quiet line, data sources. */}
       <div className="rr-g-split">
         <div className="rr-g-split__lead">
-          <NeedsBlock data={data} />
+          <NeedsBlock data={data} notificationOffer={notificationOffer} />
           {todayChoicesUnavailable ? <RowGroup><p className="rr-g-group__note">{TODAY_CHOICES_UNAVAILABLE}</p></RowGroup> : null}
           {todayChoicesUnavailable || addSourceFirst ? null : recordsSlot ?? <NewRecords entries={records} failed={recordsFailed} hiddenKinds={hiddenTodayKinds} language={language} now={now} sources={sources} timezoneOffset={timezoneOffset} timeZone={timeZone} />}
         </div>

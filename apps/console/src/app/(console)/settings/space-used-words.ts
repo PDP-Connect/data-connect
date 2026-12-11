@@ -42,9 +42,8 @@ export function spaceWords(bytes: number): string {
 /** Space is a shared fact; attach a date only when it is supplied by the measurement snapshot. */
 export function spaceUsedWords(bytes: number | null, measuredAt?: string): string {
   if (bytes === null) return NOT_MEASURED_YET;
-  const date = measuredAt === undefined ? Number.NaN : Date.parse(measuredAt);
   const value = spaceWords(bytes);
-  if (!Number.isFinite(date) || bytes === 0) return value;
-  const day = personDateWithYear(new Date(date).toISOString().slice(0, 10), "en", false);
+  if (measuredAt === undefined || !Number.isFinite(Date.parse(measuredAt)) || bytes === 0) return value;
+  const day = personDateWithYear(measuredAt.slice(0, 10), "en", false);
   return `${value} · measured ${day}`;
 }

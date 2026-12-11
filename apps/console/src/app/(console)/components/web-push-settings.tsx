@@ -937,7 +937,7 @@ export function WebPushSettings({
   if (offerOnWait) {
     if (!offerShown) return null;
     return <div className="rr-g-stack">
-      <p>Want a message on this device the next time a data source needs you?</p>
+      <p>{`Want a message on this device the next time ${needsYouOf("a data source")}?`}</p>
       <Button tone="outlined" disabled={busy} onClick={enable} type="button">Turn on notifications</Button>
       {!busy && permission === "granted" ? <a href="/notifications">Finish setting up notifications</a> : null}
     </div>;

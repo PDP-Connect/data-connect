@@ -77,7 +77,7 @@ test("finished with some kinds not copied: each kind says why, or says DataConne
   const page = await render({ outcome: "finished", trigger: "manual", kinds: KINDS, total: 3, missing: [{ name: "Messages", canRetry: false, reason: null }, { name: "Photos", canRetry: true, reason: "Northwind asked for a new sign-in." }], currentSource: undefined });
   assert.match(page.sentence, /^You started this sync\. It finished\. Some records weren’t copied\./);
   assert.match(page.body, /Not copied/);
-  assert.match(page.body, /Messages\s*DataConnect doesn’t know why\./);
+  assert.match(page.body, /Messages\s*DataConnect couldn’t tell why\./);
   assert.match(page.body, /Photos\s*Northwind asked for a new sign-in\./);
   assert.doesNotMatch(page.body, /Didn’t come|didn’t come/);
   assertQuiet(page, "finished with gaps");
@@ -87,7 +87,7 @@ test("stopped by the person: one sentence for who started and stopped it, no sec
   const page = await render({ outcome: "stopped", trigger: "manual", evidence: { reason: "owner_cancelled", error: null, connector_error: null }, kinds: KINDS, total: 3, missing: [{ name: "records", canRetry: false, reason: "Northwind asked DataConnect to try again later." }], retryHref: "/connect/browser-session/northwind", currentSource: NEXT_STEP });
   assert.equal(page.sentence, "You started this sync and stopped it before it finished.");
   assert.match(page.body, /Not copied this timeSome records/, "the row still names what was not copied");
-  assert.doesNotMatch(page.body, /try again later|doesn’t know why|because the sync was stopped/, "no second reason under Not copied this time");
+  assert.doesNotMatch(page.body, /try again later|doesn’t know why|couldn’t tell why|because the sync was stopped/, "no second reason under Not copied this time");
   assert.doesNotMatch(page.body, /still needs setup|Continue setup/, "the source's setup state is said on the source's page, not here");
   assert.deepEqual(page.steps, [], "no setup step on a page about one sync");
   assert.deepEqual(page.foot, ["Open Northwind"]);
@@ -129,7 +129,7 @@ test("failed with a gap whose reason no one recognises: no row on a page about o
 
 test("failed with an unknown reason: it says so, and the one step follows", async () => {
   const page = await render({ outcome: "failed", trigger: "manual", evidence: { reason: null, error: null, connector_error: null }, kinds: null, total: null, missing: [], retryHref: "/data-sources/northwind", currentSource: { currentState: "Now: The last sync stopped and DataConnect doesn’t know why. Your records are kept.", currentAnswer: { action: { kind: "link", label: "Try again" }, words: "The last sync stopped.", row: 16, tone: "plain", needsYou: false, problem: true, sentence: { slot: null, text: "The last sync stopped." } } } });
-  assert.equal(page.sentence, "You started this sync. It could not finish. DataConnect doesn’t know why.");
+  assert.equal(page.sentence, "You started this sync. It could not finish. DataConnect couldn’t tell why.");
   assert.deepEqual(page.steps, ["Try again"]);
   assertQuiet(page, "failed unknown");
 });
@@ -183,7 +183,7 @@ test("the source's present line adds what happens next without saying the cause 
 test("a kind that carries its own recorded cause keeps it on a stopped sync", async () => {
   const page = await render({ outcome: "stopped", trigger: "manual", evidence: { reason: "owner_cancelled", error: null, connector_error: null }, kinds: KINDS, total: 3, missing: [{ name: "Photos", canRetry: true, reason: "Northwind asked for a new sign-in." }, { name: "Messages", canRetry: true, reason: null }], currentSource: undefined });
   assert.match(page.body, /Photos\s*Northwind asked for a new sign-in\./, "the recorded cause is not replaced by the stop");
-  assert.match(page.body, /Messages\s*DataConnect doesn’t know why\./, "with no recorded cause the stop is not invented as one");
+  assert.match(page.body, /Messages\s*DataConnect couldn’t tell why\./, "with no recorded cause the stop is not invented as one");
 });
 
 test("an active sync says who started it, with when, and then that it is syncing", async () => {
@@ -208,11 +208,11 @@ test("a sync that never started says who asked for it and that DataConnect could
     ["retry", true, "DataConnect tried this sync again after a failure, but could not start it."],
   ] as const) {
     const page = await render({ ...unstarted, trigger, viewerIsRunOwner: owner, evidence: { reason: null, error: null, connector_error: null } });
-    assert.equal(page.sentence, `${said} DataConnect doesn’t know why.`);
+    assert.equal(page.sentence, `${said} DataConnect couldn’t tell why.`);
     assert.doesNotMatch(page.sentence, /\bstarted this sync|this sync.*this sync/i);
   }
   const bare = await render({ ...unstarted, trigger: null, evidence: { reason: null, error: null, connector_error: null } });
-  assert.equal(bare.sentence, "DataConnect could not start this sync. DataConnect doesn’t know why.");
+  assert.equal(bare.sentence, "DataConnect could not start this sync. DataConnect couldn’t tell why.");
 });
 
 test("a sync that never started puts the starter alone before a cause that already says it could not start", async () => {
@@ -250,6 +250,6 @@ test("a stopped sync keeps a cause recorded before the stop and invents none for
     kindNames: { messages: "Messages", photos: "Photos" }, knownGaps: [setAside], missing: [{ name: "Messages", stream: "messages", canRetry: false }, { name: "Photos", stream: "photos", canRetry: true }],
   });
   assert.match(page.body, /set it aside/, "the gap the run recorded before the stop keeps its own words");
-  assert.match(page.body, /Photos\s*DataConnect doesn’t know why\./);
+  assert.match(page.body, /Photos\s*DataConnect couldn’t tell why\./);
   assert.doesNotMatch(page.body, /because the sync was stopped/);
 });
