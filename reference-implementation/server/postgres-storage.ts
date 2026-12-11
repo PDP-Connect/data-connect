@@ -5544,16 +5544,16 @@ function semanticHotHnswIndexName(connectorInstanceId: string): string {
   return `${SEMANTIC_HOT_HNSW_INDEX_PREFIX}${createHash("md5").update(connectorInstanceId).digest("hex").slice(0, 16)}`;
 }
 
-function semanticHotWorkMemKiB(rows: bigint): bigint {
+function semanticHotWorkMemKiB(rows: number): number {
   const rawCeiling = process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM ?? "1GB";
   const match = /^(\d+)(kB|MB|GB)$/.exec(rawCeiling);
-  const unit = match?.[2] === "GB" ? 1024n * 1024n : match?.[2] === "MB" ? 1024n : 1n;
-  const configured = match ? BigInt(match[1] ?? "0") * unit : 1024n * 1024n;
-  const ceiling = configured > 2_147_483_647n ? 2_147_483_647n : configured > 0n ? configured : 1024n * 1024n;
+  const unit = match?.[2] === "GB" ? 1024 * 1024 : match?.[2] === "MB" ? 1024 : 1;
+  const configured = match ? Number(match[1]) * unit : 1024 * 1024;
+  // PostgreSQL caps maintenance_work_mem at 2147483647 kB.
+  const ceiling = configured > 2_147_483_647 ? 2_147_483_647 : configured > 0 ? configured : 1024 * 1024;
   // Budget 1.7 kB per vector plus 20%, rounding to KiB. Aim for at least 256 MiB without exceeding the explicit ceiling.
-  const estimate = (rows * 2040n + 1023n) / 1024n;
-  const requested = estimate > 256n * 1024n ? estimate : 256n * 1024n;
-  return requested < ceiling ? requested : ceiling;
+  const estimate = Math.ceil((rows * 2040) / 1024);
+  return Math.min(Math.max(estimate, 256 * 1024), ceiling);
 }
 
 async function ensureSemanticHotHnswIndexes(
@@ -5622,7 +5622,7 @@ async function ensureSemanticHotHnswIndexes(
           await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(name)}`);
         }, Promise.resolve());
       }
-      const workMem = semanticHotWorkMemKiB(BigInt(row.indexed_rows));
+      const workMem = semanticHotWorkMemKiB(Number(row.indexed_rows));
       log(`[PDPP] Semantic index maintenance: building hot-source index ${indexName} (${row.indexed_rows} rows, maintenance_work_mem=${workMem}kB)`);
       let buildError: unknown;
       try {
