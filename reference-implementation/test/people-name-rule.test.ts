@@ -306,6 +306,33 @@ test("a removed person's sessions and sign-in stop at once, and nobody else's do
 	}
 });
 
+// Runs before the recovery test below, which changes B's password.
+test("going back to the service's name acts only on the signed-in person, whoever the request names", async () => {
+	const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
+	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	// B is linked to the active service, which calls them Bee Service; B's shown name is their own.
+	await sql("UPDATE people SET name = 'Bee Typed', name_source = 'typed' WHERE subject_id = ?", [world.people.B.subject]);
+	await sql(
+		"INSERT INTO people_oidc_config(slot, revision, issuer, client_id, label) VALUES ('active', 'rev-1', 'https://sign-in.example.test', 'client-1', 'Household') ON CONFLICT(slot) DO NOTHING",
+	);
+	const [b] = await createPeopleStore().list().then((people) => people.filter((person) => person.subjectId === world.people.B.subject));
+	assert.ok(b);
+	await sql(
+		"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id, name) VALUES ('https://sign-in.example.test', 'sub-b', ?, 'client-1', 'Bee Service') ON CONFLICT(issuer, oidc_subject) DO UPDATE SET name = excluded.name",
+		[b.personId],
+	);
+	// A asks, naming B in the body: A has no service name, and B is untouched.
+	const asA = await send(aCookie, "/owner/me/name/use-service", { personId: b.personId, subjectId: world.people.B.subject });
+	assert.equal(asA.status, 409, JSON.stringify(asA.body));
+	assert.equal((await createPeopleStore().findBySubject(world.people.B.subject))?.name, "Bee Typed");
+	// B asks for themself: their name goes back to the service's.
+	const asB = await send(bCookie, "/owner/me/name/use-service", {});
+	assert.equal(asB.status, 204, JSON.stringify(asB.body));
+	const after = await createPeopleStore().findBySubject(world.people.B.subject);
+	assert.equal(after?.name, "Bee Service");
+	assert.equal(after?.nameSource, "provider");
+});
+
 test("one recovery code sent twice at once works exactly once", async () => {
 	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 	const made = await send(bCookie, "/owner/recovery-code", { currentPassword: B_PASSWORD });

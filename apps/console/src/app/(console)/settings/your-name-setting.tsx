@@ -21,12 +21,21 @@ export const YOUR_NAME_FIELD_ID = "your-name-field"
  */
 export function YourNameSetting({
   name,
+  nameSource,
+  serviceName,
+  serviceLabel,
   save,
+  useServiceName,
 }: {
   name: string | null
+  nameSource?: string | null
+  serviceName?: string | null
+  serviceLabel?: string | null
   save: (name: string) => Promise<SaveYourNameResult>
+  useServiceName?: () => Promise<SaveYourNameResult>
 }) {
   const [value, setValue] = useState(name ?? "")
+  const [source, setSource] = useState(nameSource ?? null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<{ text: string; role: "status" | "alert" } | null>(null)
 
@@ -39,6 +48,28 @@ export function YourNameSetting({
       const result = await save(value)
       if (result.ok) {
         setValue(value.trim())
+        setSource("typed")
+        setMessage({ text: "Saved.", role: "status" })
+        requestOwnerAccountRecheck()
+      } else {
+        setMessage({ text: result.message, role: "alert" })
+      }
+    } catch {
+      setMessage({ text: YOUR_NAME_SAVE_FAILED, role: "alert" })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function useThatName() {
+    if (busy || !useServiceName || !serviceName) return
+    setBusy(true)
+    setMessage(null)
+    try {
+      const result = await useServiceName()
+      if (result.ok) {
+        setValue(serviceName)
+        setSource("provider")
         setMessage({ text: "Saved.", role: "status" })
         requestOwnerAccountRecheck()
       } else {
@@ -65,6 +96,16 @@ export function YourNameSetting({
           value={value}
         />
       </Field>
+      {source === "typed" && serviceName && serviceLabel ? (
+        <p>
+          {serviceLabel} calls you {serviceName}.{" "}
+          <Button disabled={busy} onClick={() => void useThatName()} tone="outlined" type="button">
+            Use that name
+          </Button>
+        </p>
+      ) : source === "provider" && serviceLabel ? (
+        <p>From {serviceLabel}. It changes when you change it there.</p>
+      ) : null}
       {message ? <p role={message.role}>{message.text}</p> : null}
       <div className="rr-g-form__submit">
         <Button disabled={busy} tone="outlined" type="submit">

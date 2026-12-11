@@ -1287,6 +1287,9 @@ CREATE TABLE IF NOT EXISTS people_oidc_identities (
   client_id TEXT,
   -- The service's email for this person, else its username. Shown under their name in People.
   contact TEXT,
+  -- The service's latest name for this person, kept even while their own typed name is shown, so they can
+  -- go back to it. Null until a sign-in through the service gives one.
+  name TEXT,
   PRIMARY KEY (issuer, oidc_subject),
   UNIQUE (issuer, person_id)
 );
@@ -7339,6 +7342,7 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
   addColumnIfMissing(raw, "people_oidc_config", "tested_groups_json", "TEXT");
   addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "name", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(scope, raw);
   // Starvation-avoidance backoff columns for search_index_dirty (see the
