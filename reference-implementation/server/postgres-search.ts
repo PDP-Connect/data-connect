@@ -1358,6 +1358,38 @@ export async function postgresSemanticIndexPublishWithClient(
   await insertSemanticRows(rows, (sql, params) => client.query(sql, params as unknown[]));
 }
 
+/**
+ * Caller owns the connector-instance and manifest publication transaction fences.
+ * The exact current tombstones from the locked read feed both derived deletes.
+ */
+export async function postgresDeleteCurrentDerivedRows(
+  client: PostgresTransactionClient,
+  connectorInstanceId: string,
+  stream: string,
+  candidates: readonly { recordKey: string; version: number }[]
+): Promise<void> {
+  if (!candidates.length) return;
+  const current = await client.query<{ record_key: string }>(
+    `SELECT r.record_key FROM records r
+       JOIN unnest($3::text[], $4::bigint[]) AS planned(record_key, version)
+         ON planned.record_key = r.record_key AND planned.version = r.version
+      WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.deleted = TRUE
+      ORDER BY r.record_key
+      FOR UPDATE OF r`,
+    [connectorInstanceId, stream, candidates.map(row => row.recordKey), candidates.map(row => row.version)]
+  );
+  const keys = current.rows.map(row => row.record_key);
+  if (!keys.length) return;
+  await client.query(
+    "DELETE FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($3::text[])",
+    [connectorInstanceId, stream, keys]
+  );
+  await client.query(
+    POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
+    [connectorInstanceId, ...semanticScopeByteBounds(stream), keys, []]
+  );
+}
+
 /** Postgres client-scoped semantic delete — see `postgresSemanticIndexPublishWithClient`'s header. */
 export async function postgresSemanticIndexDeleteWithClient(
   client: PostgresTransactionClient,

@@ -1857,7 +1857,34 @@ async function runDeferredRecordIndexes(
 ): Promise<void> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  for (const { record, version } of batch.changedRecords) {
+  // Group neighboring delete work before each upsert. Do not reorder upserts
+  // or move them past deletes: the ordered lane can also carry a startup proof.
+  type Work = Array<(typeof batch.changedRecords)[number]>;
+  const units: Work[] = [];
+  const pendingDeletes = new Map<string, Work>();
+  const flushDeletes = () => {
+    for (const chunk of pendingDeletes.values()) units.push(chunk);
+    pendingDeletes.clear();
+  };
+  for (const entry of batch.changedRecords) {
+    if (!isPostgresStorageBackend() || entry.record.op !== "delete" || !Number.isSafeInteger(entry.version)) {
+      flushDeletes();
+      units.push([entry]);
+      continue;
+    }
+    const stream = entry.record.stream;
+    const chunk = pendingDeletes.get(stream) ?? [];
+    chunk.push(entry);
+    if (chunk.length >= 500) {
+      units.push(chunk);
+      pendingDeletes.delete(stream);
+    } else {
+      pendingDeletes.set(stream, chunk);
+    }
+  }
+  flushDeletes();
+  for (const unit of units) {
+    const { record, version } = unit[0]!;
     const { stream } = record;
     // Storage-lifecycle fence (server/storage-generation.ts), re-checked per
     // record: if storage closed/reinitialized partway through this batch's
@@ -1874,10 +1901,28 @@ async function runDeferredRecordIndexes(
     }
     try {
       // biome-ignore lint/performance/noAwaitInLoops: One connector instance's derived index repairs are intentionally ordered.
-      await withIndexWork(
-        () => maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration),
-        scheduledGeneration
-      );
+      await withIndexWork(async () => {
+        if (unit.length === 1) {
+          return maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration);
+        }
+        const { postgresDeleteCurrentDerivedRows } = await import("./postgres-search.ts");
+        const candidates = unit.map(({ record: item, version: plannedVersion }) => {
+          const recordKey = encodeKey(item.key);
+          maybeRecordIndexFault("after-lexical-index", { connectorId, connectorInstanceId, finalInputIndex: null, recordKey, stream });
+          maybeRecordIndexFault("after-semantic-index", { connectorId, connectorInstanceId, finalInputIndex: null, recordKey, stream });
+          return { recordKey, version: plannedVersion };
+        });
+        for (const candidate of candidates) {
+          await maybeIndexPublishPhase("before-publish-transaction", {
+            connectorInstanceId, expectedVersion: candidate.version, op: "delete", recordKey: candidate.recordKey, stream,
+          });
+        }
+        return withPostgresTransaction(async (client) => {
+          assertCurrentStorageGeneration(scheduledGeneration);
+          await lockConnectorManifestPublication(client, connectorId);
+          await postgresDeleteCurrentDerivedRows(client, connectorInstanceId, stream, candidates);
+        }, { lockConnectorInstanceId: connectorInstanceId });
+      }, scheduledGeneration);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (isCurrentStorageGeneration(scheduledGeneration)) {
