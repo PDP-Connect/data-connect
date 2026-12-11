@@ -527,12 +527,14 @@ const POSTGRES_DIRECT_PRIORITY_ANY = /^CHECK \(\(?priority_class = ANY \(ARRAY\[
 
 const POSTGRES_INDEX_NAME = /^[a-z][a-z0-9_]*$/;
 
-export function resolvePostgresSemanticHnswBuildTimeoutMs({ env = process.env }: { env?: NodeJS.ProcessEnv } = {}) {
+/** The operator's explicit build timeout, or null when unset: an explicit value caps every build. */
+export function configuredPostgresSemanticHnswBuildTimeoutMs({ env = process.env }: { env?: NodeJS.ProcessEnv } = {}): number | null {
   const configured = Number(env[POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV]);
-  if (Number.isInteger(configured) && configured > 0) {
-    return Math.min(configured, POSTGRES_SEMANTIC_HNSW_BUILD_HARD_MAX_TIMEOUT_MS);
-  }
-  return POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS;
+  return Number.isInteger(configured) && configured > 0 ? Math.min(configured, POSTGRES_SEMANTIC_HNSW_BUILD_HARD_MAX_TIMEOUT_MS) : null;
+}
+
+export function resolvePostgresSemanticHnswBuildTimeoutMs({ env = process.env }: { env?: NodeJS.ProcessEnv } = {}) {
+  return configuredPostgresSemanticHnswBuildTimeoutMs({ env }) ?? POSTGRES_SEMANTIC_HNSW_BUILD_DEFAULT_TIMEOUT_MS;
 }
 
 async function sequentially<T>(items: readonly T[], visit: (item: T) => Promise<void>): Promise<void> {
@@ -5623,7 +5625,7 @@ async function ensureSemanticHotHnswIndexes(
         await client.query(`SET maintenance_work_mem = '${workMem}kB'`);
         await client.query("SET max_parallel_maintenance_workers = 0");
         const buildStarted = Date.now();
-        await setSemanticHnswStatementTimeout(client, buildStarted + semanticHnswCandidateBudgetMs(estimatedRows, rowsPerSecond, metadataBudgetMs));
+        await setSemanticHnswStatementTimeout(client, buildStarted + (configuredPostgresSemanticHnswBuildTimeoutMs() ?? semanticHnswCandidateBudgetMs(estimatedRows, rowsPerSecond, metadataBudgetMs)));
         await client.query(
           `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(indexName)}
              ON semantic_search_blob
