@@ -1385,7 +1385,7 @@ export function listRecentCorrelationAggregates(
   subjectId: string,
   base?: number
 ): Promise<CorrelationAggregateRow[]> {
-  return recentCorrelationAggregates(column, limit, recentScanScope(subjectId, null), base);
+  return recentCorrelationAggregates(column, limit, { params: [subjectId], sql: ` AND ${spineOwnerPredicate("$3")}` }, base);
 }
 
 async function recentCorrelationAggregates(
@@ -1410,74 +1410,31 @@ async function recentCorrelationAggregates(
   return aggregate.rows;
 }
 
-/** One connection's rows, for a list that names it. */
-interface RecentConnection {
-  readonly connectorInstanceId: string;
-  readonly sourceKind: string | null;
-  readonly sourceId: string | null;
-}
-
 /**
  * The rows a newest-first scan and its totals read, as SQL appended after `$1` and `$2` (both statements bind two
- * values of their own first). Without a connection it is the owner predicate on every row. With one it is that
- * connection's rows and no owner predicate: the caller has decided the owner once (see connectionVisibility).
+ * values of their own first).
  */
 interface RecentScanScope {
   readonly sql: string;
   readonly params: QueryParameter[];
 }
 
-function recentScanScope(subjectId: string, connection: RecentConnection | null): RecentScanScope {
-  const params: QueryParameter[] = [];
-  const bind = (value: QueryParameter) => {
-    params.push(value);
-    return `$${params.length + 2}`;
-  };
-  if (!connection) {
-    return { params, sql: ` AND ${spineOwnerPredicate(bind(subjectId))}` };
-  }
-  const parts = [`connector_instance_id = ${bind(connection.connectorInstanceId)}`];
-  if (connection.sourceKind) {
-    parts.push(`source_kind = ${bind(connection.sourceKind)}`);
-  }
-  if (connection.sourceId) {
-    parts.push(`source_id = ${bind(connection.sourceId)}`);
-  }
-  return { params, sql: parts.map((part) => ` AND ${part}`).join("") };
-}
-
 /**
- * Whether a person sees all, none, or only some of one connection's events, decided once instead of on every row.
+ * The scan scope for a list that names one connection: that connection's rows, with the owner decided once instead
+ * of on every row. "empty" when the person sees none of them; null when the list must take the full aggregate.
  *
  * The owner predicate (spineOwnerPredicate) takes the connection's recorded owner first, so on the rows of a
- * connection that has one it is true on every row or on none. Deciding it here lets the newest-first scan walk the
+ * connection that has one it is true on every row or on none. Deciding it once lets the newest-first scan walk the
  * source index. With the per-row form the planner reads the connection's whole history, which costs seconds per call
  * on a connection with a few hundred thousand events, and the scheduler asks for every scheduled connection on every
- * tick. A connection with no recorded owner keeps the per-row predicate.
+ * tick. A connection with no recorded owner keeps the full aggregate, as does a list with any filter that decides
+ * which ids come first. A status other than in-progress does not count: it is applied after summarizing
+ * (postgresListSpineCorrelations), as on the full path.
  */
-async function connectionVisibility(connectorInstanceId: string, subjectId: string): Promise<"all" | "none" | "per-row"> {
-  const result = await postgresQuery<{ owner: string | null; viewer: boolean }>(
-    `SELECT (SELECT owner_subject_id FROM connector_instances WHERE connector_instance_id = $1) AS owner,
-            EXISTS (SELECT 1 FROM people WHERE subject_id = $2) AS viewer`,
-    [connectorInstanceId, subjectId]
-  );
-  const row = result.rows[0];
-  if (!row?.viewer) {
-    return "none";
-  }
-  if (row.owner === null || row.owner === undefined) {
-    return "per-row";
-  }
-  return row.owner === subjectId ? "all" : "none";
-}
-
-/**
- * The connection a list names, when it is the only filter that decides which ids come first. A status other than
- * in-progress does not count: it is applied after summarizing (postgresListSpineCorrelations), as on the full path.
- */
-function recentConnectionFilters(column: CorrelationColumn, filters: SpineCorrelationFilters): RecentConnection | null {
+async function connectionScanScope(column: CorrelationColumn, filters: SpineCorrelationFilters): Promise<RecentScanScope | "empty" | null> {
+  const connectorInstanceId = filters.connectorInstanceId;
   if (
-    !filters.connectorInstanceId ||
+    !connectorInstanceId ||
     filters.cursor ||
     filters.since ||
     filters.until ||
@@ -1488,11 +1445,32 @@ function recentConnectionFilters(column: CorrelationColumn, filters: SpineCorrel
   ) {
     return null;
   }
-  return {
-    connectorInstanceId: filters.connectorInstanceId,
-    sourceId: filters.sourceId || null,
-    sourceKind: filters.sourceKind ? String(filters.sourceKind) : null,
-  };
+  const result = await postgresQuery<{ owner: string | null; viewer: boolean }>(
+    `SELECT (SELECT owner_subject_id FROM connector_instances WHERE connector_instance_id = $1) AS owner,
+            EXISTS (SELECT 1 FROM people WHERE subject_id = $2) AS viewer`,
+    [connectorInstanceId, filters.subjectId]
+  );
+  const row = result.rows[0];
+  if (!row?.viewer) {
+    return "empty";
+  }
+  if (row.owner === null || row.owner === undefined) {
+    return null;
+  }
+  if (row.owner !== filters.subjectId) {
+    return "empty";
+  }
+  const params: QueryParameter[] = [connectorInstanceId];
+  const parts = ["connector_instance_id = $3"];
+  if (filters.sourceKind) {
+    params.push(String(filters.sourceKind));
+    parts.push(`source_kind = $${params.length + 2}`);
+  }
+  if (filters.sourceId) {
+    params.push(filters.sourceId);
+    parts.push(`source_id = $${params.length + 2}`);
+  }
+  return { params, sql: parts.map((part) => ` AND ${part}`).join("") };
 }
 
 const SPINE_INSERT_EVENT_SQL = `INSERT INTO spine_events (
@@ -1847,15 +1825,12 @@ async function loadCorrelationAggregates(
   if (hasOnlyFirstPageRecentFilters(filters)) {
     return listRecentCorrelationAggregates(column, limit, filters.subjectId);
   }
-  const connection = recentConnectionFilters(column, filters);
+  const connection = await connectionScanScope(column, filters);
+  if (connection === "empty") {
+    return [];
+  }
   if (connection) {
-    const visibility = await connectionVisibility(connection.connectorInstanceId, filters.subjectId);
-    if (visibility === "none") {
-      return [];
-    }
-    if (visibility === "all") {
-      return recentCorrelationAggregates(column, limit, recentScanScope(filters.subjectId, connection));
-    }
+    return recentCorrelationAggregates(column, limit, connection);
   }
   const query = buildCorrelationAggregateQuery(column, filters, limit);
   const result = await postgresQuery<CorrelationAggregateRow>(query.sql, query.params);
