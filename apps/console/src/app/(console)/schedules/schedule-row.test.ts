@@ -85,7 +85,14 @@ test("schedule deletion asks before calling the existing delete action", async (
 test("Cancel on the delete confirmation sends nothing; only Delete schedule calls the delete action", async () => {
   // RAISE-RULES 5: a destructive action asks first, and backing out changes nothing.
   const { ScheduleRow } = await import("./schedule-row.tsx");
-  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/schedules" });
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/schedules", pretendToBeVisual: true });
+  const descriptors = new Map<string, PropertyDescriptor | undefined>();
+  for (const name of ["Node", "MutationObserver", "CustomEvent", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
+    descriptors.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    const value = Reflect.get(dom.window, name);
+    Object.defineProperty(globalThis, name, { configurable: true, writable: true,
+      value: /^[a-z]/u.test(name) ? value.bind(dom.window) : value });
+  }
   Object.assign(globalThis, {
     document: dom.window.document,
     Element: dom.window.Element,
@@ -122,21 +129,28 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     await act(async () => root.render(createElement(ScheduleRow, {
       key: "plain", presentation: "plain", runsHref: "/sync-history", summary: makeSummary({ schedule: makeSchedule() }),
     })));
-    const cadence = container.querySelector<HTMLSelectElement>('select[aria-label="How often Example source syncs"]');
+    const cadence = container.querySelector<HTMLButtonElement>('button[aria-label="How often Example source syncs"]');
     assert.ok(cadence, "the frequency menu is visible without clicking Change");
-    assert.ok([...cadence.options].some((option) => option.textContent === "Only when I press Sync now"));
+    assert.equal(cadence.getAttribute("aria-expanded"), "false");
     assert.equal(deleteCalls.length, 1, "opening the row never changes the schedule");
-    await act(async () => {
-      cadence.value = "manual";
-      cadence.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    });
-    assert.equal(cadence.value, "manual", "the acknowledged stop remains selected with the old server summary");
+    await act(async () => cadence.click());
+    const manual = [...dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((option) => option.textContent?.replace("✓", "").trim() === "Only when I press Sync now");
+    assert.ok(manual, "the portalled menu offers a manual cadence");
+    assert.equal(deleteCalls.length, 1, "opening the cadence menu does not change the schedule");
+    await act(async () => manual.click());
+    assert.equal(cadence.textContent?.trim(), "Only when I press Sync now",
+      "the acknowledged stop remains selected with the old server summary");
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"], ["sample", "source-test-id"]]);
     assert.match(container.textContent ?? "", /Automatic sync is off/);
     assert.equal(container.querySelector('[role="alertdialog"]'), null);
     assert.equal(container.querySelector('button[aria-label="Pause syncing Example source"]'), null);
   } finally {
     await act(async () => root.unmount());
+    for (const [name, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
   }
 });
 
