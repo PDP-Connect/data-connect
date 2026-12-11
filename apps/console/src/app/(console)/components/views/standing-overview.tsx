@@ -24,6 +24,8 @@ import { FailureNotice } from "../failure-notice.tsx";
 import { TryAgainLink } from "../try-again.tsx";
 import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
+import { connectorInstanceIdForConnection } from "../../sources/connection-route.ts";
+import { HomeNeedSync } from "./home-need-sync.tsx";
 import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain-checks.ts";
 
@@ -76,6 +78,7 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
       <SourceStatusText status={need.status} />
     </span>
   ) : need.detail;
+  const action = need.status?.action;
   const { identity } = need;
   return (
     <NeedListRow>
@@ -87,7 +90,17 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
           {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}
           {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
-      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? need.reviewLabel ?? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
+      {need.source && action?.kind === "sync_now" ? (
+        <HomeNeedSync
+          connectionId={connectorInstanceIdForConnection(need.source)}
+          connectorId={need.source.connector_id}
+          displayName={need.name}
+          label={action.label}
+          retryOlderItems={action.retryOlderItems}
+        />
+      ) : (
+        need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? need.reviewLabel ?? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null
+      )}
     </NeedListRow>
   );
 }
