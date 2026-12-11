@@ -25,6 +25,7 @@ import { SourceCadenceControl } from "../components/source-cadence-control.tsx";
 import { Button } from "../components/button.tsx";
 
 interface ScheduleRowProps {
+  waitRecommendation?: React.ReactNode | undefined;
   connectorIcon?: import("@pdpp/brand-react").ConnectorIconLike | null;
   runsHref: string;
   summary: RefConnectorSummary;
@@ -136,7 +137,7 @@ function ScheduleEditButton({
   );
 }
 
-export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, presentation = "technical", practice = false }: ScheduleRowProps) {
+export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, presentation = "technical", practice = false, waitRecommendation }: ScheduleRowProps) {
   const dates = usePersonDate();
   const router = useRouter();
   const [observedAt] = useState(() => Date.now());
@@ -313,6 +314,7 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
           `Paused · was ${formatIntervalWords(intervalSeconds).replace(/^Every/u, "about every")}` :
           [scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")}
       >
+        {schedule?.enabled ? waitRecommendation : null}
         {toast ? <div className="rr-g-stack" role="status"><p>{toast.kind === "warning" ? "The schedule changed with a warning." : "This change could not be saved. Try again."}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
       </Row>
     </li>
