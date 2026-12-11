@@ -1,17 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-const LOCAL_DEVICE_PREFIX = "local-device:";
+import { dataSourceServiceName } from "./data-source-service-name.ts";
 
-const CONNECTOR_KEY_ALIASES = new Map<string, string>([
-  ["amazon", "Amazon"],
-  ["chatgpt", "ChatGPT"],
-  ["claude-code", "claude-code"],
-  ["gmail", "Gmail"],
-  ["google-maps", "Google Maps"],
-  ["google-maps-data-portability", "Google Maps (Data Portability)"],
-  ["github", "GitHub"],
-]);
+const LOCAL_DEVICE_PREFIX = "local-device:";
 
 export interface ConnectorDisplayInput {
   connectorId?: string | null;
@@ -41,17 +33,7 @@ export function formatConnectorKeyForDisplay(connectorId: string | null | undefi
     return "default connection";
   }
 
-  const alias = CONNECTOR_KEY_ALIASES.get(raw) ?? CONNECTOR_KEY_ALIASES.get(raw.toLowerCase());
-  if (alias) {
-    return alias;
-  }
-
-  const fromUrl = connectorKeyFromUrl(raw);
-  if (fromUrl) {
-    return CONNECTOR_KEY_ALIASES.get(fromUrl) ?? CONNECTOR_KEY_ALIASES.get(fromUrl.toLowerCase()) ?? fromUrl;
-  }
-
-  return formatUnknownConnectorKey(raw);
+  return dataSourceServiceName(null, connectorKeyFromUrl(raw) ?? raw);
 }
 
 export function formatConnectorNameForDisplay(input: ConnectorDisplayInput): string {
@@ -79,7 +61,7 @@ export function formatConnectionDisplayName(
 ): string {
   const connectorKey = normalizeText(connectorId).toLowerCase();
   const rawSavedName = normalizeText(connectionName) || null;
-  const manifestName = stripConnectorPackageSuffix(normalizeText(connectorDisplayName)) || null;
+  const manifestName = normalizeText(connectorDisplayName) || null;
   const savedNameIsConnectorKey = rawSavedName !== null && rawSavedName.toLowerCase() === connectorKey;
   // A "legacy" placeholder, a `local-device:` binding id or a registry URL is
   // also not a name a person gave this connection.
@@ -133,16 +115,12 @@ export function formatSourceWithConnectionForDisplay(source: SourceDisplayInput 
   return connectionId ? `${label} (connection ${connectionId})` : label;
 }
 
-export function stripConnectorPackageSuffix(value: string): string {
-  return value.replace(/\s+\((?:browser sign-in|browser session|live session)\)$/i, "");
-}
-
 function displayNameCandidate(value: string | null | undefined): string | null {
-  const raw = stripConnectorPackageSuffix(normalizeText(value));
+  const raw = normalizeText(value);
   if (!raw || isLegacyConnectorLabel(raw) || raw.startsWith(LOCAL_DEVICE_PREFIX) || connectorKeyFromUrl(raw)) {
     return null;
   }
-  return CONNECTOR_KEY_ALIASES.get(raw) ?? CONNECTOR_KEY_ALIASES.get(raw.toLowerCase()) ?? raw;
+  return raw;
 }
 
 function formatIdentityForDisplay(value: string | null | undefined): string {
@@ -196,10 +174,6 @@ function decodePathPart(value: string | undefined): string | null {
   } catch {
     return value;
   }
-}
-
-function formatUnknownConnectorKey(key: string): string {
-  return key.replace(/[-_]/g, " ").trim();
 }
 
 /**

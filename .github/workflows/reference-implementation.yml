@@ -12,9 +12,9 @@ name: reference-implementation
 #
 # Mirrors PDP-Connect/pdpp's .github/workflows/reference-implementation.yml gate shape
 # (same job names, same classify -> per-suite -> aggregate pattern), so the single
-# `reference-implementation gate` context stays the one thing to promote if this is ever
-# made a required check here -- as of 2026-09-11 it is not; DCO is main's only required
-# status check. Adapted for this repo's package manager (npm workspaces, not pnpm) and
+# `reference-implementation gate` job keeps its meaning; the required check on integration is
+# `reference-implementation passed` (.github/required-checks.json), which also covers the
+# affected-file path where the gate is skipped. Adapted for this repo's package manager (npm workspaces, not pnpm) and
 # Node floor (>=24.15.0, this repo's package.json engines field, matching pdpp's
 # node-version 24).
 #
@@ -33,24 +33,13 @@ on:
     branches-ignore: [testeng/integration]
   merge_group: {}
   push:
-    # integration is the full backstop for PRs that ran only affected tests;
-    # a newer integration push cancels an older one, and its run covers both.
+    # integration is the full backstop for PRs that ran fewer tests.
     branches: [main, integration, integration/unified-stack]
   workflow_dispatch: {}
 
 concurrency:
-  # Keyed by ref for PRs and other branches, so a ref's runs supersede each other
-  # but never a sibling's. main and integration/unified-stack use sha keys, which
-  # give every push its own pass/fail record: a group holds at most one pending run, so
-  # a per-ref group would cancel a waiting run when the next merge arrives. On main,
-  # merge traffic is high enough for that to bite: over the 30 days to 2026-09-11 it
-  # took 48 first-parent commits (26 in
-  # the last 7), with 11 gaps under 25 minutes and 3 runs of three commits inside
-  # 22 minutes, against a suite that takes about 21. Per-sha groups let each push
-  # proceed in parallel rather than queueing; at that rate main reaches at most 3
-  # concurrent runs.
-  group: reference-implementation-${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/integration/unified-stack') && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('reference-implementation-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('reference-implementation-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 jobs:
   classify:
@@ -62,6 +51,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       reference_impacting: ${{ steps.changes.outputs.reference_impacting }}
+      scope: ${{ steps.changes.outputs.scope }}
+      test_file_ratchets: ${{ steps.changes.outputs.test_file_ratchets }}
       has_content: ${{ steps.has-content.outputs.has_content }}
       affected_files: ${{ steps.affected.outputs.files }}
     steps:
@@ -88,9 +79,9 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
-      - name: Read full-ci override for opted-in PRs
+      - name: Read full-ci override
         id: full-ci
-        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
+        if: github.event_name == 'pull_request' && github.base_ref != 'main'
         env:
           EVENT_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -113,48 +104,30 @@ jobs:
       - name: Classify reference-impacting changes
         id: changes
         env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           EVENT_NAME: ${{ github.event_name }}
           FULL_CI: ${{ steps.full-ci.outputs.full }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-
-          # Changed-file classification is a pull-request optimization: it keeps a
-          # docs-only PR from paying for a 20-minute suite. It is deliberately NOT
-          # applied to push, because a branch build answers a different question --
-          # "is main green at this commit" -- and that answer must not depend on
-          # which files the merge happened to touch. Path-filtering pushes would let
-          # main go unjudged after any unrelated merge, which is the blind spot this
-          # trigger exists to close.
-          if [[ "${EVENT_NAME}" == "push" || "${EVENT_NAME}" == "merge_group" || "${FULL_CI:-}" == "true" ]]; then
-            echo "reference_impacting=true" >> "$GITHUB_OUTPUT"
-            echo "Running full reference suite unconditionally."
-            exit 0
+          decision=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts --require-full-on-main) || decision="full true"
+          read -r scope test_file_ratchets <<< "$decision"
+          [[ "$test_file_ratchets" == true || "$test_file_ratchets" == false ]]
+          if [[ "$scope" == stale ]]; then
+            echo "::notice::A newer pull request revision exists. This checkout will not run the suite."
+            exit 1
           fi
-
-          if [[ -z "${BASE_SHA}" ]]; then
-            echo "reference_impacting=true" >> "$GITHUB_OUTPUT"
-            echo "workflow_dispatch has no PR base; running full reference suite."
-            exit 0
+          reference_impacting=true
+          if [[ "$scope" == console-only || "$scope" == other ]]; then
+            reference_impacting=false
           fi
-
-          if ! git diff --no-renames --name-only -z "$BASE_SHA" "$HEAD_SHA" -- > "$RUNNER_TEMP/reference-changed-files" ||
-             ! reference_impacting=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts < "$RUNNER_TEMP/reference-changed-files"); then
-            reference_impacting=true
-          fi
-          [[ "$reference_impacting" == true || "$reference_impacting" == false ]] || reference_impacting=true
-
-          echo "reference_impacting=${reference_impacting}" >> "$GITHUB_OUTPUT"
-          if [[ "${reference_impacting}" == "true" ]]; then
-            echo "Reference-impacting changes detected."
-          else
-            echo "No reference-impacting changes detected (or reference-implementation/ does not exist in this repo yet); required context will pass without heavy reference tests."
-          fi
+          printf 'scope=%s\nreference_impacting=%s\ntest_file_ratchets=%s\n' "$scope" "$reference_impacting" "$test_file_ratchets" >> "$GITHUB_OUTPUT"
+          echo "Reference test scope: $scope"
 
       - name: Select affected PR files
         id: affected
-        if: steps.changes.outputs.reference_impacting == 'true' && steps.has-content.outputs.has_content == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
+        if: steps.changes.outputs.scope == 'reference' && steps.has-content.outputs.has_content == 'true' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -173,6 +146,48 @@ jobs:
               printf '\x60\x60\x60\n'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  test-file-ratchets:
+    name: reference test-file ratchets
+    needs: classify
+    if: needs.classify.outputs.test_file_ratchets == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Install reference dependencies
+        uses: ./.github/actions/reference-dependencies
+
+      # dedicated-postgres-test-url.test.ts runs a PostgreSQL test file, which imports the
+      # built connector protocol.
+      - name: Build connector protocol
+        run: npm --prefix packages/connector-protocol run build
+
+      - name: Run ratchets that inspect reference tests
+        working-directory: reference-implementation
+        env:
+          RATCHET_FILES: |
+            test/close-test-server-ratchet.test.ts
+            test/real-wait-ratchet.test.ts
+            test/health-verdict-fixture-no-shape-cast.test.ts
+            test/people-known-red-ratchet.test.ts
+            test/people-read-seam-ratchet.test.ts
+            test/postgres-template-eligibility-inventory.test.ts
+            test/dedicated-postgres-test-url.test.ts
+        run: |
+          set -euo pipefail
+          mapfile -t files <<< "${RATCHET_FILES%$'\n'}"
+          node --import tsx --test "${files[@]}"
 
   # Patchright needs supported Ubuntu; keep native modules/browser caches on the same pinned ABI.
   typecheck-reference:
@@ -394,7 +409,7 @@ jobs:
           merge-multiple: true
           path: shard-receipts
 
-      - name: Verify complete file and skip coverage
+      - name: Verify complete file and skip coverage for ${{ github.base_ref }} at ${{ github.sha }}
         if: needs.test-reference-shard.result == 'success'
         run: node --experimental-strip-types reference-implementation/scripts/verify-test-shards.ts shard-receipts 5
 
@@ -424,7 +439,7 @@ jobs:
   check-vendor-freshness:
     name: check polyfill-connectors tarball freshness
     needs: classify
-    if: needs.classify.outputs.has_content == 'true'
+    if: needs.classify.outputs.has_content == 'true' && needs.classify.outputs.scope != 'console-only'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -476,10 +491,11 @@ jobs:
     needs:
       - classify
       - typecheck-reference
+      - test-file-ratchets
       - test-reference-implementation
       - check-vendor-freshness
       - check-patchright-version
-    if: always() && needs.classify.outputs.affected_files == ''
+    if: always() && needs.classify.outputs.affected_files == '' && needs.classify.outputs.scope != 'console-only'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -501,7 +517,14 @@ jobs:
             fail=1
           fi
 
+          if [[ "${{ needs.classify.outputs.test_file_ratchets }}" == true &&
+                "${{ needs.test-file-ratchets.result }}" != success ]]; then
+            echo "::error::reference test-file ratchets did not pass"
+            fail=1
+          fi
+
           for job_result in \
+            "test-file-ratchets:${{ needs.test-file-ratchets.result }}" \
             "test-reference-implementation:${{ needs.test-reference-implementation.result }}" \
             "check-vendor-freshness:${{ needs.check-vendor-freshness.result }}" \
             "check-patchright-version:${{ needs.check-patchright-version.result }}"
@@ -520,3 +543,29 @@ jobs:
           fi
 
           exit "${fail}"
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: reference-implementation passed
+    needs:
+      - classify
+      - test-file-ratchets
+      - typecheck-reference
+      - test-reference-shard
+      - affected-feedback
+      - test-reference-implementation
+      - check-vendor-freshness
+      - check-patchright-version
+      - gate
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

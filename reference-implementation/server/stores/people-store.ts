@@ -13,15 +13,28 @@
 
 import { lockPersonAccessExclusive } from "../access-keys.ts";
 import { createHash, randomBytes } from "node:crypto";
-import type { QueryResultRow } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
 import { getDb } from "../db.ts";
+import { type FenceBudget, FenceDeadlineReached, runFenceAttempts } from "../people-fence-retry.ts";
+import { runFenceOnClient } from "../people-fence-transaction.ts";
 import type { OwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import { parseOwnerPasswordVerifier } from "../owner-password-verifier.ts";
 import {
+	getPostgresPool,
 	isPostgresStorageBackend,
 	postgresQuery,
 	withPostgresTransaction,
 } from "../postgres-storage.ts";
+
+/** The name an adopted install owner carries until they choose one. */
+export const PLACEHOLDER_ADMIN_NAME = "Admin";
+
+type ChosenNameSource = "invite" | "provider" | "typed";
+type NameSource = "default" | ChosenNameSource;
+
+export function personDisplayName(person: Pick<PersonRecord, "name" | "nameSource">): string | null {
+	return person.nameSource === "default" ? null : person.name;
+}
 
 /** What a sign-in name may be: lowercase, 2 to 32 characters, starting with a letter or digit. */
 export const SIGN_IN_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{1,31}$/u;
@@ -34,6 +47,7 @@ export interface PersonRecord {
 	readonly isAdmin: boolean;
 	readonly lastSignedInAt: number | null;
 	readonly name: string;
+	readonly nameSource: NameSource;
 	readonly personId: string;
 	readonly pausedAt: number | null;
 	readonly purgedAt: number | null;
@@ -50,6 +64,7 @@ interface PersonRow {
 	is_admin: number | string;
 	last_signed_in_at: number | string | null;
 	name: string;
+	name_source: NameSource;
 	person_id: string;
 	paused_at: number | string | null;
 	purged_at: number | string | null;
@@ -58,7 +73,7 @@ interface PersonRow {
 	subject_id: string;
 }
 
-const PERSON_COLUMNS = `person_id, subject_id, name, sign_in_name, is_admin, created_at, last_signed_in_at, removed_at, paused_at, purged_at,
+const PERSON_COLUMNS = `person_id, subject_id, name, name_source, sign_in_name, is_admin, created_at, last_signed_in_at, removed_at, paused_at, purged_at,
   (verifier_json IS NOT NULL) AS has_verifier, (recovery_code_hash IS NOT NULL) AS has_recovery_code`;
 
 function toPerson(row: PersonRow): PersonRecord {
@@ -70,6 +85,7 @@ function toPerson(row: PersonRow): PersonRecord {
 		lastSignedInAt:
 			row.last_signed_in_at === null ? null : Number(row.last_signed_in_at),
 		name: row.name,
+		nameSource: row.name_source,
 		personId: row.person_id,
 		pausedAt: row.paused_at === null ? null : Number(row.paused_at),
 		purgedAt: row.purged_at === null ? null : Number(row.purged_at),
@@ -214,7 +230,7 @@ export interface NewPerson {
 	readonly isAdmin: boolean;
 	readonly name: string;
 	/** Where the name came from. Default: the person chose it. */
-	readonly nameSource?: "invite" | "provider" | "typed";
+	readonly nameSource?: ChosenNameSource;
 	readonly signInName: string | null;
 	readonly subjectId: string;
 	readonly verifier: OwnerPasswordVerifier | null;
@@ -279,6 +295,10 @@ export interface PeopleStore {
 	 * Runs `body` in one transaction that excludes every other writer of the
 	 * tables the operation reads (PostgreSQL: table locks; SQLite: the database
 	 * write lock). Its reads and writes cannot be changed in between.
+	 * `body` must be safe to run again: on PostgreSQL the whole transaction runs
+	 * again, rolled back first, after a deadlock or a lock wait that ran out.
+	 * When the locks stay out of reach for the whole retry deadline it throws
+	 * `PeopleFenceBusyError` (people-fence-retry.ts).
 	 */
 	withPeopleWriteFence: <T>(
 		lockTables: readonly string[],
@@ -321,8 +341,20 @@ async function hasOtherActiveAdmin(tx: FenceTransaction, personId: string): Prom
 
 export type PersonAccessAction = "pause" | "remove" | "restore";
 type AccessChange =
-	| { readonly kind: "changed"; readonly subjectId: string }
+	| { readonly kind: "changed" | "already"; readonly subjectId: string }
 	| { readonly kind: "forbidden" | "not_found" | "last_admin" | "invalid_state" };
+
+/**
+ * Whether `action` already holds for this person. When a change committed but its answer was lost, the request
+ * got "try again" (outcome unknown) and the route never ran its follow-up (cancelling the person's runs, or
+ * resuming their schedules). The repeat finds the change here and answers "already", and the route runs the same
+ * follow-up, which is safe to run twice.
+ */
+function accessAlreadyApplied(person: PersonRecord, action: PersonAccessAction): boolean {
+	if (action === "restore") return person.removedAt === null && person.pausedAt === null;
+	if (action === "pause") return person.removedAt === null && person.pausedAt !== null;
+	return person.removedAt !== null;
+}
 
 function accessEndOperations(person: PersonRecord, now: number): Array<[string, readonly unknown[]]> {
 	const operations: Array<[string, readonly unknown[]]> = [];
@@ -414,6 +446,7 @@ export async function changePersonAccess(input: {
 			if (!targetRow || targetRow.purged_at !== null) return { kind: "not_found" };
 
 			const person = toPerson(targetRow);
+			if (accessAlreadyApplied(person, input.action)) return { kind: "already", subjectId: person.subjectId };
 			const now = nowSeconds();
 			const active = person.removedAt === null && person.pausedAt === null;
 			if (input.action === "restore") {
@@ -447,6 +480,7 @@ export async function changePersonAccess(input: {
 		if (!targetRow || targetRow.purged_at !== null) return { kind: "not_found" };
 
 		const person = toPerson(targetRow);
+		if (accessAlreadyApplied(person, input.action)) return { kind: "already", subjectId: person.subjectId };
 		const now = nowSeconds();
 		const active = person.removedAt === null && person.pausedAt === null;
 		if (input.action === "restore") {
@@ -571,12 +605,15 @@ export async function cancelPeopleInvite(adminSubject: string, inviteId: string)
 
 export async function previewPeopleInvite(token: string) {
 	if (!INVITE_TOKEN_PATTERN.test(token)) return null;
-	const row = await first<{ expires_at: number | string; invited_by: string; name: string }>(
-		`SELECT i.name, i.expires_at, p.name AS invited_by FROM people_invites i
+	const row = await first<{ expires_at: number | string; invited_by: string; inviter_name_source: NameSource; name: string }>(
+		`SELECT i.name, i.expires_at, p.name AS invited_by, p.name_source AS inviter_name_source FROM people_invites i
 		 JOIN people p ON p.person_id = i.inviter_id WHERE ${LIVE_INVITE}`,
 		[hashInviteToken(token), nowSeconds()],
 	);
-	return row ? { name: row.name, expiresAt: Number(row.expires_at), invitedBy: row.invited_by } : null;
+	if (!row) return null;
+	// An admin who has not chosen a name still carries the placeholder; the invited person is not shown it.
+	const invitedBy = personDisplayName({ name: row.invited_by, nameSource: row.inviter_name_source });
+	return { name: row.name, expiresAt: Number(row.expires_at), invitedBy };
 }
 
 type RedeemInviteResult =
@@ -620,7 +657,7 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 	// Where a new person's name comes from. The service's verified name replaces the admin's invitation name.
 	// A name typed on the join form is the person's own only when it differs from the invitation's: the form
 	// arrives filled with the invitation's name, and sending it back untouched is not a choice.
-	const nameFor = (invitedName: string): { name: string; nameSource: "invite" | "typed" | "provider" } => {
+	const nameFor = (invitedName: string): { name: string; nameSource: ChosenNameSource } => {
 		if (provider?.name) return { name: provider.name, nameSource: "provider" };
 		if ("name" in input && input.name && input.name !== invitedName) return { name: input.name, nameSource: "typed" };
 		return { name: invitedName, nameSource: "invite" };
@@ -694,6 +731,43 @@ export async function redeemPeopleInvite(input: { readonly token: string } & (
 /** Fences on SQLite run one at a time in this process. */
 let sqliteFenceQueue: Promise<void> = Promise.resolve();
 
+/** One fence attempt on PostgreSQL, inside the budget it is given (people-fence-transaction.ts). */
+async function runFenceTransaction<T>(
+	budget: FenceBudget,
+	lockTables: readonly string[],
+	body: (tx: FenceTransaction) => Promise<T>,
+): Promise<T> {
+	// The connection comes from the pool within the time left; nothing has been written yet,
+	// and a connection that arrives late goes straight back.
+	const client = await connectWithin(getPostgresPool(), budget.remainingMs());
+	return runFenceOnClient(client, budget, lockTables, body, forPostgres);
+}
+
+/** A pooled connection, or `PeopleFenceBusyError`'s cause when none arrives in time. A late connection goes back unused. */
+async function connectWithin(
+	pool: ReturnType<typeof getPostgresPool>,
+	ms: number,
+): Promise<PoolClient> {
+	const connecting = pool.connect();
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		return await Promise.race([
+			connecting,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new FenceDeadlineReached()), Math.max(1, ms));
+			}),
+		]);
+	} catch (error) {
+		connecting.then(
+			(late) => late.release(),
+			() => undefined,
+		);
+		throw error;
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 export function createPeopleStore(): PeopleStore {
 	async function findOne(
 		where: string,
@@ -758,8 +832,8 @@ export function createPeopleStore(): PeopleStore {
 					).rows[0];
 					await client.query(
 						`INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
-             VALUES($1, $2, 'Admin', $3, 1, $4)`,
-						[personId, subjectId, legacy?.verifier_json ?? null, now],
+             VALUES($1, $2, $3, $4, 1, $5)`,
+						[personId, subjectId, PLACEHOLDER_ADMIN_NAME, legacy?.verifier_json ?? null, now],
 					);
 					checkpoint("person_inserted");
 					await client.query(
@@ -818,9 +892,9 @@ export function createPeopleStore(): PeopleStore {
 						database
 							.prepare(
 								`INSERT INTO people(person_id, subject_id, name, verifier_json, is_admin, created_at)
-                 VALUES(?, ?, 'Admin', ?, 1, ?)`,
+                 VALUES(?, ?, ?, ?, 1, ?)`,
 							)
-							.run(personId, subjectId, legacy?.verifier_json ?? null, now);
+							.run(personId, subjectId, PLACEHOLDER_ADMIN_NAME, legacy?.verifier_json ?? null, now);
 						checkpoint("person_inserted");
 						database
 							.prepare("DELETE FROM owner_password_verifier WHERE singleton = 1")
@@ -940,19 +1014,9 @@ export function createPeopleStore(): PeopleStore {
 		},
 		async withPeopleWriteFence(lockTables, body) {
 			if (isPostgresStorageBackend()) {
-				return await withPostgresTransaction(async (client) => {
-					await client.query(
-						`LOCK TABLE ${[...lockTables].join(", ")} IN SHARE ROW EXCLUSIVE MODE`,
-					);
-					return await body({
-						exec: async (sql, params = []) =>
-							(await client.query(forPostgres(sql), [...params])).rowCount ?? 0,
-						query: async <T extends QueryResultRow>(
-							sql: string,
-							params: readonly unknown[] = [],
-						) => (await client.query<T>(forPostgres(sql), [...params])).rows,
-					});
-				});
+				return await runFenceAttempts((budget) =>
+					runFenceTransaction(budget, lockTables, body),
+				);
 			}
 			// SQLite: one connection, so BEGIN IMMEDIATE holds the write lock and
 			// nothing else runs on it until COMMIT or ROLLBACK. Two fences in this

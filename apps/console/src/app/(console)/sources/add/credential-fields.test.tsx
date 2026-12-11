@@ -6,6 +6,7 @@ import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CredentialFields, OptionalSignIn } from "./credential-fields.tsx";
+import { helpLinkLabel } from "./credential-help.ts";
 
 Object.assign(globalThis, { React });
 
@@ -125,4 +126,29 @@ test("static secrets preserve field name, password type and required contract", 
   assert.match(html, /type="password"/);
   assert.match(html, /required/);
   assert.doesNotMatch(html, /value="/);
+});
+
+test("a field that declares itself not required says optional beside its label; required fields are unmarked", () => {
+  const field = (name: string, label: string, required: boolean) => ({ autocomplete: null, label, name, placeholder: null, required, secret: false, type: "text" as const });
+  const html = renderToStaticMarkup(
+    React.createElement(CredentialFields, { fields: [field("a", "Account name", true), field("b", "Nickname", false)], idPrefix: "key", required: true }),
+  );
+  const labels = [...html.matchAll(/<label[^>]*>([\s\S]*?)<\/label>/g)].map((match) => match[1]!.replace(/<[^>]+>/g, "").trim());
+  assert.deepEqual(labels, ["Account name", "Nickname optional"]);
+});
+
+test("a help link is named for the page it opens, from its address", () => {
+  assert.equal(helpLinkLabel("https://www.example.com/my/profile?x=1"), "Open example.com");
+  assert.equal(helpLinkLabel("http://help.example.org/"), "Open help.example.org");
+  assert.equal(helpLinkLabel("javascript:alert(1)"), null);
+  assert.equal(helpLinkLabel("not a link"), null);
+  const html = renderToStaticMarkup(
+    React.createElement(CredentialFields, {
+      fields: [{ autocomplete: null, helpText: "Find it at https://developer.example.net/keys, then paste it.", label: "Key", name: "key", placeholder: null, required: true, secret: true, type: "password" }],
+      idPrefix: "key",
+      required: true,
+    }),
+  );
+  assert.match(html, /href="https:\/\/developer\.example\.net\/keys"[^>]*target="_blank"[^>]*>Open developer\.example\.net<\/a>/);
+  assert.doesNotMatch(html, /this page|>here</);
 });

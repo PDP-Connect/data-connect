@@ -90,6 +90,8 @@ import {
   STREAM_FACTS_FOLD_LOGIC_VERSION,
 } from "../server/connector-summary-read-model.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const OWNER = "owner_local";
 const NOW = "2026-06-17T12:00:00.000Z";
@@ -200,7 +202,7 @@ function evidenceRow(connectorInstanceId: string): StreamFactsEvidenceRow {
 test("CAS-loser: an older pass whose write is attempted AFTER a newer pass already committed is rejected, not laundered in", async () => {
   await withTempDb(async () => {
     seedInstance("cin_a", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     // Event 1: the only event Pass A will ever see.
     const seq1 = seedTerminalEvent({
@@ -215,7 +217,7 @@ test("CAS-loser: an older pass whose write is attempted AFTER a newer pass alrea
     // the baseline + fact map a genuinely concurrent Pass A would have held
     // in hand at this moment — captured from the row it actually wrote, not
     // synthesized.
-    const passAOutcome = await foldConnectorSummaryStreamFacts();
+    const passAOutcome = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
     assert.equal(passAOutcome.folded, 1, "pass A folds the one event it can see");
     const passAInHand = evidenceRow("cin_a");
     assert.equal(passAInHand.stream_facts_event_seq, seq1, "pass A committed exactly through seq1");
@@ -237,7 +239,7 @@ test("CAS-loser: an older pass whose write is attempted AFTER a newer pass alrea
     // Pass A's write is attempted below. Pass B has no knowledge of Pass A's
     // in-hand state either — it just does its own normal job, reading
     // whatever is durably stored (seq1) and folding forward to seq2.
-    const passBOutcome = await foldConnectorSummaryStreamFacts();
+    const passBOutcome = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
     assert.equal(passBOutcome.folded, 1, "pass B folds the new event");
     const afterPassB = evidenceRow("cin_a");
     assert.equal(afterPassB.stream_facts_event_seq, seq2, "pass B committed through seq2");
@@ -250,7 +252,7 @@ test("CAS-loser: an older pass whose write is attempted AFTER a newer pass alrea
     // primitive, not a reimplementation. In a real race this is the moment
     // Pass A's own (already-computed) write finally reaches the database,
     // after Pass B's write already landed.
-    const passAWriteAccepted = await __testOnlyUpdateStreamFactsCasWrite({
+    const passAWriteAccepted = await __testOnlyUpdateStreamFactsCasWrite(TEST_SYSTEM_SCOPE, {
       baselineEventSeq: seq1,
       baselineFoldVersion: passAInHand.stream_facts_fold_version,
       connectorInstanceId: "cin_a",
@@ -288,7 +290,7 @@ test("CAS-loser: an older pass whose write is attempted AFTER a newer pass alrea
     );
 
     // Cross-check via the real read path too, not just the raw column.
-    const evidence = await getConnectorSummaryEvidence("cin_a");
+    const evidence = await getConnectorSummaryEvidence(TEST_SYSTEM_SCOPE, "cin_a");
     assert.ok(evidence, "the public read model must have a row for cin_a");
     const streamLatestFacts = evidence.stream_latest_facts as StreamLatestFactsMap;
     assert.ok(streamLatestFacts.messages, "the public read model must carry a messages fact");
@@ -303,7 +305,7 @@ test("CAS-loser: an older pass whose write is attempted AFTER a newer pass alrea
 test("CAS-loser: a rejected stale write is a true no-op — no partial/torn column update", async () => {
   await withTempDb(async () => {
     seedInstance("cin_b", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const seq1 = seedTerminalEvent({
       connectorInstanceId: "cin_b",
@@ -311,7 +313,7 @@ test("CAS-loser: a rejected stale write is a true no-op — no partial/torn colu
       runId: "run_pass_a",
       streams: [{ checkpoint: "committed", collected: 1, stream: "messages" }],
     });
-    await foldConnectorSummaryStreamFacts();
+    await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
     const passAInHand = evidenceRow("cin_b");
 
     const seq2 = seedTerminalEvent({
@@ -320,10 +322,10 @@ test("CAS-loser: a rejected stale write is a true no-op — no partial/torn colu
       runId: "run_pass_b",
       streams: [{ checkpoint: "committed", collected: 2, stream: "messages" }],
     });
-    await foldConnectorSummaryStreamFacts();
+    await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
     const beforeRejectedWrite = evidenceRow("cin_b");
 
-    const accepted = await __testOnlyUpdateStreamFactsCasWrite({
+    const accepted = await __testOnlyUpdateStreamFactsCasWrite(TEST_SYSTEM_SCOPE, {
       baselineEventSeq: seq1,
       baselineFoldVersion: passAInHand.stream_facts_fold_version,
       connectorInstanceId: "cin_b",
@@ -349,14 +351,14 @@ test("CAS-loser: a rejected stale write is a true no-op — no partial/torn colu
 test("fold-contract upgrade: a version-2 writer cannot overwrite a current-version terminal map even at the same checkpoint", async () => {
   await withTempDb(async () => {
     seedInstance("cin_v3_owner", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
     const seq = seedTerminalEvent({
       connectorInstanceId: "cin_v3_owner",
       occurredAt: "2026-06-17T13:00:00.000Z",
       runId: "run_v3_owner",
       streams: [{ checkpoint: "committed", collected: 3, stream: "messages" }],
     });
-    await foldConnectorSummaryStreamFacts();
+    await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
     const version3Row = evidenceRow("cin_v3_owner");
     assert.equal(
       Number(version3Row.stream_facts_fold_version),
@@ -368,7 +370,7 @@ test("fold-contract upgrade: a version-2 writer cannot overwrite a current-versi
     // same source high-water before the current deploy committed its replay.
     // The checkpoint alone cannot distinguish them, so the fold-version
     // baseline must reject the old writer as well.
-    const oldBinaryWriteAccepted = await __testOnlyUpdateStreamFactsCasWrite({
+    const oldBinaryWriteAccepted = await __testOnlyUpdateStreamFactsCasWrite(TEST_SYSTEM_SCOPE, {
       baselineEventSeq: seq,
       baselineFoldVersion: 2,
       connectorInstanceId: "cin_v3_owner",
@@ -405,7 +407,7 @@ test("fold-contract upgrade: a version-2 writer cannot overwrite a current-versi
 test("genuine overlap: Pass A is paused mid-flight (after baseline capture) while Pass B runs to completion and commits a newer checkpoint; Pass A resumes and its own CAS write is rejected", async () => {
   await withTempDb(async () => {
     seedInstance("cin_overlap", "gmail");
-    await rebuildConnectorSummaryEvidence();
+    await rebuildConnectorSummaryEvidence(TEST_SYSTEM_SCOPE);
 
     const seq1 = seedTerminalEvent({
       connectorInstanceId: "cin_overlap",
@@ -439,7 +441,7 @@ test("genuine overlap: Pass A is paused mid-flight (after baseline capture) whil
 
     // Start Pass A — it will read seq1 as its baseline, then block at the
     // pause point BEFORE reading/writing anything further.
-    const passAPromise = foldConnectorSummaryStreamFacts();
+    const passAPromise = foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
 
     // Wait for Pass A to genuinely reach the pause point (not a fixed
     // sleep — a real signal from inside the paused call).
@@ -465,7 +467,7 @@ test("genuine overlap: Pass A is paused mid-flight (after baseline capture) whil
     // Pass B must not itself block on the same pause hook — swap to a
     // no-op hook for Pass B's own run so only Pass A is held.
     __testOnlySetFoldPauseHook(null);
-    const passBOutcome = await foldConnectorSummaryStreamFacts();
+    const passBOutcome = await foldConnectorSummaryStreamFacts(TEST_SYSTEM_SCOPE);
     // Pass A is still paused BEFORE its own baseline commit, so the durable
     // checkpoint Pass B reads is still whatever it was before Pass A ran at
     // all (unobserved/null) — Pass B genuinely, independently folds BOTH

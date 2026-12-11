@@ -3,12 +3,14 @@
 
 import {
   approvalAppName,
+  unknownAppName,
   formatConnectorNameForDisplay,
   formatRelative,
   humanizeFieldLabel,
   type SourceDisplayInput,
 } from "@pdpp/display";
 import { personDay } from "../history/day-cut.ts";
+import type { PersonDateSettings } from "../history/person-date-context.tsx";
 import { connectionDisplayName } from "../lib/connection-display-name.ts";
 import { newestFirst, newestRead } from "../lib/newest-read.ts";
 import {
@@ -26,6 +28,7 @@ export interface AppAccess {
   offset?: number;
   clientIds: string[];
   presentationIdentity?: string;
+  setUpOnServer?: boolean;
   returnsToThisComputer?: boolean;
   /** This group is a list of local sign-ins, not a verified identity or a unit of revocation. */
   localSignIns?: boolean;
@@ -195,6 +198,30 @@ export function appConnectionIds(app: Pick<AppAccess, "sourceAccess">): Set<stri
   ));
 }
 
+/**
+ * The apps that can read one data source, from the data the Apps page already loads: each app's in-force
+ * sourceAccess rows name their connection, pinned or through connection_ids. Null when the source-name
+ * inventory does not hold this connection, so an unknown source shows the normal page, never an empty filter.
+ */
+export function appsReadingConnection(
+  apps: readonly AppAccess[],
+  sourceNames: ReadonlyMap<string, string>,
+  connectionId: string
+): { name: string; apps: AppAccess[] } | null {
+  const name = sourceNames.get(connectionId);
+  if (name === undefined) return null;
+  return {
+    name,
+    apps: apps.filter(
+      (app) =>
+        app.state === "reading" &&
+        app.sourceAccess.some(
+          (row) => row.in_force && (row.source.connection_id === connectionId || row.connection_ids?.includes(connectionId))
+        )
+    ),
+  };
+}
+
 export function appSourceNames(app: Pick<AppAccess, "sourceAccess" | "state">): string[] {
   return [...new Set(app.sourceAccess
     .filter(row => app.state !== "reading" || row.in_force)
@@ -294,7 +321,7 @@ export function appNamesByClientId(
 }
 
 /** The one name every page uses for an app that did not give a usable name. */
-export const UNKNOWN_APP_NAME = "An app that gave no name";
+export const UNKNOWN_APP_NAME = unknownAppName;
 
 /** Never turn a return host or client id into the name an app gave. */
 export function pendingApprovalAppName(clientName: string | null | undefined, fallback = UNKNOWN_APP_NAME): string {
@@ -364,9 +391,9 @@ export function groupGrantAccessByApp(
     const suppliedName = registration.client_name.trim();
     const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
       ? "" : suppliedName;
-    const place = registration.returns_to_this_computer
+    const place = registration.returns_to_this_computer && registration.return_host_from !== "client_id"
       ? "this computer"
-      : registration.return_host ? canonicalHost(registration.return_host) : "no address given";
+      : registration.return_host && registration.return_host_from === "web_redirect" ? canonicalHost(registration.return_host) : "no address given";
     const origin = verifiedAppOrigin(registration);
     const verifiedHost = origin ? canonicalHost(new URL(origin).host) : null;
     const key = appRowKey(registration, origin !== null, name);
@@ -577,9 +604,10 @@ export function groupGrantAccessByApp(
       grantIds: [],
       hrefId: request.approval_id,
       name: pendingApprovalAppName(request.client ? request.client.display_name : known?.name),
-      place: (request.client?.return_host ? canonicalHost(request.client.return_host) : request.client ? null : known?.place) || "no address given",
-      verified: request.client ? Boolean(request.client.verified_domain) : known?.verified || false,
-      verifiedHost: (request.client ? request.client.verified_domain && canonicalHost(request.client.verified_domain) : known?.verifiedHost) || null,
+      place: request.client?.return_host ?? "no address given",
+      verified: Boolean(request.client?.verified_domain),
+      verifiedHost: request.client?.verified_domain ?? null,
+      setUpOnServer: request.client?.set_up_on_server === true,
       sources: request.grant_preview?.source ? [namePendingSource(request.grant_preview.source) || "your data"] : [],
       sourceAccess: [],
       since: request.created_at,
@@ -600,10 +628,9 @@ export function groupGrantAccessByApp(
   ];
 }
 
-export function formatAppLastRead(value: string | null, now = Date.now()): string {
+export function formatAppLastRead(value: string | null, now: number, person: PersonDateSettings): string {
   if (!value) {
     return "Has not read anything yet";
   }
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "Time not available" : formatRelative(date, now);
+  return formatRelative(value, now, person);
 }

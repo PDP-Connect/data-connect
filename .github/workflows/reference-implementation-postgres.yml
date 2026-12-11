@@ -9,7 +9,8 @@ name: reference-implementation postgres
 # `people/*` stack branch, or a design/set1-on-integration-* branch (a
 # PostgreSQL-only break is caught on the PR), on every push to `integration`
 # (a merge that breaks it is seen on the merge commit), on the batch PR from
-# `integration` into `main`, and on PRs that change the lane itself. It is not a required check yet. A run fails if any test skipped because the PostgreSQL
+# `integration` into `main`, and on PRs that change the lane itself. Its `reference-implementation postgres passed`
+# job is a required check on integration (.github/required-checks.json). A run fails if any test skipped because the PostgreSQL
 # address was missing or rejected (scripts/ci/postgres-skip-gate.sh).
 #
 # `npm run test:postgres` starts a disposable cluster through test-sandbox
@@ -33,8 +34,8 @@ on:
     branches-ignore: [testeng/integration]
 
 concurrency:
-  group: reference-implementation-postgres-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' && format('reference-implementation-postgres-pr-{0}-{1}-{2}', github.ref, github.base_ref, github.sha) || format('reference-implementation-postgres-run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 && github.base_ref != 'main' }}
 
 permissions:
   contents: read
@@ -58,9 +59,9 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && '0' || '2' }}
           persist-credentials: false
 
-      - name: Read full-ci override for opted-in PRs
+      - name: Read full-ci override
         id: full-ci
-        if: github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
+        if: github.event_name == 'pull_request' && github.base_ref != 'main'
         env:
           EVENT_FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -80,32 +81,43 @@ jobs:
           [[ "$full" == false ]] || full=true
           printf 'full=%s\n' "$full" >> "$GITHUB_OUTPUT"
 
+      - name: Test the PostgreSQL lane gate
+        run: bash scripts/ci/postgres-lane-gate-test.sh
+
+      - name: Setup Node.js for the classifier
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
       - name: Decide
         id: decide
         env:
-          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           HEAD_REF: ${{ github.head_ref }}
           FULL_CI: ${{ steps.full-ci.outputs.full }}
         run: |
           set -euo pipefail
-          bash scripts/ci/postgres-lane-gate-test.sh
-          if [[ "$EVENT" == merge_group || "$FULL_CI" == true ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            bash scripts/ci/postgres-lane-gate.sh "${EVENT}" "${BASE_REF}" "${HEAD_REF}" >> "$GITHUB_OUTPUT"
+          decision=$(node --experimental-strip-types reference-implementation/scripts/run-tests-impact-paths.ts) || decision="full true"
+          read -r scope _ <<< "$decision"
+          if [[ "$scope" == stale ]]; then
+            echo "::notice::A newer pull request revision exists. This checkout will not run the suite."
+            exit 1
           fi
-
-      - name: Setup Node.js for the classifier
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
-        with:
-          node-version: "24.22.1"
-          package-manager-cache: false
+          printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
+          echo "PostgreSQL test scope: $scope"
+          case "$scope" in
+            console-only) echo "run=false" >> "$GITHUB_OUTPUT" ;;
+            reference|other) bash scripts/ci/postgres-lane-gate.sh "$EVENT_NAME" "$BASE_REF" "$HEAD_REF" >> "$GITHUB_OUTPUT" ;;
+            *) echo "run=true" >> "$GITHUB_OUTPUT" ;;
+          esac
 
       - name: Select affected PR files
         id: affected
-        if: steps.decide.outputs.run == 'true' && github.event_name == 'pull_request' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main' && steps.full-ci.outputs.full == 'false'
+        if: steps.decide.outputs.run == 'true' && steps.decide.outputs.scope == 'reference' && vars.RI_PR_TEST_MODE == 'affected' && github.base_ref != 'main'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -451,10 +463,33 @@ jobs:
             echo "::error::gate reported $GATE_RESULT"
             exit 1
           fi
-          if [[ "$RUN_LANE" != true ]]; then
+          if [[ "$RUN_LANE" == false ]]; then
             [[ "$SHARD_RESULT" == skipped ]] || { echo "::error::unexpected shard result: $SHARD_RESULT"; exit 1; }
             [[ "$DISTDIR_RESULT" == skipped ]] || { echo "::error::unexpected Console proof result: $DISTDIR_RESULT"; exit 1; }
             exit 0
           fi
+          [[ "$RUN_LANE" == true ]] || { echo "::error::missing PostgreSQL lane decision"; exit 1; }
           [[ "$SHARD_RESULT" == success ]] || { echo "::error::one or more shards reported $SHARD_RESULT"; exit 1; }
           [[ "$DISTDIR_RESULT" == success ]] || { echo "::error::custom Console distDir proof reported $DISTDIR_RESULT"; exit 1; }
+
+  # The one check of this workflow that the branch rules require
+  # (.github/required-checks.json). It runs whatever happened above and passes
+  # only when every job passed or was skipped.
+  passed:
+    name: reference-implementation postgres passed
+    needs:
+      - gate
+      - test-postgres-shard
+      - affected-feedback
+      - verify-console-distdir
+      - test-postgres
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to pass or be skipped
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$NEEDS" > /dev/null

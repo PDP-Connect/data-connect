@@ -3,7 +3,7 @@
 
 import "server-only";
 import { cookies } from "next/headers";
-import { getAsInternalUrl, withOwnerSessionCookie } from "./owner-token.ts";
+import { getAsInternalUrl, referenceFetch, withOwnerSessionCookie } from "./owner-token.ts";
 
 export interface DashboardOwnerAccountScope {
   kind: "open" | "signed";
@@ -31,7 +31,7 @@ async function readOwnerAccountPayload(): Promise<{ answer: unknown; browserHold
     });
     const headers = new Headers(init.headers);
     if (csrf) headers.set("cookie", `${headers.get("cookie") ?? ""}; pdpp_owner_csrf=${csrf}`.replace(/^; /u, ""));
-    const response = await fetch(`${getAsInternalUrl()}/owner/sessions?view=account`, { ...init, headers });
+    const response = await referenceFetch(`${getAsInternalUrl()}/owner/sessions?view=account`, { ...init, headers });
     if (!response.ok) return { answer: null, browserHoldsToken: false };
     const answer = (await response.json()) as unknown;
     const token = (answer as { csrfToken?: unknown } | null)?.csrfToken;
@@ -49,18 +49,17 @@ function scopeFromPayload(account: unknown): DashboardOwnerAccountScope | null {
   if (
     value.object !== "owner_account" ||
     typeof value.preferencesScope !== "string" ||
-    !PREFERENCES_SCOPE_PATTERN.test(value.preferencesScope)
+    !PREFERENCES_SCOPE_PATTERN.test(value.preferencesScope) ||
+    (value.name !== null && (typeof value.name !== "string" || !value.name.trim()))
   ) {
     return null;
   }
-  if (value.csrfToken === null && value.name === null) {
+  if (value.csrfToken === null) {
     return { preferencesScope: value.preferencesScope, kind: "open" };
   }
   if (
     typeof value.csrfToken === "string" &&
-    value.csrfToken.length > 0 &&
-    typeof value.name === "string" &&
-    value.name.trim().length > 0
+    value.csrfToken.length > 0
   ) {
     return { preferencesScope: value.preferencesScope, kind: "signed" };
   }

@@ -1,21 +1,53 @@
 "use client";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
+import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import type { PersonClock } from "../history/day-cut.ts";
 import { Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { FilterBox } from "../components/filter-box.tsx";
 import { StateMark } from "../components/state-mark.tsx";
-import { Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
+import { EmptyRows, Row, RowGroup, RowGroups, type ListGroupData } from "../components/row.tsx";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { AppAccess } from "./app-access.ts";
 import { AppAccessList, MAX_STOPPED_SHOWN } from "./app-access-list.tsx";
+import { NO_APP_CAN_READ_YET } from "./app-access-words.ts";
 import { presentAppRegistrations } from "./app-presentation.ts";
 import { sortAppsByRecentReading } from "./app-rows.tsx";
 import { removeAppAction } from "./remove-app-action.ts";
 import { appSourceCount, removeUnusedApps, unusedApps } from "./unused-apps.ts";
 import { Button } from "../components/button.tsx";
+
+/** The Apps page narrowed to one data source (the source page's "All N apps" link): only its apps, all shown. */
+export function AppsForSource({
+  apps,
+  clock,
+  language,
+  demo,
+  now,
+  sourceName,
+}: {
+  apps: AppAccess[];
+  clock?: PersonClock | null;
+  language: string;
+  demo?: string;
+  now: number;
+  sourceName: string;
+}) {
+  const presentation = new Map(presentAppRegistrations(apps).map((row) => [row.hrefId, row]));
+  const appRows = apps.filter((app) => presentation.has(app.hrefId));
+  return (
+    <RowGroup action={<Link href="/apps">Show all apps</Link>} label={`Apps that can read ${sourceName}`}>
+      {apps.length ? (
+        <AppAccessList apps={sortAppsByRecentReading(appRows)} clock={clock} demo={demo} language={language} now={now} presentation={presentation} />
+      ) : (
+        <EmptyRows note={NO_APP_CAN_READ_YET} />
+      )}
+    </RowGroup>
+  );
+}
+
 export function AppsGroups({
   apps,
   clock,
@@ -117,7 +149,7 @@ export function AppsGroups({
         <>
           {recent.length || !unused.length ? (
             <RowGroup
-              label={`Can read your data${activeView.length > 5 ? ` · ${activeView.length}` : ""}`}
+              label={`Can read your data${activeView.length > 5 ? ` · ${formatCount(activeView.length, language)}` : ""}`}
             >
               <AppAccessList apps={recent} presentation={displayById} clock={clock} demo={demo} language={language} now={now} query={query} />
             </RowGroup>
@@ -128,7 +160,7 @@ export function AppsGroups({
                 <RowGroup>
                   <Row
                     expanded={foldShown}
-                    name={`${unused.length} app${unused.length === 1 ? "" : "s"} that ${unused.length === 1 ? "has" : "have"} not read lately`}
+                    name={countWords(unused.length, { one: "app that has not read lately", other: "apps that have not read lately" }, language)}
                     onClick={() => setFoldOpen(!foldOpen)}
                   />
                 </RowGroup>
@@ -138,7 +170,7 @@ export function AppsGroups({
                   {choosing ? <div className="rr-g-buttons">
                     <Button tone="outlined" onClick={() => setSelected(visibleUnused.map(app=>app.hrefId))}>Tick all</Button>
                     <Button tone="outlined" onClick={() => {setChoosing(false);setSelected([]);setConfirm(false);}}>Cancel</Button>
-                    <Button tone="danger" disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)}>Remove access for {chosen.length} apps</Button>
+                    <Button tone="danger" disabled={!chosen.length || busy || confirm} onClick={() => setConfirm(true)}>Remove access for {formatCount(chosen.length, language)} apps</Button>
                   </div> : <Button tone="outlined" onClick={() => { setChoosing(true); setSelected([]); }}>Choose apps to remove</Button>}
                   {confirm ? (
                     <div
@@ -146,11 +178,11 @@ export function AppsGroups({
                       className="rr-g-stack"
                       role="alertdialog"
                     >
-                      <Text as="p">Remove access for {chosen.length} apps?</Text>
-                      <ul>{chosen.map(app=><li key={app.hrefId}>{app.name}{app.place && app.place !== "no address given" ? ` · ${app.place}` : ""} · {appSourceCount(app)} data source{appSourceCount(app)===1?"":"s"}</li>)}</ul>
+                      <Text as="p">Remove access for {formatCount(chosen.length, language)} apps?</Text>
+                      <ul>{chosen.map(app=><li key={app.hrefId}>{app.name}{app.place && app.place !== "no address given" ? ` · ${app.place}` : ""} · {countWords(appSourceCount(app), { one: "data source", other: "data sources" }, language)}</li>)}</ul>
                       <Text as="p">They keep anything they already read.</Text>
                       <Button tone="danger" disabled={busy} onClick={remove}>
-                        Remove access for {chosen.length} apps
+                        Remove access for {formatCount(chosen.length, language)} apps
                       </Button>
                       <Button tone="outlined" disabled={busy} onClick={() => setConfirm(false)}>
                         Cancel
@@ -159,7 +191,7 @@ export function AppsGroups({
                   ) : null}
                   {failed.length ? (
                     <div className="rr-g-stack" role="alert">
-                      <StateMark tone="attention">Access could not be removed for {failed.join(", ")}.</StateMark>
+                      <StateMark tone="attention">Access could not be removed for {joinList(failed, language)}.</StateMark>
                       <Button tone="outlined" disabled={busy} onClick={() => setConfirm(true)}>
                         Try again
                       </Button>
@@ -182,7 +214,7 @@ export function AppsGroups({
         <RowGroup label="No longer have access">
           <Row
             expanded={stoppedOpen || filtering}
-            name={`${stopped.length} app${stopped.length === 1 ? "" : "s"} no longer ${stopped.length === 1 ? "has" : "have"} access${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${MAX_STOPPED_SHOWN} shown` : ""}`}
+            name={`${countWords(stopped.length, { one: "app no longer has access", other: "apps no longer have access" }, language)}${stopped.length > MAX_STOPPED_SHOWN ? ` · newest ${formatCount(MAX_STOPPED_SHOWN, language)} shown` : ""}`}
             onClick={() => setStoppedOpen(!stoppedOpen)}
           />
           {stoppedOpen || filtering ? <AppAccessList apps={stopped} presentation={stoppedById} demo={demo} language={language} now={now} query={query} stopped /> : null}

@@ -8,7 +8,7 @@ import baseline from "./history-action-contract.json" with { type: "json" };
 const calls: unknown[] = [];
 mock.module("next/cache", { namedExports: { revalidatePath: (path: string) => calls.push(["refresh", path]) } });
 mock.module("../../lib/dashboard-access.ts", { namedExports: { requireDashboardAccess: async (path: string) => calls.push(["access", path]) } });
-mock.module("../../lib/owner-token.ts", { namedExports: { ReferenceServerUnreachableError: class extends Error {} } });
+mock.module("../../lib/owner-token.ts", { namedExports: { referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init), ReferenceServerUnreachableError: class extends Error {} } });
 mock.module("../../lib/operator-runs.ts", { namedExports: {
   cancelRun: async (id: string) => { calls.push(["cancel", id]); return { status: "cancel_requested" }; },
   submitRunInteraction: async (id: string, body: unknown) => calls.push(["answer", id, body]),

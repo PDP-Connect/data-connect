@@ -512,7 +512,7 @@ test("final default approval distinguishes two accounts of the same provider and
       assert.ok(html.includes(label));
       assert.ok(!html.includes(other));
       assert.match(html, /Fields:.*Name.*Genres/);
-      assert.match(html, /From 1 Jan 2026 through 1 Jul 2026/);
+      assert.match(html, /From Jan 1, 2026 through Jul 1, 2026/);
       assert.match(html, /Reviewed artists[\s\S]*Only 1 specific record/);
       assert.doesNotMatch(html, /artist-frozen-42/);
       const technical = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(requestUri)}&technical=1`);
@@ -542,12 +542,12 @@ test("default initial and final approval show duration and the app’s promise a
       assert.doesNotMatch(html, /Each record also shows its ID/);
       const facts = [
         ">Who is asking</h2>",
-        ">What it can read</h2>",
         ">For how long</h2>",
         "Until you remove it.",
         ">After you allow</h2>",
         "Removing access stops new reads. Frozen approval client may keep what it has already read.",
         "Frozen approval client promises to delete its copy after 30 days.",
+        ">What it can read</h2>",
         ">Allow</button>",
       ];
       let previous = -1;

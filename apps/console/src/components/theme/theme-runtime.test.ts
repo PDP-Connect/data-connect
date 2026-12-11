@@ -23,7 +23,7 @@ const PROVIDER_FILE = `${HERE}../../../../../reference-implementation/vendor/ope
 const LAYOUT_FILE = `${HERE}../../app/layout.tsx`;
 const BRAND_PRIMITIVE_FILE = `${HERE}../../../../../reference-implementation/vendor/brand/styles/tokens/primitive.css`;
 const BRAND_INDEX_FILE = `${HERE}../../../../../reference-implementation/vendor/brand/styles/index.css`;
-const STATUS_BADGE_CSS_FILE = `${HERE}../../../../../reference-implementation/vendor/operator-ui/src/components/status-badge.css`;
+const GRAMMAR_CSS_FILE = `${HERE}../../styles/grammar.css`;
 
 const NEXT_THEMES_IMPORT = /from "next-themes"/;
 const NEXT_THEMES_PROVIDER = /ThemeProvider as NextThemesProvider/;
@@ -48,8 +48,7 @@ const STATUS_BADGE_FOREGROUND_TOKENS =
   /--success-badge-foreground:[\s\S]*--warning-badge-foreground:[\s\S]*--danger-badge-foreground:/;
 const STATUS_BADGE_RING_TOKENS =
   /--status-success-ring:[\s\S]*--status-warning-ring:[\s\S]*--status-danger-ring:[\s\S]*--status-neutral-ring:/;
-const STATUS_BADGE_TONE_CLASSES =
-  /\.pdpp-status-badge\s*{[\s\S]*color: var\(--status-badge-fg\);[\s\S]*background-color: var\(--status-badge-bg\);[\s\S]*box-shadow: inset 0 0 0 1px var\(--status-badge-ring\);[\s\S]*\.pdpp-status-success\s*{[\s\S]*--status-badge-fg: var\(--status-success-fg\);[\s\S]*\.pdpp-status-danger\s*{[\s\S]*--status-badge-fg: var\(--status-danger-fg\);[\s\S]*\.pdpp-status-warning\s*{[\s\S]*--status-badge-fg: var\(--status-warning-fg\);[\s\S]*\.pdpp-status-neutral\s*{[\s\S]*--status-badge-fg: var\(--status-neutral-fg\);/;
+
 
 test("theme storage key stays stable", () => {
   assert.equal(THEME_KEY, "pdpp-theme");
@@ -76,12 +75,14 @@ test("shared provider configures the required next-themes runtime", async () => 
   assert.match(src, THEME_COOKIE_BRIDGE, "the console theme must be visible to server-rendered reference pages");
 });
 
-test("status badge tones bind status surface tokens via co-located CSS", async () => {
+test("shared status marks bind attention, accent, and danger to theme colors", async () => {
   const semantic = await readFile(BRAND_PRIMITIVE_FILE, "utf8");
-  const statusBadge = await readFile(STATUS_BADGE_CSS_FILE, "utf8");
+  const grammar = await readFile(GRAMMAR_CSS_FILE, "utf8");
   assert.match(semantic, STATUS_BADGE_FOREGROUND_TOKENS);
   assert.match(semantic, STATUS_BADGE_RING_TOKENS);
-  assert.match(statusBadge, STATUS_BADGE_TONE_CLASSES);
+  for (const [tone, color] of [["attention", "attention"], ["accent", "primary"], ["danger", "destructive"]]) {
+    assert.match(grammar, new RegExp(String.raw`\.rr-g-state\[data-tone="${tone}"\]\s*\{[^}]*color: var\(--${color}\);`, "u"));
+  }
 });
 
 test("Tailwind dark variant follows the next-themes data attribute", async () => {

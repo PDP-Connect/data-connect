@@ -46,7 +46,7 @@ import {
 const VM_NO_FETCH_RE = /\bfetch\s*\(/;
 const VM_NO_ACTIONS_IMPORT_RE = /from "\.\/config-actions\.ts"/;
 const VM_NO_CLIENT_IMPORT_RE = /connection-config-client/;
-const VM_NO_IMPORT_RE = /^import /m;
+const VM_EFFECTFUL_IMPORT_RE = /^import (?!\{ joinList \} from "@pdpp\/display\/plain-words";$)/m;
 const IMMEDIATE_EFFECT_RE = /take effect immediately/;
 const CONFIRM_WORD_RE = /confirm/i;
 const ENTIRE_CHANGE_RE = /entire change needs your confirmation/;
@@ -227,7 +227,7 @@ test("the view-model module imports no client, action, or fetch helper", async (
   assert.doesNotMatch(src, VM_NO_FETCH_RE);
   assert.doesNotMatch(src, VM_NO_ACTIONS_IMPORT_RE);
   assert.doesNotMatch(src, VM_NO_CLIENT_IMPORT_RE);
-  assert.doesNotMatch(src, VM_NO_IMPORT_RE);
+  assert.doesNotMatch(src, VM_EFFECTFUL_IMPORT_RE);
 });
 
 // ─── Transport vs collection-scope commit paths ─────────────────────────────

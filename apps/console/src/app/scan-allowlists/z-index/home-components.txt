@@ -1,0 +1,3 @@
+# Files in home-components that still break "z-index". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/components/password-window-scrim.tsx
+apps/console/src/app/(console)/components/shell-account.module.css

@@ -9,7 +9,9 @@
  * from here; call-sites do not need to change their import paths.
  */
 
+import { COUNT_LANGUAGE, formatCount } from "@pdpp/display/plain-words";
 import type { RecordKind, RecordPreview } from "@pdpp/display";
+import { personDayHeading } from "@pdpp/display/date-words";
 import type { BucketSeries } from "../../explore/over-time-chart.ts";
 import type { SetDescriptor } from "../../explore/set-descriptor.ts";
 
@@ -98,6 +100,8 @@ export interface ExplorerFeedEntry {
   hasNameOrAmountRole?: boolean;
   /** Singular record noun supplied by a manifest summary for this exact stream. */
   recordLabel?: string | undefined;
+  /** The label for the fallback title of an unnamed record. */
+  recordTitleLabel?: string | undefined;
   feedRole?: "row" | "part" | "facet" | "account" | undefined;
   recordId: string;
   /** Present when the entry came from a search hit, drives the badge. */
@@ -203,6 +207,10 @@ export interface ExplorerPeekField {
   state: "visible" | "withheld";
   /** = capabilityByName(...).get(name)?.type — a plain optional-chain read. */
   type?: string | undefined;
+  /** Declared fixed currency (field_capabilities[].currency), carried so the inspector reads money like the card does. */
+  currency?: string | undefined;
+  /** Declared sibling field holding the currency (field_capabilities[].currency_field). */
+  currencyField?: string | undefined;
   valueJson: string | null;
 }
 
@@ -226,7 +234,9 @@ export interface ExplorerWarning {
     | "time_range_cut"
     | "search_meta_warning"
     | "search_page_limited"
-    | "search_cursor_unavailable";
+    | "search_cursor_unavailable"
+    // Explore restarted from the top because the server refused the page position (the console's restart redirect).
+    | "explore_restarted";
   message: string;
 }
 
@@ -575,15 +585,6 @@ export interface ExplorerFeedDayGroup {
   label: string;
 }
 
-// Server-deterministic day label. Locale-pinned so SSR and client agree.
-const DAY_LABEL_FMT = new Intl.DateTimeFormat("en-US", {
-  day: "numeric",
-  month: "short",
-  timeZone: "UTC",
-  weekday: "short",
-  year: "numeric",
-});
-
 function dayKeyFromDisplayAt(displayAt: string): string {
   if (typeof displayAt !== "string" || displayAt.length < 10) {
     return "";
@@ -603,7 +604,8 @@ function labelForDayKey(day: string): string {
   if (Number.isNaN(ms)) {
     return "Undated";
   }
-  return DAY_LABEL_FMT.format(new Date(ms));
+  // Server-deterministic day label. Locale-pinned so SSR and client agree; no current year is passed, so the year always shows.
+  return personDayHeading(day, "en-US", "");
 }
 
 export function groupFeedByDay(entries: ExplorerFeedEntry[]): ExplorerFeedDayGroup[] {
@@ -792,6 +794,8 @@ export function buildPeekFields(
   for (const name of stableFieldNames(data, capabilities)) {
     const cap = caps.get(name);
     const type = cap?.type;
+    const currency = cap?.currency ? { currency: cap.currency } : {};
+    const currencyField = cap?.currency_field ? { currencyField: cap.currency_field } : {};
     if (cap && !cap.granted) {
       fields.push({
         blobAffordance: blob?.fieldName === name ? blob : undefined,
@@ -810,6 +814,8 @@ export function buildPeekFields(
       name,
       state: "visible",
       type,
+      ...currency,
+      ...currencyField,
       valueJson: prettyFieldValue(data[name]),
     });
   }
@@ -817,7 +823,7 @@ export function buildPeekFields(
 }
 
 export function exactWindowSummaryText(window: { earliestAt: string | null; latestAt: string | null; total: number }) {
-  const count = window.total.toLocaleString();
+  const count = formatCount(window.total, COUNT_LANGUAGE);
   if (window.earliestAt && window.latestAt) {
     return `exact for loaded streams: ${count} records from ${window.earliestAt.slice(0, 10)} to ${window.latestAt.slice(0, 10)}`;
   }
@@ -881,7 +887,7 @@ export function feedCountLabel(count: number, fromSearch: boolean, truncated: bo
     noun = singular ? "match" : "matches";
   }
   const suffix = truncated ? "+" : "";
-  return `${count.toLocaleString()}${suffix} ${noun}`;
+  return `${formatCount(count, COUNT_LANGUAGE)}${suffix} ${noun}`;
 }
 
 export function feedDescription(lens: ExplorerLens): string {

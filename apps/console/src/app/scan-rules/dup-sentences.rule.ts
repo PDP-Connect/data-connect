@@ -6,6 +6,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import type { ScanRule } from "../../lib/source-scan.ts";
 import { REPO_ROOT, scopeFiles } from "../../lib/source-scan.ts";
+import { COULD_NOT_BE_LOADED } from "../(console)/components/load-failure-words.ts";
 
 /**
  * A sentence the app shows must be written in one file. When the same sentence literal sits in two
@@ -32,6 +33,7 @@ const SENTENCE = /^[A-Z][^\n]*[.?!]$/u;
 const MIN_WORDS = 4;
 
 const C = "apps/console/src/app/(console)/";
+const LOAD_FAILURE_HOME = `${C}components/load-failure-words.ts`;
 
 /** Read syntax rather than quote characters: regex literals and comments are not sentences. */
 function sentencesIn(source: string, file: string): Array<{ text: string; line: number }> {
@@ -46,7 +48,9 @@ function sentencesIn(source: string, file: string): Array<{ text: string; line: 
 
   function add(raw: string, position: number): void {
     const text = raw.replace(/\s+/gu, " ").trim();
-    if (SENTENCE.test(text) && text.split(" ").length >= MIN_WORDS) {
+    if (text === COULD_NOT_BE_LOADED || text.startsWith(`${COULD_NOT_BE_LOADED} `)) {
+      found.push({ text: COULD_NOT_BE_LOADED, line: parsed.getLineAndCharacterOfPosition(position).line + 1 });
+    } else if (SENTENCE.test(text) && text.split(" ").length >= MIN_WORDS) {
       found.push({ text, line: parsed.getLineAndCharacterOfPosition(position).line + 1 });
     }
   }
@@ -89,29 +93,34 @@ function sentenceIndex(): Map<string, string[]> {
   return built;
 }
 
+function duplicates(source: string, file: string, loadFailureOnly = false): string[] {
+  if (isSampleFile(file)) return [];
+  const reported = new Set<string>();
+  const found: string[] = [];
+  for (const { text, line } of sentencesIn(source, file)) {
+    if (loadFailureOnly && text !== COULD_NOT_BE_LOADED) continue;
+    const others = text === COULD_NOT_BE_LOADED
+      ? (file === LOAD_FAILURE_HOME ? [] : [LOAD_FAILURE_HOME])
+      : (sentenceIndex().get(text) ?? []).filter((other) => other !== file);
+    if (others.length === 0 || reported.has(text)) {
+      continue;
+    }
+    reported.add(text);
+    found.push(`line ${line}: "${text.slice(0, 80)}" (also in ${others.slice(0, 3).join(", ")})`);
+  }
+  return found;
+}
+
 export const rule: ScanRule = {
   rule: "dup-sentences",
   scope: SCOPE,
-  violations: (source, file) => {
-    if (isSampleFile(file)) {
-      return [];
-    }
-    const known = sentenceIndex();
-    const reported = new Set<string>();
-    const found: string[] = [];
-    for (const { text, line } of sentencesIn(source, file)) {
-      const others = (known.get(text) ?? []).filter((other) => other !== file);
-      if (others.length === 0 || reported.has(text)) {
-        continue;
-      }
-      reported.add(text);
-      found.push(`line ${line}: "${text.slice(0, 80)}" (also in ${others.slice(0, 3).join(", ")})`);
-    }
-    return found;
-  },
+  violations: duplicates,
+  // This sentence has moved to its home. A file's allowance for other sentences does not cover it.
+  violationsInAllowlistedFile: (source, file) => duplicates(source, file, true),
   exempt: {
     [`${C}settings/sign-out-words.ts`]: "the home of the sign-out sentences",
     [`${C}settings/recovery-key-words.ts`]: "the home of the recovery key sentences",
+    [LOAD_FAILURE_HOME]: "the home of the sentence for data that could not be read",
     [`${C}deployment/check-names.ts`]: "the home of the server check names",
     [`${C}lib/connect-error-words.ts`]: "the home of the connect error sentences",
     [`${C}syncs/[runId]/stream/browser-trouble-words.ts`]:

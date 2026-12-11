@@ -6,21 +6,32 @@ import "server-only";
 import { notFound } from "next/navigation";
 import type { projectRoute } from "pdpp-reference-implementation/reachability-projection";
 import { addressReach } from "../../connect/remote-access.ts";
-import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { redirectToOwnerLogin } from "../../lib/login-redirect.ts";
-import { getAsInternalUrl, withOwnerSessionCookie } from "../../lib/owner-token.ts";
+import { getAsInternalUrl, getReferencePublicOrigin, referenceFetch, withOwnerSessionCookie } from "../../lib/owner-token.ts";
 import { forwardReachability } from "../reachability-forward.ts";
 import { hasCurrentRouteProof } from "../route-display.ts";
 import { isManagedDesktopHost } from "../settings-host.ts";
 import { firstInviteState, PEOPLE_PATH, peopleRoster } from "./people-model.ts";
 
-export async function requestPeople(path: string, body?: object): Promise<Response> {
+/**
+ * How long the console waits for the server on one people request. A little above the server's own
+ * deadline for the people fence (15 s, plus the time to finish its COMMIT), so a server that has
+ * stopped answering does not leave the page waiting.
+ */
+export const PEOPLE_REQUEST_DEADLINE_MS = 20_000;
+
+export async function requestPeople(
+  path: string,
+  body?: object,
+  deadlineMs: number = PEOPLE_REQUEST_DEADLINE_MS
+): Promise<Response> {
   try {
-    return await fetch(
+    return await referenceFetch(
       `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
         cache: "no-store",
         redirect: "error",
+        signal: AbortSignal.timeout(deadlineMs),
         headers: body
           ? { Accept: "application/json", "Content-Type": "application/json" }
           : { Accept: "application/json" },
@@ -33,7 +44,6 @@ export async function requestPeople(path: string, body?: object): Promise<Respon
 }
 
 export async function loadPeople() {
-  await requireDashboardAccess(PEOPLE_PATH);
   const [list, inviting] = await Promise.all([
     requestPeople("/owner/people?view=management"),
     requestPeople("/owner/people/first-invite"),
@@ -71,7 +81,13 @@ export async function loadPeople() {
 // public route has been verified. Use the same address proof as Remote access.
 export async function peopleInviteTarget() {
   if (!isManagedDesktopHost(null)) {
-    return { kind: "server" as const };
+    // A server's invite link uses the address this console is reached at. One that works only on this
+    // computer (or no usable address) is a link nobody else can open, so none is made.
+    const reach = addressReach(await getReferencePublicOrigin()).kind;
+    if (reach !== "public" && reach !== "private-network") {
+      return { kind: "unavailable" as const };
+    }
+    return { kind: "server" as const, outside: reach === "public" };
   }
   const configured = URL.parse(process.env.PDPP_REFERENCE_ORIGIN ?? "");
   if (configured && addressReach(configured.origin).kind === "private-network") {

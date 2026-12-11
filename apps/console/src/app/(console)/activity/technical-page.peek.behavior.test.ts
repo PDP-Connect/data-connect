@@ -11,6 +11,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 // Next's redirect and notFound still escape.
 
 Object.assign(globalThis, { React });
+mock.module(new URL("../history/server-day.ts", import.meta.url).href, {
+  namedExports: { readPersonDateSettings: async () => ({ language: "en-US", zone: "UTC" }) },
+});
 mock.module("server-only", { namedExports: {} });
 mock.module(new URL("../components/recordroom-shell-with-palette.tsx", import.meta.url).href, {
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },

@@ -34,6 +34,7 @@ mock.module("next/headers", {
 mock.module("./verify-session.ts", { namedExports: { verifyDashboardSession: async () => undefined } });
 mock.module("./owner-token.ts", {
   namedExports: {
+    referenceFetch: (input: string | URL, init?: RequestInit) => globalThis.fetch(input, init),
     getOwnerToken: async () => "token",
     getOwnerSessionCookieHeader: async () => "pdpp_owner_session=session-value",
     getAsInternalUrl: () => "http://authorization.invalid",
@@ -80,9 +81,10 @@ test("a malformed status entry fails the snapshot instead of rendering its packa
   const [first] = STATUS_ROWS;
   assert.ok(first);
   catalogPayload = connectorInstallCatalogFixture;
-  statusPayload = { ...connectorInstallStatusFixture, data: [{ ...first, activated_at: "" }] };
-  await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), /status/i);
-  await assert.rejects(listConnectorInstallStatus(), /status/i);
+  const malformed = { ...first, activated_at: "" };
+  statusPayload = { ...connectorInstallStatusFixture, data: Array.from({ length: 1234 }, () => malformed) };
+  await assert.rejects(getConnectorInstallSnapshot({ includeLocalSources: true }), /1,234 malformed entries/);
+  await assert.rejects(listConnectorInstallStatus(), /1,234 malformed entries/);
 });
 
 test("a malformed catalog entry is skipped and counted without hiding the other packages", async () => {

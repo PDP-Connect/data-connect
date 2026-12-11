@@ -44,7 +44,7 @@ import {
   normalizeConnectorManifestForStorage,
   OWNER_TOKEN_TTL_MS,
 } from "../server/auth.ts";
-import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
+import { detachFromRequest, personScopeFromCheckedSubject, systemScope } from "../server/person-scope.ts";
 import { currentConnectorInstallId } from "../server/connector-id-rename-migration.ts";
 import { canonicalConnectorKey, canonicalConnectorKeyFromManifest } from "../server/connector-key.ts";
 import { describeRunConfigFailure, RunConfigBlockedError } from "../server/connector-run-config.ts";
@@ -323,6 +323,8 @@ export interface RunNowOptions {
   recoveryContinuationDepth?: number;
   recoveryOnly?: boolean;
   resources?: Readonly<Record<string, readonly string[]>>;
+  /** Which automatic try at resuming a sync that DataConnect could not save this run is (see `runConnector`). */
+  savingResumeTry?: number;
   rsUrl?: string;
   /**
    * Narrow owner-session admission for setup lifecycle runs. `setup` admits an
@@ -1538,6 +1540,33 @@ async function inspectConnectionInstall(store: ConnectorInstallStore, connectorI
     : exact;
 }
 
+/**
+ * The connector release this server would run for `connectorId`: the owner's selected developer-local source,
+ * else the active install whose bytes verify. Its manifest is the release's own copy, not the registered one.
+ * `none` when there is neither; a source or install that fails verification throws. Run admission and provider
+ * sign-in both read a connector's release here, so a sign-in uses the same release a run executes.
+ */
+export async function inspectConnectorRelease(
+  connectorId: string,
+  localStore: LocalConnectorSourceStore = localConnectorSourceStore,
+  installStore: ConnectorInstallStore = activeConnectorInstallStore
+): Promise<{ readonly manifest: ConnectorManifest; readonly path: string; readonly status: "active" } | { readonly status: "none" }> {
+  const local = await inspectActiveLocalConnectorSource(localStore, connectorId);
+  if (local.status === "invalid") {
+    throw new Error("Active developer-local connector source is invalid for " + connectorId + ": " + local.reason);
+  }
+  if (local.status === "active") {
+    return { manifest: local.record.manifest as ConnectorManifest, path: local.path, status: "active" };
+  }
+  const active = await inspectConnectionInstall(installStore, connectorId);
+  if (active.status === "invalid") {
+    throw new Error(`Active connector install is invalid for ${connectorId}: ${active.reason}`);
+  }
+  return active.status === "active"
+    ? { manifest: active.record.manifest as ConnectorManifest, path: active.path, status: "active" }
+    : { status: "none" };
+}
+
 export async function resolveActiveInstallFirstConnectorPath(
   connectorId: string,
   manifest?: ConnectorManifest,
@@ -1545,20 +1574,8 @@ export async function resolveActiveInstallFirstConnectorPath(
   localStore: LocalConnectorSourceStore = localConnectorSourceStore,
   installStore: ConnectorInstallStore = activeConnectorInstallStore
 ): Promise<string | null> {
-  const local = await inspectActiveLocalConnectorSource(localStore, connectorId);
-  if (local.status === "invalid") {
-    throw new Error("Active developer-local connector source is invalid for " + connectorId + ": " + local.reason);
-  }
-  if (local.status === "active") {
-    return local.path;
-  }
-  const active = await inspectConnectionInstall(installStore, connectorId);
-  if (active.status === "invalid") {
-    throw new Error(`Active connector install is invalid for ${connectorId}: ${active.reason}`);
-  }
-  return active.status === "active"
-    ? active.path
-    : resolveDefaultConnectorPath(connectorId, manifest);
+  const release = await inspectConnectorRelease(connectorId, localStore, installStore);
+  return release.status === "active" ? release.path : resolveDefaultConnectorPath(connectorId, manifest);
 }
 
 // Reset cached manifest/path discovery. Tests rewrite manifest files on
@@ -3986,18 +4003,28 @@ export function createController(opts: ControllerOptions = {}): Controller {
   // this run to forward collection instead of draining recovery, which is a
   // strictly worse failure mode than occasionally missing one debt-bounded
   // forward run — the next tick/run re-evaluates.
-  async function probeForwardEvidenceDebt(connectorId: string, connectorInstanceId: string): Promise<boolean> {
-    try {
-      const schedule = await getScheduleRecord(connectorInstanceId);
-      const scheduleIntervalMs = Math.max(1, schedule?.interval_seconds ?? 1) * 1000;
-      await reconcileDirtyConnectorSummaryEvidence([connectorInstanceId]);
-      const evidence = await getConnectorSummaryEvidence(connectorInstanceId);
-      return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      log.warn?.(`[controller] forward-evidence-debt probe failed for ${connectorId}: ${message}`);
-      return false;
-    }
+  //
+  // A manual run reaches this probe while the request that asked for it is still
+  // being handled. The repair acts for the connection's owner, which a request
+  // may not do (it acts for the person who sent it), so the probe runs apart from
+  // the request. Inside the request the repair would be refused and the
+  // connection's evidence marked failed, and the run would divert to forward
+  // collection.
+  function probeForwardEvidenceDebt(connectorId: string, connectorInstanceId: string): Promise<boolean> {
+    return detachFromRequest(async () => {
+      try {
+        const schedule = await getScheduleRecord(connectorInstanceId);
+        const scheduleIntervalMs = Math.max(1, schedule?.interval_seconds ?? 1) * 1000;
+        const repairScope = systemScope("repair summary evidence before the controller checks for forward evidence debt");
+        await reconcileDirtyConnectorSummaryEvidence(repairScope, [connectorInstanceId]);
+        const evidence = await getConnectorSummaryEvidence(repairScope, connectorInstanceId);
+        return hasForwardEvidenceDebt(evidence, Date.now(), scheduleIntervalMs);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn?.(`[controller] forward-evidence-debt probe failed for ${connectorId}: ${message}`);
+        return false;
+      }
+    });
   }
 
   // Recovery-first work selection for `runNow` (shared policy:
@@ -4902,6 +4929,7 @@ export function createController(opts: ControllerOptions = {}): Controller {
             : {}),
           onProgress: handleAssistanceProgress,
           recoveryOnly: effectiveRecoveryOnly,
+          ...(options.savingResumeTry ? { savingResumeTry: options.savingResumeTry } : {}),
           referenceBaseUrl: currentReferenceBaseUrl(),
           rsUrl: currentRsUrl(options.rsUrl),
           runId,

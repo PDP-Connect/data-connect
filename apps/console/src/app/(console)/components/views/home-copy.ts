@@ -4,6 +4,9 @@
 export const ADD_SOURCE_INTRO =
 	"DataConnect keeps a copy of your own data on a computer you choose.";
 
+/** The same step for someone invited to a server another person runs: they did not choose the computer. */
+export const INVITED_ADD_SOURCE_INTRO = "DataConnect keeps a copy of your own data on this server.";
+
 export const HOME_REVIEW = "Review";
 
 export function homeOldestLine(when: string): string {
@@ -22,10 +25,10 @@ export function homeAllApps(count: number | null): string {
 
 export function homeMoreRecords(
 	count: number,
-	name: string,
+	name: string | null,
 	partial: boolean,
 ): string {
-	return `and ${partial ? "at least " : ""}${count.toLocaleString("en-US")} more from ${name}`;
+	return `and ${partial ? "at least " : ""}${count.toLocaleString("en-US")} more${name ? ` from ${name}` : ""}`;
 }
 
 /** The one quiet line for needs that began more than a week ago; they stay listed on the Data sources page. */

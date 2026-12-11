@@ -12,6 +12,7 @@
 // posture, contract metadata, response envelopes, status codes, error
 // mapping, and query-string parsing are unchanged.
 
+import { isThisDeviceHost } from "../this-device-host.ts";
 import { BROWSE_TEXT_HEADER } from "../browse-content.ts";
 import { executeRefApprovalDetail, type RefApprovalDetail } from "../../operations/ref-approval-detail/index.ts";
 import { executeRefApprovalsList, type RefApproval } from "../../operations/ref-approvals-list/index.ts";
@@ -214,8 +215,7 @@ function isLoopbackRedirect(url: URL): boolean {
   if (url.protocol !== "http:") {
     return false;
   }
-  const host = url.hostname.toLowerCase();
-  return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+  return isThisDeviceHost(url.hostname);
 }
 
 function validateRedirectUri(uri: string): string {
@@ -741,6 +741,8 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
         // When present, this request pages ONLY the future set (the main feed is not
         // re-traversed) — count==reachability for "188 upcoming, all reachable".
         const upcomingCursor = parseQueryCursor(req.query, "upcoming_cursor");
+        // The first cursor of the Upcoming trail this page's Upcoming head is shown with: its ordering must match.
+        const upcomingTrailHead = parseQueryCursor(req.query, "upcoming_trail_head");
 
         const deps = buildExploreTimelineDeps(ctx.ownerPersonScope(req), req.headers?.[BROWSE_TEXT_HEADER] === "1");
 
@@ -776,6 +778,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
             rewindToFirstPage,
             streams,
             upcomingLimit,
+            upcomingTrailHead,
           },
           deps
         );

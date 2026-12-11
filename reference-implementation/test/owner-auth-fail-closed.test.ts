@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createOwnerAuthPlaceholder, type OwnerAuthPlaceholder } from "../server/owner-auth.ts";
+import { createPeopleStore, type PersonRecord } from "../server/stores/people-store.ts";
 
 interface TestAuthRequestHeaders {
   accept?: string;
@@ -136,9 +137,10 @@ test("disabled auth + allowUnauthenticatedWhenDisabled=false → HTML caller red
 });
 
 // ── disabled + allowed (local-dev / override) → open fall-through preserved ──
-test("disabled auth + allowUnauthenticatedWhenDisabled=true → falls through (local-dev convenience)", async () => {
+test("disabled auth + allowUnauthenticatedWhenDisabled=true → a request from this device falls through (local-dev convenience)", async () => {
   const auth = createOwnerAuthPlaceholder({
     allowUnauthenticatedWhenDisabled: true,
+    isFromThisDevice: () => true,
     password: null,
   });
   const { res, nextCalled } = await runRequireOwnerSession(auth, { accept: "application/json" });
@@ -146,12 +148,14 @@ test("disabled auth + allowUnauthenticatedWhenDisabled=true → falls through (l
   assert.equal(res._sent, false, "no response written when falling through");
 });
 
-test("default (no posture supplied) preserves the historical open fall-through", async () => {
-  // buildAsApp defaults the flag to true when no posture is supplied, so
-  // low-level fixtures that construct the placeholder directly stay open.
+test("with no locality answer wired, the open posture admits nobody as the owner", async () => {
+  // A wiring that leaves out isFromThisDevice must not count every request as this device.
   const auth = createOwnerAuthPlaceholder({ password: null });
-  const { nextCalled } = await runRequireOwnerSession(auth, { accept: "application/json" });
-  assert.equal(nextCalled, true);
+  const { res, nextCalled } = await runRequireOwnerSession(auth, { accept: "application/json" });
+  assert.equal(nextCalled, false);
+  assert.equal(res.statusCode, 403);
+  const jsonBody = typeof res.body === "object" ? res.body : null;
+  assert.equal(jsonBody?.error?.code, "local_requests_only");
 });
 
 // ── enabled (password set) → always requires a session regardless of flag ────
@@ -193,10 +197,58 @@ test("GET /owner/session: disabled auth that fails closed answers 401, not 204",
 
 test("GET /owner/session: disabled auth in the open local-dev posture answers 204", async () => {
   const route = ownerSessionRoute(
-    createOwnerAuthPlaceholder({ allowUnauthenticatedWhenDisabled: true, password: null })
+    createOwnerAuthPlaceholder({ allowUnauthenticatedWhenDisabled: true, isFromThisDevice: () => true, password: null })
   );
   const { req, res } = makeReqRes({ accept: "application/json" });
   await route(req, res);
   assert.equal(res.statusCode, 204);
   assert.equal(res._sent, true);
+});
+
+test("open People refuses the roster if another person becomes active after the first role read", async () => {
+  const admin: PersonRecord = {
+    personId: "admin",
+    subjectId: "admin",
+    name: "Administrator",
+    nameSource: "typed",
+    signInName: null,
+    isAdmin: true,
+    createdAt: 0,
+    pausedAt: null,
+    removedAt: null,
+    purgedAt: null,
+    lastSignedInAt: null,
+    hasVerifier: false,
+    hasRecoveryCode: false,
+  };
+  const other = { ...admin, personId: "member", subjectId: "member", isAdmin: false };
+  let active = [admin];
+  const peopleStore = {
+    ...createPeopleStore(),
+    async list() {
+      // The next database read observes that the other person has become active.
+      const snapshot = active;
+      active = [admin, other];
+      return snapshot;
+    },
+    async findBySubject(subjectId: string) {
+      return active.find((person) => person.subjectId === subjectId) ?? null;
+    },
+  };
+  const auth = createOwnerAuthPlaceholder({ isFromThisDevice: () => true, password: null, peopleStore });
+  type Middleware = (req: TestAuthRequest, res: TestAuthResponse, next: () => void) => unknown;
+  let chain: Middleware[] = [];
+  auth.attachRoutes({
+    get: ((path: string, ...handlers: Middleware[]) => {
+      if (path === "/owner/people") chain = handlers;
+    }) as never,
+    post() {},
+  });
+  const { req, res } = makeReqRes({ accept: "application/json" });
+  // A request from this computer passes the shared no-password gate, then the role recheck refuses it.
+  const [rosterGuard] = chain;
+  assert.ok(rosterGuard);
+  await rosterGuard(req, res, () => assert.fail("the roster handler must not read any rows"));
+  assert.equal(res.statusCode, 401);
+  assert.deepEqual(Object.keys(res.body ?? {}), ["error"]);
 });

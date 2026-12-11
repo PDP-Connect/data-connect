@@ -8,13 +8,16 @@ import type { ConnectorInstallSnapshot } from "../../lib/connector-install-contr
 import type { ConnectorInstallLifecycle } from "../../lib/connector-install-presentation.ts";
 import { buildConnectorInstallLifecycleByConnector, connectorLookupKey } from "../../lib/connector-install-presentation.ts";
 import { getStaticSecretSetup } from "../../lib/ref-client.ts";
-import { listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
+import { type ConnectorManifest, listConnectorManifests, listOwnerConnectorTemplates } from "../../lib/rs-client.ts";
+import { isConfirmedAdmin } from "../../connect/server-address.ts";
+import { loadServerAddress } from "../../connect/load-server-address.ts";
 import { getConnectorInstallSnapshot } from "../connector-updates-read.ts";
 import { canBeAdded, isKeySetup, type KeyStorageReadiness, selectCatalogAlias } from "./add-source-list-model.ts";
 import { readInstalledSourceCatalog } from "./installed-source-catalog.ts";
 
 export interface AddSourceCatalogRead {
   readonly catalog: readonly ConnectorCatalogEntry[];
+  readonly manifests?: readonly ConnectorManifest[];
   readonly catalogLoading?: boolean;
   readonly packageInventoryIncomplete?: boolean;
   /** Set when the list is the server's kept copy; `fetchedAt` is null when there is no copy time. */
@@ -39,16 +42,17 @@ export interface AddSourceCatalogRead {
  */
 export async function readAddSourceCatalog({
   boundedCatalog = false,
+  preferKept = false,
   withAccounts = true,
   checkKeyStorage = false,
   connectorKey,
   retryToken,
-}: { boundedCatalog?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
+}: { boundedCatalog?: boolean; preferKept?: boolean; checkKeyStorage?: boolean; withAccounts?: boolean; connectorKey?: string; retryToken?: string } = {}): Promise<AddSourceCatalogRead> {
   // `null` snapshot means a reference server that predates the install routes.
   const [manifests, templates, installSnapshot] = await Promise.all([
     listConnectorManifests(),
     listOwnerConnectorTemplates(),
-    getConnectorInstallSnapshot({ boundedCatalog, retryToken }),
+    getConnectorInstallSnapshot({ boundedCatalog, retryToken, preferKept }),
   ]);
   const connectorIcons = await buildConnectorIconMap(manifests, templates);
   const catalog = buildOwnerConnectorCatalog(manifests, templates, installSnapshot?.catalog ?? []).map((entry) => ({
@@ -92,6 +96,7 @@ export async function readAddSourceCatalog({
   }
   return {
     catalog,
+    manifests,
     catalogLoading: installSnapshot?.catalogLoading,
     packageInventoryIncomplete: installSnapshot === null || (installSnapshot.skippedEntries ?? 0) > 0,
     catalogNotFresh: catalogTransientlyUnavailable ? null : installSnapshot?.catalogNotFresh ?? null,
@@ -106,6 +111,11 @@ export async function readAddSourceCatalog({
     keyStorage,
     lifecycleFor,
   };
+}
+
+/** Missing storage is the server's to fix: the server says whether the person asking runs it (read only when it matters). */
+async function storageNeedsConfig(settings: readonly string[]): Promise<KeyStorageReadiness> {
+  return { settings, state: "needs_config", youRunThisServer: isConfirmedAdmin(await loadServerAddress()) };
 }
 
 /** The setup endpoint reports the same server-wide encryption readiness for every key service. */
@@ -124,18 +134,18 @@ async function readKeyStorage(
     canBeAdded(entry, lifecycleFor(entry), catalogTransientlyUnavailable)
   );
   if (!sample) {
-    return credentialStorageReady === false ? { state: "needs_config", settings: [] } : undefined;
+    return credentialStorageReady === false ? storageNeedsConfig([]) : undefined;
   }
   try {
     const { deployment_readiness: readiness } = await getStaticSecretSetup(sample.connectorKey);
     if (readiness.state === "ready") return { state: "ready" };
     if (readiness.state === "needs_config") {
-      return { settings: readiness.blockers.map((blocker) => blocker.key), state: "needs_config" };
+      return storageNeedsConfig(readiness.blockers.map((blocker) => blocker.key));
     }
   } catch (error) {
     unstable_rethrow(error);
   }
-  return credentialStorageReady === false ? { state: "needs_config", settings: [] } : { state: "unchecked" };
+  return credentialStorageReady === false ? storageNeedsConfig([]) : { state: "unchecked" };
 }
 
 /** The entry for one service, matching the way the install catalog spells keys. */

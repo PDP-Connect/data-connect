@@ -6,15 +6,20 @@ import test from "node:test";
 import { createAttention } from "../runtime/attention.ts";
 import { runBoundedSummaryEvidenceSweep } from "../server/connector-summary-read-model.ts";
 import { getDb } from "../server/db.ts";
+import { runRecordDerivedRepairRound } from "../server/record-derived-repair.ts";
 import { runRecordLiveCountSeedRound } from "../server/record-live-count-seeding.ts";
 import { drainConnectorInstanceIndexWork } from "../server/records.ts";
 import { runSearchIndexDirtyReconcileRound } from "../server/search-index-reconcile.ts";
 import { getDefaultConnectorAttentionStore } from "../server/stores/connector-attention-store.ts";
 import { createConsentChallengeStore } from "../server/stores/consent-challenge-store.ts";
+import { scopeFor } from "./helpers/scope-for.ts";
 import { createDeviceSilenceStage } from "../server/stores/device-silence-stage.ts";
+import { markRecordDerivedRepairPendingSqlite } from "../server/stores/record-derived-repair-store.ts";
 import { markSearchIndexDirtySqlite } from "../server/stores/search-index-dirty-store.ts";
 import { type PeopleWorld, type Person, startPeopleWorld } from "./helpers/people/world.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
+import { systemScope } from "../server/person-scope.ts";
+const TEST_SYSTEM_SCOPE = systemScope("exercise install-wide summary evidence work in a test");
 
 const NOW = "2040-01-03T00:00:00.000Z";
 const OLD = "2040-01-01T00:00:00.000Z";
@@ -81,7 +86,7 @@ function summaries(): OwnedRow[] {
 }
 
 test("summary evidence sweep repairs one person's dirtied connection without touching the other", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
-  const sweep = () => runBoundedSummaryEvidenceSweep({ maxDurationMs: 30_000, pageSize: 25 });
+  const sweep = () => runBoundedSummaryEvidenceSweep(TEST_SYSTEM_SCOPE, { maxDurationMs: 30_000, pageSize: 25 });
   const warm = await sweep();
   assert.equal(warm.failed, 0);
   const initial = summaries();
@@ -171,13 +176,12 @@ test("attention expiry sweep changes only the connection with an expired notice"
 
 test("consent expiry sweep expires the due person's challenge without touching the other", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
   const store = createConsentChallengeStore();
-  const add = (person: Person, id: string, expiresAt: string) => store.create({
+  const add = (person: Person, id: string, expiresAt: string) => store.create(scopeFor(person.subject), {
     authorizeParams: { client_id: "fixture", redirect_uri: "https://client.example.invalid/callback" },
     client: { client_id: "fixture" },
     createdAt: Date.parse(expiresAt) - 60_000,
     expiresAt: Date.parse(expiresAt),
     id,
-    ownerSubjectId: person.subject,
     renderModelInputs: {},
   });
   // Tick time should not expire the world's unrelated, ordinary grant fixture.
@@ -237,11 +241,59 @@ test("dirty-search index sweep leaves the other person's same-connector index an
   assert.deepEqual(lexical(B), baselineB);
 }));
 
+function repairState(): OwnedRow[] {
+  return [
+    ...readOwned(`SELECT 'record:' || r.connector_instance_id || ':' || r.stream || ':' || r.record_key AS key,
+        ci.owner_subject_id AS subject, r.*
+      FROM records r LEFT JOIN connector_instances ci USING(connector_instance_id) ORDER BY key`),
+    ...readOwned(`SELECT 'queue:' || p.connector_instance_id || ':' || p.stream AS key,
+        ci.owner_subject_id AS subject, p.*
+      FROM record_derived_repair_pending p LEFT JOIN connector_instances ci USING(connector_instance_id) ORDER BY key`),
+  ];
+}
+
+test("SQLite derived-record repair works one connection and stream, and leaves the other person's same-connector records and queue row intact", { skip: SQLITE_ONLY }, () => withPeople(async ({ people }) => {
+  const db = getDb();
+  const system = systemScope("exercise the install-wide derived-record repair in a test");
+  assert.equal(people.A.connectorId, people.B.connectorId);
+  for (const [person, other] of [[people.A, people.B], [people.B, people.A]] as const) {
+    // Both people's rows drift and both connections are queued: only the person under test has a turn in this round.
+    db.prepare("UPDATE records SET semantic_time = 'drifted' WHERE stream = 'messages' AND connector_instance_id IN (?, ?)")
+      .run(people.A.connectionId, people.B.connectionId);
+    for (const queued of [person, other]) {
+      markRecordDerivedRepairPendingSqlite(
+        { connectorId: queued.connectorId, connectorInstanceId: queued.connectionId, stream: "messages" },
+        OLD
+      );
+    }
+    // Take the other person's queue row out of this round without touching it: it is serving a failure backoff.
+    db.prepare("UPDATE record_derived_repair_pending SET next_attempt_at = ? WHERE connector_instance_id = ?")
+      .run("2999-01-01T00:00:00.000Z", other.connectionId);
+    const before = repairState();
+    const result = await runRecordDerivedRepairRound(system, { connectorId: person.connectorId });
+    assert.deepEqual(result, { attempted: 1, completed: 1, failed: 0, incomplete: false });
+    const after = repairState();
+    const changed = assertOwnedDelta(before, after, person.subject);
+    assert.ok(changed.includes(`queue:${person.connectionId}:messages`), "the person's own queue row is done");
+    assert.ok(changed.some((key) => key.startsWith(`record:${person.connectionId}:messages:`)));
+    assert.ok(changed.every((key) => key.includes(`:${person.connectionId}:`)));
+    const stillDrifted = (connectionId: string) =>
+      db.prepare("SELECT COUNT(*) AS n FROM records WHERE connector_instance_id = ? AND stream = 'messages' AND semantic_time = 'drifted'")
+        .get<{ n: number }>(connectionId)?.n;
+    assert.equal(stillDrifted(person.connectionId), 0);
+    assert.ok(Number(stillDrifted(other.connectionId)) > 0, "the other person's rows were repaired by this person's turn");
+    assert.equal(
+      db.prepare("SELECT COUNT(*) AS n FROM record_derived_repair_pending WHERE connector_instance_id = ?").get<{ n: number }>(other.connectionId)?.n,
+      1
+    );
+    db.prepare("DELETE FROM record_derived_repair_pending WHERE connector_instance_id = ?").run(other.connectionId);
+  }
+}));
+
 // These are not person-authorized entry points. Keep the missing or unproven
 // assertion visible rather than pretending that a no-op demonstrates separation.
 // These rounds are system-wide by design, so they have no per-person case here:
 // - search snapshot pruning has no person/connection column to attribute a TTL deletion (search-snapshot-maintenance.ts:8-13)
 // - browser shell maintenance deliberately passes null for a system-wide retirement (connector-maintenance-sweep.ts:488)
 // - run-history backfill selects a global event cursor, not a person-specific batch (stores/run-history-backfill-stage.ts:562-573)
-// - SQLite derived-record repair groups work by connector type, not person or connection (record-derived-repair.ts:350-356)
 // - expired People purge is a system-wide post-phase, not a connector round (server/index.ts:9634-9639)
