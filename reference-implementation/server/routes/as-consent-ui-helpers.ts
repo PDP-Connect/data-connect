@@ -20,7 +20,7 @@ import { isThisDeviceHost } from "../this-device-host.ts";
 import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
 import { APPROVAL_SOURCE_STAND_IN } from "../../vendor/brand-react/src/approval-marks.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
-import { countOfWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { countOfWords } from "@pdpp/display/plain-words";
 import { archivesForConnectionBindings, labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import {
@@ -79,6 +79,8 @@ import {
   approvalSourceWords,
   approvalTypeCount,
   approvalTypeCountWords,
+  approvalTypePreview,
+  dataSourceIcon,
   compareApprovalSources,
   groupApprovalSources,
 } from "../../vendor/display/src/identity/approval-sources.ts";
@@ -1255,7 +1257,6 @@ function ownerFacingConnectorLabel(label: string | null | undefined, fallbackKey
 /** Builds the consent route lookup from the same manifest and binding reads as the picker. */
 export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): ConsentSourceNameLookup {
   return async ({ connectorId, connectionId, matchSourceDeclaration, sourceKind, consentSourceName }, ownerSubjectId) => {
-    if (consentSourceName && !connectionId) return consentSourceName;
     const declares = (candidate: { source_declaration?: unknown } | null | undefined): boolean => {
       const declared = (candidate?.source_declaration as { source?: { id?: string; kind?: string } } | undefined)?.source;
       return declared?.id === connectorId && (!sourceKind || declared.kind === sourceKind);
@@ -1280,10 +1281,10 @@ export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): 
           manifest = match.manifest;
         }
       } catch {
-        return null;
+        return consentSourceName ?? null;
       }
     }
-    if (!manifest) return null;
+    if (!manifest) return consentSourceName ?? null;
 
     if (manifest.connector_id) displayConnectorId = caps.canonicalConnectorKey(manifest.connector_id) || manifest.connector_id;
     const connectorKey = ownerFacingConnectorKey(displayConnectorId, caps);
@@ -1398,13 +1399,7 @@ function buildStreamPreview(streams: Array<{ name: string; description: string |
   if (labels.length === 0) {
     return "";
   }
-  const MAX_SHOWN = 4;
-  if (labels.length <= MAX_SHOWN) {
-    return joinList(labels, "en-US");
-  }
-  const shown = labels.slice(0, MAX_SHOWN);
-  const remaining = labels.length - shown.length;
-  return joinList([...shown, `${formatCount(remaining, "en-US")} more`], "en-US");
+  return approvalTypePreview(labels, "en-US");
 }
 
 export async function listHostedMcpPickerRows(
@@ -1569,8 +1564,9 @@ interface ConsentSummarySource {
 }
 
 function renderConsentSourceMark(iconSvg: string | null | undefined): string {
-  return iconSvg
-    ? `<img class="hosted-ui-consent-source-mark" alt="" src="data:image/svg+xml;base64,${Buffer.from(iconSvg).toString("base64")}" />`
+  const icon = dataSourceIcon({ iconSvg });
+  return icon
+    ? `<img class="hosted-ui-consent-source-mark" alt="" src="data:image/svg+xml;base64,${Buffer.from(icon.svg).toString("base64")}" />`
     : `<span class="hosted-ui-consent-source-mark" aria-hidden="true" data-approval-source-stand-in><svg viewBox="${APPROVAL_SOURCE_STAND_IN.viewBox}"><path d="${APPROVAL_SOURCE_STAND_IN.path}" fill="currentColor"/></svg></span>`;
 }
 
@@ -4024,6 +4020,9 @@ export async function renderHostedMcpSourceSelection(
   flex: 1 1 auto;
   min-width: 0;
 }
+.hosted-ui-option-source[open] .hosted-ui-option-preview {
+  display: none;
+}
 .hosted-ui-option-preview {
   display: block;
   font-size: 0.75rem;
@@ -4049,22 +4048,45 @@ export async function renderHostedMcpSourceSelection(
   border: 0;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode {
-  gap: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode-option {
   align-items: center;
-  padding-block: 0;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.hosted-ui-picker-duration .hosted-ui-access-mode-option:has(input:checked) {
+  border-color: var(--primary, currentColor);
+  background: var(--accent, transparent);
+}
+.hosted-ui-picker-duration .hosted-ui-access-mode-option:has(input:focus-visible) {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: 2px;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode-option input {
+  position: absolute;
+  opacity: 0;
+  margin: 0;
+}
+.hosted-ui-picker-duration .hosted-ui-custom-length {
+  display: contents;
+}
+.hosted-ui-picker-scroll dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 0.75rem;
+  row-gap: 0.25rem;
+}
+.hosted-ui-picker-scroll dt,
+.hosted-ui-picker-scroll dd {
   margin: 0;
 }
 ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${id}"]:checked) [data-length-for="${id}"] { display: inline; }`).join("\n")}
-.hosted-ui-picker-duration .hosted-ui-custom-length {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 0.75rem;
-}
 [data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}"]:not(:checked)) .hosted-ui-end-date {
   display: none;
 }

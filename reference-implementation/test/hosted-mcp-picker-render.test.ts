@@ -926,12 +926,16 @@ test("source choices render as plain rows, with monospace reserved for Details",
   assert.doesNotMatch(html, /\.hosted-ui-option-preview\s*\{[^}]*font-family:\s*var\(--font-mono\)/);
 });
 
-test("the duration control renders as plain rows with touch-sized options", () => {
-  // PAGE-RULES 3 and 7: this control uses hairline rows and 44px touch targets.
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode\s*\{[^}]*border:\s*0;[^}]*border-bottom:\s*1px solid var\(--border\);[^}]*background:\s*transparent;/);
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode-legend\s*\{[^}]*text-transform:\s*none;/);
-  assert.doesNotMatch(HOSTED_UI_CSS, /\.hosted-ui-access-mode-legend\s*\{[^}]*text-transform:\s*uppercase/);
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode-option\s*\{[^}]*min-height:\s*44px/);
+test("the duration control renders as a row of chips over a real radio group", async () => {
+  const html = await renderPicker();
+  // Chips like the console, but still radios: no-script use and accessibility keep the group.
+  assert.match(html, /\.hosted-ui-picker-duration \.hosted-ui-access-mode \{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
+  assert.match(html, /\.hosted-ui-picker-duration \.hosted-ui-access-mode-option \{[^}]*border-radius: 999px;/);
+  assert.match(html, /\.hosted-ui-access-mode-option:has\(input:checked\)/);
+  assert.match(html, /\.hosted-ui-access-mode-option:has\(input:focus-visible\)/);
+  assert.equal((html.match(/<input type="radio" name="grant_duration"/g) ?? []).length, 5);
+  // An opened chooser row gives the count alone: the type preview hides while open.
+  assert.match(html, /\.hosted-ui-option-source\[open\] \.hosted-ui-option-preview \{\s*display: none;/);
 });
 
 // ── The H1 names the requester and the verb; the URL is not headline material ──

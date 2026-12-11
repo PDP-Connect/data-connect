@@ -8,6 +8,8 @@ import {
   approvalSourceMatches,
   approvalSourceSearchFrom,
   approvalTypeCount,
+  approvalTypePreview,
+  dataSourceIcon,
   approvalTypeCountWords,
   compareApprovalSources,
   groupApprovalSources,
@@ -42,6 +44,21 @@ test("counts say ticked of offered, with the singular for one offered type", () 
   assert.equal(approvalSourceCount(1), "1 data source");
   assert.equal(approvalSourceCount(34), "34 data sources");
   assert.equal(approvalSourceMatches(3, 34), "3 of 34 data sources match");
+});
+
+test("a closed chooser row names up to four types, then and N more", () => {
+  assert.equal(approvalTypePreview([]), "");
+  assert.equal(approvalTypePreview(["Orders"]), "Orders");
+  assert.equal(approvalTypePreview(["A", "B", "C", "D"]), "A, B, C, and D");
+  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E"]), "A, B, C, D, and 1 more");
+  assert.equal(approvalTypePreview(["A", "B", "C", "D", "E", "F", "G"]), "A, B, C, D, and 3 more");
+});
+
+test("the shared data-source icon is the source's own glyph, from either shape", () => {
+  assert.equal(dataSourceIcon({}), null);
+  assert.equal(dataSourceIcon({ icon: { svg: "  " }, iconSvg: null }), null);
+  assert.deepEqual(dataSourceIcon({ iconSvg: "<svg/>" }), { svg: "<svg/>", kind: undefined, color: undefined, backgroundColor: undefined });
+  assert.equal(dataSourceIcon({ icon: { svg: "<svg id=\"a\"/>", color: "#123456" }, iconSvg: "<svg/>" })?.color, "#123456");
 });
 
 test("a decided approval shows a longer list before it needs a search box", () => {
