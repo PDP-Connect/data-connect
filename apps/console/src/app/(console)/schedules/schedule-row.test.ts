@@ -115,6 +115,20 @@ test("Cancel on the delete confirmation sends nothing; only Delete schedule call
     await act(async () => button("Delete").click());
     await act(async () => button("Delete schedule").click());
     assert.deepEqual(deleteCalls, [["sample", "source-test-id"]]);
+    assert.match(container.textContent ?? "", /Automatic sync is off/);
+    assert.equal(container.querySelector('[role="alertdialog"]'), null);
+
+    // Keep the old server summary to exercise the action acknowledgement, not a test refetch.
+    await act(async () => root.render(createElement(ScheduleRow, {
+      key: "plain", presentation: "plain", runsHref: "/sync-history", summary: makeSummary({ schedule: makeSchedule() }),
+    })));
+    await act(async () => button("Change").click());
+    await act(async () => button("Only when you choose Sync now").click());
+    await act(async () => button("Stop automatic syncs").click());
+    assert.deepEqual(deleteCalls, [["sample", "source-test-id"], ["sample", "source-test-id"]]);
+    assert.match(container.textContent ?? "", /Automatic sync is off/);
+    assert.equal(container.querySelector('[role="alertdialog"]'), null);
+    assert.equal(container.querySelector('button[aria-label="Pause syncing Example source"]'), null);
   } finally {
     await act(async () => root.unmount());
   }
