@@ -4670,6 +4670,15 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE INDEX IF NOT EXISTS idx_pg_spine_events_instance_seq
         ON spine_events(connector_instance_id, event_seq)
         WHERE connector_instance_id IS NOT NULL;
+      -- One connection's newest runs (scanRecentCorrelationRows with a
+      -- connection scope, lib/postgres-spine.ts) read that connection's
+      -- events newest first. Without this index the planner either walks
+      -- idx_pg_spine_events_source past every other connection of the same
+      -- connector or reads the connection's whole history: 2-9 s per scan
+      -- on connections with 360k-580k events.
+      CREATE INDEX IF NOT EXISTS idx_pg_spine_events_instance_run_recent
+        ON spine_events(connector_instance_id, occurred_at DESC, event_seq DESC)
+        WHERE run_id IS NOT NULL AND connector_instance_id IS NOT NULL;
       -- Backfill connector_instance_id for pre-existing TERMINAL rows whose
       -- identity already lives in data_json (Sol fourth-verdict P1.1): the
       -- scoped fold filters exclusively on the new column, so a legacy
