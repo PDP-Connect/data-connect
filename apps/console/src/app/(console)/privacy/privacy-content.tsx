@@ -57,7 +57,7 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
         <h2>Where your records are stored</h2>
         {builtInDesktopServer ? (
           <p>
-            The built-in desktop server stores your records in an encrypted database on the computer that runs it.
+            DataConnect stores your records in an encrypted database on the computer it runs on.
             DataConnect can unlock it while it runs.
           </p>
         ) : (

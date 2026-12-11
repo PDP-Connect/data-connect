@@ -444,8 +444,8 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
 
 function registeredAppReturn(host: string): string {
   return host === "this computer"
-    ? "After you approve, it goes back to an address on this computer."
-    : `After you approve, it goes back to ${host}.`;
+    ? "When you approved it, it went back to an address on this computer."
+    : `When you approved it, it went back to ${host}.`;
 }
 
 /**
