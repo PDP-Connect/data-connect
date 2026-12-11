@@ -1634,6 +1634,8 @@ export function FacetRow({
   countNode,
   leading,
   label,
+  sourceAccount,
+  disclosure,
   mono,
   on,
   excluded,
@@ -1645,6 +1647,8 @@ export function FacetRow({
   countNode?: ReactNode;
   leading?: ReactNode;
   label: string;
+  sourceAccount?: { name: string; account: string };
+  disclosure?: ReactNode;
   mono?: boolean;
   on: boolean;
   excluded: boolean;
@@ -1665,7 +1669,12 @@ export function FacetRow({
           title={label}
         >
           {leading}
-          <span className="rr-x-facet__label">{label}</span>
+          {sourceAccount ? (
+            <span className="rr-x-facet__identity">
+              <span className="rr-x-facet__title">{sourceAccount.name}</span>
+              <span className="rr-x-facet__account">{sourceAccount.account}</span>
+            </span>
+          ) : <span className="rr-x-facet__label">{label}</span>}
         </span>
         {/* The selected row carries a check as well as a background, so a row
             reads plainly as an on/off toggle (explore brief decision 3). */}
@@ -1675,12 +1684,13 @@ export function FacetRow({
           <span className="rr-x-facet__n">{count.toLocaleString()}</span>
         ) : null)}
       </button>
+      {disclosure}
       <button
-        aria-label={excluded ? `Stop excluding ${label}` : `Exclude ${label} (is not)`}
+        aria-label={excluded ? `Stop excluding ${label}` : `Exclude ${label}`}
         aria-pressed={excluded}
         className={["rr-x-facet-not", excluded ? "is-on" : ""].filter(Boolean).join(" ")}
         onClick={onToggleExclude}
-        title={excluded ? "Excluding — click to stop" : "Exclude (is not)"}
+        title={excluded ? `Stop excluding ${label}` : `Exclude ${label}`}
         type="button"
       >
         ⊘
@@ -1723,6 +1733,13 @@ function connectionsFacetRestartHref(explorePath: string): string {
   return qs ? `${explorePath}?${qs}` : explorePath;
 }
 
+function exploreSourceAccount(label: string) {
+  // Existing labels use an em dash, or a spaced hyphen before an email account.
+  // Never split a service's ordinary hyphenated name.
+  const match = /^(.+?) — (.+)$|^(.+?) - (\S+@\S+)$/.exec(label);
+  return match ? { name: match[1] ?? match[3] ?? label, account: match[2] ?? match[4] ?? "" } : undefined;
+}
+
 export function ConnectionFacets({
   connectorIcons,
   connections,
@@ -1750,6 +1767,7 @@ export function ConnectionFacets({
   onToggleExcludeStream: (stream: string) => void;
 }) {
   const [filter, setFilter] = useState("");
+  const [openConnectionId, setOpenConnectionId] = useState<string | null>(null);
   const query = filter.trim().toLowerCase();
   const rows = exploreDataSourceRows(connections, groups);
   const visibleRows = rows.filter(({ connection, kinds }) => {
@@ -1764,7 +1782,7 @@ export function ConnectionFacets({
     <div className="rr-x-facets" id="explore-data-sources">
       <span className="rr-x-facets__label">Data sources</span>
       {connections.length > 10 || kindCount > 8 ? (
-        <input
+        <IcInput
           aria-label="Filter data sources and types of data"
           className="rr-x-facets__search"
           onChange={(event) => setFilter(event.target.value)}
@@ -1774,18 +1792,36 @@ export function ConnectionFacets({
         />
       ) : null}
       <div className="rr-x-facets__scroll">
-        {visibleRows.map(({ connection, kinds }) => (
+        {visibleRows.map(({ connection, kinds }) => {
+          const expanded = openConnectionId === connection.connectionId;
+          return (
             <div className="rr-x-source-entry" key={connection.connectionId}>
               <FacetRow
                 count={countFor(connection.connectionId)}
+                disclosure={kinds.length > 0 ? (
+                  <button
+                    aria-expanded={expanded}
+                    aria-label={`${expanded ? "Hide" : "Show"} types of data for ${connection.displayName}`}
+                    className="rr-x-source-disclosure"
+                    onClick={() => setOpenConnectionId(expanded ? null : connection.connectionId)}
+                    title={`${expanded ? "Hide" : "Show"} types of data for ${connection.displayName}`}
+                    type="button"
+                  >
+                    <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+                  </button>
+                ) : undefined}
                 excluded={excluded.includes(connection.connectionId)}
                 label={connection.displayName}
                 leading={<ConnectorMark connectorId={connection.connectorId} icon={connectorIcons[connection.connectorId]} name={connection.displayName} />}
                 on={selected.includes(connection.connectionId)}
-                onToggle={() => onToggle(connection.connectionId)}
+                onToggle={() => {
+                  setOpenConnectionId(kinds.length > 0 ? connection.connectionId : null);
+                  onToggle(connection.connectionId);
+                }}
                 onToggleExclude={() => onToggleExclude(connection.connectionId)}
+                sourceAccount={exploreSourceAccount(connection.displayName)}
               />
-              {kinds.length ? (
+              {expanded && kinds.length > 0 ? (
                 <div className="rr-x-source-group">
                   <span className="rr-g-second">{kinds.length === 1 ? "1 type of data" : `${kinds.length} types of data`}</span>
                   <div className="rr-x-source-group__body">
@@ -1811,7 +1847,8 @@ export function ConnectionFacets({
                 </div>
               ) : null}
             </div>
-        ))}
+          );
+        })}
         {connections.length > 0 && visibleRows.length === 0 ? <span className="rr-x-facets__note">No matching data sources or types of data. Try a different search.</span> : null}
         {connections.length === 0 ? <span className="rr-x-facets__note">{NO_DATA_SOURCES_YET}</span> : null}
       </div>
