@@ -318,7 +318,7 @@ test("a person who joined through the service by the rule says so, and says when
   assert.doesNotMatch(row("Jo Rivera"), /Joined through/u, "an invited person did not join by the rule");
 });
 
-test("a person whose size is not known yet shows no figure and no waiting word", async () => {
+test("a person whose size is not known yet shows the honest missing observation", async () => {
   const { PeopleRoster } = await import("./people-roster.tsx");
   // The server sends null until every one of a person's data sources has been measured.
   const parsed = peopleRoster.parse({
@@ -354,7 +354,7 @@ test("a person whose size is not known yet shows no figure and no waiting word",
   const row = document.querySelector("li")?.textContent ?? "";
   assert.ok(row.includes("Sam Rivera") && row.includes("sam"), "the row still shows who they are");
   assert.ok(!/calculating|measuring|counting|\bGB\b|\bMB\b|\bB\b/i.test(row), "no size and no waiting word");
-  assert.equal([...document.querySelectorAll("li p")].at(-1)?.textContent, "", "the empty cell stays so the columns line up");
+  assert.equal([...document.querySelectorAll("li p")].at(-1)?.textContent, "Space used: Not measured yet");
 });
 
 test("a person with nothing connected shows Nothing stored yet alone, and no sign-in line is a dash", async () => {

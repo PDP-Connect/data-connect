@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-/** Said where a size has never been worked out yet. A size being recounted shows its last value instead. */
-export const WORKING_OUT_THE_SIZE = "Working out the size";
+/** No current size is known. This does not mean a measurement is running. */
+export const NOT_MEASURED_YET = "Not measured yet";
 
 const MEGABYTE = 1_000_000;
 const GIGABYTE = 1_000_000_000;
@@ -37,7 +37,12 @@ export function spaceWords(bytes: number): string {
   return words.format(rounded);
 }
 
-/** Space used, as Storage says it: the size, or that it is still being worked out. Never a dash. */
-export function spaceUsedWords(bytes: number | null): string {
-  return bytes === null ? WORKING_OUT_THE_SIZE : spaceWords(bytes);
+/** Space is a shared fact; attach a date only when it is supplied by the measurement snapshot. */
+export function spaceUsedWords(bytes: number | null, measuredAt?: string): string {
+  if (bytes === null) return NOT_MEASURED_YET;
+  const date = measuredAt === undefined ? Number.NaN : Date.parse(measuredAt);
+  const value = spaceWords(bytes);
+  if (!Number.isFinite(date) || bytes === 0) return value;
+  const day = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(date);
+  return `${value} · measured ${day}`;
 }
