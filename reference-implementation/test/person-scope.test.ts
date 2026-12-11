@@ -14,7 +14,6 @@ import {
   buildSqliteExploreRecordBucketsDeps,
   buildSqliteExploreTimelineDeps,
 } from "../server/explore-timeline-substrate.ts";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-session-constants.ts";
 import {
   detachFromRequest,
   type PersonScope,
@@ -101,7 +100,13 @@ test("a made scope cannot be changed", () => {
 test("each maker resolves the person the way its request path always did", () => {
   assert.equal(personScopeFromOwnerSession({ ownerSession: { sub: "alice" } }, "configured").personId, "alice");
   assert.equal(personScopeFromOwnerSession({ ownerSession: { sub: "" } }, "configured").personId, "configured");
-  assert.equal(personScopeFromOwnerSession({}, null).personId, OWNER_AUTH_DEFAULT_SUBJECT_ID);
+  // A session with no subject and no configured owner is refused; it never
+  // acts as the install's default owner, so no scope (and no store call,
+  // receipt or audit row made under one) can follow from it.
+  for (const req of [{}, { ownerSession: null }, { ownerSession: { sub: "" } }, { ownerSession: { sub: "  " } }]) {
+    assert.throws(() => personScopeFromOwnerSession(req, null), { code: "authentication_error" });
+    assert.throws(() => personScopeFromOwnerSession(req, "  "), { code: "authentication_error" });
+  }
 
   assert.equal(
     personScopeFromBearer({
