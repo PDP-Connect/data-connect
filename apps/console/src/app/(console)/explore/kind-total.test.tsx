@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { mock } from "node:test";
+import { JSDOM } from "jsdom";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readKindTotal } from "./explore-kind-total.ts";
@@ -62,9 +63,36 @@ test("while the total is on its way the sidebar shows no number that could contr
   const never = new Promise<number | null>(() => {});
   const connection = { connectionId: "c1", connectorId: "steam", displayName: "Steam", streams: ["owned_games"] };
   const groups = [{ connectionId: "c1", connectorId: "steam", displayName: "Steam", loadedTotal: 32, streams: [{ excluded: false, loadedCount: 32, selected: true, stream: "owned_games" }] }];
-  const html = renderToStaticMarkup(
-    <ConnectionFacets connections={[connection]} connectorIcons={{}} countFor={() => 0} excluded={[]} groups={groups} kindTotal={never} onToggle={() => {}} onToggleExclude={() => {}} onToggleExcludeStream={() => {}} onToggleStream={() => {}} selected={["c1"]} />
-  );
-  assert.match(html, /Owned games/);
-  assert.doesNotMatch(html, />32</);
+  const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
+  const globals = { window: dom.window, self: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true };
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  for (const [key, value] of Object.entries(globals)) {
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  }
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.getElementById("root");
+  assert.ok(container);
+  const root = createRoot(container);
+  try {
+    await React.act(async () => {
+      root.render(<ConnectionFacets connections={[connection]} connectorIcons={{}} countFor={() => 0} excluded={[]} groups={groups} kindTotal={never} onToggle={() => {}} onToggleExclude={() => {}} onToggleExcludeStream={() => {}} onToggleStream={() => {}} selected={["c1"]} />);
+    });
+    const expand = container.querySelector('button[aria-label="Show types of data for Steam"]');
+    assert.ok(expand);
+    await React.act(async () => {
+      expand.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
+    });
+    const kindGroup = container.querySelector(".rr-x-source-group");
+    assert.ok(kindGroup);
+    assert.match(kindGroup.textContent ?? "", /Owned games/);
+    assert.ok(kindGroup.querySelector('[aria-label="Counting records"]'));
+    assert.doesNotMatch(kindGroup.textContent ?? "", /\b32\b/u);
+  } finally {
+    await React.act(async () => { root.unmount(); });
+    for (const key of Object.keys(globals)) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
 });

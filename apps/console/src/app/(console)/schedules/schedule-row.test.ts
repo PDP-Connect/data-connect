@@ -144,7 +144,7 @@ test("schedule rows use the shared source status and identify the same data sour
   const src = await readFile(ROW_FILE, "utf8");
   // DIRECTION.md, One status, from one place: never write a page-local classifier.
   // Keep the shared classifier and the person's language/zone for any date its words name.
-  assert.match(src, /sourceStatusWords\(summary, \{ \.\.\.dates, now: new Date\(\) \}\)/);
+  assert.match(src, /sourceStatusWords\(confirmedOff \? \{ \.\.\.summary, schedule: null \} : summary, \{ \.\.\.dates, now: new Date\(\) \}\)/);
   assert.match(src, /data-source-id=\{summary\.connection_id\} data-status-row=\{sourceStatus\.row\}/);
   assert.match(src, /<SourceStatusText status=\{sourceStatus\} \/>/);
 });

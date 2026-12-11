@@ -12,9 +12,7 @@ const CSS_FILE = `${HERE}sources-view.css`;
 const VIEW_FILE = `${HERE}sources-view.tsx`;
 const SOURCE_PAGE_FILE = `${HERE}[connector]/source-page.tsx`;
 const STREAM_FACTS_FILE = `${HERE}[connector]/stream-collection-facts.tsx`;
-const NEEDS_YOU_ROWS = /const needsRows = filteredRows\.filter\(instance => instance\.statusWords\.needsYou\)/;
-const OTHER_ROWS = /const otherRows = filteredRows\.filter\(instance => !instance\.statusWords\.needsYou\)/;
-const BOTH_GROUPS_RENDER = /<NeedsYou entries=\{sourceNeedsEntries\(needsRows,[\s\S]*?otherRows\.map\([\s\S]*?<SourceRow/;
+
 
 function hasSourceDetailRow(source: string): boolean {
   const tree = ts.createSourceFile(VIEW_FILE, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -109,10 +107,14 @@ test("duplicate sources are not collapsed out of the list", async () => {
     readFile(`${HERE}sources-view-model.ts`, "utf8"),
   ]);
   assert.match(view, /buildDuplicateSourceReview/);
-  // message-order-3 partitions the same rows by whether they need the person.
-  assert.match(view, NEEDS_YOU_ROWS);
-  assert.match(view, OTHER_ROWS);
-  assert.match(view, BOTH_GROUPS_RENDER);
+  // The grouping step gives each input to one bucket, without key deduplication.
+  assert.match(view, /const groups = groupSourcesForList\(filteredRows, sort\)/);
+  assert.match(model, /for \(const instance of instances\) \{[\s\S]*?groups\[key\]\.push\(instance\)/);
+  assert.match(view, /<NeedsYou entries=\{recentNeeds\}/);
+  assert.match(view, /entries=\{olderNeeds\}/);
+  for (const group of ["running", "manual", "scheduled", "device"]) {
+    assert.match(view, new RegExp(`groups\\.${group}\\.map\\(\\(instance\\) => <SourceRow [^\\n]*key=\\{instance\\.id\\}`, "u"));
+  }
   assert.doesNotMatch(view, /collapseDuplicateFallbackSources/);
   assert.match(model, /return summaries\.map\(/);
 });
