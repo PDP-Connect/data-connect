@@ -10,7 +10,7 @@ test("desktop: the password note points at DataConnect's own Settings", () => {
 
 test("self-hosted: the password note names the admin with the one admin word", () => {
   const note = technicalPasswordNote(false);
-  assert.match(note, /set by the admin\./);
+  assert.match(note, /set by an admin\./);
   assert.doesNotMatch(note, /whoever runs this server/);
   assert.doesNotMatch(note, /Settings/);
 });
