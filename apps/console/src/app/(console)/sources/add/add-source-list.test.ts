@@ -3,36 +3,28 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test, { before, mock } from "node:test";
+import test, { before } from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildOwnerConnectorCatalog, type OwnerConnectorTemplateLike } from "../../lib/connection-catalog.ts";
 import { KeyConnectBody } from "./connect-bodies.tsx";
-import { setDeveloperMode } from "../../lib/source-setup-development.ts";
+import { EarlyFeaturesProvider } from "../../lib/early-features-context.tsx";
 import { amazon, chase, claudeCode, installed, ynab } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
-// Keep browser-backed behavior for all normal renders; only the explicitly
-// Early SSR fixtures override the switch's initial value.
-// Console tests load as CommonJS, so the mocked import runs in a hook, not at top level.
-let fixtureEarly = false;
 let AddSourceList: typeof import("./add-source-list.tsx").AddSourceList;
 before(async () => {
-  const developerModeModule = await import("./use-developer-mode.ts");
-  mock.module(new URL("./use-developer-mode.ts", import.meta.url).href, {
-    exports: { useDeveloperMode: () => developerModeModule.useDeveloperMode() || fixtureEarly },
-  });
   ({ AddSourceList } = await import("./add-source-list.tsx"));
 });
 
+function withEarly(element: React.ReactElement, developmentSources: boolean): React.ReactElement {
+  return React.createElement(EarlyFeaturesProvider, {
+    flags: { chat: false, developmentSources, deviceSources: false }, children: element,
+  });
+}
 function renderWithEarly(element: React.ReactElement): string {
-  fixtureEarly = true;
-  try {
-    return renderToStaticMarkup(element);
-  } finally {
-    fixtureEarly = false;
-  }
+  return renderToStaticMarkup(withEarly(element, true));
 }
 
 Object.assign(globalThis, { React });
@@ -181,7 +173,6 @@ test("Add labels only the same-way variants a person can see", async (t) => {
   const root = createRoot(container);
   t.after(async () => {
     await React.act(async () => root.unmount());
-    setDeveloperMode(false);
     for (const key of Object.keys(globals)) {
       if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
       else Reflect.deleteProperty(globalThis, key);
@@ -213,11 +204,10 @@ test("Add labels only the same-way variants a person can see", async (t) => {
           const row = (key: string) => container.querySelector(`[data-testid="add-source-row-${key}"]`);
           const copy = (extra: string | undefined) => `Acme, from your signed-in browser${extra ? `, ${extra}` : ""}`;
           dom.window.history.replaceState(null, "", `?source_q=${query}`);
-          // biome-ignore lint/performance/noAwaitInLoops: Each case uses the same mounted picker and developer-mode store.
+          // biome-ignore lint/performance/noAwaitInLoops: Each case uses the same mounted picker.
           await React.act(async () => {
-            setDeveloperMode(developerMode);
-            root.render(React.createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
-              React.createElement(AddSourceList, { key: label, model: picker, query })));
+            root.render(withEarly(React.createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
+              React.createElement(AddSourceList, { key: label, model: picker, query })), developerMode));
           });
           const first = row("acme-alpha");
           assert.equal(first?.getAttribute("aria-label"), copy(secondShown ? names.firstExtra : undefined), label);

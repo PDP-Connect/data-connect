@@ -24,7 +24,7 @@ const render = (enabled: boolean) =>
 test("when Chat is on the shell gets one nav entry: Chat, with an icon, at /chat", () => {
 	assert.match(
 		render(true),
-		/\[\{(?=.*&quot;href&quot;:&quot;\/chat&quot;)(?=.*&quot;label&quot;:&quot;Chat&quot;)(?=.*&quot;icon&quot;:true).*\}\]/,
+		/\[\{(?=.*&quot;href&quot;:&quot;\/chat&quot;)(?=.*&quot;label&quot;:&quot;Chat · Early&quot;)(?=.*&quot;icon&quot;:true).*\}\]/,
 	);
 });
 

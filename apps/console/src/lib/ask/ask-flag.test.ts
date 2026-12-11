@@ -1,62 +1,30 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-
 import assert from "node:assert/strict";
-import test from "node:test";
-import AskLayout from "../../app/(console)/chat/layout.tsx";
-import { isAskEnabled, whenAskEnabled } from "./ask-flag.ts";
+import test, { mock } from "node:test";
 
-test("Chat is off unless the deployment sets PDPP_ENABLE_CHAT=1", () => {
-	assert.equal(isAskEnabled({}), false);
-	assert.equal(isAskEnabled({ PDPP_ENABLE_CHAT: "0" }), false);
-	assert.equal(isAskEnabled({ PDPP_ENABLE_CHAT: "true" }), false);
-	assert.equal(isAskEnabled({ PDPP_ENABLE_CHAT: "1" }), true);
+let flags = { chat: false, developmentSources: false, deviceSources: false };
+mock.module(new URL("../../app/(console)/lib/ref-client.ts", import.meta.url).href, {
+  namedExports: { readEarlyFeatures: async () => flags },
 });
-
-test("with Chat off the wrapped endpoint is a plain 404 and never runs the handler", async () => {
-	const previous = process.env.PDPP_ENABLE_CHAT;
-	let ran = 0;
-	const handler = whenAskEnabled<[Request]>(() => {
-		ran += 1;
-		return new Response("ok");
-	});
-	try {
-		Reflect.deleteProperty(process.env, "PDPP_ENABLE_CHAT");
-		const off = await handler(new Request("http://console.test/api/chat/mcp"));
-		assert.equal(off.status, 404);
-		assert.equal(await off.text(), "");
-		assert.equal(ran, 0);
-
-		process.env.PDPP_ENABLE_CHAT = "1";
-		const on = await handler(new Request("http://console.test/api/chat/mcp"));
-		assert.equal(await on.text(), "ok");
-		assert.equal(ran, 1);
-	} finally {
-		if (previous === undefined) {
-			Reflect.deleteProperty(process.env, "PDPP_ENABLE_CHAT");
-		} else {
-			process.env.PDPP_ENABLE_CHAT = previous;
-		}
-	}
-});
-
-test("with Chat off, /chat pages are a 404; with it on they render", async () => {
-	const previous = process.env.PDPP_ENABLE_CHAT;
-	try {
-		Reflect.deleteProperty(process.env, "PDPP_ENABLE_CHAT");
-		assert.throws(
-			() => AskLayout({ children: "page" }),
-			(error: unknown) =>
-				(error as { digest?: string }).digest ===
-				"NEXT_HTTP_ERROR_FALLBACK;404",
-		);
-		process.env.PDPP_ENABLE_CHAT = "1";
-		assert.equal(AskLayout({ children: "page" }), "page");
-	} finally {
-		if (previous === undefined) {
-			Reflect.deleteProperty(process.env, "PDPP_ENABLE_CHAT");
-		} else {
-			process.env.PDPP_ENABLE_CHAT = previous;
-		}
-	}
+test("the persisted Chat flag governs the actual page gate and endpoint wrapper", async () => {
+  const { isAskEnabled, whenAskEnabled } = await import("./ask-flag.ts");
+  const { default: AskLayout } = await import("../../app/(console)/chat/layout.tsx");
+  let ran = 0;
+  const handler = whenAskEnabled<[Request]>(() => {
+    ran += 1;
+    return new Response("ok");
+  });
+  const request = new Request("http://console.test/api/chat/mcp");
+  assert.equal(await isAskEnabled(), false);
+  assert.equal((await handler(request)).status, 404);
+  assert.equal(ran, 0);
+  await assert.rejects(AskLayout({ children: "page" }), (e: unknown) =>
+    (e as { digest?: string }).digest === "NEXT_HTTP_ERROR_FALLBACK;404");
+  flags = { ...flags, chat: true };
+  assert.equal(await isAskEnabled(), true);
+  assert.equal(await (await handler(request)).text(), "ok");
+  assert.equal(ran, 1);
+  assert.equal(await AskLayout({ children: "page" }), "page");
+  assert.equal(await isAskEnabled(async () => null), false);
 });
