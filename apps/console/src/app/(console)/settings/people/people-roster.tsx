@@ -22,6 +22,7 @@ import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, helpLinkAddressGone, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
+import { PersonMark } from "../../components/person-mark.tsx";
 import { spaceWords } from "../space-used-words.ts";
 import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, signInWay } from "./people-model.ts";
 import styles from "./people-roster.module.css";
@@ -51,36 +52,16 @@ export function confirmationWords(change: Confirmation["change"], name: string):
     : `Their data sources stop syncing, and their apps, scripts and devices lose access now. Their data here is deleted in ${PERSON_REMOVAL_RETENTION_DAYS} days. Until then you can bring them back.`;
 }
 
-const nameParts = /\s+/;
-
-/** A person's picture from their sign-in service when one is stored, else their initials; a picture that fails to load falls back to the initials. */
 export function PersonAvatar({ person }: { person: Pick<RosterPerson, "hasPicture" | "id" | "name"> }) {
-  const [pictureFailed, setPictureFailed] = useState(false);
-  if (person.hasPicture && !pictureFailed) {
-    return (
-      // Served by this install from the stored bytes, never hotlinked from the service.
-      <img
-        alt={person.name}
-        className={styles.avatarPicture}
-        onError={() => setPictureFailed(true)}
-        src={`/owner/people/${encodeURIComponent(person.id)}/picture`}
-      />
-    );
-  }
   return (
-    <span aria-hidden="true" className={styles.avatar}>
-      {initials(person.name)}
-    </span>
+    <PersonMark
+      hasPicture={person.hasPicture}
+      initialsClassName={styles.avatar}
+      name={person.name}
+      personId={person.id}
+      pictureClassName={styles.avatarPicture}
+    />
   );
-}
-
-function initials(name: string) {
-  return name
-    .split(nameParts)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("");
 }
 
 /** The line under a name: how the person is known at sign-in, the service's email then the sign-in name, each once. */
