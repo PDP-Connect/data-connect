@@ -10,6 +10,11 @@
 import { defineScene, done, record } from "../scene-types.ts"
 import { steam, steamRun } from "./kit.ts"
 
+const twoSteamAccounts = [
+  steam("a", steamRun(2), "Personal", "76561190000000001"),
+  steam("b", steamRun(2), "Work", "76561190000000002"),
+] as const
+
 export const routeScenes = [
   defineScene({
     id: "routes-technical",
@@ -31,7 +36,7 @@ export const routeScenes = [
       { expect: "Scene Assistant, today", name: "audit-day", path: "/activity/day?app={grant:g}&day={date}" },
       { expect: "Technical details for Scene Assistant", name: "grant-technical", path: "/apps/{grant:g}/technical" },
       { expect: "Technical details for Steam", name: "source-technical", path: "/data-sources/{conn:a}/technical" },
-      { expect: "Technical details for Owned games", name: "stream-health", path: "/data-sources/{conn:a}/owned_games/health" },
+      { expect: "Technical details for Your owned games", name: "stream-health", path: "/data-sources/{conn:a}/owned_games/health" },
       { expect: "Technical details for this sync", name: "sync-technical", path: "/sync-history/{run:a}/technical" },
       { expect: "Finished · copied 3 records", name: "sync-day", path: "/sync-history/day?connection_id={conn:a}&day={date}" },
     ],
@@ -41,7 +46,7 @@ export const routeScenes = [
   defineScene({
     id: "routes-tools",
     pages: [
-      { expect: "No grant packages yet", name: "grant-packages", path: "/apps/grant-packages" },
+      { expect: "Turn on Developer mode", name: "grant-packages", path: "/apps/grant-packages" },
       { expect: "Access for scripts and tools", name: "grant-bootstrap", path: "/apps/bootstrap" },
       { expect: "Turn on Developer mode", name: "grant-request", path: "/apps/request" },
       { expect: "Server", name: "sources-deployment", path: "/sources/deployment" },
@@ -77,7 +82,7 @@ export const routeScenes = [
       { expect: "Exact reviewed artifact", name: "approval-technical", path: "/apps/approvals/{approval:reviewed}?technical=1" },
       { expect: "An app wants to read Steam", name: "console-confirmation", path: "/apps/approvals/{approval:reviewed}?confirm=1" },
       { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", approvalOrder: { mode: "picker", sources: 1 } },
-      { expect: "This request could not be completed", name: "console-picker-submit-failure", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam" }], press: "Allow", failSubmit: true, approvalOrder: { mode: "picker", sources: 1 } },
+      { expect: "This request could not be completed", name: "console-picker-submit-failure", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Steam" }, { role: "checkbox", name: "This is what I want to share." }], press: "Allow", failSubmit: true, approvalOrder: { mode: "picker", sources: 1 } },
       { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, approvalOrder: { mode: "picker", sources: 1 } },
     ],
     steps: [
@@ -140,11 +145,16 @@ export const routeScenes = [
     ],
   }),
   defineScene({
+    id: "source-detail-two-steam-accounts",
+    title: "A data source: Personal, one of two Steam accounts",
+    steps: twoSteamAccounts,
+    pages: [{ expect: "Personal", heading: "Steam", name: "personal-source-detail", path: "/data-sources/{conn:a}" }],
+  }),
+  defineScene({
     id: "approval-two-accounts",
     title: "An app requests games played since a date from two Steam accounts",
     steps: [
-      steam("a", steamRun(2), "Personal", "76561190000000001"),
-      steam("b", steamRun(2), "Work", "76561190000000002"),
+      ...twoSteamAccounts,
       { request: { as: "r", client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
       { request: { as: "reviewed", review: true, client: "Scene Assistant", source: "steam", streams: ["owned_games"], accounts: ["a", "b"], since: "2026-09-01T00:00:00Z" } },
       { picker: { as: "p", client: "Scene Assistant" } },
@@ -167,10 +177,10 @@ export const routeScenes = [
       { picker: { as: "p", client: "Scene Assistant" } },
     ],
     pages: [
-      { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
+      { expect: "For how long", name: "console-picker", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
       { expect: "For how long", name: "server-picker", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
       // "Pick a date" on both pickers: each starts from a day the server accepts, so Allow stays enabled.
-      { expect: "For how long", name: "console-picker-pick-a-date", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { role: "button", name: "Pick a date" }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
+      { expect: "For how long", name: "console-picker-pick-a-date", path: "/oauth/authorize?{picker:p}", actions: [{ role: "checkbox", name: "Library 34" }, { role: "button", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
       { expect: "For how long", name: "server-picker-pick-a-date", path: "/oauth/authorize/mcp-package?{picker:p}", pickerForm: true, actions: [{ role: "checkbox", name: "Library 34" }, { role: "radio", name: "Pick a date" }, { role: "checkbox", name: "This is what I want to share." }], approvalOrder: { mode: "picker", sources: 34, requireAllowEnabled: true, parity: { accountPrefix: "Library", sources: 34 } } },
     ],
   }),

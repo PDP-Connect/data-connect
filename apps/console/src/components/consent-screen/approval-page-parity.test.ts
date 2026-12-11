@@ -173,7 +173,8 @@ test("both approval pages say the same headline and the same Allow button, and n
   const pages = await bothPages(accountsOf(3));
   const headline = (markup: string) => [...markup.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map(match => match[1]!.replace(/<[^>]+>/g, "").trim());
   // This app proved nothing, so the name it gave is not DataConnect's headline.
-  assert.deepEqual(headline(pages.markup.hosted), ["An app wants to read Steam"]);
+  // Three data sources of one service are "data from 3 data sources" on both pages, never one of them named alone.
+  assert.deepEqual(headline(pages.markup.hosted), ["An app wants to read data from 3 data sources"]);
   assert.deepEqual(headline(pages.markup.console), headline(pages.markup.hosted));
   for (const markup of [pages.markup.hosted, pages.markup.console]) {
     assert.doesNotMatch(markup, /aria-label="Allow /);
@@ -193,7 +194,7 @@ test("both approval pages keep a claimed name out of the headline, and use it in
 
   const named = await bothPages(accountsOf(3));
   for (const [name, lines] of [["hosted", named.hosted], ["console", named.console]] as const) {
-    assert.deepEqual(headline(named.markup[name]), ["An app wants to read Steam"], `${name} page: an unverified name is not the headline`);
+    assert.deepEqual(headline(named.markup[name]), ["An app wants to read data from 3 data sources"], `${name} page: an unverified name is not the headline`);
     assert.ok(lines.some(line => line.startsWith("Says it is Scene Assistant.")), `${name} page keeps the claimed name under Who is asking`);
     assert.ok(!lines.some(line => /^Scene Assistant wants to read/.test(line)), `${name} page never states the claimed name as a fact`);
     const after = afterYouAllow(lines);
@@ -203,7 +204,7 @@ test("both approval pages keep a claimed name out of the headline, and use it in
 
   const vouched = await bothPages(accountsOf(3), undefined, VOUCHED);
   for (const name of ["hosted", "console"] as const) {
-    assert.deepEqual(headline(vouched.markup[name]), ["Scene Assistant wants to read Steam"], `${name} page: a vouched name is the headline`);
+    assert.deepEqual(headline(vouched.markup[name]), ["Scene Assistant wants to read data from 3 data sources"], `${name} page: a vouched name is the headline`);
     const after = afterYouAllow(vouched[name]);
     assert.ok(after.some(line => line.startsWith("Removing access stops new reads. Scene Assistant may keep")), `${name} page: a vouched name is used in the consequence sentences`);
   }

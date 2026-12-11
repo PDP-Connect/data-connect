@@ -3,6 +3,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { IcInput } from "@pdpp/brand-react";
 import { RECOVERY_KEY_NO_PASSWORD, RECOVERY_KEY_TOO_MANY_TRIES, RECOVERY_KEY_WRONG_PASSWORD } from "./recovery-key-words.ts";
 import { Diagnostics } from "./diagnostics.tsx"
 import { useEffect, useRef, useState } from "react"
@@ -37,8 +38,8 @@ export type RecoveryPracticeState = "asking" | "wrong" | "no-password" | "shown"
 
 /** The one paragraph above the recovery code. With several people it speaks of everyone's sign-ins and data. */
 export function recoveryKeyWords(severalPeople: boolean): string {
-  const signIns = severalPeople ? "everyone's saved sign-ins" : "your saved sign-ins"
-  const data = severalPeople ? "everyone's data" : "your data"
+  const signIns = severalPeople ? "everyone’s saved sign-ins" : "your saved sign-ins"
+  const data = severalPeople ? "everyone’s data" : "your data"
   return `DataConnect locks ${signIns} with a key that this computer keeps. If the computer ever loses that key, this code unlocks them again. If your DataConnect database is encrypted, it also restores the key that unlocks ${data}. Keep it somewhere safe, such as a password manager. It does not hold ${data}: keep a backup of your DataConnect files as well. Anyone who has both can read everything.`
 }
 
@@ -52,8 +53,8 @@ export function RecoveryKeySetting({
   severalPeople = false,
 }: {
   exportKit?: typeof exportRecoveryKitAction
-  /** "desktop" means DataConnect made the password, so the owner may not know it. */
-  passwordSource?: "app" | "env" | "desktop" | null
+  /** "desktop" means the desktop app keeps the password, so it is changed in the app. */
+  passwordSource?: "app" | "env" | "desktop" | "provider" | null
   practice?: boolean
   practiceState?: RecoveryPracticeState
   /** Two or more people share the install: the key protects everyone's sign-ins and data, not only the admin's. */
@@ -139,7 +140,7 @@ export function RecoveryKeySetting({
             {notice === "not-set" ? (
               <>
                 {" "}
-                <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>
+                <a className="underline" href="/settings/password-and-sign-in">My sign-in</a>
               </>
             ) : null}
           </StateMark>
@@ -181,16 +182,17 @@ export function RecoveryKeySetting({
       {view === "asking" ? (
         <form className="rr-g-form" onSubmit={runExport}>
           <Field
-            help={passwordSource === "desktop" ? <>You can see your password under <a className="underline" href="/settings/password-and-sign-in">Password and sign-in</a>.</> : undefined}
+            help={passwordSource === "desktop" ? <>You can change your password under <a className="underline" href="/settings/password-and-sign-in">My sign-in</a>.</> : undefined}
             id="recovery-password"
             label="Enter your password to show your recovery code"
           >
-            <input
+            <IcInput
               autoComplete="current-password"
               id="recovery-password"
               onChange={event => setPassword(event.target.value)}
               required
               type="password"
+              unstyled
               value={password}
             />
           </Field>

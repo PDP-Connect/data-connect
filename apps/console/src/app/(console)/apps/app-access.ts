@@ -24,6 +24,7 @@ import { isInternalOwnerClient } from "pdpp-reference-implementation/reference-l
 import type { GrantPackageChild, GrantSummary, OwnerIssuedClient } from "../lib/ref-client.ts";
 
 import { verifiedPresentationIdentity } from "./app-presentation.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 export interface AppAccess {
   offset?: number;
@@ -37,6 +38,11 @@ export interface AppAccess {
   grantIds: string[];
   hrefId: string;
   lastRead: string | null;
+  /**
+   * The newest time one of this person's approvals of the app asked what it can read (a call that reads no records).
+   * Null or missing: it made none. `lastRead` is about records only and never moves because of this.
+   */
+  lastLooked?: string | null;
   name: string;
   /** False when the name shown is a stand-in (a host taken from the app's address, or none), not one the app gave. */
   nameGiven?: boolean;
@@ -65,6 +71,8 @@ export interface AppAccess {
   stoppedReason: "removed" | "expired" | null;
   /** The host of the https identity DataConnect fetched and checked for this app, or null when nothing was verified. */
   verifiedHost: string | null;
+  /** When all of a verified app's registered web callbacks agree, the place it is registered to return to. */
+  registeredReturnHost?: string;
   verified: boolean;
   /** Each registration behind this row, so a row that joins several can show and remove them one by one. */
   connections?: AppConnection[];
@@ -397,7 +405,7 @@ export function groupGrantAccessByApp(
   for (const registration of registrations) {
     // The console and the owner key are the person's own, not apps: no list of apps has them.
     if (isInternalOwnerClient(registration.client_id)) continue;
-    const suppliedName = registration.client_name.trim();
+    const suppliedName = registration.client_name?.trim() ?? "";
     const name = registration.client_name_source === "client_id" && suppliedName === registration.client_id
       ? "" : suppliedName;
     const place = registration.returns_to_this_computer && registration.return_host_from !== "client_id"
@@ -421,6 +429,7 @@ export function groupGrantAccessByApp(
         place: verifiedHost ?? place,
         verified: verifiedHost !== null,
         verifiedHost,
+        ...(verifiedHost && registration.return_host_from === "web_redirect" && place !== "no address given" ? { registeredReturnHost: place } : {}),
         ...(presentationIdentity ? { presentationIdentity } : {}),
         returnsToThisComputer: registration.returns_to_this_computer === true,
         localSignIns: !origin && Boolean(name && registration.returns_to_this_computer && registration.loopback_return_path),
@@ -640,7 +649,7 @@ export function groupGrantAccessByApp(
   return [
     ...waiting,
     ...[...groups.values()].sort(
-      (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name)
+      (a, b) => newestFirst(a.lastRead, b.lastRead) || compareNames(a.name, b.name)
     ),
   ];
 }

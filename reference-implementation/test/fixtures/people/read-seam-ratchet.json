@@ -57,9 +57,7 @@
 		},
 		"server/person-scope.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-session-constants.ts\"": 1,
-			"fn personScopeFromOwnerSession | return personScope ( sessionSubject || configuredOwnerSubjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID , \"owner_session\" )": 1,
-			"fn personScopeFromBearer | return personScope ( grantSubject || tokenInfo ?. subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID , \"bearer\" )": 1,
-			"fn personScopeFromOwnerToken | return personScope ( req . tokenInfo ?. subject_id || OWNER_AUTH_DEFAULT_SUBJECT_ID , \"owner_token\" )": 1
+			"fn personScopeFromOwnerSession | return personScope ( sessionSubject || configuredOwnerSubjectId || OWNER_AUTH_DEFAULT_SUBJECT_ID , \"owner_session\" )": 1
 		},
 		"server/postgres-search.ts": {
 			"<top level> | /**\n * Postgres-backed retrieval index primitives.\n *\n * These primitives are intentionally narrow. Public search envelope semantics\n * remain in operations/rs-search-*; this module owns only Postgres persistence\n * for index rows.\n *\n * Spec: openspec/changes/add-postgres-runtime-storage/\n */ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
@@ -181,9 +179,7 @@
 			"<top level> | getOwnerSubjectId": 1
 		},
 		"server/routes/rs-mutation.ts": {
-			"<top level> | getOwnerTokenSubjectId": 1,
-			"fn insertHostedRejectionReceipt | ownerSubjectId = ctx . getOwnerTokenSubjectId ?. ( req ) ?? req . tokenInfo ?. subject_id": 1,
-			"fn mountRsRecordsIngest > app.post(\"/v1/ingest/:stream\") > fn <arg 3 of app.post> > fn markAcceptedRecordRejectionsStale | ownerSubjectId = ctx . getOwnerTokenSubjectId ?. ( req ) ?? req . tokenInfo ?. subject_id": 1
+			"<top level> | getOwnerTokenSubjectId": 1
 		},
 		"server/routes/rs-read.ts": {
 			"<top level> | getOwnerTokenSubjectId": 1,
@@ -229,10 +225,6 @@
 		"server/storage-utils.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"./owner-auth.ts\"": 1,
 			"fn resolveStorageConnectorInstanceId | return makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , connectorId )": 1
-		},
-		"server/stores/connector-attention-store.ts": {
-			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\"": 1,
-			"fn defaultConnectorInstanceId | return makeDefaultAccountConnectorInstanceId ( OWNER_AUTH_DEFAULT_SUBJECT_ID , connectorId )": 1
 		},
 		"server/stores/connector-detail-gap-store.ts": {
 			"<top level> | import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from \"../owner-auth.ts\"": 1,

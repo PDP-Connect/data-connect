@@ -23,6 +23,7 @@ import { createConsentChallengeStore } from "../../../server/stores/consent-chal
 import { createOwnerShowOnTodayStore } from "../../../server/stores/owner-show-on-today-store.ts";
 import { createSchedulerStore } from "../../../server/stores/scheduler-store.ts";
 import { type ActorRequest, type ActorResponse, actAs, credentialActor, personActor, sendActorRequest } from "./actors.ts";
+import { proveGroupControl } from "./group-proofs/index.ts";
 import { containsTarget, normalizeReply, sameRefusal, unknownTarget } from "./server-isolation.ts";
 import {
   gmailManifest,
@@ -555,6 +556,10 @@ function request(
   if (template === "/consent") {
     query.set("request_uri", select(p.pendingConsent.requestUri));
   }
+  if (template === "/owner/me/name") {
+    // The name is not a selector: whoever sends it, only the sender's own row may take it.
+    body = { name: OWN_NAME_SENT };
+  }
   if (template === "/_ref/web-push/subscriptions" && method === "DELETE") {
     body = { endpoint: select(p.pushEndpoint) };
   }
@@ -610,7 +615,8 @@ type OwnControlProof =
   | "counted-own-records"
   | "approved-own-request"
   | "denied-own-request"
-  | "recognized-own-terminal-run";
+  | "recognized-own-terminal-run"
+  | "named-own-self";
 
 const CONTROL_EVIDENCE: Record<OwnControlProof, string> = {
   "created-own-intent": "the owner bearer received its own connection intent without the other person's enrollment code",
@@ -624,7 +630,11 @@ const CONTROL_EVIDENCE: Record<OwnControlProof, string> = {
   "counted-own-records": "A's selected connection returned records where an unknown connection returned none",
   "deleted-own-subscription": "the delete confirmed A's seeded subscription was removed",
   "returned-own-thing": "the control returned A's seeded data",
+  "named-own-self": "the caller's own stored row took the name they sent, and no other person's row did",
 };
+
+/** The name POST /owner/me/name is sent in this run; no seeded person has it. */
+const OWN_NAME_SENT = "Isolation own name";
 
 async function proveOwnDecision(
   key: string,
@@ -645,6 +655,15 @@ async function proveOwnDecision(
     }
     if (row?.status === "approved" && row.subject_id === person.subject) {
       return "approved-own-request";
+    }
+  }
+  if (key === "AS POST /owner/me/name" && mine.status === 204) {
+    const everyone = await createPeopleStore().list();
+    const self = everyone.find((candidate) => candidate.subjectId === person.subject);
+    const sent = OWN_NAME_SENT;
+    if (self?.name === sent && self.nameSource === "typed" &&
+        everyone.every((candidate) => candidate.subjectId === person.subject || candidate.name !== sent)) {
+      return "named-own-self";
     }
   }
   if (key === "AS POST /consent/approve") {
@@ -969,6 +988,28 @@ export async function runIsolationRow(
   const controlProof = await proveOwnControl(key, mine, absent, own, other, ownRequest, ownPerson);
   if (controlProof) {
     return { family, key, reason: `${CONTROL_EVIDENCE[controlProof]}; ${target}`, result: "green", statuses };
+  }
+  const groupProof = await proveGroupControl({
+    key,
+    template,
+    method,
+    listener: listener as "AS" | "RS",
+    world,
+    caller: ownPerson,
+    callerId: ownPersonId,
+    other: world.people[otherPersonId],
+    otherId: otherPersonId,
+    ownIds: own.ids,
+    otherIds: other.ids,
+    ownNeedles: own.needles,
+    otherNeedles: other.needles,
+    mine,
+    foreign,
+    absent,
+    foreignInit: foreignRequest.init,
+  });
+  if (groupProof) {
+    return { family, key, reason: `${groupProof}; ${target}`, result: "green", statuses };
   }
   if (typeof ownRecordCount === "number" && ownRecordCount > 0 && recordCount === ownRecordCount) {
     return { family, key, reason: "A's positive record count stayed the same after seeding B", result: "green", statuses };

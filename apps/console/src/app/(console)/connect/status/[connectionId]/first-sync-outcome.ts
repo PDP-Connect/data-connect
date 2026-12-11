@@ -17,7 +17,7 @@ import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
 import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
-import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence } from "../../../lib/sync-cause.ts";
+import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence, syncAgainLabel } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt } from "./connect-status-poll.ts";
 
@@ -646,7 +646,8 @@ export function firstSyncOutcome(
     kind: "unverified",
     title: words.noneConfirmed(name),
     note: withNextStep(reportedZero ? words.unverifiedZero : words.unverifiedNoCount, facts, name),
-    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }, RETRY_AFTER_FAILURE_LABEL, manualStartWithheldOn(facts)) : { href: checkHref, label: words.checkResult },
+    // The button says what it does: the sentence that used to follow the note ("Trying again syncs once more.") is the label.
+    primary: hasUnverifiedDisposition ? retryAction(status, { href: checkHref, label: words.checkResult }, syncAgainLabel(), manualStartWithheldOn(facts)) : { href: checkHref, label: words.checkResult },
     secondary: retained ?? view,
     technical,
   };

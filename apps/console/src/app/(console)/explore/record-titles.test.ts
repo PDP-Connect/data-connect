@@ -35,7 +35,7 @@ test("Explore titles use the shipped kind label or an authored singular while na
       return entry;
     };
     const now = Date.UTC(2026, 11, 7);
-    assert.equal(exploreRecordRow(await project(null), now, 0, "en-US").title, `${fallback} from Dec 4`);
+    assert.equal(exploreRecordRow(await project(null), now, 0, "en-US").title, `${fallback} from Dec\u00a04`);
     const named = await project("Quarterly planning");
     assert.equal(exploreRecordRow(named, now, 0, "en-US").title, "Quarterly planning");
     assert.equal(exploreRecordSecond(named), "Databases");
@@ -93,9 +93,9 @@ test("without a declared title the first human text names the record: title, sub
 
 test("only the first line of a declared body can name a record; a blank or unreadable first line falls to the date", () => {
   const title = (body: string) => exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "message", body }, stream: "threads" });
-  assert.equal(title("\nConfidential follow-up"), "Thread from Dec 4");
-  assert.equal(title("   \r\nConfidential follow-up"), "Thread from Dec 4");
-  assert.equal(title("https://example.test/a?t=1\nQuarterly numbers"), "Thread from Dec 4");
+  assert.equal(title("\nConfidential follow-up"), "Thread from Dec\u00a04");
+  assert.equal(title("   \r\nConfidential follow-up"), "Thread from Dec\u00a04");
+  assert.equal(title("https://example.test/a?t=1\nQuarterly numbers"), "Thread from Dec\u00a04");
   assert.equal(title("Quarterly numbers\nConfidential follow-up"), "Quarterly numbers");
 });
 
@@ -112,25 +112,25 @@ const NAMES = ["Lease renewal", "Re: dinner on Friday?", "Update on your order",
 test("addresses, links, opaque ids and code are not promoted to names; short ordinary subjects are", () => {
   const field = (name: string, value: string) => ({ label: humanizeFieldLabel(name), name, value });
   const title = (value: string) => exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" });
-  for (const value of NOT_NAMES) assert.equal(title(value), "Thread from Dec 4", value);
+  for (const value of NOT_NAMES) assert.equal(title(value), "Thread from Dec\u00a04", value);
   for (const value of NAMES) assert.equal(title(value), value, value);
   // The same screen applies to the first line of a body.
   for (const value of NOT_NAMES) {
-    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "message", body: value }, stream: "threads" }), "Thread from Dec 4", value);
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "message", body: value }, stream: "threads" }), "Thread from Dec\u00a04", value);
   }
   // A declared title is the author's word: it is screened for addresses, links, hashes and long ids only, and markup in it is shown as text.
   const declared = (value: string) => exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "titled", title: value }, stream: "threads" });
   const CODE = ["const total = items.length", "function render() { return 1 }", "if (a => b) { go(); }", "<div class=\"x\">hi</div>", "SELECT * FROM t;", "foo()"];
   const AUTHOR_WORDS = ["id_8f3k2m", "aGVsbG8gd29ybGQ", ...CODE];
-  for (const value of NOT_NAMES.filter(value => !AUTHOR_WORDS.includes(value))) assert.equal(declared(value), "Thread from Dec 4", value);
+  for (const value of NOT_NAMES.filter(value => !AUTHOR_WORDS.includes(value))) assert.equal(declared(value), "Thread from Dec\u00a04", value);
   for (const value of AUTHOR_WORDS) assert.equal(declared(value), value);
   for (const value of NAMES) assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "titled", title: value }, stream: "threads" }), value, value);
 });
 
 test("a record is never titled by its kind: a thread whose subject is empty is named from its date", async () => {
   const entry = await present({ subject: "" });
-  assert.equal(exploreRecordTitle({ ...entry, language: "en-US", now: Date.UTC(2026, 11, 7) }), "Your conversation from Dec 4");
-  assert.equal(exploreRecordRow(entry, Date.UTC(2026, 11, 7), 0, "en-US").title, "Your conversation from Dec 4");
+  assert.equal(exploreRecordTitle({ ...entry, language: "en-US", now: Date.UTC(2026, 11, 7) }), "Your conversation from Dec\u00a04");
+  assert.equal(exploreRecordRow(entry, Date.UTC(2026, 11, 7), 0, "en-US").title, "Your conversation from Dec\u00a04");
   const kinds = new Set(["threads", "messages", "owned_games", "user", "balances", "message_bodies"].flatMap(stream => [
     humanizeFieldLabel(stream), humanizeFieldLabel(stream).toLowerCase(),
   ]));
@@ -143,14 +143,14 @@ test("a record is never titled by its kind: a thread whose subject is empty is n
 });
 
 test("the last resort says the date, else the source, else that the record is untitled", () => {
-  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), connectionDisplayName: "Gmail", displayAt: DAY, stream: "threads" }), "Thread from Dec 4");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), connectionDisplayName: "Gmail", displayAt: DAY, stream: "threads" }), "Thread from Dec\u00a04");
   assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), connectionDisplayName: "Gmail", stream: "threads" }), "Thread from Gmail");
   assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), connectionDisplayName: "Gmail", displayAt: "not a date", stream: "threads" }), "Thread from Gmail");
   assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), stream: "threads" }), "Untitled record");
   // An authored singular name is used as written; a stream name is made singular.
-  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, recordLabel: "Email", stream: "messages" }), "Email from Dec 4");
-  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, stream: "message_bodies" }), "Message body from Dec 4");
-  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, stream: "activities" }), "Activity from Dec 4");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, recordLabel: "Email", stream: "messages" }), "Email from Dec\u00a04");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, stream: "message_bodies" }), "Message body from Dec\u00a04");
+  assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, stream: "activities" }), "Activity from Dec\u00a04");
 });
 
 test("a title built from the kind leaves the second line to the source; a title from the record's text keeps the kind there", () => {
@@ -199,7 +199,7 @@ test("when the per-stream metadata read fails, Explore still never titles a reco
   const view = await assembleExplorerData({ since: "2026-12-01", until: "2026-12-06" }, source, "https://data.example");
   const titles = view.feed.map(entry => exploreRecordTitle({ ...entry, language: "en-US", now: Date.UTC(2026, 11, 7) })).sort();
   assert.equal(titles.length, 3);
-  assert.deepEqual(titles, ["Lease renewal", "Your conversation from Dec 4", "Your conversation from Dec 4"]);
+  assert.deepEqual(titles, ["Lease renewal", "Your conversation from Dec\u00a04", "Your conversation from Dec\u00a04"]);
   // The fallback really ran: the metadata read failed and said so.
   assert.ok(view.warnings.some(warning => warning.code === "search_meta_warning"));
 });
@@ -208,8 +208,8 @@ test("incidental text that contains an address or link anywhere is not a name", 
   const INCIDENTAL = ["Contact fixture@example.invalid", "Link https://example.invalid/path", "Write to ada@example.com about it", "See www.example.invalid/page today", "ftp://files.example.invalid/x is down"];
   const field = (value: string) => ({ label: "Subject", name: "subject", value });
   for (const value of INCIDENTAL) {
-    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [field(value)] }, stream: "threads" }), "Thread from Dec 4", value);
-    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "message", body: `${value}\nSecond line` }, stream: "threads" }), "Thread from Dec 4", value);
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [field(value)] }, stream: "threads" }), "Thread from Dec\u00a04", value);
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "message", body: `${value}\nSecond line` }, stream: "threads" }), "Thread from Dec\u00a04", value);
     // The next candidate is used whole; nothing is stripped out of the rejected one.
     assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [field(value), { label: "Name", name: "name", value: "Quarterly numbers" }] }, stream: "threads" }), "Quarterly numbers", value);
   }
@@ -222,7 +222,7 @@ test("incidental text that contains an address or link anywhere is not a name", 
 test("a word is not refused for its capitals or length; ids are refused for their digits, hex or base64 shape", () => {
   const title = (value: string) => exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [{ label: "Name", name: "name", value }] }, stream: "threads" });
   for (const word of ["McDonald", "iPhone", "DataConnect", "YouTube", "Internationalization", "Pneumonoultramicroscopic"]) assert.equal(title(word), word);
-  for (const id of ["a1b2c3d4", "deadbeef1234", "0123456789abcdef", "dGhpcyBpcyBhbiBpZA", "aGVsbG8gd29ybGQ", "Zm9vYmFyYmF6", "id_8f3k2m", "x9"]) assert.equal(title(id), "Thread from Dec 4", id);
+  for (const id of ["a1b2c3d4", "deadbeef1234", "0123456789abcdef", "dGhpcyBpcyBhbiBpZA", "aGVsbG8gd29ybGQ", "Zm9vYmFyYmF6", "id_8f3k2m", "x9"]) assert.equal(title(id), "Thread from Dec\u00a04", id);
 });
 
 test("an address or link is refused wherever it sits in the text, and the next safe candidate wins whole", () => {
@@ -234,11 +234,11 @@ test("an address or link is refused wherever it sits in the text, and the next s
   for (const value of WRAPPED) {
     const next = exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value), field("name", "Quarterly numbers")] }, stream: "threads" });
     assert.equal(next, "Quarterly numbers", value);
-    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" }), "Thread from Dec 4", value);
-    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "message", body: value }, stream: "threads" }), "Thread from Dec 4", value);
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" }), "Thread from Dec\u00a04", value);
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "message", body: value }, stream: "threads" }), "Thread from Dec\u00a04", value);
   }
   // A lone token with digits stays refused; the date and source is the fallback.
   for (const value of ["Q3", "iPhone15"]) {
-    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" }), "Thread from Dec 4", value);
+    assert.equal(exploreRecordTitle({ language: "en-US", now: Date.UTC(2026, 11, 7), displayAt: DAY, preview: { kind: "generic", fields: [field("subject", value)] }, stream: "threads" }), "Thread from Dec\u00a04", value);
   }
 });

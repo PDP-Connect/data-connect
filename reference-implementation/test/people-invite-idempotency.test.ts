@@ -23,7 +23,7 @@ const key = "attempt-0123456789abcdef0123456789abcdef";
 before(async () => {
 	world = await startPeopleWorld({ soloOwner: true });
 	admin = world.people.A.sessionCookie;
-	const check = await post("/owner/people/first-invite", { signInName: "ada" });
+	const check = await post("/owner/people/first-invite", { name: "Ada", signInName: "ada" });
 	assert.equal((await check.json() as { invitingAllowed: boolean }).invitingAllowed, true);
 });
 

@@ -36,7 +36,7 @@ export function PasswordWindowScrim() {
       role="status"
     >
       <p className="rr-g-text-body rounded-lg bg-background px-4 py-3 shadow-xl">
-        Set your password in the other window.
+        Choose a password in the other window.
       </p>
     </div>
   );

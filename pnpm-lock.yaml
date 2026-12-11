@@ -294,8 +294,8 @@ importers:
         specifier: ^16.3.3
         version: 16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tnunamak/gozar':
-        specifier: 0.5.12
-        version: 0.5.12(@ngrok/ngrok@1.7.0)
+        specifier: 0.7.0
+        version: 0.7.0(@ngrok/ngrok@1.7.0)
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -423,8 +423,8 @@ importers:
         specifier: ^2.6.0
         version: 2.6.0
       '@tnunamak/gozar':
-        specifier: 0.5.12
-        version: 0.5.12(@ngrok/ngrok@1.7.0)
+        specifier: 0.7.0
+        version: 0.7.0(@ngrok/ngrok@1.7.0)
       '@xterm/addon-fit':
         specifier: ^0.11.0
         version: 0.11.0
@@ -473,9 +473,6 @@ importers:
       server-only:
         specifier: ^0.0.1
         version: 0.0.1
-      simple-icons:
-        specifier: ^16.38.1
-        version: 16.38.1
       tailwind-merge:
         specifier: ^3.7.1
         version: 3.7.1
@@ -652,8 +649,8 @@ importers:
         specifier: ^0.0.26
         version: 0.0.26
       '@tnunamak/gozar':
-        specifier: 0.5.12
-        version: 0.5.12(@ngrok/ngrok@1.7.0)
+        specifier: 0.7.0
+        version: 0.7.0(@ngrok/ngrok@1.7.0)
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
@@ -3528,8 +3525,8 @@ packages:
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
 
-  '@tnunamak/gozar@0.5.12':
-    resolution: {integrity: sha512-ahDccPS2CB/eYL8z7gMIkIDgLgurcaeI2bSCmSHhtnqDgq7lS4hMnQjJG4YaIi9aWvnG5cPyaqXo4Lmch3io0A==}
+  '@tnunamak/gozar@0.7.0':
+    resolution: {integrity: sha512-lGVX9xL5SHaLZwNXgxHKiNsEeoT2xh+UBjv7qThrTbWd11gKsWuDpu5dfCly01E/fRI2rFC/TdPryzh5l/0BTQ==}
     engines: {node: '>=22.13'}
     hasBin: true
     peerDependencies:
@@ -6389,10 +6386,6 @@ packages:
   sigstore@5.0.1:
     resolution: {integrity: sha512-LNdyRQ9ex5Nola93z1Xfm9WewHiy1v3XDH8SVizrWzPcGTuHpi3C5U6EQuCNH7Oo7G3j+16cnNf9Vd3VZxpafA==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
-
-  simple-icons@16.38.1:
-    resolution: {integrity: sha512-q4JnGp1cgeASp4jzEsmSh/7BD/e2y7aYO8XST+QBEvOJ5wzZ/9WRmKsI+QUwkfPUSiXC+sfh2+QetD38zl3N0g==}
-    engines: {node: '>=0.12.18'}
 
   sisteransi@1.0.5:
     resolution: {integrity: sha512-bLGGlR1QxBcynn2d5YmDX4MGjlZvy2MRBDRNHLJ8VI6l6+9FUiyTFNJ0IveOSP0bcXgVDPRcfGqA0pjaqUpfVg==}
@@ -9638,7 +9631,7 @@ snapshots:
     dependencies:
       '@testing-library/dom': 10.4.1
 
-  '@tnunamak/gozar@0.5.12(@ngrok/ngrok@1.7.0)':
+  '@tnunamak/gozar@0.7.0(@ngrok/ngrok@1.7.0)':
     optionalDependencies:
       '@ngrok/ngrok': 1.7.0
 
@@ -12809,8 +12802,6 @@ snapshots:
     transitivePeerDependencies:
       - kerberos
       - supports-color
-
-  simple-icons@16.38.1: {}
 
   sisteransi@1.0.5: {}
 

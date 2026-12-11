@@ -16,11 +16,12 @@ test("the result distinguishes verified empty from unverified list evidence", ()
   const { EMPTY_FIRST_SYNC_CHECK } = syncCause;
   assert.match(firstSyncWords.empty("Steam"), /^DataConnect checked Steam and found no records\./);
   assert.equal(firstSyncWords.nothingCopied("Steam"), "Nothing was copied from Steam.");
-  assert.match(firstSyncWords.unverifiedZero, /Trying again syncs once more\.$/);
+  assert.doesNotMatch(`${firstSyncWords.unverifiedZero} ${firstSyncWords.unverifiedNoCount}`, /Trying again|syncs once more/);
+  assert.match(firstSyncWords.unverifiedZero, /something went wrong\.$/);
   assert.equal(firstSyncWords.noneConfirmed("Steam"), "DataConnect couldn’t confirm that any Steam records were saved.");
   assert.match(EMPTY_FIRST_SYNC_CHECK, /^Check /);
 });
 
 test("the caveat about an unmeasured copy says whether the person has anything to do", () => {
-  assert.match(UNMEASURED_CAVEAT, /can't yet tell whether it got everything\. Nothing for you to do\.$/);
+  assert.match(UNMEASURED_CAVEAT, /can’t yet tell whether it got everything\. Nothing for you to do\.$/);
 });

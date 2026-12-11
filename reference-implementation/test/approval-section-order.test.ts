@@ -34,9 +34,12 @@ test("hosted review of a shipped manifest shows the shared section order before 
   const headings = Array.from(html.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g), ([, heading]) => heading);
   assert.deepEqual(headings, APPROVAL_SECTION_ORDER.map(section => approvalLabels[section]));
   assert.ok(html.indexOf(approvalLabels.read) < html.indexOf(`>${approvalLabels.allow}</button>`));
+  // The hosted decision page carries the person's own tick beside Allow, and no third action.
+  assert.match(html, /<input form="hosted-ui-final-review" type="checkbox" name="confirm_reviewed_decision" value="1" required \/> This is what I want to share\./);
+  assert.deepEqual([...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map(([, label]) => label), [approvalLabels.allow, approvalLabels.deny]);
 });
 
-test("the approve-all disclosure of an unreviewed batch shows duration and after-you-allow before what it can read", async () => {
+test("the request page of an unreviewed batch shows the shared section order and offers no approve-all", async () => {
   const { renderPendingGrantConsentHtml } = await import("../server/routes/as-consent-ui-helpers.ts");
   const pending = {
     batch: true,
@@ -44,10 +47,8 @@ test("the approve-all disclosure of an unreviewed batch shows duration and after
     cards: [{ index: 0, resolvedStreams: [{ name: "saved_tracks" }], source: { id: "source-a", kind: "connector" } }],
   } as unknown as Parameters<typeof renderPendingGrantConsentHtml>[0];
   const html = renderPendingGrantConsentHtml(pending, "request-uri", null, "csrf", "Example", ui, ["Source A"]);
-  const start = html.indexOf("<details class=\"hosted-ui-details\"><summary>Allow every data source</summary>");
-  assert.ok(start >= 0, "the approve-all disclosure renders");
-  const disclosure = html.slice(start, html.indexOf("</details>", start));
-  const at = [approvalLabels.duration, "Removing access", approvalLabels.read].map(text => disclosure.indexOf(text));
-  assert.ok(at.every(index => index >= 0), `all three sections appear: ${at}`);
+  assert.doesNotMatch(html, /Allow every data source/);
+  const at = [approvalLabels.identity, approvalLabels.duration, approvalLabels.after, approvalLabels.read].map(text => html.indexOf(`>${text}</h2>`));
+  assert.ok(at.every(index => index >= 0), `all four sections appear: ${at}`);
   assert.deepEqual([...at].sort((a, b) => a - b), at);
 });

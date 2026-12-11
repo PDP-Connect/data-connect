@@ -18,7 +18,7 @@ import { approvalIdentity, approvalLabels, localAppName, saysItIs } from "@pdpp/
 import { appSecondLine } from "../apps/app-rows.tsx";
 import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
 import { FailureNotice } from "../components/failure-notice.tsx";
-import { TryAgainLink } from "../components/try-again.tsx";
+import { TRY_AGAIN_LABEL, TryAgainLink } from "../components/try-again.tsx";
 import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
@@ -30,8 +30,13 @@ import { awaitingCopyValue, LOCAL_APP_GUIDANCE, MEMBER_ADDRESS_ASK, SAME_COMPUTE
 import type { ServerAddress } from "./server-address.ts";
 import type { LatestAppRead } from "./use-connect-status.ts";
 import { QuestionRow } from "./question-row.tsx";
+import { completionSourceSummary } from "./completion-source-summary.ts";
 import type { PasswordStatus } from "../settings/password-gate.ts";
+import { ProviderSignInHint } from "./provider-sign-in-hint.tsx";
+import { CHOOSE_PASSWORD, PASSWORD_EFFECT, PASSWORD_PROMPT } from "../settings/password-prompt.ts";
+import { type OtherSignIns, showPasswordEffect } from "../settings/other-sign-ins.ts";
 import { StayOnNotice } from "../settings/stay-on-notice.tsx";
+import { DATACONNECT_NOT_RUNNING } from "../settings/reachability-errors.ts";
 
 const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 
@@ -40,6 +45,15 @@ const primaryActionClass = buttonClass({ tone: "filled", size: "large" });
 function AddressUnread({ href }: { href: string }) {
   return <FailureNotice retry={<TryAgainLink href={href} />}>{SERVER_ADDRESS_UNCHECKED}</FailureNotice>;
 }
+/** Said before the address: an app added now would reach a permission page with nothing to allow. */
+export const noSourcesNote = (name: string) => `You have no data sources yet, so there is nothing for ${name} to read.`;
+function NoSourcesNote({ name }: { name: string }) {
+  return (
+    <p className="rr-g-second" role="note">
+      {noSourcesNote(name)} <Link className="underline" href="/sources/add">Add a data source</Link> first.
+    </p>
+  );
+}
 export function ConnectView({
   apps,
   appId,
@@ -47,6 +61,7 @@ export function ConnectView({
   latestRead,
   latestReadFailed = false,
   moreApprovals = 0,
+  noSources = false,
   readFailed = false,
   signedOut = false,
   remoteAccess,
@@ -63,6 +78,8 @@ export function ConnectView({
   latestRead?: LatestAppRead | undefined;
   latestReadFailed?: boolean;
   moreApprovals?: number;
+  /** The person has no data source yet: the app would have nothing to read. */
+  noSources?: boolean;
   readFailed?: boolean;
   /** The owner's session ended while this view stayed open. */
   signedOut?: boolean;
@@ -72,7 +89,7 @@ export function ConnectView({
   /** The person's zone as the server read it, for the first paint of the dated rows. */
   zone?: ViewerTimeZone;
   onStartAgain?: () => void;
-  passwordGate?: { status: PasswordStatus; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null };
+  passwordGate?: { status: PasswordStatus; serviceDown?: boolean; returned: boolean; setPassword: () => void; checkAgain: () => void; error?: string | null; otherSignIns?: OtherSignIns | "loading" };
   outcome?: { state: "waiting" | "approved" | "refused" | "expired"; name: string | null; address: string | null; clientId?: string | null } | null;
 }) {
   const [showSetupSteps, setShowSetupSteps] = useState(false);
@@ -184,16 +201,20 @@ export function ConnectView({
     : undefined;
   // While an approved outcome is shown, only its own app may own the page; another app approved earlier never does.
   const readApp = outcome?.state === "approved" ? outcomeApp : approvedApp;
+  // A name DataConnect checked, or none: an app nobody verified only says its name, and a stand-in made from its
+  // address is not even that. The page never states either as a fact.
+  const readAppName = readApp?.verified && readApp.nameGiven !== false ? readApp.name : null;
   const inlineName = inlineAssistantName(assistant);
   const connectedSteps = readApp ? <Steps steps={[
     { title: "Set up DataConnect", state: "done" },
-    { title: `Add DataConnect in ${inlineName}`, state: "done" },
-    { title: `Choose what ${inlineName} may read`, state: "done", content: <><p>{readApp.name} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link className={buttonClass({ tone: "outlined" })} href="/apps">See it in Apps</Link></> },
+    // Once an app has answered, the page names it one way: by its checked name, else as "this app".
+    { title: `Add DataConnect in ${readAppName ?? "this app"}`, state: "done" },
+    { title: `Choose what ${readAppName ?? "this app"} may read`, state: "done", content: <><p>{readAppName ?? "This app"} can read {countWords(appSourceCount(readApp), { one: "data source", other: "data sources" }, language)}.</p><Link className={buttonClass({ tone: "outlined" })} href="/apps">See it in Apps</Link></> },
   ]} /> : null;
   const questionRows = questions.length ? (
     <RowGroup label="Try asking">
-      {questions.map((question, index) => (
-        <QuestionRow key={JSON.stringify([question, index])} question={question} />
+      {questions.map((question) => (
+        <QuestionRow key={question} question={question} />
       ))}
     </RowGroup>
   ) : null;
@@ -205,7 +226,7 @@ export function ConnectView({
     }
     const from = names.length ? ` from ${joinList(names, language)}` : "";
     const countLine = `It read ${countWords(latestRead.count, { one: "record", other: "records" }, language)}${from}.`;
-    const title = `${readApp.name} just read your data`;
+    const title = `${readAppName ?? "This app"} just read your data`;
     const recordsFailed = latestRead.recordsFailed || latestReadFailed;
     if (!latestRead.records.length && !recordsFailed) {
       return <TaskPage title={title} intro={countLine}>{connectedSteps}{questionRows}</TaskPage>;
@@ -240,8 +261,8 @@ export function ConnectView({
       ? apps.filter((app) => app.state === "reading" && app.clientIds.includes(outcomeClientId))
       : outcome?.state === "approved" ? [] : approvedApps;
     const readIsBound = outcome?.state !== "approved" || Boolean(outcomeApp?.grantIds.length);
-    // An approved outcome carries only the name the request gave, which nothing here checked.
-    const approvedName = outcome?.state === "approved" ? "This app" : approvedApp?.name || "This app";
+    // One rule for the headline, the steps and the read title: a checked name, else "this app".
+    const approvedName = readAppName ?? "This app";
     return (
       <TaskPage
         title={`${approvedName} can read your data now`}
@@ -259,7 +280,7 @@ export function ConnectView({
             <Row
               key={app.hrefId}
               name="What it can read"
-              second={accessSummary(app)}
+              second={completionSourceSummary(app.sources, language)}
               href={`/apps/${encodeURIComponent(app.hrefId)}`}
             />
           ))}
@@ -274,12 +295,13 @@ export function ConnectView({
   const passwordMissing = passwordGate?.status === "missing";
   if (passwordGate && (passwordGate.status !== "set" || passwordGate.returned)) {
     steps.push({
-      title: "Set a password",
+      title: CHOOSE_PASSWORD,
       state: passwordGate.status === "set" ? "done" : "current",
       content: passwordGate.status === "missing" ? (
         <>
-          <p className="rr-g-second">Your assistant's sign-in page will ask for it.</p>
-          <Button tone="outlined" onClick={passwordGate.setPassword} type="button">Set password</Button>
+          <p className="rr-g-second">{PASSWORD_PROMPT}</p>
+          {showPasswordEffect(passwordGate.otherSignIns ?? "unknown") ? <p className="rr-g-second">{PASSWORD_EFFECT}</p> : null}
+          <Button tone="outlined" onClick={passwordGate.setPassword} type="button">{CHOOSE_PASSWORD}</Button>
           {passwordGate.error ? <p role="alert">{passwordGate.error}</p> : null}
         </>
       ) : passwordGate.status === "unknown" ? (
@@ -352,6 +374,7 @@ export function ConnectView({
       <p className="rr-g-second">{awaitingCopyValue(assistant.commandForAddress ? "command" : "address", steps.length)}</p>
     ) : (
       <>
+        {noSources ? <NoSourcesNote name={inlineName} /> : null}
         {sameComputer ? <p className="rr-g-second">{SAME_COMPUTER_ADDRESS_NOTE}</p> : null}
         <ol className="rr-g-steps">
           {assistant.steps.map((step) => (
@@ -381,6 +404,7 @@ export function ConnectView({
       <>
         <StateMark tone="accent">Waiting for {inlineName} to ask to read your data.</StateMark>
         <p className="rr-g-second">This page updates when {inlineName} asks.</p>
+        <ProviderSignInHint />
       </>
     );
   }
@@ -392,7 +416,7 @@ export function ConnectView({
   return (
     <TaskPage title={`Connect ${assistantName ?? "another app"}`} technical="/connect-an-app/technical">
       {/* Remote access is the job of the person who runs the server: a member, or a person whose role was not read, gets no notice and makes no read of it. */}
-      {member || unread ? null : <StayOnNotice />}
+      {member || unread || passwordGate?.serviceDown ? null : <StayOnNotice />}
       {pending.length ? (
         <>
           <RowGroup label="Review requests">{pendingRows}</RowGroup>
@@ -402,9 +426,14 @@ export function ConnectView({
             </Row>
           </RowGroup>
         </>
+      ) : passwordGate?.serviceDown ? (
+        // One cause, said once in place of the steps: no step shows a failure of its own.
+        <FailureNotice retry={<Button tone="outlined" onClick={passwordGate.checkAgain} type="button">{TRY_AGAIN_LABEL}</Button>}>
+          {DATACONNECT_NOT_RUNNING}
+        </FailureNotice>
       ) : <Steps steps={steps} />}
       {namedApps.length ? (
-        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps listed as ${assistant.name}`}>
+        <RowGroup label={namedAppsVerified ? `${assistant.name} can already read` : `Apps that say they are ${assistant.name}`}>
           {namedApps.map(accessRow)}
         </RowGroup>
       ) : null}

@@ -3,10 +3,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { Caption } from "@pdpp/brand-react";
 import { Callout } from "@pdpp/operator-ui/components/primitives";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { type CancelRunActionResult, cancelRunAction } from "./actions.ts";
+import { RUN_ALREADY_TERMINAL } from "./cancel-run-words.ts";
 import { Button } from "../../components/button.tsx";
 
 /**
@@ -59,13 +61,13 @@ export function CancelRunControl({ runId }: { runId: string }) {
       title="Cancel run"
     >
       {message ? (
-        <p className={`pdpp-caption mb-2 ${messageTone}`} role={result?.ok ? "status" : "alert"}>
+        <Caption as="p" className={`mb-2 ${messageTone}`} role={result?.ok ? "status" : "alert"}>
           {message}
-        </p>
+        </Caption>
       ) : null}
       {confirming ? (
         <div className="flex flex-wrap items-center gap-2">
-          <p className="pdpp-caption text-foreground">Cancel this run? This stops only the current run.</p>
+          <Caption as="p" className="text-foreground">Cancel this run? This stops only the current run.</Caption>
           <div className="flex flex-wrap gap-2">
             <Button tone="danger" disabled={isPending} onClick={handleConfirm} type="button">
               {isPending ? "Cancelling…" : "Yes, cancel run"}
@@ -96,7 +98,7 @@ function outcomeMessage(result: CancelRunActionResult): string {
     return "Cancellation requested — the run will stop shortly.";
   }
   if (result.kind === "already_terminal" || result.kind === "no_active_run") {
-    return "This run already reached a terminal state.";
+    return RUN_ALREADY_TERMINAL;
   }
   return result.message;
 }

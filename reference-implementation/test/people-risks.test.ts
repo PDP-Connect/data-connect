@@ -77,17 +77,14 @@ let notifyStopped = () => {};
 const reachabilityService = {
 	publishedOrigins: () => [],
 	mayCarryOutsideRequests: () => false,
-	routeReference: (id: string, generation: number) => ({ id, generation, kind: "durable" }),
-	authorizeDisconnect: async () => {},
 	stop: async () => { remoteEnabled = false; notifyStopped(); },
-	reconcileAfterRestart: async () => ({ confirmed: [], unconfirmed: [] }),
 };
 
 before(async () => {
 	autostartDir = await mkdtemp(join(tmpdir(), "people-autostart-"));
 	world = await startPeopleWorld({
 		autostartStore: createAutostartStore(autostartDir, () => {}, { pollIntervalMs: 10, timeoutMs: 3000 }),
-		reachability: { service: reachabilityService as never, usage: () => { throw new Error("unused"); } },
+		reachability: { service: reachabilityService as never },
 		appConfigStore: appConfigStore as never,
 	});
 	consoleHarness = await startConsoleHarness(world);
@@ -1209,28 +1206,6 @@ peopleTest("console-hybrid-search-bearer-belongs-to-caller", async () => {
 	assert.equal(subject, B().subject, "hybrid search used another person's bearer");
 });
 
-peopleTest("console-credential-reveal-requires-admin", async () => {
-	const client = await import(new URL("owner-credential-client.ts", consoleLibUrl).href) as { revealOwnerCredential: () => Promise<string> };
-	const originalFetch = globalThis.fetch;
-	let forwardedCookie = "";
-	let authorization: string | null = null;
-	globalThis.fetch = async (input, init) => {
-		const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-		if (url.origin === world.rsUrl && url.pathname === "/v1/owner/credential/reveal") {
-			const headers = new Headers(init?.headers);
-			forwardedCookie = headers.get("cookie") ?? "";
-			authorization = headers.get("authorization");
-		}
-		return originalFetch(input, init);
-	};
-	try {
-		for (const person of ["A", "B"] as const) {
-			await assert.rejects(() => consoleHarness.asRequest(person, () => client.revealOwnerCredential()));
-			assert.ok(forwardedCookie.includes(world.people[person].sessionCookie), `${person}'s session is forwarded`);
-			assert.equal(authorization, null, "no shared bearer is forwarded");
-		}
-	} finally { globalThis.fetch = originalFetch; }
-});
 peopleTest("console-connector-install-requires-admin", async () => {
 	const client = await import(new URL("connector-install-client.ts", consoleLibUrl).href) as { uninstallConnector: (key: string) => Promise<void> };
 	const store = createConnectorInstallStore();
@@ -1254,8 +1229,8 @@ peopleTest("console-connector-install-requires-admin", async () => {
 });
 peopleTest("console-reachability-requires-admin", async () => {
 	const client = await import(new URL("../settings/reachability-forward.ts", consoleLibUrl).href) as { forwardReachability: (path: string, body: Record<string, unknown>) => Promise<{ status: number }> };
-	const path = "/routes/test-route/stop";
-	const body = { generation: 1, acknowledgeDisconnect: true };
+	const path = "/stop";
+	const body = {};
 	remoteEnabled = true;
 	const stopped = new Promise<void>((resolve) => { notifyStopped = resolve; });
 	await consoleHarness.asRequest("A", () => consoleHarness.ownerToken.getOwnerToken());

@@ -212,7 +212,8 @@ function makeResponse(): {
 function makeRequest(accept: "html" | "json") {
 	return {
 		accepts: () => accept,
-		body: { request_uri: "request-uri" },
+		// A page's Allow carries the person's tick.
+		body: { confirm_reviewed_decision: "1", request_uri: "request-uri" },
 		is: () => false,
 		query: { request_uri: "request-uri" },
 		readAuthority: SIGNED_IN,
@@ -477,7 +478,7 @@ test("final default page groups each account with only its frozen kinds and limi
 		assert.match(first, /Saved tracks/);
 		assert.doesNotMatch(first, /Playlists|playlist-second-only|Fields: Title/);
 		assert.match(first, /Fields: Artist/);
-		assert.match(first, /From Jan 1, 2026 onward/);
+		assert.match(first, /From Jan\u00a01,\u00a02026 onward/);
 		assert.match(second, /Playlists/);
 		assert.match(second, /Fields: Title/);
 		assert.doesNotMatch(second, /Saved tracks|Fields: Artist|2026-01-01/);
@@ -812,6 +813,39 @@ test("Allow is greyed with its reason directly above the buttons until the confi
  } finally {window.close();}
 });
 
+test("on a request page Allow waits for the person's tick too, and the tick is a field of the form Allow submits", async () => {
+ const {createRequire}=await import("node:module");
+ type El = {disabled:boolean;hidden:boolean;checked:boolean;form:{id:string}|null;dispatchEvent(event:unknown):boolean};
+ type Win = {document:{readyState:string;querySelector(selector:string):El|null};addEventListener(type:string,listener:()=>void):void;Event:new(type:string,options:{bubbles:boolean})=>unknown;close():void};
+ const {JSDOM}=createRequire(import.meta.url)("jsdom") as {JSDOM:new(html:string,options:{runScripts:string})=>{window:Win}};
+ const {renderPendingGrantConsentHtml}=await import("../server/routes/as-consent-ui-helpers.ts");
+ const realUi={...consentUi,renderActionRow:(actions:Parameters<ConsentUiRenderer["renderActionRow"]>[0])=>actions.map(a=>"href" in a?`<a href="${a.href}">${a.label}</a>`:`<form action="${a.action}"><button>${a.label}</button></form>`).join("")};
+ const single=Object.fromEntries(Object.entries(structuredClone(PENDING)).filter(([key])=>key!=="review"&&key!=="reviewRevision"));
+ const batch={
+  batch:true,
+  request:{client:{client_id:"example-client",client_display:{name:"Example App"}},selection:{}},
+  cards:[{index:0,resolvedStreams:[{name:"saved_tracks"}],source:{id:"source-a",kind:"connector"}}],
+ };
+ for (const [label,pending,formId] of [["one data source",single,"hosted-ui-request-allow"],["several data sources",batch,"hosted-ui-batch-per-source-form"]] as const) {
+  const {window}=new JSDOM(renderPendingGrantConsentHtml(pending as never,"request-uri",null,"csrf","DataConnect",realUi,["Spotify"]),{runScripts:"dangerously"});
+  try {
+   const doc=window.document;
+   if (doc.readyState!=="complete") await new Promise<void>(resolve=>window.addEventListener("load",resolve));
+   const tick=doc.querySelector(`[name="confirm_reviewed_decision"]`)!;
+   const allow=doc.querySelector(`button[type="submit"][data-variant="primary"]`)!;
+   const reason=doc.querySelector("[data-approval-confirm-reason]")!;
+   assert.equal(tick.form?.id,formId,`${label}: the tick is a field of the form Allow submits`);
+   assert.equal(allow.disabled,true,`${label}: unticked, Allow cannot be pressed`);
+   assert.equal(reason.hidden,false,`${label}: the reason shows while Allow is off`);
+   tick.checked=true;tick.dispatchEvent(new window.Event("change",{bubbles:true}));
+   assert.equal(allow.disabled,false,`${label}: ticked, Allow can be pressed`);
+   assert.equal(reason.hidden,true,`${label}: the reason goes with the grey`);
+   tick.checked=false;tick.dispatchEvent(new window.Event("change",{bubbles:true}));
+   assert.equal(allow.disabled,true,`${label}: unticked again, Allow is grey again`);
+  } finally {window.close();}
+ }
+});
+
 test("legacy stored training affirmation loads without offering or claiming training authority", async () => {
   const pending = structuredClone(PENDING);
   assert.ok(pending.review);
@@ -935,7 +969,7 @@ test("both multi-source Allow controls follow the app, accounts, chosen types, d
     const expected = [client.client_display.name, approvalLabels.duration,
       approvalDuration("continuous", final ? frozen.expires_at : null), approvalLabels.after, approvalCopies("This app"),
       approvalLabels.read, "Spotify", "Personal", "Saved tracks",
-      "Fields: Artist", "1 specific record", "Jan 1, 2026", "Work", "Playlists"];
+      "Fields: Artist", "1 specific record", "Jan\u00a01,\u00a02026", "Work", "Playlists"];
     let previous = -1;
     for (const fact of expected) {
       const position = visible.indexOf(fact, previous + 1);

@@ -13,8 +13,10 @@
 // solely a gate for this one route and has no callers in index.js after the
 // move.
 //
-// Auth posture: custom `requireRevokeAuth` middleware — accepts owner bearer
-// OR the client bearer whose grant_id matches the URL param. Token-level
+// Auth posture: custom `requireRevokeAuth` middleware — accepts an owner bearer
+// for a grant of its own person only (any other grant, an admin's bearer
+// included, answers 403, the same as a grant that does not exist) OR the
+// client bearer whose grant_id matches the URL param. Token-level
 // expired/revoked bearers are rejected; grant-state inactive bearers whose
 // grant_id matches are accepted (so a holder can revoke their own
 // malformed/expired grant).
@@ -55,6 +57,7 @@ interface IntrospectInfo {
   readonly grant_id?: string;
   readonly inactive_reason?: string;
   readonly pdpp_token_kind?: string;
+  readonly subject_id?: string | null;
 }
 
 export interface MountAsGrantRevokeContext {
@@ -63,6 +66,8 @@ export interface MountAsGrantRevokeContext {
   /** Ensures/returns a request-id header on `res`. Delegated to `ensureRequestId`. */
   ensureRequestId: (res: unknown) => string;
   handleError: (res: unknown, err: unknown) => void;
+  /** The person a grant belongs to, or null when no such grant exists. */
+  getGrantSubjectId: (grantId: string) => Promise<string | null>;
   /** Introspects a bearer token for auth checks in the middleware. */
   introspect: (token: string) => Promise<IntrospectInfo>;
   logger?: { warn?: (obj: Record<string, unknown>, msg: string) => void };
@@ -79,10 +84,40 @@ export interface MountAsGrantRevokeContext {
 // grant state). These always yield 401 regardless of grant_id match.
 const TOKEN_LEVEL_INACTIVE = new Set(["token_revoked", "token_expired"]);
 
-function resolveRevokeAuthDecision(
+type RevokeAuthDecision = { allow: true } | { allow: false; status: number; code: string; message: string };
+
+// One answer for "that grant is not yours" and "no such grant", so a signed-in person
+// cannot probe which grant ids exist on the install.
+const GRANT_NOT_YOURS: RevokeAuthDecision = {
+  allow: false,
+  code: "permission_error",
+  message: "Not permitted to revoke this grant",
+  status: 403,
+};
+
+// An owner bearer acts for one person and may revoke that person's grants only. Admins get no
+// exception: no route lets anyone end another person's app access, and the revoke event records
+// the server, not the admin, as actor. Any other grant gets GRANT_NOT_YOURS.
+async function resolveOwnerRevokeDecision(
   info: IntrospectInfo,
-  grantId: string
-): { allow: true } | { allow: false; status: number; code: string; message: string } {
+  grantId: string,
+  ctx: Pick<MountAsGrantRevokeContext, "getGrantSubjectId">
+): Promise<RevokeAuthDecision> {
+  const tokenSubject = typeof info.subject_id === "string" && info.subject_id.length > 0 ? info.subject_id : null;
+  if (!tokenSubject) {
+    return GRANT_NOT_YOURS;
+  }
+  if ((await ctx.getGrantSubjectId(grantId)) === tokenSubject) {
+    return { allow: true };
+  }
+  return GRANT_NOT_YOURS;
+}
+
+async function resolveRevokeAuthDecision(
+  info: IntrospectInfo,
+  grantId: string,
+  ctx: Pick<MountAsGrantRevokeContext, "getGrantSubjectId">
+): Promise<RevokeAuthDecision> {
   if (!info || (info.active === false && !info.inactive_reason)) {
     return { allow: false, code: "authentication_error", message: "Invalid or expired token", status: 401 };
   }
@@ -90,7 +125,7 @@ function resolveRevokeAuthDecision(
     return { allow: false, code: "authentication_error", message: "Invalid or expired token", status: 401 };
   }
   if (info.pdpp_token_kind === "owner") {
-    return { allow: true };
+    return await resolveOwnerRevokeDecision(info, grantId, ctx);
   }
   if (info.pdpp_token_kind === "client" || (info.active === false && info.grant_id)) {
     if (info.grant_id && info.grant_id === grantId) {
@@ -103,7 +138,8 @@ function resolveRevokeAuthDecision(
 
 function buildRequireRevokeAuth(ctx: MountAsGrantRevokeContext): MiddlewareFn {
   // Accepts:
-  //   1. Owner bearer (pdpp_token_kind === 'owner') — may revoke any grant.
+  //   1. Owner bearer (pdpp_token_kind === 'owner') — may revoke a grant of its own
+  //      person only.
   //   2. Client bearer whose grant_id matches the URL :grantId — may revoke
   //      its own grant even when the grant-state is inactive (but NOT when the
   //      token itself is revoked/expired).
@@ -123,7 +159,13 @@ function buildRequireRevokeAuth(ctx: MountAsGrantRevokeContext): MiddlewareFn {
       return;
     }
     const grantId = req.params.grantId as string;
-    const decision = resolveRevokeAuthDecision(info, grantId);
+    let decision: RevokeAuthDecision;
+    try {
+      decision = await resolveRevokeAuthDecision(info, grantId, ctx);
+    } catch (err) {
+      ctx.handleError(res, err);
+      return;
+    }
     if (!decision.allow) {
       ctx.pdppError(res, decision.status, decision.code, decision.message);
       return;

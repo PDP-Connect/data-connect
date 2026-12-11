@@ -86,7 +86,7 @@ async function renderFiles(answer: unknown) {
 test("Technical details names the folder remote access keeps its files in, and says reset removes it", async () => {
   const text = await renderFiles({ ok: true, data: { paths: [], command: null, home: "/home/jo/.local/state/dataconnect/remote-0123abcd" } })
   assert.match(text, /Remote access files: \/home\/jo\/\.local\/state\/dataconnect\/remote-0123abcd\./)
-  assert.match(text, /Removing or resetting DataConnect's data removes this folder too\./)
+  assert.match(text, /Removing or resetting DataConnect’s data removes this folder too\./)
 })
 
 test("Technical details shows no folder line when the host does not name one", async () => {

@@ -37,7 +37,7 @@ export function DamagedRequestRow({
   return (
     <Row
       action={<DismissForm approvalId={approval.approval_id} denyAction={denyAction} />}
-      name="A request that can't be read"
+      name="A request that can’t be read"
       second={DAMAGED_REQUEST_LINE}
     />
   );
@@ -52,9 +52,9 @@ export function DamagedRequestPage({
   denyAction: (formData: FormData) => void | Promise<void>;
 }) {
   return (
-    <TaskPage submit={<DismissForm approvalId={approvalId} denyAction={denyAction} />} title="A request that can't be read">
+    <TaskPage submit={<DismissForm approvalId={approvalId} denyAction={denyAction} />} title="A request that can’t be read">
       <RowGroup label="This request">
-        <Row name="A request that can't be read" second={DAMAGED_REQUEST_LINE} />
+        <Row name="A request that can’t be read" second={DAMAGED_REQUEST_LINE} />
       </RowGroup>
     </TaskPage>
   );

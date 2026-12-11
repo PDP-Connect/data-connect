@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { defineScene, done, record } from "../scene-types.ts"
+import { verifiedSceneClient } from "../verified-client.ts"
 import { failedDone, hold, skip, steam, steamProfile, steamRun, venmo, venmoSecurityCheck } from "./kit.ts"
 import { largeAccountConnections } from "./large-account.ts"
 import { gapSentence } from "../../../apps/console/src/app/(console)/lib/gap-reason-sentence.ts"
@@ -56,6 +57,18 @@ export const importantViewScenes = [
     pages: [{ path: "/oauth/authorize?{picker:p}", name: "empty-picker", expect: "You have no data sources yet" }],
   }),
   defineScene({
+    id: "approval-chatgpt-one-source",
+    title: "ChatGPT asks for access with one data source connected",
+    steps: [steam("a", steamRun(2)), { picker: { as: "p", client: "ChatGPT", returnTarget: "chatgpt" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-one-source", expect: "Tick at least one data source.", also: ["ChatGPT", "Steam"] }],
+  }),
+  defineScene({
+    id: "approval-chatgpt-no-sources",
+    title: "ChatGPT asks for access before any data source is connected",
+    steps: [{ picker: { as: "p", client: "ChatGPT", returnTarget: "chatgpt" } }],
+    pages: [{ path: "/oauth/authorize?{picker:p}", name: "chatgpt-no-sources", expect: "You have no data sources yet", also: ["ChatGPT", "Add a data source"] }],
+  }),
+  defineScene({
     id: "sync-detail-stopped",
     title: "A sync the owner stopped before it finished",
     steps: [
@@ -63,7 +76,7 @@ export const importantViewScenes = [
       { cancelRun: "a" },
     ],
     pages: [
-      { path: "/sync-history/{run:a}", expect: "You stopped this sync." },
+      { path: "/sync-history/{run:a}", expect: "You started this sync and stopped it before it finished." },
       { path: "/sync-history/{run:a}/technical", expect: "This sync was cancelled." },
     ],
   }),
@@ -102,6 +115,17 @@ export const importantViewScenes = [
     pages: [{ path: "/apps/approvals/{approval:r}", expect: "An app wants to read Steam" }],
   }),
   defineScene({
+    id: "approval-review-verified-domain",
+    title: "Review the exact Steam data an app with a verified domain requested",
+    steps: [
+      steam("a", steamRun(2)),
+      { request: { as: "reviewed", client: verifiedSceneClient.client_name, source: "steam", streams: ["owned_games"], review: true, verifiedDomain: true } },
+    ],
+    pages: [
+      { path: "/consent?request_uri={request:reviewed}", name: "server-review", expect: "verified at field-journal.example", absent: ["unverified", "set up on this server"] },
+    ],
+  }),
+  defineScene({
     id: "approval-server-single-request",
     title: "The server draws the approval of one specific request",
     steps: [
@@ -137,7 +161,7 @@ export const importantViewScenes = [
       path: "/search",
       failRead: "^/owner/session$",
       captureFault: "error",
-      expect: "This page couldn't load.",
+      expect: "This page couldn’t load.",
     }],
   }),
   defineScene({
@@ -161,7 +185,9 @@ export const importantViewScenes = [
       path: "/explore",
       failRead: "^/_ref/connector-manifests(?:[?]|$)",
       captureFault: "error",
-      expect: "Couldn’t load records.",
+      // A manifest read that fails takes the whole view to the page's error screen; "Couldn’t load records." is the feed's own message.
+      expect: "Try again",
+      also: ["Back to Home"],
     }],
   }),
   defineScene({
@@ -227,8 +253,8 @@ export const importantViewScenes = [
     steps: [],
     pages: [{
       path: "/invite",
-      heading: "This invite can’t be used any more.",
-      expect: "Ask the person who invited you for a new one if it still doesn’t work.",
+      heading: "This invite can’t be used any more",
+      expect: "Ask the person who invited you for a new one.",
     }],
   }),
   defineScene({
@@ -249,6 +275,16 @@ export const importantViewScenes = [
       path: "/settings/people",
       heading: "People",
       expect: "Invite someone to keep their own data here.",
+    }],
+  }),
+  defineScene({
+    id: "people-storage",
+    title: "See the space the server and each person use",
+    steps: [],
+    pages: [{
+      path: "/settings/storage",
+      heading: "Storage",
+      expect: "Space used by each person",
     }],
   }),
 ] as const

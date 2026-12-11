@@ -6,20 +6,12 @@ import { generatePassphrase, ownPasswordProblem } from "./generate.js";
 const SAVE_LABEL = "Save password and continue";
 
 /**
- * The behavior of the native "Set owner password" window (`public/owner-password.html`).
+ * The behavior of the native "Choose a password" window (`public/owner-password.html`).
  * Fields are masked by default. "Suggest a password" fills both the new password and
  * confirm fields and reveals them. Show/Hide toggles masking with aria-pressed.
+ * `search` is the window's query string.
  */
-export function mountOwnerPasswordDialog(document, { invoke, clipboard, origin, generate = generatePassphrase }) {
-  const explanation = document.getElementById("password-explanation");
-  const remoteExplanation = explanation.textContent;
-  const showOrigin = (value) => {
-    explanation.textContent = value === "connect"
-      ? "Your assistant's sign-in page asks for this password. You also use it to sign in from a browser."
-      : remoteExplanation;
-  };
-  showOrigin(origin);
-  document.defaultView.addEventListener("dataconnect:password-origin", (event) => showOrigin(event.detail));
+export function mountOwnerPasswordDialog(document, { invoke, clipboard, generate = generatePassphrase, search = "" }) {
   const form = document.getElementById("password-form");
   const passwordInput = document.getElementById("password-input");
   const confirmInput = document.getElementById("confirm-input");
@@ -28,6 +20,11 @@ export function mountOwnerPasswordDialog(document, { invoke, clipboard, origin, 
   const suggestButton = document.getElementById("suggest-button");
   const button = document.getElementById("submit-button");
   const errorBox = document.getElementById("error");
+
+  // The sentence that choosing a password signs other browsers and command-line tokens out is true only when one
+  // is signed in. The desktop opens the window with `?others=0` when nothing else is; any other address keeps it.
+  const effect = document.getElementById("password-effect");
+  if (effect && new URLSearchParams(search).get("others") === "0") effect.hidden = true;
 
   function showError(message) {
     errorBox.textContent = message;

@@ -39,7 +39,7 @@ test("an expired request names the app, says nothing was shared, and sends the p
 test("an approved outcome names each question’s Copy button and shows the access row", () => {
   const base = buildAppPractice("several").apps.find((app) => app.state === "reading");
   assert.ok(base);
-  const app = { ...base, name: "Example", clientIds: ["client-example"], hrefId: "grant-example" };
+  const app = { ...base, name: "Example", clientIds: ["client-example"], hrefId: "grant-example", verified: true, verifiedHost: "example.test" };
   const questions = [
     "Summarize my Venmo transactions from last week.",
     "What’s new in my Chase transactions?",
@@ -52,7 +52,7 @@ test("an approved outcome names each question’s Copy button and shows the acce
     questions,
     outcome: { state: "approved", name: "Example", address: null, clientId: "client-example" },
   }));
-  assert.ok(html.includes("This app can read your data now"), html);
+  assert.ok(html.includes("Example can read your data now"), html);
   assert.ok(html.includes("Try asking"), html);
   const dom = new JSDOM(html);
   try {
@@ -64,6 +64,26 @@ test("an approved outcome names each question’s Copy button and shows the acce
     dom.window.close();
   }
   assert.ok(html.includes('href="/apps/grant-example"'), html);
+  // One name for the app that answered: the steps name it as the headline does, not the assistant chosen for the instructions.
+  assert.ok(html.includes("Add DataConnect in Example"), html);
+  assert.ok(html.includes("Choose what Example may read"), html);
+  assert.ok(html.includes("Example can read"), html);
+  assert.doesNotMatch(html, /(?:Add DataConnect in|Choose what) Claude Code/);
+});
+test("an app nobody verified is never named on the approved page, in its steps or its read title", () => {
+  const base = buildAppPractice("several").apps.find((app) => app.state === "reading");
+  assert.ok(base);
+  const app = { ...base, name: "Example", clientIds: ["client-example"], hrefId: "grant-example", verified: false, verifiedHost: null, nameGiven: true };
+  const html = renderToStaticMarkup(React.createElement(ConnectView, {
+    serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" },
+    apps: [app],
+    appId: "claude-code",
+    outcome: { state: "approved", name: "Example", address: null, clientId: "client-example" },
+  }));
+  assert.ok(html.includes("This app can read your data now"), html);
+  assert.ok(html.includes("Add DataConnect in this app"), html);
+  assert.ok(html.includes("Choose what this app may read"), html);
+  assert.doesNotMatch(html, /Add DataConnect in Example|Choose what Example|Example can read|Example just read/);
 });
 test("a waiting request keeps the existing setup page", () => {
   const props = { serverAddress: { kind: "this-computer", address: "http://localhost", mcpUrl: "http://localhost/mcp" } as const, apps: [], appId: "claude-code" };

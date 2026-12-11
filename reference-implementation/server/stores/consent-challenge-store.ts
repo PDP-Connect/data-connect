@@ -23,6 +23,17 @@ export interface ConsentChallengeRecord {
   readonly id: string;
   readonly ownerSubjectId: string;
   readonly nativeReview?: NativeConsentReview;
+  /**
+   * The issuer the client read from discovery: what `resolveIssuer` gave when the authorize request came in.
+   * A challenge parked before this was recorded has none.
+   */
+  readonly issuer?: string;
+  /**
+   * Whether the client's `resource` was this server's own MCP resource when the authorize request came in, which
+   * decides the grant's version. The console decides from loopback, where the answer differs for a public address.
+   * A challenge parked before this was recorded has none.
+   */
+  readonly localMcpResource?: boolean;
   /** Inputs used to resolve the fresh owner-facing model, including client trust. */
   readonly renderModelInputs: unknown;
 }
@@ -88,9 +99,24 @@ function parseJson(value: unknown): unknown {
   return typeof value === "string" ? JSON.parse(value) : value;
 }
 
+/** What the store keeps beside the caller's render inputs, in the one blob: the only place these names appear. */
+interface StoredRenderModelInputs {
+  issuer?: unknown;
+  localMcpResource?: unknown;
+  nativeReview?: NativeConsentReview;
+}
+
+function storedRenderModelInputs(record: Pick<ConsentChallengeRecord, "issuer" | "localMcpResource" | "renderModelInputs">): unknown {
+  const stored: StoredRenderModelInputs = {
+    ...(record.issuer === undefined ? {} : { issuer: record.issuer }),
+    ...(record.localMcpResource === undefined ? {} : { localMcpResource: record.localMcpResource }),
+  };
+  return { ...(record.renderModelInputs as object), ...stored };
+}
+
 function rowToRecord(row: ConsentChallengeRow): ConsentChallengeRecord {
   const renderModelInputs = parseJson(row.render_model_inputs_json);
-  const nativeReview = (renderModelInputs as { nativeReview?: NativeConsentReview } | null)?.nativeReview;
+  const { nativeReview, issuer, localMcpResource } = (renderModelInputs ?? {}) as StoredRenderModelInputs;
   return {
     authorizeParams: parseJson(row.authorization_request_json) as Record<string, string | null>,
     client: parseJson(row.client_json),
@@ -100,6 +126,8 @@ function rowToRecord(row: ConsentChallengeRow): ConsentChallengeRecord {
     ownerSubjectId: row.owner_subject_id,
     renderModelInputs,
     ...(nativeReview ? { nativeReview } : {}),
+    ...(typeof issuer === "string" ? { issuer } : {}),
+    ...(typeof localMcpResource === "boolean" ? { localMcpResource } : {}),
   };
 }
 
@@ -160,7 +188,7 @@ export function createConsentChallengeStore(): ConsentChallengeStore {
         personId,
         json(record.authorizeParams),
         json(record.client),
-        json(record.renderModelInputs),
+        json(storedRenderModelInputs(record)),
         iso(record.createdAt),
         iso(record.expiresAt),
       ];

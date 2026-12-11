@@ -501,7 +501,7 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
     const actionPair = html.slice(actionStart, policyStart);
     assert.equal((actionPair.match(/<button\b/g) || []).length, 2, "only Allow and Don't allow are visible actions");
     assert.match(actionPair, /data-variant="primary"[^>]*>Allow<\/button>/);
-    assert.match(actionPair, /data-variant="ghost"[^>]*>Don&#39;t allow<\/button>|data-variant="ghost"[^>]*>Don't allow<\/button>/);
+    assert.match(actionPair, /data-variant="ghost"[^>]*>Don’t allow<\/button>/);
     assert.match(html, /data-hosted-consent-summary/);
     assert.doesNotMatch(
       visibleTextOutsideDetails(html),
@@ -768,15 +768,11 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
     const firstRequestUri = unwrapBody(first).request_uri;
     assert.ok(firstRequestUri);
     const { html: firstPage } = await consentPage(asUrl, firstRequestUri);
-    const detailsIndex = firstPage.indexOf("<summary>Allow every data source</summary>");
-    const approveAllIndex = firstPage.indexOf("I confirm allowing all");
-    const detailsEnd = firstPage.indexOf("</details>", detailsIndex);
-    assert.ok(detailsIndex >= 0 && detailsIndex < approveAllIndex && approveAllIndex < detailsEnd);
+    // The request page has two actions and no approve-all: choosing every source is Allow with every source ticked.
+    assert.doesNotMatch(firstPage, /Allow every data source|I confirm allowing all/);
     const pairStart = firstPage.indexOf('<div class="hosted-ui-consent-pair">');
-    const pair = firstPage.slice(pairStart, detailsIndex);
+    const pair = firstPage.slice(pairStart, firstPage.indexOf('<p class="hosted-ui-client-policy-links"', pairStart));
     assert.equal((pair.match(/<button\b/g) || []).length, 2);
-    // RAISE-RULES 3: one filled button per page; approve-all in Details names what it does.
-    assert.match(firstPage, /data-variant="default">Allow every data source<\/button>/);
     assert.equal((firstPage.match(/data-variant="primary"/g) || []).length, 1);
 
     const missingConfirmation = await approve(
@@ -799,6 +795,72 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
     });
     assert.equal(approved.status, 200);
     assert.equal(issuedGrant(approved).child_grants.length, 2);
+  });
+});
+
+test("batch consent gate: the request page has the person's tick, the held-data facts and two actions", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit }) => {
+    const staged = unwrapBody(
+      await par(asUrl, [
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], { access_mode: "single_use" }),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], { access_mode: "single_use" }),
+      ])
+    );
+    const { html } = await consentPage(asUrl, String(staged.request_uri));
+    // The tick belongs to the form Allow submits, is the person's to set, and Allow waits for it.
+    assert.match(
+      html,
+      /<input form="hosted-ui-batch-per-source-form" type="checkbox" name="confirm_reviewed_decision" value="1" required \/> This is what I want to share\./
+    );
+    assert.doesNotMatch(html, /type="hidden"[^>]*name="confirm_reviewed_decision"|name="confirm_reviewed_decision"[^>]*type="hidden"/);
+    assert.match(html, /data-approval-confirm-reason/);
+    // The same facts as the reviewed page: what the app may do with data it has read, and the fold that says more.
+    assert.match(html, /is not allowed to pass your data to anyone else/);
+    assert.match(html, /What happens to data it has read/);
+    assert.doesNotMatch(html, /Allow every data source/);
+    const pairStart = html.indexOf('<div class="hosted-ui-consent-pair">');
+    const pair = html.slice(pairStart, html.indexOf('<p class="hosted-ui-client-policy-links"', pairStart));
+    assert.deepEqual(
+      [...pair.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)].map(([, label]) => label),
+      ["Allow", "Don’t allow"]
+    );
+  });
+});
+
+test("batch consent gate: the page's Allow is refused without the person's tick, and nothing is approved", async () => {
+  await withHarness(async ({ asUrl, spotify, reddit }) => {
+    const staged = unwrapBody(
+      await par(asUrl, [
+        detail({ id: spotify.connector_id, kind: "connector" }, [{ name: "top_artists" }], { access_mode: "single_use" }),
+        detail({ id: reddit.connector_id, kind: "connector" }, [{ name: "posts" }], { access_mode: "single_use" }),
+      ])
+    );
+    const post = (fields: Record<string, string>) => fetch(`${asUrl}/consent/review`, {
+      body: new URLSearchParams({ approved_source_indexes: "0", request_uri: String(staged.request_uri), ...fields }).toString(),
+      headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
+      method: "POST",
+    });
+    for (const fields of [{}, { confirm_reviewed_decision: "" }, { confirm_reviewed_decision: "0" }, { confirm_reviewed_decision: "off" }]) {
+      // biome-ignore lint/performance/noAwaitInLoops: One refusal at a time keeps the failing input obvious.
+      const refused = await post(fields);
+      assert.equal(refused.status, 400, JSON.stringify(fields));
+      const body = (await refused.json()) as { error?: { code?: string; message?: string } };
+      assert.deepEqual([body.error?.code, body.error?.message], [approvalNotConfirmed.code, approvalNotConfirmed.message]);
+    }
+    assert.equal(countRows("SELECT COUNT(*) AS n FROM grants"), 0);
+    const ticked = await post({ confirm_reviewed_decision: "1" });
+    assert.equal(ticked.status, 200);
+    // The page the person lands on is the reviewed one: it asks for its own tick before the grant is made.
+    assert.match(await ticked.text(), /name="confirm_reviewed_decision" value="1" required/);
+    assert.equal(countRows("SELECT COUNT(*) AS n FROM grants"), 0);
+    // A caller that only stages the review for the console is not an Allow and approves nothing.
+    const staging = await fetch(`${asUrl}/consent/review`, {
+      body: JSON.stringify({ approved_source_indexes: [0], request_uri: staged.request_uri }),
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      method: "POST",
+    });
+    assert.equal(staging.status, 200);
+    assert.equal(countRows("SELECT COUNT(*) AS n FROM grants"), 0);
   });
 });
 

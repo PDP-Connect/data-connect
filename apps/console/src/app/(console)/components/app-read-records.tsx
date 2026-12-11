@@ -8,7 +8,7 @@ import { RecordRow } from "./record-row.tsx";
 export const VISIBLE_READ_RECORDS = 6;
 
 export function AppReadRecordsUnavailable() {
-  return <p className="rr-g-second" role="status">{"These records can't be shown right now."}</p>;
+  return <p className="rr-g-second" role="status">{"These records can’t be shown right now."}</p>;
 }
 
 export function AppReadRecordRows({ language, records, now, zone }: { language: string; records: readonly ExplorerFeedEntry[]; now: number; zone: PersonZone }) {

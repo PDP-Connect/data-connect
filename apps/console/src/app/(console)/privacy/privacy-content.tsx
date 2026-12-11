@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import Link from "next/link";
-import { HouseholdPrivacy } from "../components/household-privacy.tsx";
+import { HouseholdDetail, HouseholdPrivacy } from "../components/household-privacy.tsx";
 
 const overview = [
   "DataConnect keeps a copy of the records it syncs. Where that copy is stored depends on your setup.",
@@ -14,7 +14,7 @@ const sections = [
     id: "storage",
     title: "Storage and deletion",
     paragraphs: [
-      "DataConnect stores synced records, source connections, app approvals, and sign-in and access history.",
+      "DataConnect stores your synced records, the data sources you connected, the apps you approved, and a history of sign-ins and of what apps read.",
       "The desktop server uses your computer’s protected storage for the key that unlocks your records when it can. Otherwise it saves the key in its app folder. Saved browser sign-ins and logs are stored separately.",
       "A separate server can use a database file or a database service.",
       "DataConnect encrypts some saved sign-in details. Your server can unlock them when it needs them.",
@@ -26,10 +26,10 @@ const sections = [
     id: "network",
     title: "Other services DataConnect contacts",
     paragraphs: [
-      "DataConnect can fetch an app's description and approved logo from the app's website when it asks for access. Those requests do not send your synced records.",
-      "Webhooks notify other apps about events by sending information to the app's address. Browser notifications send encrypted notices through your browser's notification service. A notice can include a source name and a link to a sync.",
-      "Downloading software to sync a data source contacts GitHub's package service. Downloading a browser to sync records contacts the browser download service.",
-      "The server downloads models only when the operator enables model downloads.",
+      "DataConnect can fetch an app’s description and approved logo from the app’s website when it asks for access. Those requests do not send your synced records.",
+      "Webhooks notify other apps about events by sending information to the app’s address. Browser notifications send encrypted notices through your browser’s notification service. A notice can include a source name and a link to a sync.",
+      "Downloading software to sync a data source contacts GitHub’s package service. Downloading a browser to sync records contacts the browser download service.",
+      "DataConnect downloads a search model only if the person who runs this server allows it.",
     ],
   },
 ] as const;
@@ -45,11 +45,7 @@ export function PrivacyContent({ builtInDesktopServer = false }: { builtInDeskto
       <HouseholdPrivacy>
         <details className="rr-g-stack">
           <summary>What that means</summary>
-          <p>Someone who controls the server could get at what it stores.</p>
-          <p>
-            The server backup key can unlock everyone’s saved sign-ins for their data sources.
-            A backup kit can also include the key that opens a copy of an encrypted database file.
-          </p>
+          <HouseholdDetail />
         </details>
       </HouseholdPrivacy>
       <section className="rr-g-prose" id="shared-devices">

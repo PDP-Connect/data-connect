@@ -3,7 +3,7 @@
 
 import { PendingButton } from "../../../components/pending-button.tsx";
 import { IcInput, IcTimestamp } from "@pdpp/brand-react";
-import { approvalHeadline, approvalLabels, couldNotCheckWhy, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { approvalHeadline, approvalLabels, couldNotCheckWhy, formatRelative, humanizeFieldLabel, unreadableReturnPlace } from "@pdpp/display";
 import Link from "next/link";
 import { appSourceName, pendingApprovalAppName, type AppSourceNamer } from "../../app-access.ts";
 import { ConnectorDetailsNotice } from "../../connector-details-notice.tsx";
@@ -312,6 +312,7 @@ export function ApprovalReview({
           {client?.registered_at && Number.isFinite(Date.parse(client.registered_at)) ? (
             <p>Registered {formatRelative(client.registered_at, now, person)}</p>
           ) : null}
+          {unreadableReturnPlace(client?.return_host) ? <p>Return host as sent: <bdi>{unreadableReturnPlace(client?.return_host)}</bdi></p> : null}
           <ExactArtifactJson artifact={detail.approval_review} />
         </TechnicalPage>
       );
@@ -358,7 +359,7 @@ export function ApprovalReview({
     <div className="rr-g-stack">
       {detail.kind === "owner_device" && !canAllow ? (
         <p role="alert">
-          <StateMark tone="attention">We can't confirm which request this is, so it can't be allowed here. You can say no.</StateMark> <TryAgain />
+          <StateMark tone="attention">We can’t confirm which request this is, so it can’t be allowed here. You can say no.</StateMark> <TryAgain />
         </p>
       ) : null}
       {confirm && canAllow ? <p>{appName} will be able to control this device.</p> : null}
@@ -418,7 +419,7 @@ export function ApprovalReview({
         </RowGroup>
       ) : (
         <RowGroup label="Owner device control">
-          <p>This request authorizes control of the owner's device. There is no data access to review.</p>
+          <p>This request authorizes control of the owner’s device. There is no data access to review.</p>
           <p><bdi>{identity.title}</bdi></p>
           {identity.address ? <p><bdi>{identity.address}</bdi></p> : null}
           {identity.warning ? <p><StateMark tone="attention">{identity.warning}</StateMark></p> : null}

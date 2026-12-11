@@ -229,6 +229,9 @@ function ingestRequest(body: string, opts: { connectorId: string; connectorInsta
     body,
     headers: {},
     params: { stream: STREAM },
+    // The route's real requireToken sets this; the stubbed mount skips it, and
+    // rejection receipts are written under the signed-in person.
+    tokenInfo: { subject_id: "sub_ingest_systemic_probe" },
     query: {
       connector_id: opts.connectorId,
       connector_instance_id: opts.connectorInstanceId,

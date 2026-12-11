@@ -26,7 +26,7 @@
  * not used as a fallback classifier.
  */
 
-import { formatCount } from "@pdpp/display/plain-words";
+import { compareNames, formatCount } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { isDetailStoppedRunStatus, isFailedRunStatus, isFinishedRunStatus } from "@pdpp/display/run-status";
 import { countsAsConnectedSource, formatConnectorNameForDisplay, isFallbackConnectionLabel } from "@pdpp/display";
@@ -39,6 +39,7 @@ import { connectorRunSummaryId, isActiveConnectorRunSummaryStatus } from "../lib
 import type { RefCollectionReportEntry, RefConnectorSummary, RefSchedule, RunSummary } from "../lib/ref-client.ts";
 import {
   EMPTY_SOURCE_WORK_GROUPS,
+  FINISH_CONNECTING_FIRST_SYNC,
   isSetupInProgressConnector,
   projectSourceActionability,
   SETUP_IN_PROGRESS_CTA_LABEL,
@@ -774,7 +775,7 @@ function compareProjection(a: SyncProjection, b: SyncProjection): number {
   return (
     groupPriority(a) - groupPriority(b) ||
     b.lastAtMs - a.lastAtMs ||
-    a.group.name.localeCompare(b.group.name) ||
+    compareNames(a.group.name, b.group.name) ||
     a.group.connectionId.localeCompare(b.group.connectionId)
   );
 }
@@ -883,7 +884,7 @@ function pendingSetupWorkItem(connector: RefConnectorSummary): SourceWorkItem {
     label: connectionNameForSummary(connector),
     routeId,
     statusLabel: NEEDS_YOU.toLowerCase(),
-    what: "Finish connecting this source to start its first sync.",
+    what: FINISH_CONNECTING_FIRST_SYNC,
   };
 }
 

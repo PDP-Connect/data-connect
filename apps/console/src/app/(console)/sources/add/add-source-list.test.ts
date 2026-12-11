@@ -22,8 +22,10 @@ const BACK_TO_SOURCES_LINK = /href="\/data-sources"[^>]*>Back to Data sources/;
 
 const practiceSource = "practice-archive";
 const practiceName = "Practice Archive";
-const reviewLine = "Added on this server. Not checked by DataConnect.";
-const unknownLine = "Not checked by DataConnect.";
+const reviewLine = "You added this data source yourself. DataConnect has not checked it.";
+// Read without the admin projection (no removal offered): the server does not say who added it.
+const adminAddedLine = "An admin added this data source. DataConnect has not checked it.";
+const unknownLine = "DataConnect has not checked this data source.";
 const revision = `sha256:${"a".repeat(64)}`;
 
 function renderDefinition(origin: OwnerConnectorTemplateLike["definition_origin"], removal: OwnerConnectorTemplateLike["definition_removal"], definitionRevision: string | null = revision) {
@@ -85,7 +87,7 @@ test("a definition sharing a catalogue name is marked on its row and Connect for
   assert.match(rowHtml, /data-testid="add-source-row-practice-archive"/);
   for (const html of [rowHtml, setupHtml]) {
     assert.ok(html.includes(reviewLine), html);
-    assert.match(html, /aria-label="Remove definition: Practice Archive"/);
+    assert.match(html, /aria-label="Remove from this list: Practice Archive"/);
     assert.doesNotMatch(html, />Included</);
   }
 });
@@ -95,7 +97,7 @@ test("an unknown definition is marked without a remove control for an invited pe
   for (const html of [rowHtml, setupHtml]) {
     assert.ok(html.includes(unknownLine), html);
     assert.ok(!html.includes(reviewLine), html);
-    assert.doesNotMatch(html, /Remove definition|>Included</);
+    assert.doesNotMatch(html, /Remove from this list|>Included</);
   }
 });
 
@@ -104,7 +106,7 @@ test("an upgraded definition with unknown origin is never offered Remove, even w
     const { rowHtml, setupHtml } = renderDefinition("unknown", removal);
     for (const html of [rowHtml, setupHtml]) {
       assert.ok(html.includes(unknownLine), html);
-      assert.doesNotMatch(html, /Remove definition|A data source uses this/);
+      assert.doesNotMatch(html, /Remove from this list|A data source uses this/);
     }
   }
 });
@@ -113,7 +115,7 @@ test("an in-use definition keeps the reason beside its disabled remove control",
   const { rowHtml, setupHtml } = renderDefinition("added_on_server", "in_use");
   for (const html of [rowHtml, setupHtml]) {
     const dom = new JSDOM(html);
-    const button = dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Remove definition: Practice Archive"]');
+    const button = dom.window.document.querySelector<HTMLButtonElement>('button[aria-label="Remove from this list: Practice Archive"]');
     assert.equal(button?.disabled, true);
     const reason = dom.window.document.getElementById(button?.getAttribute("aria-describedby") ?? "");
     assert.equal(reason?.textContent, "A data source uses this. Remove that data source first.");
@@ -125,7 +127,7 @@ test("a shipped definition has neither the unchecked line nor the remove control
   const { rowHtml, setupHtml } = renderDefinition("shipped", "available");
   for (const html of [rowHtml, setupHtml]) {
     assert.equal(html.includes(reviewLine), false);
-    assert.doesNotMatch(html, /Remove definition/);
+    assert.doesNotMatch(html, /Remove from this list/);
   }
 });
 
@@ -133,8 +135,8 @@ test("unknown, missing or malformed revision metadata never offers removal", () 
   for (const metadata of [null, "", "older-format"]) {
     const { rowHtml, setupHtml } = renderDefinition("added_on_server", "available", metadata);
     for (const html of [rowHtml, setupHtml]) {
-      assert.ok(html.includes(reviewLine), html);
-      assert.doesNotMatch(html, /Remove definition/);
+      assert.ok(html.includes(adminAddedLine), html);
+      assert.doesNotMatch(html, /Remove from this list/);
     }
   }
 });
@@ -457,11 +459,11 @@ test("missing sign-in storage tells the person who runs the server how, and ever
     React.createElement(AddSourceList, { model: withStorage(admin), query: "YNAB" }),
   ));
   const member = render(false);
-  assert.match(member, /store sign-in details yet\. Ask the person who runs this server\./);
+  assert.match(member, /store sign-in details yet\. Ask an admin\./);
   assert.doesNotMatch(member, /Open setup guide/);
   const admin = render(true);
   assert.match(admin, /Open setup guide/);
-  assert.doesNotMatch(admin, /Ask the person who runs this server/);
+  assert.doesNotMatch(admin, /Ask an admin/);
 });
 
 test("flat same-name rows expose different way descriptions and accessible link names", () => {

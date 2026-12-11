@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
-import { approvalCopies, approvalLabels, unverifiedAppWarning } from "@pdpp/display";
+import { approvalConfirmFirst, approvalCopies, approvalHeldDataDisclosure, approvalHeldDataLabel, approvalLabels, approvalReviewNote, unverifiedAppWarning } from "@pdpp/display";
+import * as hostedUi from "../../../../../../../../reference-implementation/server/hosted-ui.ts";
+import { renderPendingGrantConsentHtml, type PendingGrant } from "../../../../../../../../reference-implementation/server/routes/as-consent-ui-helpers.ts";
 import { APPROVAL_SECTION_ORDER } from "../../../../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
@@ -15,6 +17,7 @@ import { requestIdentityUnreadable } from "../../request-identity.ts";
 (globalThis as { React?: typeof React }).React = React;
 
 const APPROVAL_BUTTON_RE = /Allow<\/button>/;
+const TICK_RE = /<input[^>]*name="confirm_reviewed_decision"[^>]*type="checkbox"|<input[^>]*type="checkbox"[^>]*name="confirm_reviewed_decision"/;
 const APPROVAL_CONFIRMATION_RE = /name="approval_confirmation"[^>]*value="approve"/;
 const APPROVAL_REVISION_RE =
   /name="approval_review_revision"[^>]*value="reference\.approval-review\.v1:sha256:reviewDigest"/;
@@ -98,6 +101,55 @@ function visibleMarkup(html: string): string {
   return html.replace(/<details\b[\s\S]*?<\/details>/g, "");
 }
 
+test("the two approval renderers show one saved review in the same order", () => {
+  const saved = artifact();
+  const [stream] = saved.resolved_streams;
+  assert.ok(stream);
+  const review = artifact({ expires_at: null, resolved_streams: [{ ...stream, instance_ids: ["cin_music_primary"] }] });
+  const display = { sourceName: "Spotify", streamLabels: { top_artists: "Top artists" }, allStreamsCount: null };
+  const detail = consent({ approval_review: review, consent_display: display });
+  const pending: PendingGrant = {
+    request: { client: review.client },
+    review: JSON.parse(JSON.stringify(review)) as PendingGrant["review"],
+    reviewRevision: detail.approval_review_revision,
+    consentDisplay: display,
+  };
+  const hosted = renderPendingGrantConsentHtml(pending, detail.request_uri, null, "csrf", "DataConnect", {
+    ...hostedUi,
+    renderResultState: ({ title, body }) => hostedUi.renderResultState({ title, body }),
+  });
+  const console = render(detail);
+  const blocks = [
+    approvalLabels.identity,
+    approvalLabels.duration,
+    approvalLabels.after,
+    approvalHeldDataDisclosure("This app").summary[1]!,
+    approvalHeldDataLabel,
+    approvalLabels.read,
+    approvalReviewNote,
+    "1 data source",
+    "Top artists",
+    approvalLabels.technical,
+    // Until the person ticks, both pages say why Allow waits; the line that sums up what Allow does comes after the tick.
+    approvalConfirmFirst,
+    `>${approvalLabels.allow}</button>`,
+    `>${approvalLabels.deny}</button>`,
+  ];
+  for (const markup of [hosted, console]) {
+    let after = 0;
+    for (const block of blocks) {
+      const at = markup.indexOf(block, after);
+      assert.ok(at >= 0, `missing or out of order after offset ${after}: ${block}`);
+      after = at + block.length;
+    }
+  }
+});
+
+test("approval copy uses typographic apostrophes for the negative choice", () => {
+  assert.equal(approvalLabels.deny, "Don’t allow");
+  assert.match(approvalReviewNote, /or don’t allow it\.$/u);
+});
+
 test("single consent review links authority evidence and offers Allow in one step", () => {
   const html = render(consent());
   const technical = render(consent(), false, null, false, true);
@@ -135,11 +187,21 @@ test("single consent review links authority evidence and offers Allow in one ste
   assert.doesNotMatch(html, NO_DEVICE_SECRET_RE);
 });
 
+/** The one checkbox a review has is the person's confirmation; the choices themselves are fixed. */
+function withoutConfirmationTick(html: string): string {
+  return html.replace(/<input[^>]*name="confirm_reviewed_decision"[^>]*>/g, "");
+}
+
 test("the Allow form carries the exact reviewed request uri and revision", () => {
   const html = render(consent());
   assert.match(html, APPROVAL_BUTTON_RE);
-  assert.match(html, /An app wants to read Spotify/, "an app that proved nothing is not named in the headline");
-  assert.match(html, APPROVAL_CONFIRMATION_RE);
+  assert.match(html, /An app wants to read data from 2 data sources/, "an app that proved nothing is not named in the headline");
+  // The confirmation is the person's own tick, unticked as drawn; no hidden field stands in for it.
+  assert.match(html, TICK_RE);
+  assert.doesNotMatch(html, /name="confirm_reviewed_decision"[^>]*checked|checked[^>]*name="confirm_reviewed_decision"/);
+  assert.doesNotMatch(html, APPROVAL_CONFIRMATION_RE);
+  assert.doesNotMatch(html, /type="hidden"[^>]*name="confirm_reviewed_decision"|name="confirm_reviewed_decision"[^>]*type="hidden"/);
+  assert.match(html, /This is what I want to share\./);
   assert.match(html, APPROVAL_REVISION_RE);
   assert.match(html, REQUEST_URI_RE);
   assert.doesNotMatch(html, NO_APPROVAL_ID_RE);
@@ -204,7 +266,7 @@ const OWNER_DEVICE_REQUEST: ApprovalReview = {
   kind: "owner_device",
   object: "approval_review",
 };
-const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 const named = (name: string | null, verified: string | null = null): PendingApprovalClient => ({ display_name: name, registered_at: null, return_host: verified, verified_domain: verified });
 
 // Risk: a device-control request always said "This app", so the owner allowed control of their device without
@@ -229,7 +291,7 @@ test("two owner-device requests render distinguishably, naming the app and its i
   assert.match(unread, /client_dev/);
 });
 
-test("an app's own name is not shown as proof of who is asking; only a verified domain is", () => {
+test("an app’s own name is not shown as proof of who is asking; only a verified domain is", () => {
   assert.match(text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"))), /Says it is Desk Helper\./);
   const verified = text(render(OWNER_DEVICE_REQUEST, false, named("Desk Helper", "desk.example")));
   assert.match(verified, /Desk Helper · verified at desk\.example/);
@@ -252,7 +314,7 @@ test("allowing an owner-device request asks for the code the device shows, and s
 test("an owner-device request the page cannot tie to the one asked for cannot be allowed", () => {
   for (const html of [render(OWNER_DEVICE_REQUEST, false, named("Desk Helper"), false, false, false), render(OWNER_DEVICE_REQUEST, true, named("Desk Helper"), false, false, false)]) {
     assert.ok(!(/>Allow</.test(html) || /confirm=1/.test(html) || /name="typed_code"/.test(html)), "no way to allow");
-    assert.match(text(html), /can't confirm which request this is/);
+    assert.match(text(html), /can’t confirm which request this is/);
     assert.match(text(html), new RegExp(approvalLabels.deny.replace("'", "['’]")));
   }
 });
@@ -319,22 +381,33 @@ test("when who is asking cannot be read, the review page says so instead of gues
   const nameless = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
   });
-  assert.match(visibleMarkup(render(nameless, false, null, true)), /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
-  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /can(?:&#x27;|')t tell where you go/);
+  assert.match(visibleMarkup(render(nameless, false, null, true)), /DataConnect can’t tell where you go after you approve\./);
+  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /can’t tell where you go/);
+});
+
+// The headline counts data sources, one entry for each: the two connection ids this review's stream reads (`cin_music_primary`
+// and `cin_music_backup`) are two accounts, so two data sources; one connection id is one data source and reads as its service.
+test("the review headline counts connected accounts as data sources", () => {
+  const [stream] = artifact().resolved_streams;
+  assert.ok(stream);
+  assert.deepEqual(stream.instance_ids, ["cin_music_primary", "cin_music_backup"]);
+  const oneAccount = consent({ approval_review: artifact({ resolved_streams: [{ ...stream, instance_ids: ["cin_music_primary"] }] }) });
+  assert.match(render(oneAccount), /<h1[^>]*>An app wants to read Spotify<\/h1>/);
+  assert.match(render(consent()), /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/);
 });
 
 test("a single-source review whose client could not be read states the name only as what the app says it is", () => {
   // The saved review still holds the name the request gave; it is not a successful read of who is asking now.
   const html = visibleMarkup(render(consent(), false, null, true));
   assert.match(html, /Says it is Concert Finder\./);
-  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /DataConnect can’t tell where you go after you approve\./);
   assert.match(html, /Approve only if you started this yourself a moment ago\./);
   assert.doesNotMatch(html, /Could not check who is asking|No address given|go back to|verified at/);
   // Nothing else on the page presents the request's own name as if it had been checked: headline, purpose, copies, retention.
   assert.doesNotMatch(html.replace(/Says it is Concert Finder\./g, ""), /Concert Finder/, "the claimed name appears only in 'Says it is'");
-  assert.match(html, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the headline names no app");
+  assert.match(html, /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "the headline names no app");
   const withApp = render(consent(), false, null, false);
-  assert.match(withApp, /<h1[^>]*>An app wants to read Spotify<\/h1>/, "a checked request from an app that proved nothing still names no app in the headline");
+  assert.match(withApp, /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "a checked request from an app that proved nothing still names no app in the headline");
   assert.match(visibleMarkup(withApp), /Says it is Concert Finder\./, "its claimed name stays in Who is asking");
   // The button says Allow in every state; the app's name is never on it.
   for (const markup of [withApp, render(consent(), false, null, true)]) {
@@ -351,9 +424,9 @@ test("the review headline names an app only when DataConnect verified its addres
   const verified = consent({
     approval_review: artifact({ client: { ...original.client, client_id: "https://concert.example/id.json", registration_mode: "client_id_metadata_document" } }),
   });
-  assert.match(render(verified, false, named("Concert Finder", "concert.example")), /<h1[^>]*>Concert Finder wants to read Spotify<\/h1>/);
-  assert.match(render(verified, false, named("Concert Finder")), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "no address was verified");
-  assert.match(render(verified, false, named("Concert Finder", "concert.example"), true), /<h1[^>]*>An app wants to read Spotify<\/h1>/, "the request could not be checked");
+  assert.match(render(verified, false, named("Concert Finder", "concert.example")), /<h1[^>]*>Concert Finder wants to read data from 2 data sources<\/h1>/);
+  assert.match(render(verified, false, named("Concert Finder")), /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "no address was verified");
+  assert.match(render(verified, false, named("Concert Finder", "concert.example"), true), /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "the request could not be checked");
   // The purpose sentence has the same subject as the headline: the name only when it is vouched for.
   assert.match(visibleMarkup(render(verified, false, named("Concert Finder", "concert.example"))), /Concert Finder says: “Train a concert-ranking model\.”/);
   const unproven = visibleMarkup(render(verified, false, named("Concert Finder")));
@@ -380,7 +453,7 @@ test("the review page does not label the app website as a return destination", (
   assert.equal(visible.includes("After you approve, you go back to website.example.test"), false);
 });
 
-test("a verified domain the server sends is not shown when the request's own client id is not an https address", () => {
+test("a verified domain the server sends is not shown when the request’s own client id is not an https address", () => {
   const dynamic = consent({
     approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
   });
@@ -419,7 +492,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
   }
   assert.match(visible, /2 specific records/);
   assert.match(visible, /Fields: Name, Popularity/);
-  assert.match(visible, /Jan 1, 2026/);
+  assert.match(visible, /Jan\u00a01,\u00a02026/);
   assert.ok(visible.includes("What it can read"));
   assert.ok(visible.includes(approvalLabels.duration));
   assert.ok(visible.includes(approvalCopies("This app")), "an app that proved nothing is \"this app\" in the sentences, as it is \"An app\" in the headline");
@@ -427,7 +500,7 @@ test("the Allow control follows the facts the owner is deciding on", () => {
 });
 
 test("review mode shows the choices as made: no ticks, no select-all, no filter box for a small request", () => {
-  const html = visibleMarkup(render(consent()));
+  const html = withoutConfirmationTick(visibleMarkup(render(consent())));
   assert.doesNotMatch(html, /type="checkbox"|Select all|Find a data source/);
   assert.match(html, /What it can read/);
   // The terms come before the sources, so the pinned Allow never comes before them.
@@ -444,7 +517,7 @@ test("a review of more than 12 data sources gets a filter box and still no ticks
   const detail = consent({
     approval_review: artifact({ resolved_streams: [{ ...base.resolved_streams[0]!, instance_ids: ids }] }),
   });
-  const html = visibleMarkup(render(detail));
+  const html = withoutConfirmationTick(visibleMarkup(render(detail)));
   assert.match(html, /Find a data source/);
   assert.match(html, /13 data sources/);
   assert.doesNotMatch(html, /type="checkbox"|Select all/);
@@ -463,6 +536,8 @@ test("a request for one named account shows that account under the source name",
     const label = [...doc.querySelectorAll("bdi")].find((node) => node.textContent === "work@example.com");
     assert.ok(label, "the visible account name remains intact with word-break hints");
     assert.equal(label.querySelectorAll("wbr").length, 2);
+    // React adds an inline script for forms; the check is on what a person can read, so script elements are left out.
+    for (const script of doc.querySelectorAll("script")) script.remove();
     assert.doesNotMatch(doc.body.textContent ?? "", /cin_music_primary|javascript:|data:text\/html/u);
     assert.equal(doc.querySelector('a[href^="javascript:"], a[href^="data:"]'), null);
   } finally {
@@ -471,7 +546,7 @@ test("a request for one named account shows that account under the source name",
 });
 
 // Risk: the registered time on the technical page was worded in UTC and en-US whatever the viewer's clock said.
-test("the registered time on the technical page is worded in the viewer's own day and language", () => {
+test("the registered time on the technical page is worded in the viewer’s own day and language", () => {
   const technicalFor = (person: { language: string; zone: string | number }, registered_at: string) =>
     visibleMarkup(renderToStaticMarkup(React.createElement(ApprovalReviewView, {
       approveAction: noAction,
@@ -486,4 +561,14 @@ test("the registered time on the technical page is worded in the viewer's own da
   assert.match(technicalFor({ language: "en-US", zone: "America/Los_Angeles" }, "2026-11-30T03:00:00Z"), /Registered Nov 29/);
   assert.match(technicalFor({ language: "en-US", zone: 0 }, "2026-11-30T03:00:00Z"), /Registered Nov 30/);
   assert.match(technicalFor({ language: "en-GB", zone: "Asia/Tokyo" }, "2026-11-30T20:00:00Z"), /Registered 1 Dec/);
+});
+
+test("a return place that cannot be read is said in words on the review and shown as sent only under Technical details", () => {
+  const client: PendingApprovalClient = { display_name: "Notes", registered_at: null, return_host: "exa mple.com", verified_domain: null };
+  const review = render(consent(), false, client);
+  assert.ok(review.includes("DataConnect can’t tell where you go after you approve.") || review.includes("DataConnect can&#39;t tell where you go after you approve."));
+  assert.doesNotMatch(review, /exa mple|No address given/, "the review’s words never show the text as sent");
+  const technical = render(consent(), false, client, false, true);
+  assert.match(technical, /<p>Return host as sent: <bdi>exa mple\.com<\/bdi><\/p>/, "under Technical details, as plain text");
+  assert.doesNotMatch(technical, /href="[^"]*exa mple/, "never a link");
 });

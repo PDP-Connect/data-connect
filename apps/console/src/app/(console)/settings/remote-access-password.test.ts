@@ -8,7 +8,7 @@ import { act, createElement } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToString } from "react-dom/server"
 import type { requestReachability } from "./reachability-client.ts"
-import { libraryWayFacts } from "./real-gozar-shapes.fixture.ts"
+import { way } from "./remote-access-snapshots.fixture.ts"
 
 const windowCalls: string[] = []
 let passwordWindowAvailable = true
@@ -33,23 +33,8 @@ async function mount(passwordSet: boolean | undefined, hash = "") {
   const request = (async (url: string) => ({
     ok: true,
     data:
-      url.startsWith("/catalog") ? {
-        catalogRevision: "c1",
-        observedAt: "2026-11-18T13:00:00.000Z",
-        schemaVersion: 1,
-        providers: [{
-          providerId: "localhost-run",
-          ...libraryWayFacts("localhost-run"),
-          label: "Temporary address",
-          reach: "internet",
-          transport: "https_tunnel",
-          availability: { session: { reason: "admitted", state: "available" } },
-          configuration: { revision: "r1", actions: [], inputRequirements: [], values: {}, credentials: {} },
-          facts: [],
-          prerequisites: [],
-        }],
-      }
-      : url === "/state" ? { routes: [], reasons: {}, starting: false, ...(passwordSet === undefined ? {} : { passwordSet }) }
+      url.startsWith("/ways") ? { ways: [way("localhost-run:session", "Temporary address")], absent: [] }
+      : url === "/state" ? { route: null, stayOn: null, ...(passwordSet === undefined ? {} : { passwordSet }) }
       : url === "/host-settings" ? { known: false, reason: "unavailable" }
       : url === "/host-capabilities" ? { "host.platform": { known: true, value: "linux" } }
       : {},
@@ -73,11 +58,74 @@ test("the desktop app can set the missing password before remote access is avail
   const screen = await mount(false)
   try {
     const text = screen.container.textContent ?? ""
-    assert.match(text, /Choose your own password for remote access/)
-    assert.match(text, /To turn on remote access, choose your own password first/)
+    assert.ok(text.includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."))
+    assert.ok(text.includes("Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you’ve allowed keep their access."), "it says what choosing a password does, before the button")
+    assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
+    assert.doesNotMatch(text, /DataConnect made a password|Choose your own password/)
     assert.doesNotMatch(text, /Turn on remote access/)
     assert.doesNotMatch(text, /Password saved/)
   } finally {
+    await screen.stop()
+  }
+})
+
+const SIGN_OUT_SENTENCE = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you’ve allowed keep their access."
+
+/** The password step with the console route's answer about other sign-ins replaced by `answer`. */
+async function passwordStepSaying(answer: (() => Promise<Response>) | "never") {
+  const realFetch = globalThis.fetch
+  const asked: string[] = []
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    asked.push(String(input))
+    return answer === "never" ? new Promise<Response>(() => undefined) : answer()
+  }) as typeof fetch
+  passwordWindowAvailable = true
+  const screen = await mount(false)
+  await act(async () => { await Promise.resolve(); await Promise.resolve() })
+  return { screen, asked, restore: () => { globalThis.fetch = realFetch } }
+}
+const said = (otherSignIns: unknown) => async () => Response.json({ otherSignIns })
+
+test("on a fresh install the password step says only what the password is for", async () => {
+  const { screen, asked, restore } = await passwordStepSaying(said("no"))
+  try {
+    const text = screen.container.textContent ?? ""
+    assert.deepEqual(asked, ["/api/other-sign-ins"])
+    assert.ok(text.includes("An app may ask for this password when you sign in."))
+    assert.ok(!text.includes(SIGN_OUT_SENTENCE), text)
+    assert.ok(!/command-line tokens/.test(text), text)
+    assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
+  } finally {
+    restore()
+    await screen.stop()
+  }
+})
+
+test("the password step says other sign-ins end when another browser or token is signed in, or when that cannot be read", async () => {
+  for (const [name, answer] of [
+    ["yes", said("yes")],
+    ["a read the server refused", async () => new Response("no", { status: 500 })],
+    ["an answer of another shape", said("maybe")],
+    ["a read that fails", async () => { throw new Error("offline") }],
+  ] as const) {
+    const { screen, restore } = await passwordStepSaying(answer)
+    try {
+      assert.ok((screen.container.textContent ?? "").includes(SIGN_OUT_SENTENCE), name)
+    } finally {
+      restore()
+      await screen.stop()
+    }
+  }
+})
+
+test("while the answer about other sign-ins is on its way the step shows no sentence about them", async () => {
+  const { screen, restore } = await passwordStepSaying("never")
+  try {
+    const text = screen.container.textContent ?? ""
+    assert.ok(text.includes("An app may ask for this password when you sign in."))
+    assert.ok(!text.includes(SIGN_OUT_SENTENCE))
+  } finally {
+    restore()
     await screen.stop()
   }
 })
@@ -86,9 +134,9 @@ test("a browser gets directions to the desktop app instead of a dead-end passwor
   passwordWindowAvailable = false
   const screen = await mount(false)
   try {
-    assert.match(screen.container.textContent ?? "", /Set a password from the DataConnect app on the computer that runs it\./)
+    assert.match(screen.container.textContent ?? "", /Choose a password in the DataConnect app on the computer that runs it\./)
     assert.equal([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"), false)
-    assert.doesNotMatch(screen.container.textContent ?? "", /Choose your own password for remote access/)
+    assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password/)
   } finally {
     await screen.stop()
   }
@@ -98,7 +146,7 @@ test("with a password set there is no step 1 and step 2 is open", async () => {
   for (const passwordSet of [true, undefined]) {
     const screen = await mount(passwordSet)
     try {
-      assert.doesNotMatch(screen.container.textContent ?? "", /Set a password|Password saved/)
+      assert.doesNotMatch(screen.container.textContent ?? "", /An app may ask for this password|Password saved/)
       assert.match(screen.container.textContent ?? "", /Choose a way/)
       assert.match(screen.container.textContent ?? "", /Temporary address/)
     } finally {
@@ -135,7 +183,7 @@ test("the first render does not read the fragment, so the server and browser mar
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document })
   try {
     const { RemoteAccessSetting } = await import("./remote-access-setting.tsx")
-    const request = (async () => ({ ok: true, data: { routes: [], reasons: {}, starting: false, passwordSet: true } })) as unknown as typeof requestReachability
+    const request = (async () => ({ ok: true, data: { route: null, stayOn: null, passwordSet: true } })) as unknown as typeof requestReachability
     const html = renderToString(createElement(RemoteAccessSetting, { request }))
     assert.doesNotMatch(html, /Password saved/)
   } finally {
@@ -143,7 +191,7 @@ test("the first render does not read the fragment, so the server and browser mar
   }
 })
 
-test("Set password records the return fragment before the native window opens", async () => {
+test("Choose a password records the return fragment before the native window opens", async () => {
   passwordWindowAvailable = true
   windowCalls.length = 0
   const screen = await mount(false)

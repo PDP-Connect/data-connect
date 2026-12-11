@@ -73,8 +73,6 @@ struct OwnerPasswordRequestState {
     grant_consumed_request_id: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     purpose: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    origin: Option<String>,
     /// On a stack-restart request: the RI must revoke every owner session
     /// and bearer when it starts again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -89,6 +87,11 @@ struct OwnerPasswordRequestState {
     /// password.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     password_existed_before: Option<bool>,
+    /// On a password window request: what the console knew about other sign-ins when it asked for the
+    /// window, "yes", "no" or "unknown". Only "no" lets the window leave out the sentence that choosing a
+    /// password signs other browsers and command-line tokens out; a request without it says the sentence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    other_sign_ins: Option<String>,
 }
 
 /// The revocation a stack-restart request asks for. A request without a
@@ -104,9 +107,9 @@ fn owner_session_reset_for(
 }
 
 /// The notice for a stack-restart request: "Turning on sign-in" for a first password, "Updating
-/// sign-in" for a change or a recovery. A first password may revoke sessions (an install from
-/// before the password gate may have a phone signed in), so the notice follows whether a password
-/// existed, never whether sessions were reset.
+/// sign-in" for a change or a recovery. Every request revokes sessions, a first password
+/// included (something may have signed in with the secret the app made for itself), so the notice
+/// follows whether a password existed, never whether sessions were reset.
 fn restart_notice_for(state: &OwnerPasswordRequestState) -> crate::unified::RestartNotice {
     if state.password_existed_before == Some(true) {
         crate::unified::RestartNotice::SignInChanged
@@ -739,7 +742,7 @@ fn complete_owner_os_reauth_request_at(
             state.error = None;
             // Linux has no verified OS prompt yet; the console lets a Linux
             // change start only from the desktop's own webview (its local
-            // proof cookie), the same gate as reveal.
+            // proof cookie), the same desktop-window gate as the password window.
             if status == "authenticated" || status == "skipped_linux_polkit_unverified" {
                 let expires_unix_ms = unix_time_ms_now()?.saturating_add(
                     OWNER_OS_REAUTH_GRANT_TTL
@@ -973,13 +976,10 @@ pub(crate) fn grant_owner_password_change_for_test(request_id: u64, grant_id: &s
 
 /// Queue the stack restart that starts the RI with the password just saved.
 /// The running server reads the owner credential at start, so the new password
-/// signs in only after the restart: every purpose restarts now. A change or a
-/// recovery also revokes every owner session and bearer: a replaced password
-/// must not leave a phone or a CLI token signed in. First-time setup with
-/// remote access off revokes nothing: no remote device can be signed in.
-/// First-time setup with remote access already on (an install from before the
-/// password gate) is a change: a phone may be signed in with the generated
-/// password.
+/// signs in only after the restart: every purpose restarts now. Every purpose
+/// also revokes every owner session and bearer, first-time setup included: a
+/// session or token made with the earlier, made-up credential must not
+/// survive the password that replaces it, whatever remote access was saved as.
 fn queue_owner_password_stack_restart_request<R: Runtime>(
     app: &AppHandle<R>,
     purpose: &str,
@@ -993,14 +993,10 @@ fn queue_owner_password_stack_restart_request<R: Runtime>(
         .saturating_add(1)
         .max(1);
     state.request_id = next_request_id;
-    let revoke_reason = match purpose {
-        "recovery" => Some("recovery"),
-        "initial_setup" if crate::remote_access::saved_remote_access_posture_is_off(app) => None,
-        _ => Some("password_change"),
-    };
+    let revoke_reason = if purpose == "recovery" { "recovery" } else { "password_change" };
     state.not_before_unix_ms = None;
-    state.revoke_sessions = revoke_reason.map(|_| true);
-    state.revoke_reason = revoke_reason.map(str::to_string);
+    state.revoke_sessions = Some(true);
+    state.revoke_reason = Some(revoke_reason.to_string());
     state.password_existed_before = Some(purpose != "initial_setup");
     save_owner_password_request_state(&path, &state, "owner-password stack-restart request")
 }
@@ -1133,7 +1129,7 @@ pub(crate) fn spawn_owner_password_window_watcher(app: AppHandle) {
                     &state,
                     "owner-password window request",
                 );
-                open_owner_password_window(&app, state.origin.as_deref());
+                open_owner_password_window(&app, state.other_sign_ins.as_deref());
             }
             let recovery_path = match owner_password_recovery_window_request_path(&app) {
                 Ok(path) => path,
@@ -1415,12 +1411,12 @@ async fn owner_os_reauthenticate(deadline_unix_ms: u64) -> Result<&'static str, 
         android: AndroidText {
             title: "DataConnect",
             subtitle: None,
-            description: Some("Confirm before changing or revealing the owner password."),
+            description: Some("Confirm before changing the owner password."),
         },
-        apple: "change or reveal the DataConnect owner password",
+        apple: "change the DataConnect owner password",
         windows: WindowsText::new(
             "DataConnect",
-            "Confirm before changing or revealing the owner password.",
+            "Confirm before changing the owner password.",
         )
         .ok_or_else(|| "Could not build OS re-auth prompt text.".to_string())?,
     };
@@ -1458,14 +1454,17 @@ async fn owner_os_reauthenticate(_deadline_unix_ms: u64) -> Result<&'static str,
     Err("OS re-auth is unavailable on this platform.".to_string())
 }
 
-fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
+/// The window's page. `others=0` tells it that nothing else is signed in, so it leaves out the sentence about
+/// signing other browsers and command-line tokens out; with no word on it, the sentence stays.
+fn owner_password_window_page(other_sign_ins: Option<&str>) -> &'static str {
+    match other_sign_ins {
+        Some("no") => "owner-password.html?others=0",
+        _ => "owner-password.html",
+    }
+}
+
+fn open_owner_password_window(app: &AppHandle, other_sign_ins: Option<&str>) {
     if let Some(window) = app.get_webview_window(OWNER_PASSWORD_WINDOW_LABEL) {
-        let event = if origin == Some("connect") {
-            "window.dispatchEvent(new CustomEvent('dataconnect:password-origin', {detail: 'connect'}))"
-        } else {
-            "window.dispatchEvent(new CustomEvent('dataconnect:password-origin'))"
-        };
-        let _ = window.eval(event);
         let _ = window.show();
         let _ = window.set_focus();
         dim_console_behind_password_window(app);
@@ -1474,16 +1473,9 @@ fn open_owner_password_window(app: &AppHandle, origin: Option<&str>) {
     let result = WebviewWindowBuilder::new(
         app,
         OWNER_PASSWORD_WINDOW_LABEL,
-        WebviewUrl::App(
-            if origin == Some("connect") {
-                "owner-password.html?origin=connect"
-            } else {
-                "owner-password.html"
-            }
-            .into(),
-        ),
+        WebviewUrl::App(owner_password_window_page(other_sign_ins).into()),
     )
-    .title("DataConnect - Set a password")
+    .title("DataConnect - Choose a password")
     .inner_size(520.0, 420.0)
     .min_inner_size(460.0, 360.0)
     .center()
@@ -2449,7 +2441,7 @@ mod tests {
     }
 
     /// The notice follows whether a password existed before the change, never whether sessions
-    /// were reset. A first password on an install with remote access on revokes sessions and still
+    /// were reset. A first password revokes sessions whatever the remote-access setting and still
     /// says "Turning on sign-in"; a change says "Updating sign-in" with or without a revocation.
     #[cfg(desktop)]
     #[test]
@@ -2465,7 +2457,7 @@ mod tests {
                 assert_eq!(restart_notice_for(&later), SignInChanged, "{posture:?} {purpose}: {later:?}");
             }
         }
-        // A first password that revokes sessions is still a first password.
+        // A first password revokes sessions and is still a first password.
         let revoking_first = first_password_restart_request(Some("public_url"));
         assert_eq!(revoking_first.revoke_sessions, Some(true));
         assert!(owner_session_reset_for(&revoking_first).is_some());
@@ -2478,22 +2470,22 @@ mod tests {
         assert_eq!(restart_notice_for(&from_console), SignInOn);
     }
 
-    /// True first setup: remote access is off, so no remote device can be
-    /// signed in. The restart starts now, so the new password signs in at once,
-    /// and it revokes nothing.
+    /// True first setup: remote access is off. It still revokes: a session or
+    /// token made earlier with the made-up credential, while remote access was
+    /// on, must not survive the first chosen password.
     #[cfg(desktop)]
     #[test]
-    fn a_first_password_with_remote_access_off_does_not_revoke() {
+    fn a_first_password_with_remote_access_off_revokes_too() {
         for posture in [None, Some("off")] {
             let state = first_password_restart_request(posture);
             assert_eq!(state.not_before_unix_ms, None, "{posture:?}: {state:?}");
-            assert_eq!(state.revoke_sessions, None, "{posture:?}");
-            assert_eq!(state.revoke_reason, None, "{posture:?}");
+            assert_eq!(state.revoke_sessions, Some(true), "{posture:?}");
+            assert_eq!(state.revoke_reason.as_deref(), Some("password_change"), "{posture:?}");
         }
     }
 
     /// An install from before the password gate may have remote access on,
-    /// with a phone signed in with the revealed generated password. The first
+    /// with a phone signed in with the password the app generated. The first
     /// chosen password must sign that phone out.
     #[cfg(desktop)]
     #[test]
@@ -2563,6 +2555,28 @@ mod tests {
         let state = load_owner_password_request_state(&path, "owner-password stack-restart request")
             .expect("state");
         assert_eq!(state.completed_request_id, Some(9));
+    }
+
+    #[test]
+    fn the_password_window_leaves_out_the_sign_out_sentence_only_when_nothing_else_is_signed_in() {
+        assert_eq!(owner_password_window_page(Some("no")), "owner-password.html?others=0");
+        for said in [Some("yes"), Some("unknown"), Some("anything else"), None] {
+            assert_eq!(owner_password_window_page(said), "owner-password.html", "{said:?}");
+        }
+    }
+
+    #[test]
+    fn a_window_request_keeps_what_the_console_said_about_other_sign_ins() {
+        let state: OwnerPasswordRequestState = serde_json::from_str(
+            r#"{"requestId":4,"purpose":"initial_setup","otherSignIns":"no"}"#,
+        )
+        .expect("request");
+        assert_eq!(state.other_sign_ins.as_deref(), Some("no"));
+        let saved = serde_json::to_string(&state).expect("saved");
+        assert!(saved.contains(r#""otherSignIns":"no""#), "{saved}");
+        let older: OwnerPasswordRequestState =
+            serde_json::from_str(r#"{"requestId":3,"purpose":"initial_setup"}"#).expect("older");
+        assert_eq!(older.other_sign_ins, None);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
@@ -14,7 +15,7 @@ const stamp = "2026-12-07T10:00:00.000Z";
 
 function seedOwner(connections: readonly string[]) {
   initDb(":memory:");
-  const person = personScopeFromOwnerToken({});
+  const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
   const db = getDb();
   db.prepare("INSERT INTO connectors(connector_id,manifest) VALUES(?,?)").run("source", JSON.stringify({ streams: [{ name: "plain" }] }));
   for (const id of connections) {
@@ -98,7 +99,7 @@ const POSTGRES_URL = configuredPostgresTestUrl;
 test("Postgres: the count is capped, and concurrent lookups of one connection share one statement", { skip: POSTGRES_URL ? false : "PDPP_TEST_POSTGRES_URL unset" }, async () => {
   initDb(":memory:");
   await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL as string });
-  const person = personScopeFromOwnerToken({});
+  const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
   const sent: string[] = [];
   const pool = getPostgresPool();
   const originalQuery = pool.query.bind(pool);

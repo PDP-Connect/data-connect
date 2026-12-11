@@ -46,10 +46,16 @@ export interface ExplorerFeedEntry {
   blobAffordance?: ExplorerBlobAffordance | undefined;
   /** The account this record's connection is for, without the source's name in front; absent when there is none to show. */
   accountLabel?: string | undefined;
+  /** True when a search hit named no connection, so `connectionId` is only the one its connector type matched. */
+  connectionInferred?: true | undefined;
   /** True when this record's own key for a declared parent stream has a value (a message of a conversation). */
   belongsToParent?: boolean | undefined;
   /** Parent context projected by the owner feed from declared relations. */
   parentFacts?: { readonly recordKey: string; readonly stream: string; readonly title?: string } | undefined;
+  /** Declared body-backed list text, never values copied from ids or guessed count fields. */
+  declaredListTitle?: string | undefined;
+  declaredListEventAt?: string | undefined;
+  declaredListSender?: string | undefined;
   /** Exact wire instance, not a connector-type fallback. */
   timelineInstanceId?: string | undefined;
   /** True when the record's connection is one of the known connections, matched by its own instance id and not by source type. */

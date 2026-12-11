@@ -12,7 +12,7 @@
 // Mutation surface:
 //   - success -> { outcome:'success', status:204 }.
 //   - thrown error -> status via mapErrorStatus (not_found->404, forbidden->403,
-//     else 400); errorCode from err.code (default 'invalid_request'); errorMessage
+//     client_in_use->409, else 400); errorCode from err.code (default 'invalid_request'); errorMessage
 //     from err.message (default 'Client deletion rejected').
 
 import assert from "node:assert/strict";
@@ -69,6 +69,13 @@ test("executeAsDcrDelete: a forbidden error maps to 403", async () => {
   assert.ok(out.outcome === "failure");
   assert.equal(out.status, 403);
   assert.equal(out.errorCode, "forbidden");
+});
+
+test("executeAsDcrDelete: a client another person still uses maps to 409", async () => {
+  const out = await executeAsDcrDelete(inputFor("x"), throwingDeps("client_in_use", "in use"));
+  assert.ok(out.outcome === "failure");
+  assert.equal(out.status, 409);
+  assert.equal(out.errorCode, "client_in_use");
 });
 
 test("executeAsDcrDelete: an unmapped error code defaults to 400", async () => {

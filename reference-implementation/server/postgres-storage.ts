@@ -56,7 +56,9 @@ import {
 } from "./postgres-migration-ledger.ts";
 import {
   assertTestDatabase,
+  assertTestDatabaseMarker,
   claimAlreadyAdmittedTestDatabaseChildAttachment,
+  testDatabaseAdmissionRequired,
   testDatabaseGuardActive,
 } from "./postgres-test-database-guard.ts";
 import { requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
@@ -1059,6 +1061,14 @@ async function migratePostgresBrowserSurfaceLeaseLifecycleChecks(client: PoolCli
   }
 }
 
+/**
+ * Links made before they carried a client id keep none (see `migratePeopleOidcIdentityClient` in db.ts): each is proven
+ * by its person signing in through the service under the active client.
+ */
+async function migratePostgresPeopleOidcIdentityClient(client: PoolClient): Promise<void> {
+  await client.query("ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS client_id TEXT");
+}
+
 async function ensurePostgresBrowserSurfaceLeaseColumnsAndIndexes(
   scope: SystemScope,
   client: PoolClient
@@ -1843,6 +1853,12 @@ export async function initExistingPostgresRepairStorage(
   if (config?.backend !== "postgres") {
     throw new Error("existing PostgreSQL repair storage requires a PostgreSQL database URL");
   }
+  // A repair opens a populated database on purpose, so this checks the marker
+  // only, not that `records` is empty. It needs the same refusal as
+  // initPostgresStorage: a test or scratch caller must name a marked database.
+  if (testDatabaseAdmissionRequired()) {
+    await assertTestDatabaseMarker(config.databaseUrl);
+  }
   if (pool) {
     await closePostgresStorage();
   }
@@ -1921,10 +1937,13 @@ export async function initPostgresStorage(
   // where a test can be stopped before it writes into a real database. A test
   // lane must prove its target is a provisioned scratch database; an unmarked
   // database (production included) is refused loudly. Product/production boots
-  // do not set the test env vars and are untouched.
+  // do not set the test env vars, and the server's entry point declares itself
+  // (declareProductionServerProcess), so they are untouched. A caller that is
+  // neither a test lane nor a declared production or owner process -- a scratch
+  // or repro script -- is held to the same marker check.
   // See server/postgres-test-database-guard.ts for why this is a sentinel
   // rather than a production-URL blacklist.
-  if (testDatabaseGuardActive()) {
+  if (testDatabaseAdmissionRequired()) {
     if (testOnlyAlreadyAdmittedChildAttachment === undefined) {
       await assertTestDatabase(config.databaseUrl);
     } else {
@@ -2996,6 +3015,8 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = FALSE;
       ALTER TABLE oauth_authorization_codes
         ADD COLUMN IF NOT EXISTS package_id TEXT;
+      ALTER TABLE oauth_authorization_codes
+        ADD COLUMN IF NOT EXISTS issuer TEXT;
       ALTER TABLE oauth_refresh_tokens
         ADD COLUMN IF NOT EXISTS package_id TEXT;
       ALTER TABLE oauth_refresh_tokens
@@ -3129,6 +3150,11 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       );
       ALTER TABLE people ADD COLUMN IF NOT EXISTS paused_at BIGINT;
       ALTER TABLE people ADD COLUMN IF NOT EXISTS purged_at BIGINT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_on SMALLINT NOT NULL DEFAULT 0;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_revision BIGINT NOT NULL DEFAULT 0;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_notice_link_id TEXT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_device_hash TEXT;
+      ALTER TABLE people ADD COLUMN IF NOT EXISTS sign_in_help_origin TEXT;
 
       CREATE TABLE IF NOT EXISTS people_install_state (
         singleton SMALLINT PRIMARY KEY CHECK (singleton = 1),
@@ -3154,6 +3180,21 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash
         ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL;
 
+      CREATE TABLE IF NOT EXISTS people_sign_in_help_links (
+        link_id TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        helper_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        help_revision BIGINT NOT NULL,
+        issued_at BIGINT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        used_at BIGINT,
+        ended_at BIGINT,
+        ended_reason TEXT CHECK (ended_reason IS NULL OR ended_reason IN ('turned_off', 'replaced', 'access_ended', 'admin_role_removed', 'restored'))
+      );
+      CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_person ON people_sign_in_help_links(person_id);
+      CREATE INDEX IF NOT EXISTS idx_people_sign_in_help_links_helper ON people_sign_in_help_links(helper_id);
+
       CREATE TABLE IF NOT EXISTS people_oidc_config (
         slot TEXT PRIMARY KEY CHECK (slot IN ('draft', 'active')),
         revision TEXT NOT NULL,
@@ -3166,20 +3207,80 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         tested_session_id_hash TEXT,
         tested_until BIGINT,
         tested_name TEXT,
-        tested_contact TEXT
+        tested_contact TEXT,
+        tested_groups_json TEXT
       );
       ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_name TEXT;
       ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_contact TEXT;
+      ALTER TABLE people_oidc_config ADD COLUMN IF NOT EXISTS tested_groups_json TEXT;
 
       CREATE TABLE IF NOT EXISTS people_oidc_identities (
         issuer TEXT NOT NULL,
         oidc_subject TEXT NOT NULL,
         person_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
+        client_id TEXT,
         contact TEXT,
         PRIMARY KEY (issuer, oidc_subject),
         UNIQUE (issuer, person_id)
       );
       ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS contact TEXT;
+
+      -- Who can join through the sign-in service without an invitation (R26). One row; with none, only people invited join.
+-- Every time in these five tables is an ISO 8601 instant in UTC written from the server's clock.
+      -- The rule belongs to the service at issuer: under another address it reads as invite-only.
+      CREATE TABLE IF NOT EXISTS people_oidc_admission (
+        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+        issuer TEXT NOT NULL,
+        rule TEXT NOT NULL CHECK (rule IN ('invite', 'groups', 'anyone')),
+        groups_json TEXT NOT NULL DEFAULT '[]',
+        groups_claim TEXT NOT NULL DEFAULT 'groups',
+        updated_at TEXT NOT NULL
+      );
+
+      -- The groups the service sent at a person's last sign-in through it, replaced at each one (capped when read),
+      -- with the registration (address and client) that read them.
+      CREATE TABLE IF NOT EXISTS people_oidc_last_groups (
+        person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
+        issuer TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        oidc_subject TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        groups_json TEXT NOT NULL,
+        seen_at TEXT NOT NULL
+      );
+
+      -- People who joined through the rule rather than an invitation. noticed_at: when an admin first opened People after.
+      CREATE TABLE IF NOT EXISTS people_oidc_rule_joins (
+        person_id TEXT PRIMARY KEY REFERENCES people(person_id) ON DELETE CASCADE,
+        joined_at TEXT NOT NULL,
+        noticed_at TEXT,
+        groups_json TEXT,
+        oidc_subject TEXT NOT NULL,
+        revision TEXT NOT NULL,
+        service TEXT NOT NULL
+      );
+
+      -- The service identities of removed people: the rule never lets them back in. "Allow again", or an invitation they
+      -- accept, clears the row.
+      CREATE TABLE IF NOT EXISTS people_oidc_not_let_back (
+        issuer TEXT NOT NULL,
+        oidc_subject TEXT NOT NULL,
+        name TEXT NOT NULL,
+        removed_at TEXT NOT NULL,
+        PRIMARY KEY (issuer, oidc_subject)
+      );
+
+      -- Recent sign-ins through the service that were not let in: 7 days and 20 rows at most. who is a hash of the
+      -- service's address and the person's ID there, so one person trying again is one row; issuer is that
+      -- address, and only the active service's rows are shown.
+      CREATE TABLE IF NOT EXISTS people_oidc_turned_away (
+        who TEXT PRIMARY KEY,
+        issuer TEXT NOT NULL,
+        name TEXT,
+        reason TEXT NOT NULL CHECK (reason IN ('not_invited', 'not_in_group', 'no_groups', 'groups_unreadable', 'not_let_back')),
+        rule_groups_json TEXT NOT NULL DEFAULT '[]',
+        at TEXT NOT NULL
+      );
 
       -- Existing names: the install owner's placeholder is the default (the person the install was adopted with,
       -- or before adoption its earliest person, while still called "Admin"). A person with no password of their
@@ -4693,6 +4794,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
     await migratePostgresBrowserSurfaceLeaseLifecycleChecks(client);
     await migratePostgresBrowserSurfaceLeasePriority(scope, client);
     await migratePostgresRecordRejectionBytePayload(scope, client);
+    await migratePostgresPeopleOidcIdentityClient(client);
     await migratePostgresConfigRevisionRejectedStatus(client);
     await migratePostgresRetainedSizeRejectionColumns(scope, client);
     await migratePostgresRetainedSizeStoredFigureColumns(client);

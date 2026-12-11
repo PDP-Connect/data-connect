@@ -43,8 +43,12 @@ export interface PrivateKeyJwtClientMetadata {
 
 const jwksCache = new Map<string, CachedJwkSet>();
 
-function invalidClient(): Error & { code: string } {
-  return Object.assign(new Error("Client authentication failed"), { code: "invalid_client" });
+/**
+ * `reason` is for the server log only: the response says just "Client authentication failed", but an
+ * operator needs to tell a wrong audience from a bad signature from an unreachable key set.
+ */
+function invalidClient(reason = "key_set_unusable"): Error & { code: string; reason: string } {
+  return Object.assign(new Error("Client authentication failed"), { code: "invalid_client", reason });
 }
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -269,17 +273,28 @@ function assertionSignatureIsValid(
   }
 }
 
-function claimsAreValid(claims: JsonRecord, clientId: string, tokenEndpoint: string, nowSeconds: number): boolean {
-  const audienceMatches =
-    claims.aud === tokenEndpoint || (Array.isArray(claims.aud) && claims.aud.includes(tokenEndpoint));
-  if (claims.iss !== clientId || claims.sub !== clientId || !audienceMatches || typeof claims.exp !== "number") {
-    return false;
+/** The first thing wrong with the assertion's claims, or null when they are sound. */
+function claimsProblem(
+  claims: JsonRecord,
+  clientId: string,
+  audiences: readonly string[],
+  nowSeconds: number
+): string | null {
+  if (claims.iss !== clientId || claims.sub !== clientId) {
+    return "issuer_or_subject_mismatch";
   }
-  if (!Number.isFinite(claims.exp) || claims.exp <= nowSeconds - CLOCK_SKEW_SECONDS) {
-    return false;
+  const named = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!named.some((audience) => typeof audience === "string" && audiences.includes(audience))) {
+    return "audience_mismatch";
+  }
+  if (typeof claims.exp !== "number" || !Number.isFinite(claims.exp)) {
+    return "expiry_missing";
+  }
+  if (claims.exp <= nowSeconds - CLOCK_SKEW_SECONDS) {
+    return "expired";
   }
   if (claims.exp > nowSeconds + ASSERTION_MAX_AGE_SECONDS + CLOCK_SKEW_SECONDS) {
-    return false;
+    return "lifetime_too_long";
   }
   if (claims.iat !== undefined) {
     if (
@@ -289,36 +304,37 @@ function claimsAreValid(claims: JsonRecord, clientId: string, tokenEndpoint: str
       claims.iat < nowSeconds - ASSERTION_MAX_AGE_SECONDS - CLOCK_SKEW_SECONDS ||
       claims.exp <= claims.iat
     ) {
-      return false;
+      return "issued_at_out_of_range";
     }
   }
-  return (
+  const notBeforeOk =
     claims.nbf === undefined ||
-    (typeof claims.nbf === "number" && Number.isFinite(claims.nbf) && claims.nbf <= nowSeconds + CLOCK_SKEW_SECONDS)
-  );
+    (typeof claims.nbf === "number" && Number.isFinite(claims.nbf) && claims.nbf <= nowSeconds + CLOCK_SKEW_SECONDS);
+  return notBeforeOk ? null : "not_yet_valid";
 }
 
 export async function verifyPrivateKeyJwtClientAssertion({
   assertion,
   clientId,
   metadata,
-  tokenEndpoint,
+  audiences,
   dependencies = {},
   nowSeconds = Math.floor(Date.now() / 1000),
 }: {
   assertion: unknown;
   clientId: string;
   metadata: PrivateKeyJwtClientMetadata;
-  tokenEndpoint: string;
+  /** The addresses the assertion may name as its audience: this server's token endpoint or issuer. */
+  audiences: readonly string[];
   dependencies?: CimdFetchDependencies;
   nowSeconds?: number;
 }): Promise<void> {
   if (metadata.token_endpoint_auth_signing_alg !== undefined && metadata.token_endpoint_auth_signing_alg !== "RS256") {
-    throw invalidClient();
+    throw invalidClient("unsupported_signing_alg");
   }
   const parts = splitAssertion(assertion);
   if (!parts) {
-    throw invalidClient();
+    throw invalidClient("malformed_assertion");
   }
   const [encodedHeader, encodedClaims, encodedSignature] = parts;
   const header = decodeJwtSegment(encodedHeader);
@@ -330,10 +346,13 @@ export async function verifyPrivateKeyJwtClientAssertion({
     (header.typ !== undefined && header.typ !== "JWT") ||
     (header.b64 !== undefined && header.b64 !== true) ||
     (header.crit !== undefined && (!Array.isArray(header.crit) || header.crit.length > 0)) ||
-    (header.kid !== undefined && typeof header.kid !== "string") ||
-    !claimsAreValid(claims, clientId, tokenEndpoint, nowSeconds)
+    (header.kid !== undefined && typeof header.kid !== "string")
   ) {
-    throw invalidClient();
+    throw invalidClient("unsupported_header");
+  }
+  const problem = claimsProblem(claims, clientId, audiences, nowSeconds);
+  if (problem) {
+    throw invalidClient(problem);
   }
 
   const signingInput = `${encodedHeader}.${encodedClaims}`;
@@ -347,5 +366,5 @@ export async function verifyPrivateKeyJwtClientAssertion({
       return;
     }
   }
-  throw invalidClient();
+  throw invalidClient("signature_mismatch");
 }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { formatConnectorNameForDisplay } from "@pdpp/display";
+import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import type { ConnectorIconLike } from "@pdpp/brand-react";
 import type { ConnectorDefinition } from "../../lib/connector-definition.ts";
 import type { ConnectorCatalogEntry } from "../../lib/connection-catalog.ts";
@@ -11,7 +12,8 @@ import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookup
 import { browserBoundWithStoredCredentials, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
 import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
-import { addSourceBlockCopy, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, keyCopy, savedSignInCopy, type SetupLink } from "./connect-copy.ts";
+import { addSourceBlockCopy, addWayWords, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /** How a data source connects, from what its connector declares. The list is one A to Z list; only "computer" has its own block. */
 export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer";
@@ -206,7 +208,7 @@ const SETUP_METHOD: Readonly<Record<Exclude<SetupGroup, "key">, string | null>> 
 function setupMethod(entry: ConnectorCatalogEntry): string | null {
   const group = setupGroup(entry);
   // A way whose declared kind is a key says so, even when it also asks for something else (an account id).
-  if (group === "key") return entry.declaresKey ? keyCopy.picker : savedSignInCopy.picker;
+  if (group === "key") return addWayWords(entry.declaresKey === true);
   return SETUP_METHOD[group];
 }
 
@@ -250,7 +252,7 @@ export function existingSourceHref(connectorKey: string, connectionId: string): 
 
 /** Names in A to Z order, ignoring case and reading numbers as numbers ("Library 2" before "Library 10"). */
 function compareByName(a: { displayName: string }, b: { displayName: string }): number {
-  return a.displayName.localeCompare(b.displayName, "en", { numeric: true, sensitivity: "base" });
+  return compareNames(a.displayName, b.displayName);
 }
 
 /** One alias choice for the list and every route that opens a service. */
@@ -345,7 +347,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       accountCount,
       action: action ?? null,
       block,
-      catalogLabel: entry.displayName.trim() || entry.connectorKey,
+      catalogLabel: dataSourceServiceName({ display_name: entry.displayName }, entry.connectorKey),
       connectorKey: entry.connectorKey,
       definition: entry.definition,
       displayName,
@@ -422,14 +424,14 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
 }
 
 export const ADD_SOURCE_COPY = {
-  accountsUnavailable: "Couldn't check your existing accounts.",
+  accountsUnavailable: "Couldn’t check your existing accounts.",
   backToSources: { href: "/data-sources", label: "Back to Data sources" },
   addAnother: "Add another account",
   clearSearch: "Clear search",
   empty: "No data sources can be added yet.",
   heading: "Add a data source",
   lead: "Choose where to copy data from.",
-  loadFailed: "Couldn't load the list of data sources.",
+  loadFailed: "Couldn’t load the list of data sources.",
   catalogUnreachable: "DataConnect needs the internet to add a data source. Check your connection, then try again.",
   catalogBusy: "DataConnect is already checking the list of data sources.",
   catalogLoading: "Checking what can be installed…",

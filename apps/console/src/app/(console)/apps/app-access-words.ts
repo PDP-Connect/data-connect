@@ -3,7 +3,7 @@
 
 import { approvalHeadlineName, approvalIdentity, connectedAppIdentity } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
-import { personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
+import { dayAtTime, personDate, personDay, personOffsetAt, personTime, type PersonClock } from "../history/day-cut.ts";
 import type { PendingApprovalClient } from "../lib/ref-client.ts";
 import { sourceRecordLabel } from "../lib/source-record-label.ts";
 import type { AppAccess } from "./app-access.ts";
@@ -83,8 +83,21 @@ export function appReadableSourceCount(count: number): string {
   return countWords(count, { one: "data source", other: "data sources" }, "en-US");
 }
 
-export function appHomeReadingLine(scope: string, lastRead: string | null): string {
-  return `${scope} · ${lastRead ? `read ${lastRead}` : "Has not read anything yet"}`;
+/**
+ * What an app row and the Home line say about an app that asked what it can read and has read no records. "Read" keeps
+ * meaning records, so this is its own sentence, and the app is not called one that never read.
+ */
+export function appLookedPhrase(when: string, startsLine = true): string {
+  return afterDot(`Looked at what it can read ${when} · no records read yet`, startsLine);
+}
+
+/** A phrase that starts a row starts with a capital; one that follows a middle dot continues the line, so it does not. */
+export function afterDot(phrase: string, startsLine: boolean): string {
+  return startsLine ? phrase : `${phrase.charAt(0).toLowerCase()}${phrase.slice(1)}`;
+}
+
+export function appHomeReadingLine(scope: string, lastRead: string | null, lastLooked: string | null = null): string {
+  return `${scope} · ${lastRead ? `read ${lastRead}` : lastLooked ? appLookedPhrase(lastLooked, false) : afterDot("Has not read anything yet", false)}`;
 }
 
 /**
@@ -97,7 +110,7 @@ export function appAccessEndLine(expiresAt: string | null, clock: PersonClock, l
   const endOffset = personOffsetAt(expiresAt, clock);
   const nowOffset = personOffsetAt(now, clock);
   const date = personDay(expiresAt, endOffset) === personDay(now, nowOffset) ? "today" : personDate(expiresAt, endOffset, language, now);
-  return `Ends ${date} at ${personTime(expiresAt, clock.timeZone ?? endOffset, language)}`;
+  return `Ends ${dayAtTime(date, personTime(expiresAt, clock.timeZone ?? endOffset, language))}`;
 }
 
 /** First live data-source permission that will stop, however far away: the Apps list says it on every reading app. */

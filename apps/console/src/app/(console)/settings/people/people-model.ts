@@ -2,18 +2,25 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { COUNT_LANGUAGE, countWords, joinList } from "@pdpp/display/plain-words";
-import { formatStorageBytes } from "@pdpp/operator-ui/lib/storage-footprint";
 import { z } from "zod";
 
 export const PEOPLE_PATH = "/settings/people";
 export const BEFORE_INVITE_PATH = "/settings/people/before-invite";
 /** Opens the invitation dialog over the roster once the first-invite check has passed. */
 export const INVITE_DIALOG_PATH = `${PEOPLE_PATH}?invite=1`;
+export const STORAGE_PATH = "/settings/storage";
 
 const person = z.object({
   id: z.string().min(1),
   current: z.boolean(),
   canRestore: z.boolean(),
+  cantRestoreReason: z.literal("no_way_in").optional(),
+  /** The scheduled deletion instant, in epoch seconds, only on a removed person’s management row. */
+  deletesAt: z.number().int().nonnegative().optional(),
+  /** The server's restore deadline decision; not a claim that these data have been deleted. */
+  restoreDeadlinePassed: z.boolean().optional(),
+  /** The person turned on admin help, has their own password and is active (people-sign-in-help.ts on the server). */
+  canHelpSignIn: z.boolean(),
   name: z.string(),
   signInName: z.string().nullable(),
   signInContact: z.string().nullable(),
@@ -21,6 +28,12 @@ const person = z.object({
   role: z.enum(["admin", "person"]),
   state: z.enum(["active", "paused", "being removed"]),
   storageBytes: z.number().nonnegative().nullable(),
+  /** R26: the service this person signs in through now; the service they joined through by the rule, by the name it had then, and when; whether they have left its groups. */
+  signInService: z.string().nullable().optional(),
+  joinedThroughService: z.object({ service: z.string(), at: z.string() }).nullable().optional(),
+  noLongerIn: z.object({ groups: z.array(z.string()), since: z.string() }).nullable().optional(),
+  /** A password of their own, and their link to the active sign-in service: proven by a sign-in through it, or waiting. */
+  signInWays: z.object({ password: z.boolean(), service: z.enum(["proven", "waiting"]).nullable() }).optional(),
 });
 
 const invitation = z.object({
@@ -32,6 +45,8 @@ const invitation = z.object({
 export const peopleRoster = z.object({
   people: z.array(person),
   invites: z.array(invitation),
+  /** The sign-in service set up here, by name; null when a password is the only way in. */
+  activeSignInService: z.string().nullable().optional(),
 });
 
 export type PeopleRosterModel = z.infer<typeof peopleRoster> & { now: number };
@@ -61,18 +76,21 @@ export function rosterOrder(people: readonly RosterPerson[]): RosterPerson[] {
     .map(({ person }) => person);
 }
 
-const MEGABYTE = 1_000_000;
+/** The method line on a person's row; one source for People and the server's tests (sign-in-service-words.ts). */
+export { signInWay } from "pdpp-reference-implementation/sign-in-service-words";
 
-/** Space in the words a person uses, never bytes. */
-export function spaceWords(bytes: number): string {
-  if (bytes <= 0) {
-    return "No data yet";
-  }
-  if (bytes < MEGABYTE) {
-    return "Under 1 MB";
-  }
-  return formatStorageBytes(bytes);
-}
+/**
+ * Storage reads the admin's People list: the server's total and each person's, nothing finer. With sign-in off the
+ * list is the open administrator's own row, and the server's total (everyone's data) is not sent.
+ */
+export const peopleStorage = z.object({
+  serverStorageBytes: z.number().nonnegative().nullable().optional(),
+  countedWithoutPerson: z.boolean().optional(),
+  uncountedWithoutSource: z.boolean().optional(),
+  people: z.array(person.pick({ id: true, name: true, storageBytes: true })),
+});
+
+export type PeopleStorageModel = z.infer<typeof peopleStorage>;
 
 export type PeopleChange = "make-admin" | "remove-admin" | "pause" | "remove" | "restore";
 export type PeopleActionResult = { ok: true } | { ok: false; message: string };
@@ -177,6 +195,18 @@ export type CheckFirstInviteResult =
   | ({ ok: true } & z.infer<typeof firstInviteOutcome>)
   /** `changed`: another page changed the names since this one checked them; these are what the server holds now. */
   | { ok: false; message: string; changed?: { displayName: string; signInName: string } };
+export const signInHelpLink = z.object({
+  link: z.url(),
+  expiresAt: z.number().int().nonnegative(),
+  /** The link is on the address the person's browser used: it is passed on as made. */
+  onPersonsAddress: z.boolean(),
+});
+/** `addressGone`: no link was made, because the person's address is gone; the dialog says so with their name. */
+export type HelpSignInResult =
+  | ({ ok: true } & z.infer<typeof signInHelpLink>)
+  | { ok: false; message: string }
+  | { ok: false; addressGone: true };
+
 export type CreateInvitationResult =
   | ({ ok: true } & z.infer<typeof createdInvitation>)
   /**

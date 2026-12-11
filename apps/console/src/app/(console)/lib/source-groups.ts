@@ -20,6 +20,7 @@
 import { formatConnectorNameForDisplay } from "@pdpp/display";
 import { isRevokedConnection } from "./records-list-classification.ts";
 import type { ConnectorOverview } from "./rs-client.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 export interface SourceGroup {
   /** A connection route id to deep-link to for repair when attention is needed. */
@@ -82,7 +83,7 @@ function foldGroup(group: SourceGroup, overview: ConnectorOverview): void {
 /** Attention-needed sources first, then alphabetical by display name. */
 function compareGroups(a: SourceGroup, b: SourceGroup): number {
   const attentionRank = (b.needsAttentionCount > 0 ? 1 : 0) - (a.needsAttentionCount > 0 ? 1 : 0);
-  return attentionRank === 0 ? a.displayName.localeCompare(b.displayName) : attentionRank;
+  return attentionRank === 0 ? compareNames(a.displayName, b.displayName) : attentionRank;
 }
 
 /**

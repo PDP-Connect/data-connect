@@ -479,10 +479,14 @@ const EXPECTED_AFTER_BACKFILL: readonly (readonly [string, string, string | null
 // Candidates: terminal, NULL actor_type, run_id set. run-running and run-already-set are not.
 const FILLABLE = 6;
 
-async function assertBackfilled(backend: Backend, message: string): Promise<void> {
+async function assertBackfilled(
+  backend: Backend,
+  message: string,
+  overrides: Readonly<Record<string, string | null>> = {}
+): Promise<void> {
   for (const [runId, instance, expected] of EXPECTED_AFTER_BACKFILL) {
     // biome-ignore lint/performance/noAwaitInLoops: a handful of rows, read in order for a readable failure.
-    assert.equal(await actorTypeOf(backend, runId, instance), expected, `${message}: ${instance}/${runId}`);
+    assert.equal(await actorTypeOf(backend, runId, instance), runId in overrides ? overrides[runId] : expected, `${message}: ${instance}/${runId}`);
   }
 }
 
@@ -672,7 +676,8 @@ test("backfill: server boot fills historical rows before startup completes", asy
     });
     try {
       await server.startupRunHistoryBackfillDone;
-      await assertBackfilled("sqlite", "after boot");
+      // Boot also abandons a run left "running" (no live writer remains), and records it as the runtime's.
+      await assertBackfilled("sqlite", "after boot", { "run-running": "runtime" });
     } finally {
       await closeTestServer(server);
       closeDb();

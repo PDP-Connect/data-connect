@@ -118,12 +118,12 @@ test("the right password shows the code, clears the field and keeps the password
 })
 
 test("a wrong password shows the sentence, clears the field and shows no code", async () => {
-  const exportKit = async (): Promise<Result> => ({ ok: false, reason: "wrong", message: "That password isn't right." })
+  const exportKit = async (): Promise<Result> => ({ ok: false, reason: "wrong", message: "That password isn’t right." })
   await mountSetting({ exportKit }, async ({ container, press, type, submit }) => {
     await press("Show recovery code")
     await type(PASSWORD)
     await submit()
-    assert.match(container.textContent ?? "", /That password isn't right\./)
+    assert.match(container.textContent ?? "", /That password isn’t right\./)
     assert.equal((container.querySelector("input") as HTMLInputElement | null)?.value, "")
     assert.doesNotMatch(container.innerHTML, new RegExp(PASSWORD, "u"))
     assert.equal(container.querySelector("pre"), null)
@@ -142,15 +142,15 @@ test("no password set says to choose one and links to sign-in settings", async (
   })
 })
 
-test("a password DataConnect made adds the pointer to Password and sign-in", async () => {
+test("a desktop password adds the pointer to My sign-in", async () => {
   await mountSetting({ passwordSource: "desktop" }, async ({ container, press }) => {
     await press("Show recovery code")
-    assert.match(container.textContent ?? "", /You can see your password under Password and sign-in\./)
+    assert.match(container.textContent ?? "", /You can change your password under My sign-in\./)
     assert.ok(container.querySelector('a[href="/settings/password-and-sign-in"]'))
   })
   await mountSetting({ passwordSource: "app" }, async ({ container, press }) => {
     await press("Show recovery code")
-    assert.doesNotMatch(container.textContent ?? "", /You can see your password under/)
+    assert.doesNotMatch(container.textContent ?? "", /You can change your password under/)
   })
 })
 
@@ -167,7 +167,7 @@ test("an unknown failure keeps its raw text out of the page body", async () => {
 
 for (const [state, expected] of [
   ["asking", /Enter your password to show your recovery code/],
-  ["wrong", /That password isn't right\./],
+  ["wrong", /That password isn’t right\./],
   ["no-password", /Choose a password first\./],
   ["shown", /0200-0000-036B-6579-E5EA/],
 ] as const) {

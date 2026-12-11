@@ -5,7 +5,7 @@ import { APP_TECHNICAL_DETAILS_INTRO } from "../app-action-words.ts";
 import { readServerData } from "../../lib/server-read.ts";
 import { StateMark } from "../../components/state-mark.tsx";
 import { FilterLine } from "../../components/filter-line.tsx";
-import { IcTimestamp } from "@pdpp/brand-react";
+import { Caption, IcTimestamp } from "@pdpp/brand-react";
 import { grantRowLabel } from "@pdpp/display";
 import { PeekEmpty, PeekPane, PeekTimeline, pivotsFromEnvelope } from "@pdpp/operator-ui/components/peek";
 import { DataList, StatusBadge } from "@pdpp/operator-ui/components/primitives";
@@ -15,7 +15,7 @@ import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import Link from "next/link";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { DeveloperModeRequestLink } from ".././developer-mode-gate.tsx";
+import { DeveloperModePackagesLink, DeveloperModeRequestLink } from ".././developer-mode-gate.tsx";
 import { ServerUnreachable } from "../../components/shell.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { type GrantSummary, getGrantTimeline, type ListResponse, listGrants } from "../../lib/ref-client.ts";
@@ -122,9 +122,7 @@ export default async function GrantsPage({ searchParams }: { searchParams: Promi
         {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
             <div className="mt-5 border-t border-border pt-3">
         <div className="flex flex-wrap items-center gap-4 border-b border-border py-2">
-          <Link className="rr-g-text-body text-primary underline-offset-2 hover:underline" href="/apps/grant-packages">
-            Packages
-          </Link>
+          <DeveloperModePackagesLink />
           <DeveloperModeRequestLink />
         </div>
         <FilterLine
@@ -262,19 +260,19 @@ function GrantRow({
           <span className="truncate font-medium text-foreground">{label}</span>
           <StatusBadge status={grant.status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
           {clientCaptionText ? (
-            <span
-              className="pdpp-caption max-w-[20ch] truncate text-muted-foreground"
+            <Caption
+              className="max-w-[20ch] truncate text-muted-foreground"
               title={grant.client_id ?? undefined}
             >
               {clientCaptionText}
-            </span>
+            </Caption>
           ) : null}
         </div>
-        <span className="pdpp-caption shrink-0 text-muted-foreground tabular-nums">
+        <Caption className="shrink-0 text-muted-foreground tabular-nums">
           <IcTimestamp value={grant.last_at} />
-        </span>
+        </Caption>
       </div>
-      <div className="pdpp-caption mt-0.5 flex flex-wrap items-center gap-x-2 text-muted-foreground">
+      <Caption as="div" className="mt-0.5 flex flex-wrap items-center gap-x-2 text-muted-foreground">
         <code className="max-w-[32ch] truncate font-mono" title={grant.grant_id}>
           {grant.grant_id}
         </code>
@@ -286,7 +284,7 @@ function GrantRow({
             <span>data source {sourceName}</span>
           </>
         ) : null}
-      </div>
+      </Caption>
     </>
   );
 
@@ -304,14 +302,14 @@ function GrantRow({
         {rowContent}
       </Link>
       {packageHref ? (
-        <div className="pdpp-caption mt-1">
+        <Caption as="div" className="mt-1">
           <Link
             className="rounded border border-border px-2 py-0.5 text-muted-foreground hover:bg-muted/60"
             href={packageHref}
           >
             package {grant.grant_package_id} →
           </Link>
-        </div>
+        </Caption>
       ) : null}
     </div>
   );

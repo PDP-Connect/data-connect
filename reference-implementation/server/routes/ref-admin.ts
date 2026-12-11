@@ -154,6 +154,18 @@ function buildClientMetadataUrl(baseUrl: string, documentId: string): string {
   return `${baseUrl.replace(TRAILING_SLASHES_PATTERN, "")}/oauth/client-metadata/${encodeURIComponent(documentId)}`;
 }
 
+// How deleting a hosted client document answers when it cannot go ahead.
+const CIMD_DELETE_REFUSAL_STATUS: Readonly<Record<string, number>> = { client_in_use: 409, not_found: 404 };
+
+function cimdDeleteRefusal(err: unknown): { code: string; message: string; status: number } | null {
+  if (!(err instanceof Error)) {
+    return null;
+  }
+  const code = (err as { code?: string }).code ?? "";
+  const status: number | undefined = CIMD_DELETE_REFUSAL_STATUS[code];
+  return status === undefined ? null : { code, message: err.message, status };
+}
+
 function asBodyObject(body: unknown): Record<string, unknown> {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
 }
@@ -649,9 +661,9 @@ export function mountRefCimdClientDocuments(app: AppLike, ctx: MountRefAdminCont
           object: "cimd_client_metadata_document_deletion",
         });
       } catch (err) {
-        // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
-        if ((err as { code?: unknown })?.code === "not_found") {
-          ctx.pdppError(res, 404, "not_found", err instanceof Error ? err.message : "CIMD document not found");
+        const refusal = cimdDeleteRefusal(err);
+        if (refusal) {
+          ctx.pdppError(res, refusal.status, refusal.code, refusal.message);
           return;
         }
         ctx.handleError(res, err);

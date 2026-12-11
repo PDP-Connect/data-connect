@@ -166,8 +166,6 @@ const REGEXP_122 = /connector_id must be a single non-empty string/;
 const REGEXP_123 = /Unknown connector: missing_spotify_connector/;
 const REGEXP_124 = /Unknown connector: missing_spotify_connector/;
 const REGEXP_125 = /Unknown connector: missing_spotify_connector/;
-const REGEXP_126 = /Unknown grant: grant_missing_for_state/;
-const REGEXP_127 = /Unknown grant: grant_missing_for_state/;
 const REGEXP_128 = /Grant is malformed or no longer valid/;
 const REGEXP_129 = /Grant is malformed or no longer valid/;
 const REGEXP_130 = /Grant is malformed or no longer valid/;
@@ -6462,9 +6460,8 @@ test("PDPP reference implementation integration", async (t) => {
           `${rsUrl}/v1/state/${encodeURIComponent(spotifyManifest.connector_id)}?grant_id=${encodeURIComponent(unknownGrantId)}`,
           { headers: { Authorization: `Bearer ${ownerToken}` } }
         );
-        assert.equal(unknownGrantGetResp.status, 404);
-        assert.equal(unknownGrantGetResp.body.error.code, "not_found");
-        assert.match(unknownGrantGetResp.body.error.message, REGEXP_126);
+        assert.equal(unknownGrantGetResp.status, 403);
+        assert.equal(unknownGrantGetResp.body.error.code, "permission_error");
 
         const unknownGrantPutResp = await fetchJson(
           `${rsUrl}/v1/state/${encodeURIComponent(spotifyManifest.connector_id)}?grant_id=${encodeURIComponent(unknownGrantId)}`,
@@ -6477,9 +6474,8 @@ test("PDPP reference implementation integration", async (t) => {
             method: "PUT",
           }
         );
-        assert.equal(unknownGrantPutResp.status, 404);
-        assert.equal(unknownGrantPutResp.body.error.code, "not_found");
-        assert.match(unknownGrantPutResp.body.error.message, REGEXP_127);
+        assert.equal(unknownGrantPutResp.status, 403);
+        assert.equal(unknownGrantPutResp.body.error.code, "permission_error");
 
         const mismatchedGrantGetResp = await fetchJson(
           `${rsUrl}/v1/state/${encodeURIComponent(githubManifest.connector_id)}?grant_id=${encodeURIComponent(approved.grant.grant_id)}`,

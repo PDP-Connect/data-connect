@@ -114,9 +114,25 @@ function selectOwnerBearerSql(consoleSession = false, requireConsoleOwnerSession
         ORDER BY julianday(t.created_at) DESC`;
 }
 
+/**
+ * A link made before links carried a client has none. The service has just signed this person in under the active
+ * client, and the subject it proved is the one on the link, so the link is that client's: say so, in the write that makes
+ * the session. It touches only a link that still has no client, still belongs to this person and still names the
+ * subject the service proved. Should the active client have changed meanwhile, the subquery finds none and the link
+ * keeps none.
+ */
+function provenLinkStamp([revision, issuer, oidcSubject, personSubject]: string[]): string {
+  return `UPDATE people_oidc_identities SET client_id = (
+      SELECT c.client_id FROM people_oidc_config c
+      WHERE c.slot = 'active' AND c.revision = ${revision} AND c.issuer = people_oidc_identities.issuer
+    )
+    WHERE issuer = ${issuer} AND oidc_subject = ${oidcSubject} AND client_id IS NULL
+      AND person_id = (SELECT p.person_id FROM people p WHERE p.subject_id = ${personSubject})`;
+}
+
 function providerLinkQuery([revision, issuer, oidcSubject, personSubject]: string[]): string {
   return `SELECT 1 FROM people_oidc_config c
-    JOIN people_oidc_identities i ON i.issuer = c.issuer
+    JOIN people_oidc_identities i ON i.issuer = c.issuer AND i.client_id = c.client_id
     JOIN people p ON p.person_id = i.person_id
     WHERE c.slot = 'active' AND c.revision = ${revision} AND i.issuer = ${issuer}
       AND i.oidc_subject = ${oidcSubject} AND p.subject_id = ${personSubject}`;
@@ -151,6 +167,9 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
           const person = await client.query(`SELECT 1 FROM people WHERE subject_id = $1 AND ${activePersonWhere()} FOR NO KEY UPDATE`, [record.sub]);
           if (person.rows.length === 0) return false;
           if (providerProof) {
+            await client.query(provenLinkStamp(["$1", "$2", "$3", "$4"]), [
+              providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
+            ]);
             const link = await client.query(providerLinkQuery(["$1", "$2", "$3", "$4"]), [
               providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
             ]);
@@ -180,6 +199,11 @@ function createDatabaseOwnerSessionStore(): OwnerSessionStore {
       return getDb()
         .transaction(() => {
           if (!getDb().prepare(`SELECT 1 AS found FROM people WHERE subject_id = ? AND ${activePersonWhere()}`).get(record.sub)) return false;
+          if (providerProof) {
+            getDb().prepare(provenLinkStamp(["?", "?", "?", "?"])).run(
+              providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
+            );
+          }
           if (providerProof && !getDb().prepare(providerLinkQuery(["?", "?", "?", "?"])).get(
             providerProof.revision, providerProof.issuer, providerProof.subject, record.sub,
           )) return false;

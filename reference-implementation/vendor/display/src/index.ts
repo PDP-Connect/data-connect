@@ -37,7 +37,10 @@ export {
   approvalConfirmFirst,
   approvalZoneChanged,
   approvalNeedsConfirmation,
+  approvalNotCompleted,
   approvalCopies,
+  approvalHeldDataDisclosure,
+  approvalHeldDataLabel,
   approvalDuration,
   approvalDurationChoiceLabels,
   approvalDurationWords,
@@ -45,12 +48,16 @@ export {
   approvalHeadlineName,
   approvalSentenceName,
   approvalLabels,
+  approvalPageChanged,
   approvalPickerNeedsSource,
   approvalHostedSingleUseLabel,
   HOSTED_SINGLE_USE_TTL_MS,
   approvalPickerNote,
   approvalPurpose,
   approvalRetention,
+  approvalPlace,
+  approvalServerPlace,
+  unreadableReturnPlace,
   approvalIdentity,
   approvalNameVouched,
   appConnectionsLine,
@@ -75,6 +82,7 @@ export {
   recordIdentifierDisclosure,
   unverifiedAppWarning,
 } from "./identity/approval-words.ts";
+export { isThisDeviceHost } from "./identity/this-device-host.ts";
 export {
   APPROVAL_REVIEW_SOURCE_SEARCH_FROM,
   APPROVAL_SOURCE_SEARCH_FROM,
@@ -102,6 +110,7 @@ export {
   isFallbackConnectionLabel,
 } from "./identity/connector-display.ts";
 export { isApprovalOfferedKind } from "./identity/approval-offer.ts";
+export { senderLabel } from "./identity/sender-label.ts";
 export type { StreamManifestEntry } from "./identity/stream-display.ts";
 export { streamDisplayDetail, streamDisplayLabel, streamSingularLabel } from "./identity/stream-display.ts";
 export type {

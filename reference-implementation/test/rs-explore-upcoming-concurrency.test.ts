@@ -12,6 +12,7 @@
  *   3. Operates safely under both SQLite and PostgreSQL.
  */
 
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExploreTimelinePartition, UpcomingFetchInput } from "../operations/rs-explore-timeline/index.ts";
@@ -33,7 +34,7 @@ import { __setFirstCopyClockForTest } from "../server/storage-utils.ts";
 __setFirstCopyClockForTest((emittedAt) => emittedAt);
 
 // The install's one owner: what the explore reads see on an install with one person.
-const INSTALL_OWNER = personScopeFromOwnerToken({});
+const INSTALL_OWNER = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const SUFFIX = `${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
@@ -147,6 +148,8 @@ test("sqliteFetchUpcoming & postgresFetchUpcoming: output is bit-identical and d
       computeTotal: true,
       limit: 50,
       nowCeiling: PINNED_NOW,
+      // Pinned as the operation pins it: whether PostgreSQL's placement index is valid depends on the database's age.
+      placementMode: "placed",
       partitions: PARTITIONS,
       snapshotSeq: 999_999,
     };
@@ -163,12 +166,12 @@ test("sqliteFetchUpcoming & postgresFetchUpcoming: output is bit-identical and d
       const pgDeps = buildPostgresExploreTimelineDeps(INSTALL_OWNER);
       assert.ok(pgDeps.fetchUpcoming);
 
-      // Seed Postgres with identical records
+      // Seed Postgres with identical records: no declared event time, so each is placed by when it was first copied.
       for (const [i, p] of PARTITIONS.entries()) {
         // biome-ignore lint/performance/noAwaitInLoops: Deterministic fixture seeding.
         await postgresQuery(
-          `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, semantic_time, deleted, primary_key_text)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, $4)`,
+          `INSERT INTO records (connector_id, connector_instance_id, stream, record_key, record_json, emitted_at, first_copied_at, semantic_time, deleted, primary_key_text)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, '', FALSE, $4)`,
           [
             p.connectorType,
             p.connectorId,

@@ -63,7 +63,7 @@ test("each person's console bearer reads that person's own connection and not th
 		assert.equal(own.status, 200);
 		const result = (await own.json()) as { data: { id: string; placement?: { at: string } }[] };
 		assert.ok(result.data.some(({ id, placement }) => id === person.recordKey && placement?.at));
-		assert.ok(result.data.every(({ id }) => id !== other.recordKey));
+		assert.deepEqual(result.data.map(({ id }) => id), [person.recordKey], "the placed-time list holds only this person's records");
 		assert.equal((await browse(other.connectionId)).status, 404);
 
 		const timeline = await fetch(

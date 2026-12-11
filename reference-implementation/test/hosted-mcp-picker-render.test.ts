@@ -420,7 +420,30 @@ test("picker rows distinguish filtered-out names when they have a sign-in or add
   const html = await renderPicker(caps);
   const names = [...html.matchAll(/<span class="hosted-ui-connection-name"><bdi>([^<]*)<\/bdi><\/span>/g)].map(match => match[1]);
   // The third GitHub data source has no name to tell it apart; under its service heading it is still an account.
-  assert.deepEqual(names, ["Account", "added Mar 3", "practice@example.test"]);
+  assert.deepEqual(names, ["Account", "added Mar\u00a03", "practice@example.test"]);
+});
+
+test("typing a date-only account label with a plain space still finds it in the filter", async () => {
+  const caps = makeCaps({
+    listActiveBindingsForGrant: async ({ connectorId }) => connectorId === GITHUB_ID ? [
+      { ...BINDINGS[GITHUB_ID]![0]!, createdAt: "2026-03-03T12:00:00Z" },
+      { ...BINDINGS[GITHUB_ID]![1]!, createdAt: "2026-03-04T12:00:00Z" },
+    ] : [],
+  });
+  const html = await renderPicker(caps);
+  const filterTexts = [...html.matchAll(/data-filter-text="([^"]*)"/g)].map(match => match[1] ?? "");
+  assert.ok(filterTexts.some(text => text.includes("added mar")), "the date-only label is part of what the filter searches");
+  // Run the page's own needle line, so the typed text is read the way the page reads it.
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "";
+  const needleLine = /const needle = (query[^;]*);/.exec(script);
+  assert.ok(needleLine, "the filter script reads the typed text into a needle");
+  const needleOf = new Function("query", `return ${needleLine[1]};`) as (query: string) => string;
+  for (const typed of ["Mar 3", "added mar 3", "mar  3"]) {
+    assert.ok(
+      filterTexts.some(text => text.includes(needleOf(typed))),
+      `typing "${typed}" finds the account added on March 3`,
+    );
+  }
 });
 
 test("a filtered review keeps the account label it had in the picker", async () => {
@@ -486,6 +509,18 @@ test("listHostedMcpPickerRows skips internal connectors and emits canonical owne
   // GitHub gets stable numbers; Spotify keeps its distinct name.
   const names = rows.map((r) => r.connectionName).filter(Boolean);
   assert.deepEqual(names.sort(), ["Account 1", "Account 2", "Account 3", "Personal listening"]);
+});
+
+// Sweep B row 117: the picker lists sources in the order a person reads them: numbers as numbers, case ignored.
+test("the picker lists accounts of one type with numbers read as numbers and case ignored", async () => {
+  const names = ["Library 10", "library 2", "Library 1", "Library 11", "Library 20"];
+  const caps = makeCaps({
+    listActiveBindingsForGrant: async () =>
+      names.map((_display, index) => ({ _display, connectorInstanceId: `cin_library_${index}_abcd` })),
+    listRegisteredConnectorIds: async () => [SPOTIFY_ID],
+  });
+  const rows = await listHostedMcpPickerRows(caps, "owner_local");
+  assert.deepEqual(rows.map((row) => row.connectionName), ["Library 1", "library 2", "Library 10", "Library 11", "Library 20"]);
 });
 
 // ── Instances-not-catalog fix: an unheld connector renders no row at all ─────
@@ -907,7 +942,7 @@ test("H1 uses the resolved display name, never the client_id URL", async () => {
   // and makes client_id the fallback for when it is not. ChatGPT's metadata
   // document carries `"client_name": "ChatGPT"`, so headlining
   // `https://chatgpt.com` was showing the fallback while holding the answer.
-  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read data from 2 data sources<\/h1>/, "H1 is the name plus the verb");
+  assert.match(html, /<h1[^>]*><bdi>ChatGPT<\/bdi> wants to read data from 4 data sources<\/h1>/, "H1 is the name plus the verb");
   assert.equal(
     /<h1[^>]*>[^<]*https:\/\//.test(html),
     false,
@@ -950,7 +985,7 @@ test("H1 names no app for a client with no distinct origin identity", async () =
   // their registered display name — `titleName` IS the client-authored name.
   const html = await renderPicker(makeCaps(), { client: PREREGISTERED_CLIENT });
   // A name the client gave about itself, with nothing verified, is not the headline: it is under Who is asking.
-  assert.match(html, /<h1[^>]*>An app wants to read data from 2 data sources<\/h1>/, "H1 names no unverified app");
+  assert.match(html, /<h1[^>]*>An app wants to read data from 4 data sources<\/h1>/, "H1 names no unverified app");
   assert.match(html, /Says it is Demo App\./);
 });
 
@@ -965,7 +1000,7 @@ test("the approval surface follows the console wording and order", async () => {
       },
     },
   });
-  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 2 data sources</h1>");
+  const titleIndex = html.indexOf("<h1><bdi>ChatGPT</bdi> wants to read data from 4 data sources</h1>");
   const trustIndex = html.indexOf('ChatGPT · verified at chatgpt.com');
   const sourceIndex = html.indexOf(`>${approvalLabels.read}</h2>`);
   const allowIndex = html.indexOf('name="decision" value="allow"');
@@ -1136,7 +1171,7 @@ test("picker states the resolved field/time-range scope once, on the approval ar
   // server-consent.md item 2: this technical explanation stays in Details.
   assert.match(
     html,
-    /<details class="hosted-ui-details"><summary>Technical details<\/summary>[\s\S]*Each type of data you check is shared in full unless you narrow it\./,
+    /<details class="hosted-ui-details" data-approval-foot="technical"><summary>Technical details<\/summary>[\s\S]*Each type of data you check is shared in full unless you narrow it\./,
     "picker states the resolved field/time-range scope in Details"
   );
   assert.match(html, /data-hosted-mcp-review[\s\S]*Types of data/);
@@ -1584,7 +1619,7 @@ test("N7 HTML isolates connector and account names",async()=>{
 });
 test("isolating an app named like a CSS class never changes attributes",async()=>{
  const html=await renderHostedMcpSourceSelection("owner_local",AUTHORIZE_QUERY,"csrf-token","PDPP",makeCaps(),{...ui,renderPageIntro},{client:{...CIMD_CLIENT_SELF_DESCRIBED,client_display:{name:"pdpp"}}});
- assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read data from 2 data sources<\/h1>/);
+ assert.match(html,/<h1 id="hosted-ui-page-title" class="pdpp-display"><bdi>pdpp<\/bdi> wants to read data from 4 data sources<\/h1>/);
 });
 
 

@@ -58,10 +58,18 @@ const IcDialogBackdrop = forwardRef<HTMLDivElement, ComponentProps<typeof Dialog
 );
 IcDialogBackdrop.displayName = "IcDialogBackdrop";
 
-const IcDialogPopup = forwardRef<HTMLDivElement, ComponentProps<typeof DialogPrimitive.Popup>>(
-  ({ className, ...props }, ref) => (
+/**
+ * `presentation="sheet"` is the declared phone mode: on a narrow screen the popup
+ * rises from the bottom edge as one full-width sheet over the shared backdrop, so
+ * no control on the page sits half-covered behind a centered box. Wider screens
+ * keep the centered dialog. Focus, dismissal and portal behavior are unchanged.
+ */
+type IcDialogPopupProps = ComponentProps<typeof DialogPrimitive.Popup> & { presentation?: "sheet" };
+
+const IcDialogPopup = forwardRef<HTMLDivElement, IcDialogPopupProps>(
+  ({ className, presentation, ...props }, ref) => (
     <DialogPrimitive.Popup
-      className={mergeClass("pdpp-dialog", className)}
+      className={mergeClass(presentation === "sheet" ? "pdpp-dialog pdpp-dialog--sheet" : "pdpp-dialog", className)}
       data-slot="dialog-popup"
       ref={ref}
       {...props}

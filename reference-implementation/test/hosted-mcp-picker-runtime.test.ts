@@ -334,9 +334,9 @@ test("picker runtime: all sources render collapsed by default (no auto-expand)",
     assert.equal(p.form.querySelector('button[value="allow"]')?.disabled, true);
     assert.equal(p.form.querySelector('button[value="cancel"]')?.disabled, false);
     assert.equal(p.errorEl()?.hidden, true);
-    assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
+    assert.equal(p.form.querySelector("[data-hosted-mcp-picker-reason]")?.textContent, approvalPickerNeedsSource);
     // With nothing ticked the reason is plain words, not a link, directly above the two buttons.
-    const reason = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note]"), "the reason");
+    const reason = mustExist(p.form.querySelector("[data-hosted-mcp-picker-reason]"), "the reason");
     assert.equal(reason.querySelector("a"), null, "the reason is not a link");
     assert.equal(reason.nextElementSibling, p.form.querySelector('button[value="allow"]'), "the reason sits directly above Allow");
     assert.ok(p.sources().length >= 2, "fixture should render at least two sources");
@@ -438,7 +438,7 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
       const tick = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the confirmation tick");
       assert.equal(tick.closest("[data-hosted-mcp-picker-confirm]")?.hidden, false, "the script shows the tick");
       assert.equal(allowButton.disabled, true, "Allow is greyed until the tick");
-      assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalConfirmFirst);
+      assert.equal(p.form.querySelector("[data-hosted-mcp-picker-reason]")?.textContent, approvalConfirmFirst);
       tick.checked = true;
       p.fire(tick, "change");
       await p.awaitDecisionDigest();
@@ -504,7 +504,7 @@ test("with scripts on, Pick a date sends the person's zone: the page says the da
     box.checked = true;
     p.fire(box, "change");
     const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
-    const note = () => p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent;
+    const note = () => p.form.querySelector("[data-hosted-mcp-picker-reason]")?.textContent;
     const endDate = mustExist(p.form.querySelector('input[name="grant_end_date"]'), "the date field");
     const custom = mustExist(p.form.querySelector('input[name="grant_duration"][value="custom"]'), "Pick a date");
     custom.checked = true;
@@ -668,7 +668,7 @@ test("with a picked day, Clear greys Allow and Don't allow issues nothing", asyn
     assert.equal(allow.disabled, false);
     p.click("[data-hosted-mcp-clear-sources]");
     assert.equal(allow.disabled, true, "Clear leaves nothing to allow");
-    assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
+    assert.equal(p.form.querySelector("[data-hosted-mcp-picker-reason]")?.textContent, approvalPickerNeedsSource);
     assert.equal(p.decisionDigestField()?.value, "", "no digest is left for the cleared choice");
     box.checked = true;
     p.fire(box, "change");
@@ -693,7 +693,7 @@ test("fixed choices show a local prospective cutoff and refresh while the owner 
     const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
     sourceBox.checked = true;
     p.fire(sourceBox, "change");
-    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note]"), "selection summary");
+    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-summary]"), "selection summary");
     const sentence = mustExist(p.form.querySelector("[data-hosted-approval-duration]"), "duration sentence");
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     for (const [choice, durationMs, fallback] of [
@@ -736,7 +736,7 @@ test("the hosted picker falls back to the chosen length when the browser has no 
     p.fire(radio, "change");
     tickConfirmation(p); // The person ticks "This is what I want to share."; this test is about the length.
     assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, "For 90 days.");
-    assert.ok(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent?.endsWith("for 90 days"));
+    assert.ok(p.form.querySelector("[data-hosted-mcp-picker-summary]")?.textContent?.endsWith("for 90 days"));
   } finally {
     await p.close();
   }
@@ -915,12 +915,12 @@ test("picker runtime: a single stream can be selected without selecting the whol
     assert.equal(rowCount(), approvalTypeCount(1, streams.length), "one ticked of those offered");
     // The same selection that lets Allow be pressed replaces its reason.
     assert.equal(p.form.querySelector('button[value="allow"]')?.disabled, false, "one type of data ticked: Allow can be pressed");
-    assert.notEqual(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
+    assert.notEqual(p.form.querySelector("[data-hosted-mcp-picker-reason]")?.textContent, approvalPickerNeedsSource);
     firstStream.checked = false;
     p.fire(firstStream, "change");
     assert.equal(rowCount(), approvalTypeCount(0, streams.length), "nothing ticked again: the count goes back to none");
     assert.equal(p.form.querySelector('button[value="allow"]')?.disabled, true, "nothing ticked again: Allow is greyed again");
-    assert.equal(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent, approvalPickerNeedsSource);
+    assert.equal(p.form.querySelector("[data-hosted-mcp-picker-reason]")?.textContent, approvalPickerNeedsSource);
   } finally {
     await p.close();
   }
@@ -1078,7 +1078,7 @@ test("picker runtime: a start date after the end date greys Allow with its reaso
     until.value = "2025-01-01";
     p.fire(scope, "change");
     const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
-    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note]"), "the line above the buttons");
+    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-reason]"), "the line above the buttons");
     assert.equal(allow.disabled, true, "Allow is greyed while the server would refuse these dates");
     assert.equal(summary.textContent, "Check the dates you limited.", "the line above the buttons says why");
     assert.equal(p.submit(), true, "the submit is held");
@@ -1100,7 +1100,7 @@ test("picker runtime: a change after the tick unticks it, so the tick never conf
     const { scope, since, stream } = savedTracks(p);
     const allow = mustExist(p.form.querySelector('button[name="decision"][value="allow"]'), "Allow");
     const box = mustExist(p.form.querySelector('input[name="confirm_reviewed_decision"]'), "the confirmation tick");
-    const note = () => p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent;
+    const note = () => p.form.querySelector("[data-hosted-mcp-picker-reason]")?.textContent;
     stream.checked = true;
     p.fire(stream, "change");
     const changes: [string, () => void][] = [

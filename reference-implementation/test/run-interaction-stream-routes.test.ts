@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { tmpdir } from "node:os";
@@ -39,6 +40,7 @@ import {
   startServer as startServerUntyped,
 } from "../server/index.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
+import { getOwnerSessionStore } from "../server/stores/owner-session-store.ts";
 import {
   createSqliteConnectorInstanceStore,
   makeDefaultAccountConnectorInstanceId,
@@ -888,6 +890,7 @@ interface HarnessOptions extends Record<string, unknown> {
   streamingCompanionFactory?: StartServerOptions["streamingCompanionFactory"];
   streamingLogger?: unknown;
   streamingNow?: () => number;
+  streamingOwnerSessionRecheckMs?: number;
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   streamingSessionStore?: unknown;
   streamingSetTimeout?: (callback: () => void, delay: number) => unknown;
@@ -1033,6 +1036,9 @@ async function withHarness(options: HarnessOptions | null, fn: (ctx: HarnessCont
         : (harnessOptions.streamingCompanionFactory as NonNullable<StartServerOptions["streamingCompanionFactory"]>),
     streamingLogger: harnessOptions.streamingLogger,
     streamingNow: harnessOptions.streamingNow,
+    ...(harnessOptions.streamingOwnerSessionRecheckMs
+      ? { streamingOwnerSessionRecheckMs: harnessOptions.streamingOwnerSessionRecheckMs }
+      : {}),
     streamingSessionStore: harnessOptions.streamingSessionStore,
     streamingSetTimeout: harnessOptions.streamingSetTimeout,
   });
@@ -1553,6 +1559,452 @@ test("host stream attachment and input require the owner session that minted it"
     }
   );
 });
+
+async function nekoUpgradeStatus(asUrl: string, cookie: string): Promise<number | "upgraded"> {
+  const target = new URL("/neko/socket", asUrl);
+  return await new Promise((resolve, reject) => {
+    const request = http.request({
+      headers: { Connection: "Upgrade", ...(cookie ? { Cookie: cookie } : {}), Upgrade: "websocket" },
+      host: target.hostname,
+      path: target.pathname,
+      port: target.port,
+    });
+    request.once("response", (response) => {
+      response.resume();
+      response.once("end", () => resolve(response.statusCode ?? 0));
+    });
+    request.once("upgrade", (_response, socket) => {
+      socket.destroy();
+      resolve("upgraded");
+    });
+    request.once("error", reject);
+    request.end();
+  });
+}
+
+test("a connector's live browser stream stays with the owner session that opened it", async () => {
+  const password = "stream-owner-test-password";
+  await withHarness(
+    {
+      makeCompanion: makeMockNekoCompanion("http://127.0.0.1:9"),
+      ownerAuthPassword: password,
+    },
+    async ({ asUrl, spotifyManifest }) => {
+      const personA = await ownerSessionCookie(asUrl, password);
+      const started = await startRun(asUrl, spotifyManifest.connector_id, personA);
+      const pending = await waitForPendingInteraction(asUrl, started.run_id, 5000, personA);
+      const sseAbort = new AbortController();
+      try {
+        const mint = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/run-interaction-stream`, {
+          body: JSON.stringify({ idempotency_key: "owner-session-scope", interaction_id: pending.interaction_id }),
+          headers: { "Content-Type": "application/json", Cookie: personA },
+          method: "POST",
+        });
+        assert.equal(mint.status, 201, JSON.stringify(mint.body));
+        const body = mint.body as MintBody;
+        const token = encodeURIComponent(body.token ?? "");
+        const entry = `${asUrl}/_ref/run-interaction-streams/${token}/neko/session`;
+
+        // Control: the person who opened the stream can use every transport.
+        const attached = await fetch(`${asUrl}${body.viewer_path}`, { headers: { Cookie: personA }, signal: sseAbort.signal });
+        assert.equal(attached.status, 200);
+        const attachmentCookie = presentationAttachmentCookie(attached);
+        const clipboardInit = (cookie: string) => ({
+          body: JSON.stringify({ action: "local_to_remote", text: "copied" }),
+          headers: { "Content-Type": "application/json", Cookie: cookie },
+          method: "POST",
+        });
+        const clipboardUrl = `${asUrl}${body.clipboard_path}`;
+        assert.equal((await fetch(clipboardUrl, clipboardInit(`${attachmentCookie}; ${personA}`))).status, 202);
+        const own = await fetch(entry, { headers: { Cookie: personA } });
+        assert.equal(own.status, 200);
+        const nekoCookie = (own.headers.get("set-cookie") ?? "").split(";", 1)[0] ?? "";
+        assert.match(nekoCookie, REGEXP_5);
+        const asA = `${nekoCookie}; ${personA}`;
+        assert.equal((await fetch(`${asUrl}/neko/probe`, { headers: { Cookie: asA } })).status, 502);
+        assert.equal(await nekoUpgradeStatus(asUrl, asA), 502);
+        assert.equal((await fetch(`${asUrl}/neko/__pdpp/status`, { headers: { Cookie: asA } })).status, 200);
+        const telemetryUrl = `${asUrl}/_ref/run-interaction-streams/${token}/input-telemetry`;
+        assert.equal((await fetch(telemetryUrl, { headers: { Cookie: personA } })).status, 200);
+        const viewportUrl = `${asUrl}/_ref/run-interaction-streams/${token}/viewport`;
+        const viewportInit = (cookie: string) => ({
+          body: JSON.stringify({ height: 600, width: 800 }),
+          headers: { "Content-Type": "application/json", ...(cookie ? { Cookie: cookie } : {}) },
+          method: "POST",
+        });
+        assert.notEqual((await fetch(viewportUrl, viewportInit(personA))).status, 401);
+
+        // Another session cannot take over the live stream by minting for the same interaction.
+        const otherSession = await ownerSessionCookie(asUrl, password);
+        const remint = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/run-interaction-stream`, {
+          body: JSON.stringify({ idempotency_key: "owner-session-scope", interaction_id: pending.interaction_id }),
+          headers: { "Content-Type": "application/json", Cookie: otherSession },
+          method: "POST",
+        });
+        assert.equal(remint.status, 409, JSON.stringify(remint.body));
+        assert.equal(JSON.stringify(remint.body).includes(body.token ?? "no-token"), false);
+
+        // Person A signs out and person B signs in on the same browser.
+        const logout = await fetch(`${asUrl}/owner/logout`, {
+          headers: { "Content-Type": "application/json", Cookie: personA },
+          method: "POST",
+        });
+        assert.equal(logout.status, 204);
+        const personB = await ownerSessionCookie(asUrl, password);
+        assert.notEqual(personB, personA);
+        // The attachment person A already had open ends at sign-out.
+        const sseReader = attached.body?.getReader();
+        assert.ok(sseReader);
+        const sseDeadline = Date.now() + 5_000;
+        let sseEnded = false;
+        while (!sseEnded) {
+          // biome-ignore lint/performance/noAwaitInLoops: Reads must stay in order until the stream ends.
+          const { done } = await readBeforeDeadline(sseReader.read(), sseDeadline, "stream end after sign-out");
+          sseEnded = done;
+        }
+
+        const leaks: string[] = [];
+        const refused = (who: string, transport: string, status: number | "upgraded") => {
+          if (status !== 401) leaks.push(`${who}: ${transport} answered ${status}`);
+        };
+        for (const [who, owner] of [
+          ["person B", personB],
+          ["nobody signed in", ""],
+        ] as const) {
+          const withNeko = owner ? `${nekoCookie}; ${owner}` : nekoCookie;
+          const ownerInit: RequestInit = owner ? { headers: { Cookie: owner } } : {};
+          refused(who, "neko entry", (await fetch(entry, ownerInit)).status);
+          refused(
+            who,
+            "neko entry redirect",
+            (await fetch(`${asUrl}/_ref/run-interaction-streams/${token}/neko`, { ...ownerInit, redirect: "manual" }))
+              .status
+          );
+          refused(who, "http proxy", (await fetch(`${asUrl}/neko/probe`, { headers: { Cookie: withNeko } })).status);
+          refused(who, "websocket upgrade", await nekoUpgradeStatus(asUrl, withNeko));
+          refused(who, "neko status", (await fetch(`${asUrl}/neko/__pdpp/status`, { headers: { Cookie: withNeko } })).status);
+          refused(who, "telemetry", (await fetch(telemetryUrl, ownerInit)).status);
+          refused(who, "viewport", (await fetch(viewportUrl, viewportInit(owner))).status);
+          refused(
+            who,
+            "clipboard",
+            (await fetch(clipboardUrl, clipboardInit(owner ? `${attachmentCookie}; ${owner}` : attachmentCookie))).status
+          );
+          const reattach = await fetch(`${asUrl}${body.viewer_path}`, ownerInit);
+          await reattach.body?.cancel().catch(() => undefined);
+          if (reattach.status === 200) leaks.push(`${who}: stream attach answered 200`);
+        }
+        assert.deepEqual(leaks, []);
+      } finally {
+        sseAbort.abort();
+        const personC = await ownerSessionCookie(asUrl, password);
+        await cancelRun(asUrl, started.run_id, pending.interaction_id, personC).catch(() => undefined);
+      }
+    }
+  );
+});
+
+test("signing out closes the n.eko websocket and HTTP proxy connections the owner session had open", async () => {
+  const password = "stream-owner-test-password";
+  const heldSockets = new Set<import("node:stream").Duplex>();
+  let upgradeSeen: () => void = () => undefined;
+  const upgraded = new Promise<void>((resolve) => {
+    upgradeSeen = resolve;
+  });
+  let upstreamSocketClosed: () => void = () => undefined;
+  const upstreamClosed = new Promise<void>((resolve) => {
+    upstreamSocketClosed = resolve;
+  });
+  let nekoSessionEnded: () => void = () => undefined;
+  const sessionEnded = new Promise<void>((resolve) => {
+    nekoSessionEnded = resolve;
+  });
+  const nekoLogouts: string[] = [];
+  const cookiesSeenUpstream: string[] = [];
+  const upstream = http.createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/neko/api/logout") {
+      nekoLogouts.push(String(req.headers.authorization));
+      res.writeHead(204);
+      res.end();
+      nekoSessionEnded();
+      return;
+    }
+    cookiesSeenUpstream.push(String(req.headers.cookie ?? ""));
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.write(": open\n\n");
+  });
+  upstream.on("upgrade", (req, socket) => {
+    heldSockets.add(socket);
+    cookiesSeenUpstream.push(String(req.headers.cookie ?? ""));
+    // The proxy hanging up shows as the end of this socket's readable side; n.eko then closes its own side.
+    socket.once("end", () => {
+      upstreamSocketClosed();
+      socket.end();
+    });
+    socket.resume();
+    upgradeSeen();
+    socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const upstreamPort = (upstream.address() as import("node:net").AddressInfo).port;
+  try {
+    await withHarness(
+      {
+        isNekoProxyTargetApproved: () => true,
+        makeCompanion: makeMockNekoCompanion(`http://127.0.0.1:${upstreamPort}`),
+        ownerAuthPassword: password,
+      },
+      async ({ asUrl, spotifyManifest }) => {
+        const personA = await ownerSessionCookie(asUrl, password);
+        const started = await startRun(asUrl, spotifyManifest.connector_id, personA);
+        const pending = await waitForPendingInteraction(asUrl, started.run_id, 5000, personA);
+        try {
+          const mint = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/run-interaction-stream`, {
+            body: JSON.stringify({ interaction_id: pending.interaction_id }),
+            headers: { "Content-Type": "application/json", Cookie: personA },
+            method: "POST",
+          });
+          assert.equal(mint.status, 201, JSON.stringify(mint.body));
+          const mintBody = mint.body as MintBody;
+          const token = encodeURIComponent(mintBody.token ?? "");
+          const attached = await fetch(`${asUrl}${mintBody.viewer_path}`, { headers: { Cookie: personA } });
+          assert.equal(attached.status, 200);
+          const entry = await fetch(`${asUrl}/_ref/run-interaction-streams/${token}/neko/session`, {
+            headers: { Cookie: personA },
+          });
+          assert.equal(entry.status, 200);
+          const cookie = `${(entry.headers.get("set-cookie") ?? "").split(";", 1)[0]}; ${personA}`;
+
+          const target = new URL("/neko/socket?token=neko-session-token", asUrl);
+          const socketClosed = new Promise<void>((resolve, reject) => {
+            const request = http.request({
+              headers: { Connection: "Upgrade", Cookie: cookie, Upgrade: "websocket" },
+              host: target.hostname,
+              path: `${target.pathname}${target.search}`,
+              port: target.port,
+            });
+            request.once("upgrade", (_response, socket: import("node:stream").Duplex) => {
+              socket.once("close", () => resolve());
+              socket.resume();
+            });
+            request.once("response", () => reject(new Error("n.eko websocket upgrade was refused for its own owner")));
+            request.once("error", reject);
+            request.end();
+          });
+          const proxied = await fetch(`${asUrl}/neko/stream`, { headers: { Cookie: cookie } });
+          assert.equal(proxied.status, 200);
+          const reader = proxied.body?.getReader();
+          assert.ok(reader);
+          await reader.read();
+          await waitForCondition(upgraded, "upstream websocket upgrade");
+
+          const logout = await fetch(`${asUrl}/owner/logout`, {
+            headers: { "Content-Type": "application/json", Cookie: personA },
+            method: "POST",
+          });
+          assert.equal(logout.status, 204);
+
+          const deadline = Date.now() + 5_000;
+          await readBeforeDeadline(socketClosed, deadline, "n.eko websocket close after sign-out");
+          // Closing the browser's socket is not enough: n.eko must lose its side too, and the
+          // person's n.eko session must end, or a tab left open keeps its live video.
+          await readBeforeDeadline(upstreamClosed, deadline, "upstream n.eko socket close after sign-out");
+          await readBeforeDeadline(sessionEnded, deadline, "n.eko session end after sign-out");
+          assert.deepEqual(nekoLogouts, ["Bearer neko-session-token"]);
+          // The owner sign-in cookie proves identity to this server only; n.eko never receives it.
+          assert.equal(cookiesSeenUpstream.length >= 2, true, "both the websocket and the HTTP proxy reached n.eko");
+          for (const seen of cookiesSeenUpstream) assert.doesNotMatch(seen, /pdpp_owner_session/);
+          const outcome = await readBeforeDeadline(
+            reader.read().then(
+              ({ done }) => (done ? "ended" : "data"),
+              () => "errored"
+            ),
+            deadline,
+            "n.eko HTTP stream close after sign-out"
+          );
+          assert.notEqual(outcome, "data");
+        } finally {
+          const personB = await ownerSessionCookie(asUrl, password);
+          await cancelRun(asUrl, started.run_id, pending.interaction_id, personB).catch(() => undefined);
+        }
+      }
+    );
+  } finally {
+    for (const socket of heldSockets) socket.destroy();
+    await new Promise((resolve) => upstream.close(resolve));
+  }
+});
+
+/**
+ * Park the next owner-session read AFTER it succeeds, so a test can sign the
+ * person out while a request is still authorizing (read passed, not yet acted on).
+ */
+function holdNextOwnerSessionRead() {
+  const store = getOwnerSessionStore();
+  const original = store.readSession;
+  let armed = false;
+  let finishedAfterGate = false;
+  let reached: () => void = () => undefined;
+  let letGo: () => void = () => undefined;
+  const hasRead = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    letGo = resolve;
+  });
+  store.readSession = async (idHash, nowSeconds) => {
+    const record = await original.call(store, idHash, nowSeconds);
+    if (armed) {
+      armed = false;
+      reached();
+      await gate;
+      finishedAfterGate = true;
+    }
+    return record;
+  };
+  return {
+    arm() {
+      armed = true;
+    },
+    hasRead,
+    release: letGo,
+    restore() {
+      store.readSession = original;
+    },
+    /** True once the held read has been let go and has returned its record. */
+    settled: () => finishedAfterGate,
+  };
+}
+
+for (const transport of ["stream attach", "n.eko websocket", "n.eko HTTP proxy"] as const) {
+  test(`a sign-out that lands while a ${transport} is still authorizing closes it`, async () => {
+    const password = "stream-owner-test-password";
+    const nekoLogouts: string[] = [];
+    let nekoSessionEnded: () => void = () => undefined;
+    const sessionEnded = new Promise<void>((resolve) => {
+      nekoSessionEnded = resolve;
+    });
+    const upstream = http.createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/neko/api/logout") {
+        nekoLogouts.push(String(req.headers.authorization));
+        res.writeHead(204);
+        res.end();
+        nekoSessionEnded();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(": open\n\n");
+    });
+    const heldSockets = new Set<import("node:stream").Duplex>();
+    upstream.on("upgrade", (_req, socket) => {
+      heldSockets.add(socket);
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const upstreamPort = (upstream.address() as import("node:net").AddressInfo).port;
+    const hold = holdNextOwnerSessionRead();
+    try {
+      await withHarness(
+        {
+          isNekoProxyTargetApproved: () => true,
+          makeCompanion: makeMockNekoCompanion(`http://127.0.0.1:${upstreamPort}`),
+          ownerAuthPassword: password,
+        },
+        async ({ asUrl, spotifyManifest }) => {
+          const personA = await ownerSessionCookie(asUrl, password);
+          const started = await startRun(asUrl, spotifyManifest.connector_id, personA);
+          const pending = await waitForPendingInteraction(asUrl, started.run_id, 5000, personA);
+          try {
+            const mint = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/run-interaction-stream`, {
+              body: JSON.stringify({ interaction_id: pending.interaction_id }),
+              headers: { "Content-Type": "application/json", Cookie: personA },
+              method: "POST",
+            });
+            assert.equal(mint.status, 201, JSON.stringify(mint.body));
+            const mintBody = mint.body as MintBody;
+            const token = encodeURIComponent(mintBody.token ?? "");
+            let cookie = personA;
+            if (transport !== "stream attach") {
+              // n.eko entry needs a stream that is already attached.
+              const firstAttach = await fetch(`${asUrl}${mintBody.viewer_path}`, { headers: { Cookie: personA } });
+              assert.equal(firstAttach.status, 200);
+              const entry = await fetch(`${asUrl}/_ref/run-interaction-streams/${token}/neko/session`, {
+                headers: { Cookie: personA },
+              });
+              assert.equal(entry.status, 200);
+              cookie = `${(entry.headers.get("set-cookie") ?? "").split(";", 1)[0]}; ${personA}`;
+            }
+
+            // The request passes its owner-session read, then person A signs out before it acts on the result.
+            hold.arm();
+            let outcome: Promise<string>;
+            if (transport === "stream attach") {
+              outcome = fetch(`${asUrl}${mintBody.viewer_path}`, { headers: { Cookie: personA } }).then(async (response) => {
+                const reader = response.body?.getReader();
+                if (!reader) return "no body";
+                for (;;) {
+                  // biome-ignore lint/performance/noAwaitInLoops: Reads must stay in order until the stream ends.
+                  const { done } = await reader.read();
+                  if (done) return "closed";
+                }
+              });
+            } else if (transport === "n.eko websocket") {
+              outcome = new Promise<string>((resolve) => {
+                const target = new URL("/neko/socket?token=raced-token", asUrl);
+                const request = http.request({
+                  headers: { Connection: "Upgrade", Cookie: cookie, Upgrade: "websocket" },
+                  host: target.hostname,
+                  path: `${target.pathname}${target.search}`,
+                  port: target.port,
+                });
+                request.once("upgrade", (_response, socket: import("node:stream").Duplex) => {
+                  socket.once("close", () => resolve("closed"));
+                  socket.resume();
+                });
+                request.once("response", () => resolve("refused"));
+                request.once("error", () => resolve("closed"));
+                request.end();
+              });
+            } else {
+              outcome = fetch(`${asUrl}/neko/stream`, { headers: { Cookie: cookie } }).then(
+                async (response) => {
+                  const reader = response.body?.getReader();
+                  if (!reader) return "no body";
+                  return await reader.read().then(
+                    ({ done }) => (done ? "closed" : "data"),
+                    () => "closed"
+                  );
+                },
+                () => "closed"
+              );
+            }
+            await waitForCondition(hold.hasRead, `${transport} reached its owner-session read`);
+            const logout = await fetch(`${asUrl}/owner/logout`, {
+              headers: { "Content-Type": "application/json", Cookie: personA },
+              method: "POST",
+            });
+            assert.equal(logout.status, 204);
+            hold.release();
+            assert.equal(await readBeforeDeadline(outcome, Date.now() + 5_000, `${transport} close`), "closed");
+            if (transport === "n.eko websocket") {
+              await readBeforeDeadline(sessionEnded, Date.now() + 5_000, "n.eko session end");
+              assert.deepEqual(nekoLogouts, ["Bearer raced-token"]);
+            }
+          } finally {
+            hold.release();
+            const personB = await ownerSessionCookie(asUrl, password);
+            await cancelRun(asUrl, started.run_id, pending.interaction_id, personB).catch(() => undefined);
+          }
+        }
+      );
+    } finally {
+      hold.release();
+      hold.restore();
+      for (const socket of heldSockets) socket.destroy();
+      await new Promise((resolve) => upstream.close(resolve));
+    }
+  });
+}
 
 test("mint accepts current no-response browser-surface assistance backed by a leased surface", async () => {
   const connectorId = "https://registry.pdpp.dev/connectors/spotify";
@@ -5065,3 +5517,281 @@ test("POST cancel waits for presentation restore after the bearer session expire
     }
   );
 });
+
+// Every way an owner session can end other than "sign out on this browser" must
+// close the connections it already has open: a tab left open on a shared computer
+// keeps live control of the connector browser until the session is gone.
+const SESSION_END_METHODS = [
+  "sign out this device",
+  "sign out other devices",
+  "sign out everywhere",
+  "password change or recovery",
+  "expiry",
+] as const;
+
+for (const method of SESSION_END_METHODS) {
+  test(`${method} closes the stream, n.eko websocket and HTTP proxy the session had open`, async () => {
+    const password = "stream-owner-test-password";
+    const heldSockets = new Set<import("node:stream").Duplex>();
+    let upgradeSeen: () => void = () => undefined;
+    const upgraded = new Promise<void>((resolve) => {
+      upgradeSeen = resolve;
+    });
+    const state = { nekoLogouts: [] as string[], upstreamSocketEnded: false, websocketClosed: false, sseEnded: false };
+    let nekoSessionEnded: () => void = () => undefined;
+    const sessionEnded = new Promise<void>((resolve) => {
+      nekoSessionEnded = resolve;
+    });
+    const upstream = http.createServer((req, res) => {
+      if (req.method === "POST" && req.url === "/neko/api/logout") {
+        state.nekoLogouts.push(String(req.headers.authorization));
+        res.writeHead(204);
+        res.end();
+        nekoSessionEnded();
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write(": open\n\n");
+    });
+    upstream.on("upgrade", (_req, socket) => {
+      heldSockets.add(socket);
+      socket.once("end", () => {
+        state.upstreamSocketEnded = true;
+        socket.end();
+      });
+      socket.resume();
+      upgradeSeen();
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const upstreamPort = (upstream.address() as import("node:net").AddressInfo).port;
+    const store = getOwnerSessionStore();
+    const originalReadSession = store.readSession;
+    // Every session read is counted: an open stream rechecks its session by reading the store, so the count says
+    // how many rechecks have run.
+    let sessionReads = 0;
+    const countedReadSession: typeof originalReadSession = async (idHash, nowSeconds) => {
+      sessionReads += 1;
+      return await originalReadSession.call(store, idHash, nowSeconds);
+    };
+    store.readSession = countedReadSession;
+    // Whatever is still open when the test ends (it fails before the fix) must not hold the server open.
+    const openConnections: Array<() => void> = [];
+    try {
+      await withHarness(
+        {
+          isNekoProxyTargetApproved: () => true,
+          makeCompanion: makeMockNekoCompanion(`http://127.0.0.1:${upstreamPort}`),
+          ownerAuthPassword: password,
+          streamingOwnerSessionRecheckMs: 50,
+        },
+        async ({ asUrl, spotifyManifest }) => {
+          // "computer" has the stream open; "phone" is the person's other sign-in; "spare" is a third one.
+          const computer = await ownerSessionCookie(asUrl, password);
+          const phone = await ownerSessionCookie(asUrl, password);
+          const spare = await ownerSessionCookie(asUrl, password);
+          const jsonPost = (url: string, cookie: string) =>
+            fetch(url, { headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: cookie }, method: "POST" });
+          const currentSessionId = async (cookie: string): Promise<string> => {
+            const list = await fetchJson(`${asUrl}/owner/sessions`, { headers: { Accept: "application/json", Cookie: cookie } });
+            const current = (list.body as { sessions: Array<{ current: boolean; id: string }> }).sessions.find((row) => row.current);
+            assert.ok(current, "the signed-in session is listed");
+            return current.id;
+          };
+          const started = await startRun(asUrl, spotifyManifest.connector_id, computer);
+          const pending = await waitForPendingInteraction(asUrl, started.run_id, 5000, computer);
+          try {
+            const mint = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/run-interaction-stream`, {
+              body: JSON.stringify({ interaction_id: pending.interaction_id }),
+              headers: { "Content-Type": "application/json", Cookie: computer },
+              method: "POST",
+            });
+            assert.equal(mint.status, 201, JSON.stringify(mint.body));
+            const mintBody = mint.body as MintBody;
+            const token = encodeURIComponent(mintBody.token ?? "");
+
+            // Open all three transports on the computer's session.
+            const attached = await fetch(`${asUrl}${mintBody.viewer_path}`, { headers: { Cookie: computer } });
+            assert.equal(attached.status, 200);
+            const sseReader = attached.body?.getReader();
+            assert.ok(sseReader);
+            openConnections.push(() => void sseReader.cancel().catch(() => undefined));
+            void (async () => {
+              for (;;) {
+                const result = await sseReader.read().catch(() => ({ done: true }));
+                if (result.done) {
+                  state.sseEnded = true;
+                  return;
+                }
+              }
+            })();
+            const entry = await fetch(`${asUrl}/_ref/run-interaction-streams/${token}/neko/session`, {
+              headers: { Cookie: computer },
+            });
+            assert.equal(entry.status, 200);
+            const cookie = `${(entry.headers.get("set-cookie") ?? "").split(";", 1)[0]}; ${computer}`;
+            const target = new URL("/neko/socket?token=neko-session-token", asUrl);
+            await new Promise<void>((resolve, reject) => {
+              const request = http.request({
+                headers: { Connection: "Upgrade", Cookie: cookie, Upgrade: "websocket" },
+                host: target.hostname,
+                path: `${target.pathname}${target.search}`,
+                port: target.port,
+              });
+              request.once("upgrade", (_response, socket: import("node:stream").Duplex) => {
+                openConnections.push(() => socket.destroy());
+                socket.once("close", () => {
+                  state.websocketClosed = true;
+                });
+                socket.resume();
+                resolve();
+              });
+              request.once("response", () => reject(new Error("n.eko websocket upgrade was refused for its own owner")));
+              request.once("error", reject);
+              request.end();
+            });
+            const proxied = await fetch(`${asUrl}/neko/stream`, { headers: { Cookie: cookie } });
+            assert.equal(proxied.status, 200);
+            const proxyReader = proxied.body?.getReader();
+            assert.ok(proxyReader);
+            openConnections.push(() => void proxyReader.cancel().catch(() => undefined));
+            await proxyReader.read();
+            let httpEnded = false;
+            void proxyReader.read().then(
+              ({ done }) => {
+                if (done) httpEnded = true;
+              },
+              () => {
+                httpEnded = true;
+              }
+            );
+            await waitForCondition(upgraded, "upstream websocket upgrade");
+            const anyEnded = () => state.sseEnded || state.websocketClosed || state.upstreamSocketEnded || httpEnded;
+
+            // Control: ending a different session of the same person leaves this stream alone.
+            const spareId = await currentSessionId(spare);
+            assert.equal((await jsonPost(`${asUrl}/owner/sessions/${spareId}/revoke`, phone)).status, 204);
+            const readsAfterRevoke = sessionReads;
+            await waitUntilTrue(
+              () => sessionReads >= readsAfterRevoke + 6,
+              Date.now() + 3_000,
+              "the open streams recheck their session while another session is gone"
+            );
+            assert.equal(anyEnded(), false, "ending another session must not close this person's open stream");
+            assert.deepEqual(state.nekoLogouts, []);
+
+            // End the computer's session.
+            if (method === "sign out this device") {
+              const computerId = await currentSessionId(computer);
+              assert.equal((await jsonPost(`${asUrl}/owner/sessions/${computerId}/revoke`, phone)).status, 204);
+            } else if (method === "sign out other devices") {
+              assert.equal((await jsonPost(`${asUrl}/owner/sessions/revoke-others`, phone)).status, 204);
+            } else if (method === "sign out everywhere") {
+              assert.equal((await jsonPost(`${asUrl}/owner/sessions/revoke-all`, phone)).status, 204);
+            } else if (method === "password change or recovery") {
+              // The recovery and password-change reset revokes every session of the owner in the store.
+              await store.revokeAllSessions(OWNER_AUTH_DEFAULT_SUBJECT_ID, Math.floor(Date.now() / 1000));
+            } else {
+              // The store reports this one session as past its expiry; every other session keeps its real time.
+              const computerHash = createHash("sha256")
+                .update(computer.slice("pdpp_owner_session=".length))
+                .digest("base64url");
+              store.readSession = async (idHash, nowSeconds) =>
+                countedReadSession.call(store, idHash, idHash === computerHash ? nowSeconds + 400 * 86_400 : nowSeconds);
+            }
+
+            const deadline = Date.now() + 3_000;
+            await waitUntilTrue(() => state.sseEnded, deadline, `stream attach close after ${method}`);
+            await waitUntilTrue(() => state.websocketClosed, deadline, `n.eko websocket close after ${method}`);
+            await waitUntilTrue(() => state.upstreamSocketEnded, deadline, `upstream n.eko socket close after ${method}`);
+            await waitUntilTrue(() => httpEnded, deadline, `n.eko HTTP proxy close after ${method}`);
+            await readBeforeDeadline(sessionEnded, deadline, `n.eko session end after ${method}`);
+            assert.deepEqual(state.nekoLogouts, ["Bearer neko-session-token"]);
+          } finally {
+            store.readSession = originalReadSession;
+            for (const close of openConnections) close();
+            for (const socket of heldSockets) socket.destroy();
+            upstream.closeAllConnections();
+            const fresh = await ownerSessionCookie(asUrl, password);
+            await cancelRun(asUrl, started.run_id, pending.interaction_id, fresh).catch(() => undefined);
+          }
+        }
+      );
+    } finally {
+      store.readSession = originalReadSession;
+      for (const socket of heldSockets) socket.destroy();
+      await new Promise((resolve) => upstream.close(resolve));
+    }
+  });
+}
+
+test("a stream attach the browser drops while its owner check is running leaves no recheck behind", async () => {
+  const password = "stream-owner-test-password";
+  const store = getOwnerSessionStore();
+  const originalReadSession = store.readSession;
+  let reads = 0;
+  store.readSession = async (idHash, nowSeconds) => {
+    reads += 1;
+    return await originalReadSession.call(store, idHash, nowSeconds);
+  };
+  const hold = holdNextOwnerSessionRead();
+  try {
+    await withHarness(
+      { ownerAuthPassword: password, streamingOwnerSessionRecheckMs: 20 },
+      async ({ asUrl, spotifyManifest }) => {
+        const personA = await ownerSessionCookie(asUrl, password);
+        const started = await startRun(asUrl, spotifyManifest.connector_id, personA);
+        const pending = await waitForPendingInteraction(asUrl, started.run_id, 5000, personA);
+        try {
+          const mint = await fetchJson(`${asUrl}/_ref/runs/${encodeURIComponent(started.run_id)}/run-interaction-stream`, {
+            body: JSON.stringify({ interaction_id: pending.interaction_id }),
+            headers: { "Content-Type": "application/json", Cookie: personA },
+            method: "POST",
+          });
+          assert.equal(mint.status, 201, JSON.stringify(mint.body));
+          const mintBody = mint.body as MintBody;
+
+          // The attach passes its owner-session read, then the browser hangs up before the request acts on it.
+          hold.arm();
+          const abort = new AbortController();
+          const attach = fetch(`${asUrl}${mintBody.viewer_path}`, { headers: { Cookie: personA }, signal: abort.signal }).catch(
+            () => undefined
+          );
+          await waitForCondition(hold.hasRead, "stream attach reached its owner-session read");
+          abort.abort();
+          await attach;
+          // Let the server see the hang-up before the held read finishes: a few turns of its event loop.
+          for (let turn = 0; turn < 50; turn += 1) {
+            // biome-ignore lint/performance/noAwaitInLoops: Each turn must complete before the next.
+            await new Promise((resolve) => setImmediate(resolve));
+          }
+          hold.release();
+          // Several recheck intervals pass (a recheck would read the store every 20 ms). Reads that were already
+          // running finish first, so measure from a settled count.
+          await waitUntilTrue(() => hold.settled(), Date.now() + 3_000, "the held owner-session read finishes");
+          const settled = reads;
+          await assert.rejects(
+            waitUntilTrue(() => reads > settled, Date.now() + 300, "an owner-session read after the connection is gone"),
+            /did not happen before its deadline/u,
+            "no owner-session reads continue after the connection is gone"
+          );
+        } finally {
+          hold.release();
+          const fresh = await ownerSessionCookie(asUrl, password);
+          await cancelRun(asUrl, started.run_id, pending.interaction_id, fresh).catch(() => undefined);
+        }
+      }
+    );
+  } finally {
+    hold.restore();
+    store.readSession = originalReadSession;
+  }
+});
+
+async function waitUntilTrue(check: () => boolean, deadline: number, message: string): Promise<void> {
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error(`${message} did not happen before its deadline`);
+    // biome-ignore lint/performance/noAwaitInLoops: Polling must wait between checks.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}

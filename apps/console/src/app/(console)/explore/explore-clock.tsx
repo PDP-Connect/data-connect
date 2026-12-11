@@ -17,7 +17,9 @@ export function ExploreClock({ children, now }: { children: ReactNode; now: numb
   return <ExploreClockContext.Provider value={now}>{children}</ExploreClockContext.Provider>;
 }
 
+const presentMoment = (): number => Date.now();
+
 /** The render's shared instant, or the present moment where no clock was given. */
 export function useExploreNow(): number {
-  return useContext(ExploreClockContext) ?? Date.now();
+  return useContext(ExploreClockContext) ?? presentMoment();
 }

@@ -63,11 +63,12 @@ test("Privacy distinguishes future access, copies already read, and retained his
   assert.ok(document.querySelector("#collecting-records")?.textContent?.includes("can also contact other services"));
   assert.ok(text.includes("It does not delete copies an app already has"));
   assert.ok(text.includes("keeps its activity and sync history"));
-  assert.ok(text.includes("The server downloads models only when the operator enables model downloads."));
+  assert.ok(text.includes("DataConnect downloads a search model only if the person who runs this server allows it."));
   assert.ok(text.includes("An app with full access can read your records without asking for separate approval. Keep its sign-in details private."));
   assert.ok(text.includes("Wait for an active sync to finish before deleting."));
   assert.ok(text.includes("After deleting the records, DataConnect tries to clear the saved browser sign-in. If the app stops first, that sign-in can remain."));
-  for (const words of ["Hugging Face", "[F", "records and sync history"]) {
+  assert.ok(text.includes("DataConnect stores your synced records, the data sources you connected, the apps you approved, and a history of sign-ins and of what apps read."));
+  for (const words of ["Hugging Face", "[F", "records and sync history", "source connections", "access history", "the operator", "model downloads"]) {
     assert.equal(text.includes(words), false);
   }
 });
@@ -78,15 +79,22 @@ test("Privacy explains the limits of a server admin’s access in a shared house
   const section = heading?.closest("section");
   assert.ok(section, "the Privacy page shows the household disclosure");
   const copy = section.textContent ?? "";
-  assert.ok(copy.includes("each person sees only their own data, apps and activity in DataConnect"));
   assert.ok(copy.includes("your name, how you sign in and how much space you use"));
   assert.ok(copy.includes("your role and access status"));
+  // One name for the role: the page does not know a name, so it says "an admin", as the badge does (sweep row 8).
+  assert.ok(copy.includes("An admin can see your name"));
+  assert.doesNotMatch(document.body.textContent ?? "", /people who manage this server|the operator/i);
   const details = section.querySelector("details");
   assert.equal(details?.querySelector("summary")?.textContent, "What that means");
   assert.equal(details?.open, false);
+  // The promise and its exception are both in the open text; the fold holds only detail.
+  const exception = [...section.querySelectorAll("p")].find((item) =>
+    item.textContent?.includes("No one can see your data through their DataConnect account. The person who runs this server may be able to get at what it stores.")
+  );
+  assert.ok(exception, "the exception sits beside the promise");
+  assert.equal(exception.closest("details"), null, "the exception is not inside the closed fold");
   const detailCopy = details?.textContent ?? "";
-  assert.ok(detailCopy.includes("controls the server could get at what it stores"));
-  assert.ok(detailCopy.includes("encrypted database file"));
+  assert.ok(detailCopy.includes("On encrypted SQLite, the recovery kit can also include the database key."));
 });
 
 test("Privacy tells people what signing out does on a shared device", () => {

@@ -17,6 +17,11 @@ export interface HistoryInput {
   day?: string;
   limit?: number;
   cursor?: string;
+  /**
+   * The instant the caller reads as "now", an ISO time with a Z. Events after it are not read: without it a range that
+   * ends today runs to the end of today, so a later event of the same day is read as well.
+   */
+  as_of?: string;
 }
 /** A history request with bad input from the client; routes answer it with 400 and this fixed message. */
 export class HistoryInputError extends RangeError {
@@ -64,7 +69,14 @@ export function historyBounds(input: HistoryInput): [string, string] {
   const first = personDayWindow(input.day ?? input.first, zone);
   const last = personDayWindow(input.day ?? input.last, zone);
   if (!first || !last) throw new HistoryInputError("Invalid history day range or UTC distance");
-  return [new Date(first.bounds()[0]).toISOString(), new Date(last.bounds()[1]).toISOString()];
+  const dayEnd = new Date(last.bounds()[1]).toISOString();
+  if (input.as_of === undefined) return [new Date(first.bounds()[0]).toISOString(), dayEnd];
+  // Compared as text, like every stored time: the bound is the instant after the as-of millisecond, so an event at it counts.
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(input.as_of) || !Number.isFinite(Date.parse(input.as_of))) {
+    throw new HistoryInputError("Invalid as-of time");
+  }
+  const afterAsOf = new Date(Date.parse(input.as_of) + 1).toISOString();
+  return [new Date(first.bounds()[0]).toISOString(), afterAsOf < dayEnd ? afterAsOf : dayEnd];
 }
 export function historyDaySql(column: string, backend: HistoryBackend, offset: number, timeZone?: string): string {
   if (timeZone !== undefined) {

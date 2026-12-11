@@ -25,6 +25,7 @@ import { groupGrantAccessByApp } from "../../apps/app-access.ts";
 import { loadSourceNames } from "../../apps/load-source-names.ts";
 import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 import { Row } from "../../components/row.tsx";
+import { REPORTED_FAILURE_WORDS } from "../../settings/desktop-settings-words.ts";
 import { keyStorageSetupGuide } from "../../sources/add/connect-copy.ts";
 import { claudeCodeCommand, codexCommand } from "../../connect/assistant-instructions.ts";
 import { loadServerAddress } from "../../connect/load-server-address.ts";
@@ -251,9 +252,12 @@ function SelectedIdentityCommands({
   );
 }
 
+/** The moment this request is served, read once and used as the page's one clock. */
+const requestTime = (): number => Date.now();
+
 export default async function ConnectPage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
-  const now = Date.now();
+  const now = requestTime();
   let serverAddress: ServerAddress;
   let identities: CimdClientDocument[] = [];
   let registrations: AppAccess[] = [];
@@ -338,7 +342,7 @@ export default async function ConnectPage({ searchParams }: { searchParams: Prom
       <TechnicalPage intro="Addresses and settings for whoever is helping you connect an app." title="Technical details for connecting an app" trail={navTrail("/connect-an-app", { label: "Technical details" })}>
 
       <div className="grid gap-2">
-        {params.error ? <InlineNotice kind="error" message="The change could not be saved. Try again." /> : null}
+        {params.error ? <InlineNotice kind="error" message={REPORTED_FAILURE_WORDS} /> : null}
         {params.remove_error ? <InlineNotice kind="error" message={APP_ACCESS_REMOVAL_FAILED} /> : null}
         {params.access_removed ? <InlineNotice kind="notice" message="Access removed." /> : null}
         {notice ? <InlineNotice kind="notice" message={notice} /> : null}

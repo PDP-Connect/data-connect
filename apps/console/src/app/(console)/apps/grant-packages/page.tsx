@@ -14,10 +14,11 @@
 
 import { countWords, formatCount } from "@pdpp/display/plain-words";
 import { readPersonLanguage } from "../../history/server-day.ts";
-import { IcTimestamp } from "@pdpp/brand-react";
+import { Caption, IcTimestamp } from "@pdpp/brand-react";
 import { EmptyState } from "@pdpp/operator-ui/components/empty-state";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ListPage } from "../../components/page-kinds.tsx";
+import { DeveloperModeGate } from "../developer-mode-gate.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -42,7 +43,9 @@ export default async function GrantPackagesIndex() {
       return (
         <RecordroomShellWithPalette>
           <ListPage title="Grant packages">
+          <DeveloperModeGate>
           <ServerUnreachable />
+          </DeveloperModeGate>
           </ListPage>
         </RecordroomShellWithPalette>
       );
@@ -55,6 +58,7 @@ export default async function GrantPackagesIndex() {
   return (
     <RecordroomShellWithPalette>
       <ListPage title="Grant packages" intro="One package per hosted-MCP approval. Each wraps one or more source-bounded child grants and a single bearer-token lifecycle.">
+      <DeveloperModeGate>
       <Section title={`Packages (${formatCount(items.length, language)})`}>
         {items.length === 0 ? (
           <EmptyState
@@ -71,6 +75,7 @@ export default async function GrantPackagesIndex() {
           </DataList>
         )}
       </Section>
+      </DeveloperModeGate>
       </ListPage>
     </RecordroomShellWithPalette>
   );
@@ -82,21 +87,21 @@ function PackageRow({ language, pkg }: { language: string; pkg: GrantPackageSumm
   return (
     <Link className="block px-3 py-2.5 hover:bg-muted/40" href={href}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <code className="pdpp-caption break-all font-medium font-mono text-foreground">{pkg.package_id}</code>
+        <Caption as="code" className="break-all font-medium font-mono text-foreground">{pkg.package_id}</Caption>
         <div className="flex items-center gap-2">
           <StatusBadge status={pkg.status} vocabulary={GRANT_LIFECYCLE_VOCABULARY} />
-          <span className="pdpp-caption text-muted-foreground">
+          <Caption className="text-muted-foreground">
             <IcTimestamp value={pkg.created_at} />
-          </span>
+          </Caption>
         </div>
       </div>
-      <div className="pdpp-caption mt-1 text-muted-foreground">
+      <Caption as="div" className="mt-1 text-muted-foreground">
         {memberLabel}
         {" · "}
         {technicalClientCaption(pkg.client_id) ?? "client —"}
         {" · subject "}
         {pkg.subject_id}
-      </div>
+      </Caption>
     </Link>
   );
 }

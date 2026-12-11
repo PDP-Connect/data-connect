@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 import { type CancelRunOutcome, cancelRun, submitRunInteraction } from "../../lib/operator-runs.ts";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
+import { RUN_ALREADY_TERMINAL } from "./cancel-run-words.ts";
 
 function asString(value: FormDataEntryValue | null): string {
   return typeof value === "string" ? value.trim() : "";
@@ -112,10 +113,10 @@ export async function cancelRunAction(runId: string): Promise<CancelRunActionRes
   revalidatePath(`/sync-history/${trimmed}`);
 
   if (result.status === "run_already_terminal") {
-    return { kind: "already_terminal", message: "This run already reached a terminal state.", ok: false };
+    return { kind: "already_terminal", message: RUN_ALREADY_TERMINAL, ok: false };
   }
   if (result.status === "no_active_run") {
-    return { kind: "no_active_run", message: "This run already reached a terminal state.", ok: false };
+    return { kind: "no_active_run", message: RUN_ALREADY_TERMINAL, ok: false };
   }
   return { ok: true, status: result.status };
 }

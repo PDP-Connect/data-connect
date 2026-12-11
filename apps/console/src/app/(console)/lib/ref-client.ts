@@ -1638,6 +1638,29 @@ export async function initiateProviderAuthorization(connectorId: string): Promis
   })) as ProviderAuthInitiateResponse;
 }
 
+export interface ProviderAuthClaimResponse {
+  /** Set with `message` when the provider's return was refused because remote access is on. */
+  blocked?: string;
+  /** False when this session has no sign-in waiting; otherwise the sign-in finished and its connections exist. */
+  claimed?: boolean;
+  connections?: { connection_id: string }[];
+  connector_id: string;
+  message?: string;
+}
+
+/**
+ * Finishes a provider sign-in whose return reached the server through a browser with no session (the system
+ * browser a desktop app opens): the server kept the provider's code, and only the session that started the
+ * sign-in can claim it. Safe to repeat: with nothing waiting it answers `claimed: false`.
+ */
+export async function claimProviderAuthorization(connectorId: string): Promise<ProviderAuthClaimResponse> {
+  return (await refFetch(`/_ref/connectors/${encodeURIComponent(connectorId)}/provider-auth-claim`, undefined, {
+    body: "{}",
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  })) as ProviderAuthClaimResponse;
+}
+
 // Deployment-time provider-app configuration (e.g. a shared OAuth app's
 // client id/secret). Grouped by `identity_group` — a manifest-declared
 // grouping token for connectors that share one provider-app registration
@@ -1661,7 +1684,8 @@ export interface ProviderAppConfigField {
 }
 
 export interface ProviderAppConfigGroup {
-  fields: ProviderAppConfigField[];
+  /** The group's fields, under the name GET /_ref/provider-app-config sends them. */
+  logical_keys: ProviderAppConfigField[];
   identity_group: string;
   /** Human-facing label for the group, e.g. "Google account access". Render this, never `identity_group`. */
   provider_identity_label: string;
@@ -3943,7 +3967,7 @@ export async function abandonBrowserEnrollmentShell(
 }
 
 export type { SyncHistory, SyncHistoryQuery as SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
-export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AccessChange } from "pdpp-reference-implementation/app-history";
+export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AppLastRead, AppLook, AccessChange } from "pdpp-reference-implementation/app-history";
 export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryQuery): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
   return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
 }

@@ -89,7 +89,7 @@ test("an approval completed outside the page between polls updates the waiting p
   try {
     await act(async () => { root.render(React.createElement(LiveProvider, { mintAction: async () => ({ eventsPath: "/events" }), children: React.createElement(RefreshConnect, { initial, appId: "other" }) })); await Promise.resolve(); });
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
-    assert.ok(dom.window.document.body.textContent?.includes("Practice assistant can read 1 data source."));
+    assert.ok(dom.window.document.body.textContent?.includes("This app can read 1 data source."));
     assert.equal(dom.window.document.querySelector('a[href="/apps"]')?.textContent, "See it in Apps");
     assert.match([...dom.window.document.querySelectorAll('a[href="/apps"]')].find((link) => link.textContent === "See it in Apps")?.className ?? "", /pdpp-btn/, "See it in Apps looks pressable");
     assert.equal(dom.window.document.querySelectorAll('li[data-state="done"]').length, 3);
@@ -120,6 +120,9 @@ for (const order of ["questions first", "read first"]) test(`Try asking survives
   const answers = [pending, connected];
   const { LiveProvider } = await provider;
   let channel: EventTarget | undefined;
+  const setTestChannel = (source?: EventTarget) => {
+    channel = source;
+  };
   const firstRead = { count: 4, sourceNames: ["Field journal"], records: [], recordsFailed: false, now: Date.parse("2026-11-28T00:00:00Z") };
   let latest: LatestAppRead = order === "read first" ? firstRead : null;
   const questions = { questions: ["What’s new in my saved tracks?"] };
@@ -128,14 +131,16 @@ for (const order of ["questions first", "read first"]) test(`Try asking survives
   class TestEventSource extends EventTarget {
     constructor() {
       super();
-      channel = this;
+      setTestChannel(this);
     }
     close() {
-      channel = undefined;
+      setTestChannel();
     }
   }
   Object.assign(globalThis, { EventSource: TestEventSource });
   t.mock.method(globalThis, "fetch", (input: string | URL | Request) => {
+    // The page also asks whether a sign-in service is on (to name its button); that is not a status read.
+    if (String(input).startsWith("/owner/provider")) return Promise.resolve(Response.json({ provider: null }));
     const url = String(input);
     urls.push(url);
     if (url.startsWith("/api/connect-questions?")) {
@@ -263,15 +268,17 @@ test("a verified same-name grant of another app does not stop the wait", async (
   const dom = new JSDOM('<div id="root"></div>', { url: "https://public.example/connect-an-app?app=chatgpt", pretendToBeVisual: true });
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const root = createRoot(dom.window.document.getElementById("root")!);
-  const fetch = t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json(other)));
+  const fetch = t.mock.method(globalThis, "fetch", (input: string | URL | Request) => Promise.resolve(Response.json(String(input).startsWith("/owner/provider") ? { provider: null } : other)));
+  // Status reads only: the page also asks whether a sign-in service is on, to name its button.
+  const statusReads = () => fetch.mock.calls.filter(call => !String(call.arguments[0]).startsWith("/owner/provider")).length;
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.parse("2026-11-28T00:00:00Z") });
   try {
     await act(async () => root.render(React.createElement(RefreshConnect, { initial: { ...initial, apps: connectionApps(other) }, appId: "chatgpt" })));
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
-    assert.equal(fetch.mock.callCount(), 1);
+    assert.equal(statusReads(), 1);
     assert.match(dom.window.document.body.textContent ?? "", /Add DataConnect in ChatGPT/);
     await act(async () => { t.mock.timers.tick(5000); await Promise.resolve(); });
-    assert.equal(fetch.mock.callCount(), 2);
+    assert.equal(statusReads(), 2);
     assert.ok(!dom.window.document.body.textContent?.includes("can read your data now"));
   } finally { await act(async () => root.unmount()); t.mock.timers.reset(); dom.window.close(); }
 });

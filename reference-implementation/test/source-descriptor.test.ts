@@ -20,7 +20,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import {
   buildClientSourceDescriptor,
   buildOwnerQuerySourceDescriptor as buildOwnerQuerySourceDescriptorUntyped,
@@ -119,7 +118,7 @@ test("resolveSingleConnectorIdQueryValue trims and rejects non-string / blank", 
   assert.equal(resolveSingleConnectorIdQueryValue(undefined), null);
 });
 
-test("getOwnerTokenSubjectId falls back to the default owner subject", () => {
+test("getOwnerTokenSubjectId refuses a token that names no person instead of using the default owner", () => {
   assert.equal(getOwnerTokenSubjectId({ tokenInfo: { subject_id: "owner_x" } }), "owner_x");
-  assert.equal(getOwnerTokenSubjectId({}), OWNER_AUTH_DEFAULT_SUBJECT_ID);
+  assert.throws(() => getOwnerTokenSubjectId({}), { message: "Invalid or expired token" });
 });

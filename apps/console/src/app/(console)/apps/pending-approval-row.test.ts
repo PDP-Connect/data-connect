@@ -11,7 +11,7 @@ import { PendingApprovalRow } from "./pending-approval-row.tsx";
 
 (globalThis as { React?: typeof React }).React = React;
 
-const DENY_LABEL_RE = /Don(?:&#x27;|')t allow/;
+const DENY_LABEL_RE = /Don’t allow/;
 const NO_APPROVAL_RE = />Approve<|issue grant/;
 const REVIEW_LABEL_RE = />Review</;
 
@@ -19,7 +19,7 @@ function noAction(): void {
   // Rendering proof only.
 }
 
-test("pending approval queue renders Review and a confirmed Don't allow action, never approval", () => {
+test("pending approval queue renders Review and a confirmed Don’t allow action, never approval", () => {
   const approval: PendingApproval = {
     approval_id: "apr_queue_only",
     batch: false,
@@ -60,7 +60,7 @@ test("a damaged request is listed with Dismiss only: no Review, no Allow, no app
     object: "approval",
   };
   const html = renderToStaticMarkup(React.createElement(PendingApprovalRow, { appName: "An app that gave no name", approval, denyAction: noAction }));
-  assert.match(html, /This request is damaged, so it can(?:&#x27;|')t be allowed\. You can dismiss it\./);
+  assert.match(html, /This request is damaged, so it can’t be allowed\. You can dismiss it\./);
   assert.match(html, /Dismiss<\/button>/);
   assert.match(html, /name="approval_id"[^>]*value="apr_damaged"/);
   assert.match(html, /name="deny_confirmation"[^>]*value="yes"/);
@@ -76,7 +76,7 @@ test("approval rows distinguish local, owner-set-up and unnamed requests", () =>
     ["Notebook", { ...publicClient, return_host: "this computer" }, ["Says it is Notebook.", "After you approve, you come back to this computer."]],
     ["Notebook", { ...publicClient, set_up_on_server: true, verified_domain: "server.example" }, ["Notebook · set up on this server"]],
     ["An app that gave no name", { ...publicClient, display_name: null, return_host: null }, ["An app that gave no name.", "No address given."]],
-    ["An app that gave no name", null, ["An app that gave no name.", "DataConnect can&#x27;t tell where you go after you approve."]],
+    ["An app that gave no name", null, ["An app that gave no name.", "DataConnect can’t tell where you go after you approve."]],
   ] as const) {
     const approval: PendingApproval = {
       approval_id: "apr_words",

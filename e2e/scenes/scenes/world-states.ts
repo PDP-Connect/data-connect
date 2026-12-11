@@ -32,15 +32,17 @@ export const worldStateScenes = [
     id: "packages-batch-partial",
     journey: "data-source-updates",
     dials: { catalogue: "one-install-fails" },
-    pages: [{ also: ["Couldn't update Oura."], expect: "1 updated. 1 couldn't update.", name: "packages", path: "/settings/data-source-updates", press: "Update all" }],
+    pages: [{ also: ["Couldn’t update Oura."], expect: "1 updated. 1 couldn’t update.", name: "packages", path: "/settings/data-source-updates", press: "Update all" }],
     steps: twoUpdates("0.1.30-offline"),
     title: "Steam updated and Oura can retry",
   }),
   defineScene({
     id: "packages-install-verification",
     journey: "data-source-updates",
+    // The server refuses a sync while the installed files do not verify, so the data source's page offers no
+    // Sync now to press; what stopped it and what to do are said on its technical page.
     pages: [{
-      expect: "DataConnect couldn't verify the installed files for Steam.",
+      expect: "DataConnect couldn’t verify the installed files for Steam.",
       name: "source",
       path: "/data-sources/{conn:a}",
       press: "Sync now for Steam",
@@ -67,7 +69,7 @@ export const worldStateScenes = [
     dials: { catalogue: "down" },
     id: "packages-catalogue-down",
     journey: "data-source-updates",
-    pages: [{ expect: "DataConnect couldn't reach the update catalog.", name: "packages", path: "/settings/data-source-updates" }],
+    pages: [{ expect: "DataConnect couldn’t reach the update catalog.", name: "packages", path: "/settings/data-source-updates" }],
     steps: [
       { catalog: [{ available: "0.1.26", connector: "steam", installed: "0.1.25" }] },
       steam("a", steamRun(2)),
@@ -91,7 +93,7 @@ export const worldStateScenes = [
     id: "settings-password-desktop",
     pages: [
       { expect: "No password yet", expectedConsole: [missingBackgroundReachability], name: "settings", path: "/settings" },
-      { expect: "Change or show the password in the DataConnect app", name: "sign-in", path: "/settings/password-and-sign-in" },
+      { expect: "Choose one in the DataConnect app on the computer that runs it", name: "sign-in", path: "/settings/password-and-sign-in" },
     ],
     steps: [],
     title: "Settings: the desktop app keeps the password (opened from another device)",
@@ -105,8 +107,8 @@ export const worldStateScenes = [
   defineScene({
     id: "sign-in-apps-google",
     pages: [
-      // F2: the server render still fails when a group exists. The page now shows the Server checks error.
-      { captureFault: "error", expect: "Server checks couldn't load.", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
+      // F2 (fixed): a listed group draws its form; it used to throw and show the Server checks error.
+      { expect: "These details let data sources start a sign-in with their provider.", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
       // F4: saved shared sign-in details do not unblock the provider's setup.
       { expect: "Google Calendar", name: "add-google", path: "/data-sources/add/google-calendar" },
     ],

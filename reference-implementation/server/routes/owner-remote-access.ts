@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ReachabilityService } from "../reachability/service.ts";
+import type { RemoteAccessRoute } from "../reachability/remote-access-route.ts";
 import { assertRouteGuards, type MiddlewareHandler, type RouteArg } from "./_route-contract.ts";
 
 interface Response {
@@ -19,7 +19,7 @@ export interface MountOwnerRemoteAccessContext {
   requireCsrf: MiddlewareHandler;
   requireOwner: MiddlewareHandler;
   requireToken: MiddlewareHandler;
-  service: ReachabilityService | null;
+  service: RemoteAccessRoute | null;
 }
 
 // This facade never reads the mixed legacy credential file. An unknown/new
@@ -35,12 +35,8 @@ export function mountOwnerRemoteAccess(app: App, ctx: MountOwnerRemoteAccessCont
       },
     });
   app.get("/v1/owner/remote-access/config", ...guarded, (_request: unknown, response: Response) => {
-    const state = ctx.service?.state();
-    if (
-      !(state && state.lifecycle.confinement.known && state.lifecycle.confinement.value) ||
-      state.starting ||
-      state.routes.some((route) => route.cleanup.state !== "confirmed")
-    ) {
+    // The older settings read as off only while nothing of the managed route may be reachable.
+    if (!ctx.service || ctx.service.mayCarryOutsideRequests()) {
       return conflict(_request, response);
     }
     return response.json({

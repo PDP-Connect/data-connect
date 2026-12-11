@@ -67,10 +67,10 @@ export function homeActivityLine(input: {
 }): string | null {
   const read = input.apps === null ? null : newestAppRead(input.apps, input.now);
   if (read !== null && readToday(read.at, input.now, input.offset, input.clock)) {
-    return homeAppReadLine(read.app, read.sources, formatAppLastRead(read.at, input.now, input.person));
+    return homeAppReadLine(read.app, read.sources, formatAppLastRead(read.at, input.now, input.person), input.person.language);
   }
   if (input.records !== null && input.records.records > 0) {
-    return homeRecordsTodayLine(input.records.records, input.records.sources, input.records.partial);
+    return homeRecordsTodayLine(input.records.records, input.records.sources, input.records.partial, input.person.language);
   }
   return input.counts;
 }

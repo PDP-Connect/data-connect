@@ -5,6 +5,7 @@ import { countWords, formatCount } from "../text/plain-words.ts";
 import { productNouns } from "../text/product-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
+import { isThisDeviceHost } from "./this-device-host.ts";
 import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
 
 const APPROVAL_LANGUAGE = "en-US";
@@ -18,8 +19,11 @@ export const approvalLabels = {
   duration: "For how long",
   after: "After you allow",
   allow: "Allow",
-  deny: "Don't allow",
+  deny: "Don’t allow",
   technical: "Technical details",
+  /** The page for a request that is gone, or could not be read: the AS answers one way for all of them. */
+  requestUnavailable: "This request couldn’t be loaded.",
+  reconnectFromApp: "Go back to the app and connect again.",
 };
 
 export const APPROVAL_SECTION_ORDER = ["identity", "duration", "after", "read"] as const;
@@ -31,6 +35,25 @@ export function approvalSections<T>(sections: Record<ApprovalSection, T>): T[] {
   return APPROVAL_SECTION_ORDER.map(section => sections[section]);
 }
 
+/**
+ * The foot of every approval page, top to bottom: Technical details, the summary line, the person's tick, the reason
+ * Allow is off (only while it is), then the two actions. One list orders the foot of the page the app's request opens,
+ * the page that shows the reviewed decision, the picker and the console's review.
+ */
+export const APPROVAL_FOOT_ORDER = ["technical", "summary", "confirmation", "reason", "actions"] as const;
+
+export type ApprovalFootPart = (typeof APPROVAL_FOOT_ORDER)[number];
+
+/** The first part that belongs to the Allow bar; the parts above it end the scrolling page. */
+const APPROVAL_FOOT_BAR_STARTS_AT: ApprovalFootPart = "summary";
+
+/** Assemble the foot in its one order: `page` is read above the Allow bar, `bar` is the Allow bar itself. */
+export function approvalFoot<T>(parts: Record<ApprovalFootPart, T>): { page: T[]; bar: T[] } {
+  const ordered = APPROVAL_FOOT_ORDER.map(part => parts[part]);
+  const split = APPROVAL_FOOT_ORDER.indexOf(APPROVAL_FOOT_BAR_STARTS_AT);
+  return { bar: ordered.slice(split), page: ordered.slice(0, split) };
+}
+
 export const unverifiedAppWarning =
   "Approve only if you started this yourself a moment ago.";
 
@@ -39,7 +62,8 @@ export const approvalPickerNote = "Anything you leave unticked stays private.";
 export const approvalPickerNeedsSource = "Tick at least one data source.";
 
 /** Under "What it can read" when a request is reviewed as asked (no choices). */
-export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don't allow it.";
+export const approvalReviewNote = "This request cannot be changed here. Allow it as asked, or don’t allow it.";
+export const approvalHeldDataLabel = "What happens to data it has read";
 
 /** Beside the tick the person sets before allowing a reviewed decision. */
 export const approvalConfirmation = "This is what I want to share.";
@@ -49,6 +73,10 @@ export const approvalConfirmFirst = "Tick the box above first.";
 export const approvalCheckDates = "Check the dates you limited.";
 /** The server's answer to an approval sent without the person's confirmation: nothing was approved. */
 export const approvalNeedsConfirmation = "Nothing was shared. Confirm that this is what you want to share, then allow again.";
+/** When Allow is pressed on a page drawn before the person's data sources changed: nothing was approved. */
+export const approvalPageChanged = "Your data sources changed while this page was open. Go back to the app and connect again. Nothing was shared.";
+/** When an approval could not be finished for a reason the person cannot act on: nothing was approved. */
+export const approvalNotCompleted = "This request could not be completed. Nothing was shared.";
 
 export interface ConnectionAccount {
   id: string;
@@ -118,13 +146,22 @@ const labelKey = (label: string) => label.toLowerCase().replace(/\s+/gu, " ");
 export function connectionAccountLabels(accounts: readonly ConnectionAccount[]): Map<string, string> {
   const services = new Map<string, Map<string, ConnectionAccount[]>>();
   const result = new Map<string, string>();
+  // The date only tells two connections of one service apart. A service with one live connection needs none,
+  // and a recovered archive is no second connection, so it does not count.
+  const perService = new Map<string, Set<string>>();
+  for (const account of accounts) {
+    if (account.archived) continue;
+    const ids = perService.get(account.service) ?? new Set<string>();
+    perService.set(account.service, ids.add(account.id));
+  }
   for (const account of accounts) {
     if (result.has(account.id)) continue;
     if (account.archived) {
       result.set(account.id, statedConnectionAccount(account));
       continue;
     }
-    const label = preferredAccountLabel(account);
+    const stated = statedConnectionAccount(account);
+    const label = !stated && perService.get(account.service)?.size === 1 ? "" : preferredAccountLabel(account);
     result.set(account.id, label);
     const groups = services.get(account.service) ?? new Map<string, ConnectionAccount[]>();
     services.set(account.service, groups);
@@ -267,15 +304,50 @@ export function approvalAllowed(app: string, source = "your data"): string {
 }
 
 export function approvalRefused(app: string, byOwner = true): string {
-  return byOwner ? `You didn't allow ${app}.` : `${app} was not given access.`;
+  return byOwner ? `You didn’t allow ${app}.` : `${app} was not given access.`;
+}
+
+/** The port a recorded host names, if any: "notes.example:80" → "80", "[2001:db8::1]:8443" → "8443". */
+const RECORDED_HOST_PORT = /^(?:\[[^\]]*\]|[^:/]*):(\d+)$/u;
+
+/**
+ * Where an address is, for people: on this computer when it names this device (`isThisDeviceHost`, the
+ * rule every gate uses), else its host name, with the port only when it is not the usual one. An address
+ * may be an origin ("https://example.com:8443") or a host as a URL parser records it ("example.com:8443",
+ * "[::1]"). An origin's scheme says which port is usual; a recorded host has already lost its usual port,
+ * so any port it still names is said: "notes.example:80" came from https and "notes.example:443" from http.
+ * Never a path or query: only the host and port are read. An address that does not parse is not shown: null.
+ */
+export function approvalPlace(address: string): { thisComputer: true } | { thisComputer: false; host: string } | null {
+  const text = address.trim();
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//iu.test(text);
+  const url = URL.parse(hasScheme ? text : `http://${text}`);
+  if (!url || !url.hostname) return null;
+  if (isThisDeviceHost(url.hostname)) return { thisComputer: true };
+  // Parsed as http, a recorded host's own ":80" would be dropped, so its port is read from its text.
+  const port = hasScheme ? url.port : RECORDED_HOST_PORT.exec(text)?.[1] ?? "";
+  return { thisComputer: false, host: port ? `${url.hostname}:${Number(port)}` : url.hostname };
+}
+
+/** Where this DataConnect is, beside its name at the top of an approval page. */
+export function approvalServerPlace(address: string): string {
+  const place = approvalPlace(address);
+  if (!place) return "";
+  return place.thisComputer ? "on this computer" : place.host;
 }
 
 export const unknownAppName = "An app that gave no name";
 export const noAppAddress = "No address given";
+/** Beside the address an approved app sends the person back to, in technical details. */
+export const approvalReturnsTo = "Returns to";
 /** Where the person goes after approving, when this request's app details could not be read. */
-export const returnAddressUnreadable = "DataConnect can't tell where you go after you approve.";
+export const returnAddressUnreadable = "DataConnect can’t tell where you go after you approve.";
 /** Why who is asking was not checked, for technical details. A failed check and an impossible one read the same. */
-export const couldNotCheckWhy = "This request's app details could not be read, so who is asking was not checked.";
+export const couldNotCheckWhy = "This request’s app details could not be read, so who is asking was not checked.";
+/** The place a request names, as sent, when no sentence can say where it leads; null when a sentence can. */
+export function unreadableReturnPlace(returnHost: string | null | undefined): string | null {
+  return returnHost && returnHost !== "this computer" && !approvalPlace(returnHost) ? returnHost : null;
+}
 /** The same fact as a sentence, for the approval identity. Standalone Apps labels keep {@link noAppAddress}. */
 const noAppAddressSentence = `${noAppAddress}.`;
 
@@ -288,12 +360,6 @@ export function saysItIs(name?: string | null): string {
 function identityWords(title: string, address = "", warning = "") {
   const sentence = title.endsWith(".") ? title : `${title}.`;
   return { title, address, warning, summary: address ? `${sentence} ${address}` : sentence };
-}
-
-/** Whether a return host is this computer: the browser comes back to the machine the person is using. */
-function returnsHere(host: string | null | undefined): boolean {
-  return host === "this computer" || host === "localhost" || host === "localhost." ||
-    host === "::1" || host === "[::1]" || /^127(?:\.\d{1,3}){3}$/u.test(host ?? "");
 }
 
 /**
@@ -315,10 +381,11 @@ export function approvalIdentity({ name, verifiedHost, setUpOnServer, returnHost
   if (!checked) {
     return identityWords(saysItIs(name), returnAddressUnreadable, unverifiedAppWarning);
   }
-  if (setUpOnServer) return identityWords(`${label} · set up on this server`);
-  const address = returnsHere(returnHost)
-    ? "After you approve, you come back to this computer."
-    : returnHost ? `After you approve, you go back to ${returnHost}.` : noAppAddressSentence;
+  // A return address says where the browser goes next, not where the app runs. "this computer" is the stored place.
+  const place = !returnHost ? null : returnHost === "this computer" ? { thisComputer: true as const } : approvalPlace(returnHost);
+  const address = !returnHost ? noAppAddressSentence : !place ? returnAddressUnreadable
+    : place.thisComputer ? "After you approve, you come back to this computer." : `After you approve, you go back to ${place.host}.`;
+  if (setUpOnServer) return identityWords(`${label} · set up on this server`, returnHost ? address : "");
   if (verifiedHost) {
     // A distinct callback is relevant even when the app proved its identity.
     return identityWords(`${label} · verified at ${verifiedHost}`, returnHost && returnHost !== verifiedHost ? address : "");
@@ -349,27 +416,38 @@ export function connectedAppIdentity(verifiedHost: string | null, place: string 
   return place ? [connectedAppAddress(place), connections].filter(Boolean).join(" · ") : noAppAddress;
 }
 
+function registeredAppReturn(host: string): string {
+  return host === "this computer"
+    ? "After you approve, it goes back to an address on this computer."
+    : `After you approve, it goes back to ${host}.`;
+}
+
 /**
  * What a saved app's page says about it. A saved app has no request in flight, so it never says where a sign-in goes
  * now: only what DataConnect checked, and whether its registration names one place to return to.
  */
-export function appIdentityDescription({ verifiedHost, place, grouped, returnsToVerifiedOrigin, nameGiven = true }: {
+export function appIdentityDescription({ verifiedHost, place, registeredReturnHost, grouped, returnsToVerifiedOrigin, nameGiven = true }: {
   verifiedHost: string | null;
   place: string | null;
+  /** The single place named by the app's registered web callbacks, not its verified identity address. */
+  registeredReturnHost?: string | null;
   grouped: boolean;
   returnsToVerifiedOrigin: boolean;
   /** False when the name shown was made from the app's address, not given by the app. */
   nameGiven?: boolean;
 }): string {
-  if (verifiedHost) return `DataConnect checked this app’s details at ${verifiedHost}.`;
-  const remove = "If you don't recognize it, remove its access.";
+  if (verifiedHost) {
+    const checked = `DataConnect checked this app’s details at ${verifiedHost}.`;
+    return registeredReturnHost ? `${checked} ${registeredAppReturn(registeredReturnHost)}` : checked;
+  }
+  const remove = "If you don’t recognize it, remove its access.";
   const named = nameGiven ? "This app gave its own name." : "This app gave no name.";
   if (place === "this computer") {
-    const localRemove = grouped ? "If you don't recognize a connection, remove it below." : remove;
-    return `${named} It is registered to return to this computer. ${localRemove}`;
+    const localRemove = grouped ? "If you don’t recognize a connection, remove it below." : remove;
+    return `${named} ${registeredAppReturn("this computer")} ${localRemove}`;
   }
   if (!place) return `${named.replace(/\.$/u, "")} and no address. ${remove}`;
-  const address = `It is registered to return to ${place}.`;
+  const address = registeredAppReturn(place);
   return returnsToVerifiedOrigin ? address : `${named} ${address} ${remove}`;
 }
 
@@ -584,6 +662,38 @@ export function approvalSummaryLine(count: number, duration: string): string {
 
 export function approvalCopies(app: string): string {
   return `Removing access stops new reads. ${app} may keep what it has already read.`;
+}
+
+/** Core §6:1284-1299. This server issues ordinary grants without processing permission. */
+export function approvalHeldDataDisclosure(clientName: string, retentionSentence = "") {
+  // "This app" is the generic subject of a sentence that starts with it; inside a sentence it is "this app".
+  const middleName = clientName === approvalSentenceName(null) ? approvalSentenceName(null, "middle") : clientName;
+  return {
+    summary: [
+      // §6:1288,1290: held data and the absence of a stated retention ceiling.
+      `${approvalCopies(clientName)}${retentionSentence ? ` ${retentionSentence}` : ""}`,
+      // §6:1284: independent recipients differ from processors; this is a duty, not prevention.
+      `${clientName} is not allowed to pass your data to anyone else, apart from services working on its behalf. This is a rule it agrees to; DataConnect cannot prevent it.`,
+    ],
+    details: [
+      // §6:1288,1291.
+      `${clientName} may keep using data it received for the approved purpose after access ends. You can ask it to delete that data at any time.`,
+      // §6:1292: reconciliation attempts and retries, not successful delivery.
+      `${clientName} learns of a deletion request made here only when it next gets an answer from this server. While running, it checks at least once a day and retries hourly after a failure, or at least daily during a long outage.`,
+      // §6:1293.
+      `${clientName} may fail to get an answer when it checks. There is no maximum delay before it learns of your request.`,
+      // §6:1294.
+      `${clientName} does not check while it is not running. It learns of your request only when it next runs and gets an answer.`,
+      // §6:1295.
+      `If this server stops answering for good and no time limit was stated, ${middleName} may keep and use the data for the approved purpose indefinitely.`,
+      // §6:1297; §7 Erasure: complete scope and all three stated exclusions plus legal retention.
+      `Deleting data from ${middleName} covers everything it received, what it derives from it, processors’ copies and backups. Exceptions cover legally required copies (only for that obligation); parameters learned under valid processing permission; data made non-identifiable before deletion took effect; and independently acquired copies it may still keep under another approval.`,
+      // §6:1298.
+      `${clientName} must still follow any stated time limit for keeping data. You can decline access if no limit is stated.`,
+      // §6:1299. Conditional because the server cannot know whether an app offers deletion.
+      `If ${middleName} offers deletion, choosing it there binds it at once as an instruction. This is not instant physical deletion.`,
+    ],
+  };
 }
 
 const RETENTION_DAYS = /^P(\d+)D$/;

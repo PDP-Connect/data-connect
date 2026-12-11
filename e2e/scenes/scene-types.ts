@@ -123,9 +123,11 @@ export type SceneStep =
    * request, no review. `as` names it for `{request:<as>}` (the request URI the consent page takes)
    * and `{approval:<as>}` (the pending approval's id).
    */
-  | { readonly request: ApprovalRequestSource & { readonly client: string; readonly as: string; readonly extra?: ApprovalRequestSource; readonly review?: boolean } }
-  /** A registered app starts the OAuth account picker. */
-  | { readonly picker: { readonly client: string; readonly as: string } }
+  | { readonly request: ApprovalRequestSource & { readonly client: string; readonly as: string; readonly extra?: ApprovalRequestSource; readonly review?: boolean; readonly verifiedDomain?: true } }
+  /** Review and allow an earlier request through the server before opening its return page. */
+  | { readonly approveRequest: string }
+  /** A registered app starts the OAuth account picker. A ChatGPT return is registration metadata only; no scene follows it. */
+  | { readonly picker: { readonly client: string; readonly as: string; readonly returnTarget?: "chatgpt" } }
   /**
    * The owner saves a shared sign-in app's details (Settings, Sign-in apps) through the server's own
    * route, e.g. `{ group: "shared-google-oauth-app", values: { client_id: "…", client_secret: "…" } }`.
@@ -151,9 +153,9 @@ export type SceneStep =
   | { readonly owner: "pause" | "resume" | "revoke" | "rename"; readonly on: string; readonly name?: string }
   /**
    * The admin chooses their own sign-in name: the check before a first invitation
-   * (`POST /owner/people/first-invite`). Needed before any `invite` step.
+   * (`POST /owner/people/first-invite`). Supply a display name if the fixture admin has none.
    */
-  | { readonly adminSignInName: string }
+  | { readonly adminSignInName: string; readonly adminDisplayName?: string }
   /** The admin makes an invitation (`POST /owner/people/invites`). `{invite:<as>}` in a page path is its token. */
   | { readonly invite: { readonly as: string; readonly name: string } }
   /**
@@ -199,6 +201,11 @@ export interface ScenePage {
   readonly also?: readonly (string | { readonly in: string; readonly text: string })[]
   /** Text the page must not show, at any moment from its first paint: it would be false for this scene's facts. */
   readonly absent?: readonly string[]
+  /**
+   * Sentences a screen reader must hear exactly once. Read from the page's accessibility tree, which leaves out
+   * what is behind an open dialog, so a copy of a sentence kept in the page under a dialog does not count.
+   */
+  readonly heardOnce?: readonly string[]
   /** Choose this fictional export before pressing the page button. */
   readonly file?: SceneFile
   /** Delay only matching GET requests while photographing this page. */
@@ -217,6 +224,13 @@ export interface ScenePage {
   readonly beforeRecovery?: string
   /** Hold the first server action so the scene captures the pending form. */
   readonly holdFirstAction?: boolean
+  /**
+   * From the invite intro the page opens on, press Continue, choose a password, fill the form and
+   * press Continue, ending on the recovery code. With `landOnHome`, then say the code is saved and
+   * press Continue, ending on where the person lands. Acceptance spends the invite, so each size
+   * and theme starts with a fresh world.
+   */
+  readonly acceptInvite?: { readonly signInName: string; readonly password: string; readonly landOnHome?: true }
   /** The page's actions change what the server holds (they make an invitation, pass a check), so each size and theme starts with a fresh world. */
   readonly changesWorld?: true
   /**

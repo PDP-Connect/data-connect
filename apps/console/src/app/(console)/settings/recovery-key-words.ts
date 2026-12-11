@@ -7,7 +7,7 @@
  */
 
 /** The password typed was wrong (or empty). */
-export const RECOVERY_KEY_WRONG_PASSWORD = "That password isn't right.";
+export const RECOVERY_KEY_WRONG_PASSWORD = "That password isn’t right.";
 
 /** No password has been chosen yet, so there is nothing to check. */
 export const RECOVERY_KEY_NO_PASSWORD = "Choose a password first.";

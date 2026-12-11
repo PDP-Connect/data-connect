@@ -105,7 +105,7 @@ test("an uninstalled service does not install on mount, then installs once on Ad
       assert.deepEqual(buttons.map((button) => button.textContent), ["Add Amazon"]);
       await React.act(async () => buttons[0]?.click());
       assert.deepEqual(installCalls, [["amazon", "sha256:aaaa"]]);
-      assert.match(container.textContent ?? "", /Couldn't install support for Amazon\./);
+      assert.match(container.textContent ?? "", /Couldn’t install support for Amazon\./);
       assert.equal(container.querySelector("button")?.textContent, "Try again");
       installOk = true;
       await React.act(async () => container.querySelector("button")?.click());
@@ -348,7 +348,7 @@ test("getting ready: failed download names the source and offers a retry", async
     createElement(GettingReadyBody, { name: "Amazon", onRetry: () => undefined, view: { kind: "download-failed" } })
   );
   const text = visibleText(html).replace(/\s+/g, " ");
-  assert.match(text, /Couldn't download support for Amazon\./);
+  assert.match(text, /Couldn’t download support for Amazon\./);
   assert.match(text, /Check your internet connection/);
   assert.match(html, />Try again</);
 
@@ -417,7 +417,7 @@ test("a retry uses the current install target only when the check still requires
 test("an unconfirmed registration offers a check action without a download verdict", async () => {
   const { GettingReadyBody } = await bodyModule;
   const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Amazon", onRetry() {}, view: { kind: "unconfirmed" } }));
-  assert.match(visibleText(html), /DataConnect hasn't confirmed Amazon is ready\./);
+  assert.match(visibleText(html), /DataConnect hasn’t confirmed Amazon is ready\./);
   assert.match(html, />Check again</);
 });
 
@@ -429,7 +429,7 @@ test("a failed install offers retry without checking registration or exposing di
   assert.ok(result.kind === "install-failed");
   const { GettingReadyBody } = await bodyModule;
   const html = renderToStaticMarkup(createElement(GettingReadyBody, { name: "Example", onRetry: () => undefined, view: result }));
-  assert.ok(visibleText(html).includes("Couldn't install support for Example."));
+  assert.ok(visibleText(html).includes("Couldn’t install support for Example."));
   assert.ok(html.includes(">Try again<"));
   assert.ok(!html.includes("/server/private/path"));
 });

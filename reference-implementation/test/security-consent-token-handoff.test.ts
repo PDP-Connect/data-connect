@@ -306,7 +306,7 @@ test("security: harden consent token handoff", async (t) => {
       // Now drive a fresh approval through the HTML branch.
       const initiateForHtml = await initiateGrantRequest(asUrl, spotifyManifest);
       const reviewForHtml = await fetch(`${asUrl}/consent/review`, {
-        body: new URLSearchParams({ request_uri: initiateForHtml.request_uri, subject_id: "owner_local" }).toString(),
+        body: new URLSearchParams({ confirm_reviewed_decision: "1", request_uri: initiateForHtml.request_uri, subject_id: "owner_local" }).toString(),
         headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
         method: "POST",
       });
@@ -388,7 +388,7 @@ test("security: harden consent token handoff", async (t) => {
     await withHarness(async ({ asUrl, spotifyManifest }) => {
       const initiate = await initiateGrantRequest(asUrl, spotifyManifest);
       const review = await fetch(`${asUrl}/consent/review`, {
-        body: new URLSearchParams({ request_uri: initiate.request_uri, subject_id: "owner_local" }).toString(),
+        body: new URLSearchParams({ confirm_reviewed_decision: "1", request_uri: initiate.request_uri, subject_id: "owner_local" }).toString(),
         headers: { Accept: "text/html", "Content-Type": "application/x-www-form-urlencoded" },
         method: "POST",
       });

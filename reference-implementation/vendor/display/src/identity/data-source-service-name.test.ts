@@ -18,6 +18,11 @@ test("use the authored service name, then package display name, then generic key
   assert.equal(dataSourceServiceName(undefined, "my_new-connector"), "My New Connector");
 });
 
+test("fallback key words preserve explicit mixed and uppercase spellings without guessing them", () => {
+  assert.equal(dataSourceServiceName(undefined, "my_GitHub-API_eBook"), "My GitHub API eBook");
+  assert.equal(dataSourceServiceName(undefined, "my_github-api"), "My Github Api");
+});
+
 test("an archived entry is called by its service's authored name, else Removed data source, never by a key", () => {
   assert.equal(archivedSourceName({ source: { display: { name: "Example Service" } } }), "Example Service");
   assert.equal(archivedSourceName({ display_name: "Package" }), "Package");

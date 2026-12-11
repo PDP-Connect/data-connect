@@ -24,7 +24,7 @@ const SERVICE = { issuer: "https://sign-in.hearth.example", label: "Hearth Sign-
 const NO_SERVICE_STAND_IN =
   "the scene world has no sign-in service stand-in (no OpenID provider answers a sign-in; e2e/household-provider-fixture.mjs exists but is not wired into scenes)"
 
-const admin: SceneStep = { adminSignInName: "sam" }
+const admin: SceneStep = { adminDisplayName: "Sam Rivera", adminSignInName: "sam" }
 const invite = (as: string, name: string): SceneStep => ({ invite: { as, name } })
 const join = (as: string, signInName: string, password: string): SceneStep => ({ accept: { invite: as, password, signInName } })
 
@@ -89,7 +89,7 @@ export const peopleScenes = [
     steps: [{ firstInvite: { name: "Sam Rivera", signInName: "sam" } }],
     pages: [{
       ...roster,
-      also: ["Sam Rivera", "You", "No data yet", "Invite someone"],
+      also: ["Sam Rivera", "You", "Nothing stored yet", "Invite someone"],
       absent: ["Invitations", "—", "How they sign in", "Password"],
       expect: "Invite someone to keep their own data here. You can’t see theirs and they can’t see yours in DataConnect.",
     }],
@@ -181,7 +181,8 @@ export const peopleScenes = [
         path: "/settings/people/before-invite",
       },
       {
-        actions: [...fillCheck, { name: "Continue", role: "button" }, { name: "Make them mine", role: "button" }],
+        // The first page's Continue saved the admin's name, so the step now asks only for the sign-in name.
+        actions: [fillCheck[1], { name: "Continue", role: "button" }, { name: "Make them mine", role: "button" }],
         changesWorld: true,
         expect: "Invite someone",
         heading: "Invite someone",
@@ -196,10 +197,10 @@ export const peopleScenes = [
         absent: ["Sync now", "Account 1", "Account 2"],
         also: [
           "These data sources no longer sync.",
-          { in: "Archived · 1", text: "Steam" },
-          { in: "Archived · 1", text: "Saved from a data source that was removed." },
+          { in: "Removed · 1", text: "Steam" },
+          { in: "Removed · 1", text: "Saved from a data source that was removed." },
         ],
-        expect: "Archived · 1",
+        expect: "Removed · 1",
         heading: "Data sources",
         name: "before-invite-unowned-removed-source",
         path: "/data-sources",
@@ -215,8 +216,8 @@ export const peopleScenes = [
       {
         // Home lists connected data sources only; the archived entry is not one. Its records still count among today's,
         // and the feed names them "Steam (removed)": never by a date or a number, and the live Steam gets no number.
-        absent: ["Archived", "Saved from a data source that was removed.", "Account 1", "Account 2"],
-        also: ["6 new records today from 2 data sources.", "Steam · added Jan 1", "Steam (removed)"],
+        absent: ["Removed ·", "Saved from a data source that was removed.", "Account 1", "Account 2"],
+        also: ["6 new records today from 2 data sources.", "Steam · added Jan\u00a01", "Steam (removed)"],
         expect: "Today",
         name: "before-invite-unowned-home",
         path: "/",
@@ -261,7 +262,7 @@ export const peopleScenes = [
     pages: [{
       name: "before-invite-password",
       path: "/settings/people/before-invite",
-      expect: "Choose your own password before inviting someone.",
+      expect: "Choose a password before inviting someone.",
       expectedConsole: [missingBackgroundReachability],
     }],
   }),
@@ -276,9 +277,15 @@ export const peopleScenes = [
   defineScene({
     id: "accept-intro-open",
     title: "Joining: the invitation's first page with what the privacy words mean opened",
-    notReached: "The invitation has no fold to open on integration: the approved 'What that means' block is not built.",
     steps: [admin, invite("maya", "Maya Rivera")],
-    pages: [{ name: "intro-open", path: inviteLink("maya"), signedOut: true, expect: "Whoever controls the server could get at what it stores." }],
+    pages: [{
+      name: "intro-open",
+      path: inviteLink("maya"),
+      signedOut: true,
+      actions: [{ name: "What that means", role: "button" }],
+      expect: "The sign-in service you use to get in could also get at what is stored here.",
+      also: ["It can unlock the saved sign-ins for everyone’s sources here."],
+    }],
   }),
   defineScene({
     id: "accept-method",
@@ -288,7 +295,7 @@ export const peopleScenes = [
       name: "method", path: inviteLink("maya"),
       signedOut: true,
       actions: [{ role: "button", name: "Continue" }],
-      expect: "Choose how you’ll sign in",
+      expect: "How do you want to sign in?",
       also: [`Continue with ${SERVICE.label}`],
     }],
   }),
@@ -299,8 +306,9 @@ export const peopleScenes = [
     pages: [{
       name: "password", path: inviteLink("maya"),
       signedOut: true,
-      actions: [{ role: "button", name: "Continue" }, { role: "button", name: "Set a password" }],
-      expect: "Your name and password",
+      // No sign-in service is set up in this world, so Continue goes straight to the password step.
+      actions: [{ role: "button", name: "Continue" }],
+      expect: "Set a password",
     }],
   }),
   defineScene({
@@ -311,12 +319,14 @@ export const peopleScenes = [
       name: "recovery", path: inviteLink("maya"),
       signedOut: true,
       actions: [
+        // No sign-in service is set up in this world, so Continue goes straight to the password step.
         { role: "button", name: "Continue" },
-        { role: "button", name: "Set a password" },
         { fill: "Sign-in name", text: "maya" },
         { fill: "Password", text: MAYA_PASSWORD },
       ],
       press: "Continue",
+      // Continue is greyed until the code is saved, and says so above itself.
+      also: ["Tick “I saved it” first."],
       expect: "Save your recovery code",
     }],
   }),
@@ -324,15 +334,15 @@ export const peopleScenes = [
     id: "accept-other-person",
     title: "Joining: the admin opens Maya's invitation while signed in",
     steps: [admin, invite("maya", "Maya Rivera")],
-    pages: [{ name: "other-person", path: inviteLink("maya"), expect: "You’re already signed in." }],
+    pages: [{ name: "other-person", path: inviteLink("maya"), expect: "Sign out to accept this invite." }],
   }),
   defineScene({
     id: "accept-invalid",
     title: "Joining: an invitation that expired, and one already used",
     steps: [admin, invite("maya", "Maya Rivera"), invite("jo", "Jo Park"), join("jo", "jo", JO_PASSWORD), { clock: "+8d" }],
     pages: [
-      { path: inviteLink("maya"), name: "expired", signedOut: true, expect: "This invite can’t be used any more." },
-      { path: inviteLink("jo"), name: "used", signedOut: true, expect: "This invite can’t be used any more." },
+      { path: inviteLink("maya"), name: "expired", signedOut: true, expect: "Ask the person who invited you for a new one.", heading: "This invite can’t be used any more" },
+      { path: inviteLink("jo"), name: "used", signedOut: true, expect: "Ask the person who invited you for a new one.", heading: "This invite can’t be used any more" },
     ],
   }),
   defineScene({
@@ -367,7 +377,7 @@ export const peopleScenes = [
     id: "signin-several",
     title: "Sign in: several people on this server",
     steps: household,
-    pages: [{ path: "/owner/login", signedOut: true, expect: "Sign-in name" }],
+    pages: [{ path: "/owner/login", signedOut: true, expect: "Sign-in name", also: ["Password", "Need an invite? Ask an admin."], absent: ["person who manages", "whoever installed"] }],
   }),
   defineScene({
     id: "signin-away",
@@ -394,7 +404,7 @@ export const peopleScenes = [
     id: "recover-password",
     title: "Forgot password: choose a new one with the recovery code",
     steps: household,
-    pages: [{ path: "/owner/recover", signedOut: true, expect: "Enter your recovery code and choose a new password." }],
+    pages: [{ path: "/owner/recover", signedOut: true, expect: "Enter your recovery code and choose a new password.", also: ["Use your recovery code", "Ask an admin"], absent: ["person who manages", "whoever installed"] }],
   }),
 
   // How people sign in (the sign-in service)
@@ -402,7 +412,13 @@ export const peopleScenes = [
     id: "provider-empty",
     title: "How people sign in: no sign-in service yet",
     steps: [steam("a", steamRun(2)), admin],
-    pages: [{ path: "/settings/how-people-sign-in", heading: "How people sign in", expect: "Provider address" }],
+    pages: [{
+      path: "/settings/how-people-sign-in",
+      heading: "How people sign in",
+      expect: "Provider address",
+      also: ["Set one in Remote access first.", "as “Continue with the name you type”."],
+      absent: ["Set one first.", "<name>"],
+    }],
   }),
   defineScene({
     id: "provider-tested",
@@ -432,8 +448,8 @@ export const peopleScenes = [
       path: "/settings/how-people-sign-in",
       actions: [
         { fill: "Provider address", text: "https://sign-in.hearth.invalid" },
-        { fill: "App ID", text: "dataconnect" },
-        { fill: "App secret", text: "scene-app-secret-0001" },
+        { fill: "Client ID", text: "dataconnect" },
+        { fill: "Client secret", text: "scene-app-secret-0001" },
         { fill: "Name on the button", text: SERVICE.label },
         { role: "button", name: "Test sign-in" },
         { fill: "Current password", text: "{password}" },
@@ -449,15 +465,15 @@ export const peopleScenes = [
     pages: [{
       path: "/settings/how-people-sign-in",
       actions: [{ open: `Change ${SERVICE.label} settings` }, { fill: "Provider address", text: "https://new-sign-in.hearth.example" }],
+      also: [`${SERVICE.label} is on, but this server has no address people can reach it at yet`],
       expect: "Before you change these settings, each of these people needs to add a password or be removed.",
     }],
   }),
   defineScene({
     id: "provider-admission",
     title: "How people sign in: who gets in (only people invited, or a group at the service)",
-    notReached: "No setting for who gets in exists: integration only says 'Only people you invite can join.' (shown).",
     steps: [steam("a", steamRun(2)), admin, serviceOn([])],
-    pages: [{ path: "/settings/how-people-sign-in", expect: "Only people you invite can join." }],
+    pages: [{ path: "/settings/how-people-sign-in", expect: "Who can join", also: ["Only people I invite", "People in a group at Hearth Sign-in"] }],
   }),
 
   // Settings
@@ -471,7 +487,7 @@ export const peopleScenes = [
     id: "my-signin",
     title: "My sign-in, for an invited person",
     steps: [admin, invite("maya", "Maya Rivera"), join("maya", "maya", MAYA_PASSWORD)],
-    pages: [{ path: "/settings/password-and-sign-in", signedInAs: "maya", expect: "Password and sign-in" }],
+    pages: [{ path: "/settings/password-and-sign-in", signedInAs: "maya", heading: "My sign-in", expect: "Shown in your account menu, to the people here, and on invitations you send." }],
   }),
   defineScene({
     id: "remote-access-admin",
@@ -483,8 +499,8 @@ export const peopleScenes = [
   // Pausing and removing a person
   defineScene({
     id: "pause-person",
-    title: "Pause a person: the question, and a person already paused",
-    steps: [...household, { personAccess: { action: "pause", person: "jo" } }],
+    title: "Pause a person: the question, then the person paused",
+    steps: household,
     pages: [
       {
         path: people,
@@ -492,13 +508,21 @@ export const peopleScenes = [
         actions: [{ role: "button", name: "More actions for Maya Rivera" }, { role: "menuitem", name: "Pause" }],
         expect: "Pause Maya Rivera?",
       },
-      { path: people, name: "paused", expect: "Let back in" },
+      {
+        // The same press the person makes: open the question for Maya, then confirm it. Only Maya is paused afterwards.
+        path: people,
+        name: "paused",
+        changesWorld: true,
+        actions: [{ role: "button", name: "More actions for Maya Rivera" }, { role: "menuitem", name: "Pause" }, { role: "button", name: "Pause Maya Rivera" }],
+        also: ["Paused", "Let back in"],
+        expect: "Let back in",
+      },
     ],
   }),
   defineScene({
     id: "remove-person",
-    title: "Remove a person: the question, and a person being removed",
-    steps: [...household, { personAccess: { action: "remove", person: "jo" } }],
+    title: "Remove a person: the question, then the person being removed",
+    steps: household,
     pages: [
       {
         path: people,
@@ -506,7 +530,14 @@ export const peopleScenes = [
         actions: [{ role: "button", name: "More actions for Maya Rivera" }, { role: "menuitem", name: "Remove" }],
         expect: "Remove Maya Rivera?",
       },
-      { path: people, name: "removed", expect: "Being removed" },
+      {
+        path: people,
+        name: "removed",
+        changesWorld: true,
+        actions: [{ role: "button", name: "More actions for Maya Rivera" }, { role: "menuitem", name: "Remove" }, { role: "button", name: "Remove Maya Rivera" }],
+        also: ["Being removed", "Bring back"],
+        expect: "Being removed",
+      },
     ],
   }),
 
@@ -614,7 +645,7 @@ export const peopleScenes = [
       ...memberWithSource,
       { request: { as: "r", client: "Practice Assistant", review: true, source: "steam", streams: ["owned_games"] } },
     ],
-    pages: [{ path: "/apps/approvals/{approval:r}", signedInAs: "maya", expect: "Practice Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", signedInAs: "maya", expect: "An app wants to read Steam", also: ["Says it is Practice Assistant."] }],
   }),
   defineScene({
     id: "approval-shared",
@@ -625,7 +656,7 @@ export const peopleScenes = [
       ...memberWithSource,
       { request: { as: "r", client: "Practice Assistant", review: true, source: "steam", streams: ["owned_games"] } },
     ],
-    pages: [{ path: "/apps/approvals/{approval:r}", signedInAs: "maya", expect: "Practice Assistant wants to read Steam" }],
+    pages: [{ path: "/apps/approvals/{approval:r}", signedInAs: "maya", expect: "An app wants to read Steam", also: ["Says it is Practice Assistant."] }],
   }),
 
 ]

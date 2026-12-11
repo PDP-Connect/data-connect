@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { ReactNode } from "react";
-import { countWords, joinList } from "@pdpp/display/plain-words";
+import { compareNames, countWords, joinList } from "@pdpp/display/plain-words";
 import type { PersonZone } from "@pdpp/display/date-words";
 import type { PersonClock } from "../history/day-cut.ts";
 import type { ListRowData } from "../components/row.tsx";
@@ -9,14 +9,14 @@ import { StateMark } from "../components/state-mark.tsx";
 import { newestFirst } from "../lib/newest-read.ts";
 import { type AppAccess, formatAppLastRead } from "./app-access.ts";
 import { appNameSharedLine, localAppName } from "@pdpp/display";
-import { appAccessNextEnd, appIdentityLine } from "./app-access-words.ts";
+import { afterDot, appAccessNextEnd, appIdentityLine, appLookedPhrase } from "./app-access-words.ts";
 import type { AppPresentationRow } from "./app-presentation.ts";
 import { appSourceCount } from "./unused-apps.ts";
 
 /** Apps that read most recently first; ties and never-read apps by name, with numbers in order (4 before 39). */
 export function sortAppsByRecentReading<T extends Pick<AppAccess, "lastRead" | "name">>(apps: readonly T[]): T[] {
   return [...apps].sort(
-    (a, b) => newestFirst(a.lastRead, b.lastRead) || a.name.localeCompare(b.name, "en", { numeric: true })
+    (a, b) => newestFirst(a.lastRead, b.lastRead) || compareNames(a.name, b.name)
   );
 }
 
@@ -34,9 +34,13 @@ function readsPhrase(app: AppAccess, language: string): string {
   return count ? countWords(count, { one: "data source", other: "data sources" }, language) : "No data sources";
 }
 
-/** When an app last read, in the words a row shows: a time, or "Never read". */
-export function appLastReadPhrase(app: Pick<AppAccess, "lastRead">, now: number, person: { language: string; zone: PersonZone }): string {
-  return app.lastRead ? `Read ${formatAppLastRead(app.lastRead, now, person)}` : "Never read";
+/**
+ * When an app last read, in the words a row shows: a time, or, for an app that only asked what it can read, when it did
+ * that and that no records were read, or "Never read" for an app that made no call at all.
+ */
+export function appLastReadPhrase(app: Pick<AppAccess, "lastRead" | "lastLooked">, now: number, person: { language: string; zone: PersonZone }, startsLine = true): string {
+  if (app.lastRead) return afterDot(`Read ${formatAppLastRead(app.lastRead, now, person)}`, startsLine);
+  return app.lastLooked ? appLookedPhrase(formatAppLastRead(app.lastLooked, now, person), startsLine) : afterDot("Never read", startsLine);
 }
 
 /** Add the name-conflict warning to an app row. */
@@ -67,9 +71,10 @@ export function appRowData(
   }
   const grouped = presentation && presentation.earlier.length > 0 ? presentation : null;
   const sources = grouped?.sources;
+  const identity = appIdentityLine(app);
   const detail = [
-    appIdentityLine(app),
-    appLastReadPhrase(grouped ?? app, now, person),
+    identity,
+    appLastReadPhrase(grouped ?? app, now, person, !identity),
     sources ? (sources.length > 2 ? countWords(sources.length, { one: "data source", other: "data sources" }, language) : joinList(sources, language) || "No data sources") : readsPhrase(app, language),
     grouped ? "" : appAccessNextEnd(app, clock, now, language),
   ].filter(Boolean).join(" · ");

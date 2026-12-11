@@ -190,6 +190,9 @@ test("sign out everywhere, and sign out the other devices, only touch the acting
 });
 
 test("the forgot-password page says what a new password takes, before anyone types", async () => {
+	// The page offers the recovery-code form only once someone here holds a code.
+	const b = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	recoveryCodeOf((await post(b, "/owner/recovery-code", { currentPassword: B_PASSWORD })).body);
 	const response = await fetch(`${world.asUrl}/owner/recover`, {
 		headers: { Accept: "text/html" },
 	});

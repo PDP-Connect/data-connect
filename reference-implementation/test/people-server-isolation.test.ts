@@ -24,6 +24,7 @@ import { postgresQuery } from "../server/postgres-storage.ts";
 import { runRunHistoryBackfillRound } from "../server/stores/run-history-backfill-stage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
+import { focusedProofFaults } from "./helpers/people/focused-proofs.ts";
 import { redDrift, sameRefusal } from "./helpers/people/server-isolation.ts";
 import {
   assertResourceServerTripwire,
@@ -71,6 +72,11 @@ const expectedGreen = JSON.parse(
 const unprovenControls = JSON.parse(
   readFileSync(new URL("./fixtures/people/server-unproven-controls.json", import.meta.url), "utf8")
 ) as BackendExpectations<Record<string, string>>;
+// A route the sweep cannot drive (its fixture world has no runnable connector, provider or pending request) is proven by a
+// focused test instead: key -> test file, whose source must hold a test titled with the route key. Never also listed above.
+const focusedProofs = JSON.parse(
+  readFileSync(new URL("./fixtures/people/server-focused-proofs.json", import.meta.url), "utf8")
+) as Record<string, string>;
 const postgresUrl = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 const backend: Backend = postgresUrl ? "postgres" : "sqlite";
 const expectedRows = [...expectedRed.both, ...expectedRed[backend]];
@@ -82,6 +88,8 @@ const driveWithOwnerBearer = new Set([
 ]);
 const expected = expectedRows.map(({ key }) => key);
 const allowedUnproven = { ...unprovenControls.both, ...unprovenControls[backend] };
+// The generic sweep still reports these rows "unproven"; the focused test is what proves them.
+const sweepUnproven = [...Object.keys(allowedUnproven), ...Object.keys(focusedProofs)];
 
 let databaseUrl: string | undefined;
 
@@ -354,6 +362,18 @@ test("person session cannot reach protected resource server routes without their
   });
 });
 
+test("every focused proof names a real route and runs: a passed test for it, on the configured store", () => {
+  const faults = focusedProofFaults({
+    registry: focusedProofs,
+    routeKeys: serverKeys,
+    unproven: [unprovenControls.both, unprovenControls.sqlite],
+    postgresUnproven: unprovenControls.postgres,
+    testDir: new URL("./", import.meta.url),
+    postgresConfigured: backend === "postgres",
+  });
+  assert.deepEqual(faults, []);
+});
+
 test("every server manifest entry has a person-isolation outcome and red can only shrink", async (t) => {
   assert.deepEqual(Object.keys(expectedRed).sort(), ["both", "postgres", "sqlite"]);
   assert.deepEqual(Object.keys(expectedGreen).sort(), ["both", "postgres", "sqlite"]);
@@ -422,7 +442,7 @@ test("every server manifest entry has a person-isolation outcome and red can onl
   const unproven = rows.filter((row) => row.result === "unproven").map((row) => row.key);
   const red = rows.filter((row) => row.result === "red").map((row) => row.key);
   assert.deepEqual(
-    { red: redDrift(expected, red), unproven: redDrift(Object.keys(allowedUnproven), unproven) },
+    { red: redDrift(expected, red), unproven: redDrift(sweepUnproven, unproven) },
     { red: { newRed: [], noLongerRed: [] }, unproven: { newRed: [], noLongerRed: [] } },
     "unexpected or stale red findings and unproven controls must be reviewed"
   );

@@ -45,6 +45,7 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // Application queries use seeded storage; none of these tests exercise schema bootstrap.
   "test/app-access.test.ts",
   "test/app-history.test.ts",
+  "test/app-looked-at.test.ts",
   // The dry-run store is read against a fixture database to show it cannot write; not schema bootstrap.
   "test/client-domain-verification.test.ts",
   "test/history-date-bounds.test.ts",
@@ -79,6 +80,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/lifecycle-await-races.test.ts",
   // Opens two separately cloned databases; tests generation fencing, not schema bootstrap.
   "test/lifecycle-race-guards.test.ts",
+  // Uses Postgres as a fixture for the boot drift repair query, not schema bootstrap.
+  "test/boot-orphan-run-history-projection.test.ts",
   "test/browser-surface-external-loss-receipt-atomicity.test.ts",
   "test/browser-surface-readiness-generation-atomicity.test.ts",
   "test/browser-surface-replacement-correction-artifact.test.ts",
@@ -189,6 +192,8 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   "test/postgres-semantic-existing-keys-bounded.test.ts",
   "test/postgres-stream-summary-grant-visibility.test.ts",
   "test/postgres-test-database-guard.test.ts",
+  // Reads source files only; it opens no database.
+  "test/postgres-connection-paths-static.test.ts",
   "test/postgres-transaction-connector-instance-lock.test.ts",
   "test/provider-app-config-store-postgres.test.ts",
   "test/provider-invalidation-proof-store-postgres.test.ts",
@@ -199,6 +204,9 @@ export const POSTGRES_TEMPLATE_ELIGIBLE_FILES: readonly string[] = [
   // HTTP reads with owner auth off over seeded people; does not observe schema bootstrap.
   "test/people-read-open-mode.test.ts",
   "test/people-provider-sign-in.test.ts",
+  // Turning the sign-in service off over seeded people; does not observe schema bootstrap.
+  "test/people-provider-turn-off.test.ts",
+  "test/people-provider-contract.test.ts",
   // Authorization and effects over seeded people; does not test schema bootstrap.
   "test/people-risks.test.ts",
   // Person isolation over fresh seeded worlds; does not observe schema bootstrap.
@@ -357,6 +365,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-derived-index-maintenance.test.ts",
   "test/postgres-hnsw-postlisten.test.ts",
   "test/postgres-run-history-index-maintenance.test.ts",
+  // Boots the real server entry point and the storage bootstrap on an unmarked, empty database.
+  "test/postgres-process-role-guard.test.ts",
   "test/postgres-orphan-blob-reclaim.test.ts",
   "test/postgres-record-index-bootstrap.test.ts",
   "test/postgres-record-index-idempotency-oracle.test.ts",

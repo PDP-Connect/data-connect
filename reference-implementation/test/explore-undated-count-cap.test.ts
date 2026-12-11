@@ -4,6 +4,7 @@
 // `rs.explore.record_buckets` reports how many records are in scope but have no event time and no first-copied time.
 // The count stops after UNDATED_COUNT_CAP + 1 rows and reads a partial index that holds only those rows, so a large
 // history never makes the read slow. A value of cap + 1 means "more than the cap".
+import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "../server/owner-auth.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { executeExploreRecordBuckets } from "../operations/rs-explore-record-buckets/index.ts";
@@ -32,7 +33,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 const stamp = "2026-12-07T10:00:00.000Z";
 const NOW = "2026-12-08T00:00:00.000Z";
 const DATED = 40;
-const person = personScopeFromOwnerToken({});
+const person = personScopeFromOwnerToken({ tokenInfo: { subject_id: OWNER_AUTH_DEFAULT_SUBJECT_ID } });
 const query = { granularity: "day" as const, timeZone: "UTC", until: NOW };
 
 test("SQLite: the undated count is exact up to the cap and reads cap + 1 past it", async () => {

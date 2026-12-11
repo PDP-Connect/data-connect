@@ -1,0 +1,2 @@
+# Files in sources that still break "records-kept". Delete a line when its file is fixed; never add one.
+apps/console/src/app/(console)/sources/[connector]/connection-danger-zone.tsx

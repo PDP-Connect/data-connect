@@ -10,6 +10,7 @@ import { productPageNames } from "@pdpp/display/product-words";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { NO_DATA_SOURCES_YET } from "../source-empty-words.ts";
 import { buildSourcesDemoSummaries, statusSampleConnectionId } from "../../sources/sources-demo-data.ts";
 import { toSourcesView } from "../../sources/sources-view-model.ts";
 import { SourcesView } from "../../sources/sources-view.tsx";
@@ -55,7 +56,9 @@ test("Sources header and empty state use the specified copy and route", async ()
   const [page, view] = await Promise.all([readFile(`${DATA_SOURCES}page.tsx`, "utf8"), sourceFile("sources-view.tsx")]);
   assert.match(page, /title=\{productPageNames\.dataSources\}/);
   assert.match(page, /href=\{`\$\{SOURCES_PATH\}\/add`\}>\{productPageNames\.addDataSource\}/);
-  assert.match(view, /No data sources yet\./);
+  // The empty-state sentence has one home (components/source-empty-words.ts); the view must use it.
+  assert.match(view, /<Text as="p">\{NO_DATA_SOURCES_YET\}<\/Text>/);
+  assert.equal(NO_DATA_SOURCES_YET, "No data sources yet.");
   // DIRECTION.md, “Data sources /sources”: only a truly empty first page uses the all-data-sources empty state.
   assert.match(view, /instances\.length === 0 && !pagingInPlay/);
   assert.match(view, /No data sources on this page\./);
@@ -77,7 +80,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
     ["L3 duplicate review", /Name them/],
     ["L4 duplicate rows", /buildDuplicateSourceReview|instance\.needsOwnerLabel/],
     ["L5 disconnected group", /label="Disconnected"/],
-    ["L6 archived group", /label="Archived"/],
+    ["L6 removed group", /label="Removed"/],
     ["L8 row navigation", /href=\{instance\.detailHref\}/],
     ["L9 copyable id", /ariaLabel="Copy connection ID"/],
     ["L10 source page link", /label: "Open this data source"/],

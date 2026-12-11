@@ -21,7 +21,6 @@ import type { SourceSetupAvailability } from "../../apps/console/src/app/(consol
 import type { ReadinessStatus } from "../../apps/console/src/app/(console)/components/deployment-readiness-rows.ts"
 import type { OwnerPasswordSource } from "../../apps/console/src/app/(console)/settings/owner-password-data.ts"
 import type { CopyOutcome } from "../../apps/console/src/app/(console)/settings/copy-text.ts"
-import type { SignInStage } from "../../apps/console/src/app/(console)/settings/sign-in.ts"
 import type { TraceEndorseVariant } from "../../apps/console/src/app/(console)/activity/trace-endorse-status.ts"
 import type { RecentSyncOutcome } from "../../apps/console/src/app/(console)/syncs/syncs-model.ts"
 import type { TerminalRunStatus } from "../../apps/console/src/app/(console)/syncs/[runId]/run-terminal-status.ts"
@@ -124,7 +123,7 @@ export const coverage = {
     "collector setup command on a private network": ["desktop-collector-network-setup"],
   } satisfies Record<string, Entry>,
   Settings: {
-    "remote access off": { none: "The scene server does not start DataConnect's background service, so Remote access shows \"background service isn't running\" (settings-default)" },
+    "remote access off": { none: "The scene server does not start DataConnect's background service, so Remote access shows \"DataConnect isn’t running on this computer\" (settings-default)" },
     "remote access on": { none: "Needs the background service (the remote-access embedding); a scene server has none, and a direct write would not be an honest state" },
     "earlier setup found": { none: "Needs the same background service" },
     "self-hosted same-computer address": ["settings-default"],
@@ -287,19 +286,14 @@ export const coverage = {
     env: ["settings-sections"],
     desktop: ["settings-password-desktop", "desktop-password-unset", "desktop-password-chosen"],
     app: notYet("a server whose owner chose a password in the console (no environment password); no dial yet"),
+    provider: notYet("a person who joined through the household's sign-in service and has no password; the photograph world has no provider"),
   } satisfies Record<OwnerPasswordSource, Entry>,
-  // Found by the review of build B (settings/diagnostics.tsx renders CopyOutcome; remote-access
-  // sign-in renders SignInStage).
+  // Found by the review of build B (settings/diagnostics.tsx renders CopyOutcome).
   CopyOutcome: {
     copied: notYet("press a copy button in a hands walk (the photograph never presses)"),
     unavailable: notYet("a browser without a clipboard; no world sets one"),
     failed: notYet("a browser that refuses the clipboard write; no world sets one"),
   } satisfies Record<CopyOutcome, Entry>,
-  SignInStage: {
-    "sign-in": { none: "Remote access sign-in needs the desktop background service and a provider (DEPENDENCIES.md rows 10-11)" },
-    denied: { none: "Remote access sign-in needs the desktop background service and a provider (DEPENDENCIES.md rows 10-11)" },
-    expired: { none: "Remote access sign-in needs the desktop background service and a provider (DEPENDENCIES.md rows 10-11)" },
-  } satisfies Record<SignInStage, Entry>,
 } as const
 
 /**
@@ -314,4 +308,5 @@ export const routesWithoutScene: Readonly<Record<string, { readonly none: string
   "/webhooks/[subscriptionId]": notYet("an app creates a client event subscription with its token; the scene format has no step for it"),
   "/apps/grant-packages/[packageId]": notYet("a hosted-MCP approval of several sources makes a package; the scene format has no step for it"),
   "/stream-playground": { none: "Developer tool, served only with PDPP_ENABLE_STREAM_PLAYGROUND, which no world sets" },
+  "/sign-in-help": notYet("a person turns on admin help with her password and an admin makes her a link; no world has a second person with her own password, and the scene format has no step for either"),
 }

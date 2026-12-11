@@ -31,12 +31,14 @@
  * icons, and two distinct date axes (grant validity vs per-stream data range).
  */
 
+import { ApprovingAsLine, NotYouForm, useNotYou } from "./approving-as.tsx";
 import { SourceName } from "../source-name.tsx";
 import { grantExpiryDateBounds, resolveGrantExpiry } from "pdpp-reference-implementation/hosted-mcp-grant-expiry";
 import {
   approvalAllowed,
   approvalRefused,
   approvalCopies,
+  approvalHeldDataLabel,
   connectionAccountLabels,
   approvalPurpose,
   approvalDuration,
@@ -47,6 +49,8 @@ import {
   approvalSentenceName,
   approvalLabels,
   approvalCheckDates,
+  approvalConfirmFirst,
+  approvalConfirmation,
   approvalPickerNeedsSource,
   approvalBarPinned,
   approvalDurationChoiceLength,
@@ -58,6 +62,7 @@ import {
   approvalEndDayPrefill,
   approvalEndOfDay,
   approvalPickerNote,
+  approvalServerPlace,
   approvalZoneChanged,
   approvalIdentity,
   approvalReviewNote,
@@ -71,8 +76,8 @@ import {
   approvalTypeCount,
   groupApprovalSources,
 } from "@pdpp/display";
-import { approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
-import { IcInput, Monogram } from "@pdpp/brand-react";
+import { approvalFoot, approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
+import { APPROVAL_SOURCE_STAND_IN, BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
 import { StateMark } from "@/app/(console)/components/state-mark.tsx";
@@ -84,10 +89,13 @@ import { personDateWithYear } from "@/app/(console)/history/day-cut.ts";
 import { usePersonDate } from "@/app/(console)/history/person-date-context.tsx";
 import { OpenExternalLink } from "@/app/(console)/components/open-external-link.tsx";
 import { CalendarDateInput } from "@/app/(console)/history/calendar-date-input.tsx";
-import { isPickerOfferedKind } from "@/app/(console)/lib/source-record-label.ts";
+import { PICK_FIELD, PICK_FORM_ID, pickerSources, selectionFromFields } from "./consent-form-decision.ts";
 import { ordinaryListsChosen, technicalListLabel, technicalLists, withBulkChoice } from "./consent-stream-presentation.ts";
 import { ConnectorMark } from "@/app/(console)/components/connector-mark.tsx";
 import styles from "./consent-screen.module.css";
+
+/** The review's own form, so the tick (drawn at the end of the page) posts with it. */
+const REVIEW_FORM_ID = "console-approval-review";
 import type {
   ConsentActionResult,
   ConsentDecision,
@@ -248,6 +256,7 @@ function WhoIsAsking({ client, purpose, unchecked }: { client: ConsentScreenMode
 }
 
 function StreamRow({
+  formId,
   source,
   stream,
   selected,
@@ -261,6 +270,8 @@ function StreamRow({
   ranges,
   setRange,
 }: {
+  /** The plain form this kind's tick belongs to, so a browser without scripts can still send it. */
+  formId?: string;
   onRemoveLimits: () => void;
   onToggle: () => void;
   onToggleField: (fieldName: string, checked: boolean) => void;
@@ -325,9 +336,12 @@ function StreamRow({
         aria-labelledby={labelId}
         aria-describedby={descriptionId}
         checked={selected}
+        form={formId}
+        name={formId ? PICK_FIELD.stream : undefined}
         onChange={onToggle}
         ref={tickRef}
         type="checkbox"
+        value={formId ? stream.id : undefined}
       />
       <div className={styles.streamContent}>
         <div className={styles.kindSummary} ref={kindSummaryRef}>
@@ -462,6 +476,7 @@ function displayedAccounts(sources: readonly ConsentSourceModel[]): Map<string, 
 }
 
 function SourceRow({
+  formId,
   source,
   grouped = false,
   shownAccount,
@@ -472,6 +487,7 @@ function SourceRow({
   hidden,
   active,
   initiallyOpen = false,
+  showAllTypes = false,
   onToggleStream,
   onToggleField,
   onRemoveLimits,
@@ -480,6 +496,8 @@ function SourceRow({
   onSelectNone,
   setRange,
 }: {
+  /** The plain form this source's tick belongs to, so a browser without scripts can still send it. */
+  formId?: string;
   grouped?: boolean;
   shownAccount: string;
   searchQuery: string;
@@ -494,6 +512,11 @@ function SourceRow({
   fieldSelection: FieldSelectionState;
   ranges: Record<string, { since: string; until: string }>;
   initiallyOpen?: boolean;
+  /**
+   * The page as served, before its scripts have run. Each type of data has its own box and its list is open; the
+   * source's own box, the counts and the button that opens a list are what a script adds, so they are not drawn.
+   */
+  showAllTypes?: boolean;
   selection: SelectionState;
   setRange: (sourceId: string, streamName: string, key: "since" | "until", value: string) => void;
   source: ConsentSourceModel;
@@ -520,7 +543,7 @@ function SourceRow({
     <section className={styles.sourceRow} data-active={active} data-grouped={grouped} hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={source.icon ?? null} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           {/* Layout in CSS, not inline: the account handle can only truncate
@@ -535,33 +558,36 @@ function SourceRow({
               }
             }}
           >
-            <input
-              aria-label={archiveLine ? `${rowLabel}, ${archiveLine}` : rowLabel}
-              checked={allSelected}
-              disabled={!source.streams.some(stream => !stream.inventoryOnly)}
-              onChange={(e) => onToggleSource(e.target.checked)}
-              ref={(el) => {
-                if (el) {
-                  el.indeterminate = source.streams.some(stream => !stream.inventoryOnly && selection[source.id]?.[stream.name]) && !allSelected;
-                }
-              }}
-              type="checkbox"
-            />
+            {showAllTypes ? <span aria-hidden="true" className={styles.sourceBoxSpace} /> : (
+              <input
+                aria-label={archiveLine ? `${rowLabel}, ${archiveLine}` : rowLabel}
+                checked={allSelected}
+                disabled={!source.streams.some(stream => !stream.inventoryOnly)}
+                onChange={(e) => onToggleSource(e.target.checked)}
+                ref={(el) => {
+                  if (el) {
+                    el.indeterminate = source.streams.some(stream => !stream.inventoryOnly && selection[source.id]?.[stream.name]) && !allSelected;
+                  }
+                }}
+                type="checkbox"
+              />
+            )}
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
             {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
-            <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>
+            {showAllTypes ? null : <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>}
           </label>
         </span>
-        {source.streams.some(stream => !stream.inventoryOnly) ? <Button tone="quiet" className={styles.expandButton}
+        {source.streams.some(stream => !stream.inventoryOnly) && !showAllTypes ? <Button tone="quiet" className={styles.expandButton}
           aria-label={`${expanded ? "Hide" : "Show"} types of data for ${grouped ? shownAccount || source.name : source.name}`}
           disabled={Boolean(searchQuery)}
           aria-expanded={expanded} aria-controls={`types-${source.id}`} onClick={() => setIsOpen(open => !open)}>
           <span aria-hidden="true" className={styles.chevron} data-open={expanded} />
         </Button> : null}
       </div>
-      <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded}>
+      <div className={styles.streamList} id={`types-${source.id}`} hidden={!expanded && !showAllTypes}>
         {source.streams.filter(stream => !stream.inventoryOnly).map((stream) => (
           <StreamRow
+            formId={formId}
             key={stream.name}
             onRemoveLimits={() => onRemoveLimits(stream.id)}
             onSelectAll={() => onSelectAll(stream.id)}
@@ -614,7 +640,7 @@ function ReviewSourceRow({
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} icon={source.icon ?? null} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={source.icon ?? null} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
@@ -641,6 +667,12 @@ function ReviewSourceRow({
   );
 }
 
+function ApprovalSourceStandIn() {
+  return <span className="pdpp-connector-icon" aria-hidden="true" data-approval-source-stand-in="">
+    <svg viewBox={APPROVAL_SOURCE_STAND_IN.viewBox}><path d={APPROVAL_SOURCE_STAND_IN.path} fill="currentColor" /></svg>
+  </span>;
+}
+
 function ReviewStreamRow({ stream, limit }: { stream: ConsentStreamModel; limit: string | undefined }) {
   return (
     <div className={styles.streamRow}>
@@ -660,7 +692,7 @@ export function ConsentUnavailable({
   onRetry,
   expiredReview,
 }: {
-  kind: "expired" | "error" | "answered";
+  kind: "expired" | "error" | "answered" | "unavailable";
   onRetry?: () => void;
   expiredReview?: { appName: string };
 }) {
@@ -669,7 +701,10 @@ export function ConsentUnavailable({
     <main className={styles.page} data-state={kind}>
       <DataConnectMark />
       <TaskPage
-        intro={expiredReview ? <span className="wrap-anywhere">Ask {expiredReview.appName} to try again.</span> : kind === "expired" ? "Go back to the app and connect again." : undefined}
+        intro={
+          expiredReview ? <span className="wrap-anywhere">Ask {expiredReview.appName} to try again.</span>
+            : kind === "expired" || kind === "unavailable" ? approvalLabels.reconnectFromApp : undefined
+        }
         submit={
           expiredReview ? <BackToApps /> : kind === "answered" ? (
             <a className={buttonClass({ tone: "outlined" })} href="/apps">See your apps</a>
@@ -684,7 +719,7 @@ export function ConsentUnavailable({
             ? "This request has run out."
             : kind === "answered"
               ? "You already answered this request."
-              : "This request couldn’t be loaded."
+              : approvalLabels.requestUnavailable
         }
       />
     </main>
@@ -704,7 +739,8 @@ export interface ConsentReviewProps {
 }
 
 type ConsentScreenProps = {
-  dataConnectHost?: string;
+  /** This DataConnect's public origin; the header says where it is in people's words. */
+  dataConnectAddress?: string;
   demoOnly?: boolean;
   model: ConsentScreenModel;
   openKinds?: boolean;
@@ -717,10 +753,23 @@ type ConsentScreenProps = {
        * non-serializable props.
        */
       acceptAction: (decision: ConsentDecision) => Promise<ConsentActionResult>;
+      /**
+       * The same two choices as plain form posts. They are what Allow and Deny do in a browser whose scripts have
+       * not loaded; once the page's scripts run, `acceptAction` and `rejectAction` take over.
+       */
+      allowFormAction?: (formData: FormData) => Promise<void>;
+      denyFormAction?: () => Promise<void>;
+      /** Why the last form post came back to this page, in words the page chose. */
+      problem?: string;
       rejectAction: () => Promise<ConsentActionResult>;
       review?: undefined;
+      /**
+       * The page that shows the request as sent. With it the page carries a link to the technical details and none of
+       * that text inline: the text is as long as the request, and every byte of the page crosses a slow link first.
+       */
+      technicalHref?: string;
     }
-  | { acceptAction?: undefined; rejectAction?: undefined; review: ConsentReviewProps }
+  | { acceptAction?: undefined; allowFormAction?: undefined; denyFormAction?: undefined; problem?: undefined; rejectAction?: undefined; review: ConsentReviewProps; technicalHref?: undefined }
 );
 
 /**
@@ -735,14 +784,13 @@ function purposeLine(model: ConsentScreenModel, vouchedName: string | null): str
   return approvalPurpose(approvalSentenceName(vouchedName), purpose.description, purpose.code) || undefined;
 }
 
-export function ConsentScreen({ acceptAction, demoOnly = false, model: inputModel, openKinds = false, dataConnectHost, rejectAction, review }: ConsentScreenProps) {
+export function ConsentScreen({ acceptAction, allowFormAction, demoOnly = false, denyFormAction, model: inputModel, openKinds = false, dataConnectAddress, problem, rejectAction, review, technicalHref }: ConsentScreenProps) {
   const { language } = usePersonDate();
   const vouchedName = vouchedAppName(inputModel.client, review?.facts.identityChecked !== false);
   // A review shows every kind the request names; only a picker leaves out kinds an owner cannot choose. That rule is
   // unchanged: the technical-list fold below only moves lists, it never adds to or removes from what can be chosen.
-  const model = useMemo(() => review ? inputModel : { ...inputModel, sources: inputModel.sources.map(source => ({
-    ...source, streams: source.streams.filter(stream => isPickerOfferedKind(stream.name, source.connectorId ?? "")),
-  })).filter(source => source.streams.length > 0) }, [inputModel, review]);
+  const model = useMemo(() => review ? inputModel : { ...inputModel, sources: pickerSources(inputModel.sources) }, [inputModel, review]);
+  const notYouToken = useNotYou(Boolean(model.approver));
   const [selection, setSelection] = useState<SelectionState>(() => initialSelection(model.sources));
   const [fieldSelection, setFieldSelection] = useState<FieldSelectionState>(() => initialFieldSelection(model.sources));
   const [ranges, setRanges] = useState<Record<string, { since: string; until: string }>>({});
@@ -760,9 +808,16 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const noEndDate = durationChoice === "never";
   const accessMode = durationChoice === "once" ? "single_use" : "continuous";
   const submitting = useRef(false);
+  // The person's own tick on "This is what I want to share." It starts unticked and nothing else sets it. It holds the
+  // choice the tick was given for, so it stands for that choice only: see `confirmed`, derived after the choice is known.
+  const [confirmedFor, setConfirmedFor] = useState<string | null>(null);
   const [submitState, setSubmitState] = useState<ConsentSubmitState>("idle");
   const [completed, setCompleted] = useState<"accept" | "reject" | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // Allow and Deny are plain form posts until the page's scripts run (see consent-form-decision.ts).
+  const plainForm = !review && allowFormAction !== undefined;
+  // The reason a form post came back here stays until the person tries again.
+  const [problemOpen, setProblemOpen] = useState(true);
   // Read the browser's clock after hydration. Before then the page shows the known length.
   const [clock, setClock] = useState<{ now: number; timeZone: string } | null>(null);
   useEffect(() => {
@@ -828,13 +883,31 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     failureRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [submitError, review?.failed]);
 
+  // A browser that ticked a source before the scripts arrived holds those ticks in the form, not in this page's
+  // state. Take them in once, as the form is attached (never drop one), so Allow, the count and the next press agree
+  // with what is on screen. The confirmation tick is for the choice as it stands once the page is live, so it is
+  // cleared and asked for again.
+  const tookFormTicks = useRef(false);
+  const takeFormTicks = (form: HTMLFormElement | null) => {
+    if (!form || tookFormTicks.current) return;
+    tookFormTicks.current = true;
+    const ticked = selectionFromFields(model.sources, new FormData(form));
+    setSelection(previous => Object.fromEntries(model.sources.map(source => [
+      source.id,
+      Object.fromEntries(source.streams.map(stream => [stream.name, Boolean(ticked[source.id]?.[stream.name] || previous[source.id]?.[stream.name])])),
+    ])));
+    const confirm = form.elements.namedItem(PICK_FIELD.confirm);
+    if (confirm instanceof HTMLInputElement) confirm.checked = false;
+  };
+
   const accountLabels = useMemo(() => displayedAccounts(inputModel.sources), [inputModel.sources]);
   const chosenSources = model.sources.flatMap(source => {
     const streams = source.streams.filter(stream => selection[source.id]?.[stream.name]);
     return streams.length ? [{ source, streams }] : [];
   });
 
-  const query = search.trim().toLowerCase();
+  // A date's non-breaking space is typed as a plain space.
+  const query = search.trim().toLowerCase().replace(/\s+/g, " ");
   const visibleSources = useMemo(() => {
     if (!query) {
       return model.sources;
@@ -842,7 +915,8 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
     return model.sources.filter((source) => {
       const text = [source.name, accountLabels.get(source.connectionId || source.id), ...source.streams.flatMap((stream) => [stream.label, stream.name, ...stream.fields.map(fieldDisplayLabel)])]
         .join(" ")
-        .toLowerCase();
+        .toLowerCase()
+        .replace(/\s+/g, " ");
       return text.includes(query);
     });
   }, [accountLabels, model.sources, query]);
@@ -943,6 +1017,11 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
    * the whole approval for an empty stream set.
    */
   function buildDecision(): ConsentDecision {
+    return { ...buildChoice(), confirmed };
+  }
+
+  /** What the person has chosen, without the tick. The tick is bound to this exact value. */
+  function buildChoice(): Omit<ConsentDecision, "confirmed"> {
     const sources = chosenSources.map(({ source, streams }) => ({
       sourceId: source.id,
       streamIds: streams.map(stream => stream.id),
@@ -1001,6 +1080,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   }
 
   async function submit(action: "accept" | "reject") {
+    setProblemOpen(false);
     if (action === "accept" && (invalidRange || invalidExpiry)) return;
     // The zone can change with or without an event this page hears. Read it again at the press: if it is not the
     // zone the day was chosen in, the page shows the end in the new zone and asks for the press again, instead of
@@ -1047,10 +1127,22 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   }
 
   const nothingChosen = chosenSources.length === 0;
+  // The tick counts only for the choice on screen. Any change to the sources, fields, dates or length makes a new
+  // choice, so Allow waits for a fresh tick instead of carrying an old one over.
+  const choiceKey = JSON.stringify(buildChoice());
+  const confirmed = confirmedFor === choiceKey;
+  // A tick left over from a different choice is dropped, so undoing an edit does not bring the old tick back.
+  // React allows this guarded update while rendering; it re-renders at once, before anything is shown.
+  if (confirmedFor !== null && confirmedFor !== choiceKey) setConfirmedFor(null);
   const busy = submitState === "submitting";
+  // The scripts have run once the clock is read; until then the page is only what the server sent.
+  const hydrated = clock !== null;
+  // The page as served, before its scripts have run. It shows what is true without them (the choices, the form), and
+  // leaves out what only a script can do: the counts, the reason Allow is blocked, and the controls that would do nothing.
+  const scriptsPending = plainForm && !hydrated;
   const policyLinks = clientPublishedLinks(model.client.policyLinks);
   const reviewing = review !== undefined;
-  const failure = review?.failed ?? submitError;
+  const failure = review?.failed ?? submitError ?? (problemOpen ? problem : undefined);
   // Fixed windows start when the server issues the grant, so the deadline is
   // explicitly prospective and refreshed while the page stays open.
   const choiceLength = durationChoice === "once" ? approvalDurationChoiceLength["24h"]
@@ -1073,18 +1165,23 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
         : choiceLength ? `${choiceLength.replace(/^./u, letter => letter.toUpperCase())}.` : approvalDuration(accessMode, noEndDate ? null : expiry);
   const searchFrom = approvalSourceSearchFrom(reviewing);
   // One fact greys Allow and picks the reason shown above it; the server still decides what may be approved.
-  const allowBlocked = nothingChosen || invalidRange || invalidExpiry;
+  const allowBlocked = nothingChosen || invalidRange || invalidExpiry || !confirmed;
+  // The foot says two things in two places: the summary line (what is chosen and for how long) and, only while Allow
+  // is greyed, the reason. The summary waits for a choice it can state; the reason is the first thing that greys Allow.
   let summary = "";
-  if (model.sources.length) {
-    const count = chosenSources.length;
+  let reason = "";
+  if (model.sources.length && !scriptsPending) {
     if (nothingChosen) {
-      summary = approvalPickerNeedsSource;
+      reason = approvalPickerNeedsSource;
     } else if (invalidExpiry) {
-      summary = approvalChooseEndDate;
+      reason = approvalChooseEndDate;
     } else if (invalidRange) {
-      summary = approvalCheckDates;
-    } else {
-      summary = approvalSummaryLine(count, durationSentence);
+      reason = approvalCheckDates;
+    } else if (!confirmed) {
+      reason = approvalConfirmFirst;
+    }
+    if (!nothingChosen && !invalidExpiry && !invalidRange && durationSentence) {
+      summary = approvalSummaryLine(chosenSources.length, durationSentence);
     }
   }
 
@@ -1093,51 +1190,86 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   }
 
   // One Allow for both modes: a picker posts the owner's choices; a review posts its own form.
+  // In a plain form Allow is enabled in the HTML: until the page's scripts run, the server is what checks the choice.
   const allow = (
     <PendingButton
-      disabled={busy || allowBlocked}
-      onClick={review ? undefined : () => submit("accept")}
+      disabled={busy || (allowBlocked && (hydrated || !plainForm))}
+      onClick={review || plainForm ? undefined : () => submit("accept")}
       pendingLabel="Working…"
       size="large"
       tone="filled"
-      type={review ? "submit" : "button"}
+      type={review || plainForm ? "submit" : "button"}
     >
       {busy ? "Working…" : approvalLabels.allow}
     </PendingButton>
   );
-  const decision = (
-    <aside aria-label="Your choice" className={styles.decision}>
-      {/* While Allow is greyed this line is its reason, as plain words directly above the two buttons. */}
-      {summary ? <p data-approval-reason={allowBlocked ? "" : undefined}>{summary}</p> : null}
-      <div className="rr-g-buttons">
-        {review ? (
-          <form action={review.approveAction}>
-            <input name="approval_confirmation" type="hidden" value="approve" />
-            <input name="approval_id" type="hidden" value={review.facts.approvalId} />
-            <input name="kind" type="hidden" value="consent" />
-            <input name="request_uri" type="hidden" value={review.facts.requestUri} />
-            <input name="approval_review_revision" type="hidden" value={model.reviewDigest} />
-            {allow}
-          </form>
-        ) : model.sources.length > 0 ? allow : null}
-        {review ? (
-          <form action={review.denyAction}>
-            <input name="approval_id" type="hidden" value={review.facts.approvalId} />
-            <input name="kind" type="hidden" value="consent" />
-            <input name="deny_confirmation" type="hidden" value="yes" />
-            <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
-          </form>
-        ) : (
-          <Button tone="outlined" size="large" disabled={busy} onClick={() => submit("reject")} type="button">
+  const buttons = (
+    <div key="actions" className="rr-g-buttons">
+      {review ? (
+        <form action={review.approveAction} id={REVIEW_FORM_ID}>
+          <input name="approval_id" type="hidden" value={review.facts.approvalId} />
+          <input name="kind" type="hidden" value="consent" />
+          <input name="request_uri" type="hidden" value={review.facts.requestUri} />
+          <input name="approval_review_revision" type="hidden" value={model.reviewDigest} />
+          {allow}
+        </form>
+      ) : plainForm && model.sources.length > 0 ? (
+        <form action={allowFormAction} className={styles.plainAllow} id={PICK_FORM_ID} ref={takeFormTicks} onSubmit={event => { event.preventDefault(); void submit("accept"); }}>
+          <input name={PICK_FIELD.reviewDigest} type="hidden" value={model.reviewDigest} />
+          <input name={PICK_FIELD.duration} type="hidden" value={durationChoice} />
+          {allow}
+        </form>
+      ) : model.sources.length > 0 ? allow : null}
+      {review ? (
+        <form action={review.denyAction}>
+          <input name="approval_id" type="hidden" value={review.facts.approvalId} />
+          <input name="kind" type="hidden" value="consent" />
+          <input name="deny_confirmation" type="hidden" value="yes" />
+          <PendingButton tone="outlined" size="large" type="submit" pendingLabel="Working…">{approvalLabels.deny}</PendingButton>
+        </form>
+      ) : denyFormAction ? (
+        <form action={denyFormAction} onSubmit={event => { event.preventDefault(); void submit("reject"); }}>
+          <Button tone="outlined" size="large" disabled={busy} type="submit">
             {approvalLabels.deny}
           </Button>
-        )}
-      </div>
+        </form>
+      ) : (
+        <Button tone="outlined" size="large" disabled={busy} onClick={() => submit("reject")} type="button">
+          {approvalLabels.deny}
+        </Button>
+      )}
+    </div>
+  );
+  // The foot's parts, in the one order every approval page uses; the technical details are the page's own foot above.
+  const foot = approvalFoot<ReactNode>({
+    actions: buttons,
+    confirmation: model.sources.length > 0 ? (
+      <label key="confirmation" className={styles.confirmTick} data-approval-foot="confirmation">
+        <input
+          checked={confirmed}
+          disabled={busy}
+          form={review ? REVIEW_FORM_ID : plainForm ? PICK_FORM_ID : undefined}
+          name={PICK_FIELD.confirm}
+          onChange={(event) => setConfirmedFor(event.target.checked ? choiceKey : null)}
+          type="checkbox"
+          value="1"
+        />{" "}
+        {approvalConfirmation}
+      </label>
+    ) : null,
+    // While Allow is greyed this line is its reason, as plain words directly above the two buttons.
+    reason: reason ? <p key="reason" data-approval-foot="reason" data-approval-reason>{reason}</p> : null,
+    summary: summary ? <p key="summary" data-approval-foot="summary" data-approval-summary>{summary}</p> : null,
+    technical: null,
+  }).bar;
+  const decision = (
+    <aside aria-label="Your choice" className={styles.decision}>
+      {foot}
     </aside>
   );
   const duration = (
     <section className={styles.duration} aria-labelledby="duration-heading"><h2 id="duration-heading" className="rr-g-group__label">{approvalLabels.duration}</h2>
-      {review ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} />}
+      {review || scriptsPending ? null : <GrantExpiryControls choice={durationChoice} setChoice={chooseLength} expiry={expiry} setExpiry={chooseDay} options={model.grantExpiry.options} bounds={endBounds} zone={endZone} />}
       {invalidExpiry ? <p role="alert">Choose a date from {humanDate(endBounds.min, language)} to {humanDate(endBounds.max, language)}.</p> : null}
       <p>{durationSentence}</p>
     </section>
@@ -1148,14 +1280,14 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
       {model.retention ? <p><bdi>{plainCopyKeepingName(model.retention, approvalSentenceName(vouchedName))}</bdi></p> : null}
       {model.afterGrant ? <div className={styles.endNotes}>
         {model.afterGrant.summary.slice(1).map(sentence => <p key={sentence}><bdi>{sentence}</bdi></p>)}
-        <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />What happens to data it has read</Button>
+        <Button tone="link" className={styles.heldDataToggle} aria-expanded={showHeldData} aria-controls="held-data-details" onClick={() => setShowHeldData(open => !open)}><span aria-hidden="true" className={styles.chevron} data-open={showHeldData} />{approvalHeldDataLabel}</Button>
         <ul className={styles.heldDataList} id="held-data-details" hidden={!showHeldData}>{model.afterGrant.details.map(sentence => <li key={sentence}><bdi>{sentence}</bdi></li>)}</ul>
       </div> : null}
     </RowGroup>
   ) : null;
   const services = groupApprovalSources(model.sources, source => source.connectorId || source.name)
     .map(accounts => [accounts[0]!.connectorId || accounts[0]!.name, accounts] as const);
-  const search_ = model.sources.length > searchFrom ? (
+  const search_ = model.sources.length > searchFrom && !scriptsPending ? (
     <>
       <div className={styles.searchRow}>
         <IcInput
@@ -1193,7 +1325,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
   const singleService = services.length === 1 && services[0]![1].length > 1;
   const dataSourceCount = singleService ? null : approvalSourceCount(model.sources.length, language);
   const serviceHead = (accounts: readonly ConsentSourceModel[]) => (
-    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
+    <div className={styles.serviceHead}><ConnectorMark connectorId={accounts[0]!.connectorId || ""} fallback={<ApprovalSourceStandIn />} icon={accounts[0]!.icon} name={accounts[0]!.name} /><span><SourceName value={accounts[0]!.name} /></span><span className="pdpp-caption">{approvalSourceCount(accounts.length, language)}</span></div>
   );
   const noMatch = visibleSources.length === 0 ? (
     <div className={styles.searchEmpty}>
@@ -1211,17 +1343,17 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
           <div className={styles.searchEmpty}>
             <p>{approvalSourceWords.empty}</p>
             <div className="rr-g-buttons">
-              <a className={buttonClass({ tone: "filled" })} href="/data-sources/add">
+              {/* A new tab, so this page stays open for the person to come back to. */}
+              <OpenExternalLink className={buttonClass({ tone: "filled" })} href="/data-sources/add" rel="noopener" target="_blank">
                 Add a data source
-              </a>
-              <a className={buttonClass({ tone: "outlined" })} href="/">{approvalLabels.home}</a>
+              </OpenExternalLink>
             </div>
           </div>
         ) : review ? (
           <>
             {search_}
             {review.facts.breadth ? <p className="rr-g-second">{review.facts.breadth}</p> : null}
-            {dataSourceCount ? <div className={styles.listHeading}><span>{dataSourceCount}</span></div> : null}
+            {dataSourceCount ? <div className={styles.listHeading}><span className={styles.sourceCount} data-approval-source-count="">{dataSourceCount}</span></div> : null}
             {noMatch}
             {services.map(([service, accounts]) => (
               <section key={service} className={styles.serviceGroup} hidden={!accounts.some(source => visibleSources.includes(source))}>
@@ -1246,11 +1378,11 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
             {search_}
             <div className={styles.listHeading}>
               {dataSourceCount ? <span>{dataSourceCount}</span> : null}
-                <div className={styles.fieldBulkActions}>
+              {scriptsPending ? null : <div className={styles.fieldBulkActions}>
                 <Button tone="link" onClick={() => selectShown(true)} disabled={!visibleSources.length}>{query ? "Select shown" : "Select all"}</Button>
                 <span aria-hidden="true">·</span>
                 <Button tone="link" onClick={() => selectShown(false)} disabled={!visibleSources.length}>{query ? "Clear shown" : "Clear"}</Button>
-              </div>
+              </div>}
             </div>
             {limitedAccounts.length ? <div className={styles.bulkLimits}><span>{formatCount(limitedAccounts.length, language)} limited · </span><Button tone="link" onClick={() => removeLimits(model.sources.flatMap(source => source.streams))}>Remove all limits</Button></div> : null}
             {hiddenTickedCount > 0 ? <div className={styles.hiddenTicked}>
@@ -1265,6 +1397,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
               const visibleIndex = visibleSources.indexOf(source);
               return (
                 <SourceRow
+                  formId={plainForm ? PICK_FORM_ID : undefined}
                   grouped={accounts.length > 1}
                   shownAccount={accountLabels.get(source.connectionId || source.id) ?? ""}
                   active={visibleIndex >= 0 && visibleIndex === activeIndex}
@@ -1272,6 +1405,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
                   hidden={isHidden}
                   initiallyOpen={openKinds}
                   key={source.id}
+                  showAllTypes={scriptsPending}
                   onRemoveLimits={(streamId) => removeLimits(source.streams.filter(stream => stream.id === streamId))}
                   onSelectAll={(streamId) => selectFields(streamId, true)}
                   onSelectNone={(streamId) => selectFields(streamId, false)}
@@ -1295,6 +1429,7 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
                 <p className="rr-g-second"><bdi>{source.name}</bdi>{accountLabels.get(source.connectionId || source.id) ? <> · <bdi>{accountLabels.get(source.connectionId || source.id)}</bdi></> : null}</p>
                 {review ? <ReviewStreamRow stream={stream} limit={review.facts.limits[stream.id]} /> : (
                   <StreamRow
+                    formId={plainForm ? PICK_FORM_ID : undefined}
                     onRemoveLimits={() => removeLimits([stream])}
                     onSelectAll={() => selectFields(stream.id, true)}
                     onSelectNone={() => selectFields(stream.id, false)}
@@ -1326,16 +1461,18 @@ export function ConsentScreen({ acceptAction, demoOnly = false, model: inputMode
 
   return (
     <div ref={pageRef} className={styles.page} data-review={review?.technicalHref ? "" : undefined} data-hydrated={clock === null ? "false" : "true"}>
-      {review?.technicalHref ? null : <DataConnectMark host={dataConnectHost} />}
+      {review?.technicalHref ? null : <DataConnectMark address={dataConnectAddress} />}
       <TaskPage
         mark={<ClientMark client={model.client} />}
         stickySubmit
         submitPinned={barPinned}
         submit={decision}
-        technical={review?.technicalHref}
-        technicalFold={review ? review.technical : <pre>{JSON.stringify(model, null, 2)}</pre>}
-        title={approvalHeadline(vouchedName, services.length === 1 ? [services[0]![1][0]!.name] : model.sources.map(source => source.name))}
+        technical={review?.technicalHref ?? technicalHref}
+        technicalFold={review ? review.technical : technicalHref ? undefined : <pre>{JSON.stringify(model, null, 2)}</pre>}
+        intro={model.approver ? <ApprovingAsLine name={model.approver.name} ready={notYouToken !== null} /> : undefined}
+        title={approvalHeadline(vouchedName, model.sources.map(source => source.name))}
       >
+        {model.approver ? <NotYouForm challenge={model.challenge} csrfToken={notYouToken} /> : null}
         {failure ? (
           <p role="alert" ref={failureRef}>
             <StateMark tone="attention">{failure}</StateMark>
@@ -1417,14 +1554,16 @@ export function ConsentFinished({ appName, allowed, reopened }: {
   );
 }
 
-function DataConnectMark({ host }: { host?: string }) {
+function DataConnectMark({ address }: { address?: string }) {
+  // An address that cannot be read is left out, not shown as given.
+  const place = address ? approvalServerPlace(address) : "";
   return (
     <header className={styles.railFooter}>
       <a className={styles.railFooter} href="/">
-        <img alt="" height={20} src="/icon" width={20} />
+        <BrandMark />
         <span>DataConnect</span>
       </a>
-      {host ? <span className="pdpp-caption">{host}</span> : null}
+      {place ? <span className="pdpp-caption">{place}</span> : null}
     </header>
   );
 }

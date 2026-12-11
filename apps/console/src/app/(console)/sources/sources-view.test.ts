@@ -58,7 +58,7 @@ test("each rendered source status carries the shared words, status row, and conn
       assert.match(markup, new RegExp(`data-source-id="${summary.connection_id}"`));
       // The time may sit in its own item, so compare the words as text, whole and in order; the dot between them is drawn by the style.
       assert.ok(
-        renderedCopy(markup).replace(/\s+/g, " ").includes(status.words.replace(" · ", " ")),
+        renderedCopy(markup).replace(/\s+/g, " ").includes(status.words.replace(" · ", " ").replace(/\s+/g, " ")),
         `status words missing for row ${status.row}`
       );
       if (status.words.includes(" · ")) {
@@ -244,13 +244,14 @@ function renderSourcesView(instances: ReturnType<typeof toSourcesView>, pagingIn
 }
 
 // DIRECTION.md, “What must stay true” item 2: each count names what it counts. An archived data source
-// that was also revoked is counted once, under Archived, as the list did before the change.
-test("an archived and revoked data source appears only in the Archived group", () => {
+// that was also revoked is counted once, under Removed, as the list did before the change.
+test("an archived and revoked data source appears only in the Removed group", () => {
   const { instances } = seededViews("mixed");
   const base = instances.find((instance) => !(instance.archived || instance.revoked || instance.setupFailed));
   assert.ok(base);
   const html = renderSourcesView([{ ...base, archived: true, id: "archived-revoked", revoked: true }]);
-  assert.match(html, /Archived · 1/);
+  assert.match(html, /Removed · 1/);
+  assert.doesNotMatch(html, /Archived/, "the group is named once, Removed, as the entry's own name says (removed)");
   assert.doesNotMatch(html, /Disconnected · /);
 });
 
@@ -270,8 +271,8 @@ test("the archived group is the last thing on the list", () => {
     assert.ok(index >= 0, `${label} is shown`);
     return index;
   };
-  assert.ok(at("Archived · 1") > at(">Disconnected<"), "Archived comes after Disconnected");
-  assert.ok(at("Archived · 1") > at("Setup unfinished · 1"), "Archived comes after Setup unfinished");
+  assert.ok(at("Removed · 1") > at(">Disconnected<"), "Removed comes after Disconnected");
+  assert.ok(at("Removed · 1") > at("Setup unfinished · 1"), "Removed comes after Setup unfinished");
 });
 
 // DIRECTION.md, “Data sources /sources” decision 6 (brief): the note counts the rows the filter acts on.
@@ -537,7 +538,7 @@ test("the quiet first-failure retry is outlined and the required third-failure r
   const [base] = seededViews("healthy").instances;
   assert.ok(base);
   const quiet = { ...base, statusWords: { row: 16 as const, words: "Something stopped Steam from syncing. DataConnect will try again at the next check.", tone: "plain" as const, needsYou: false, action: { kind: "sync_now" as const, label: "Try again", filled: false } } };
-  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00 PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
+  const required = { ...base, statusWords: { row: 16 as const, words: "Steam has not synced since 1:00\u00a0PM. The last 3 checks did not finish.", tone: "plain" as const, needsYou: true, action: { kind: "sync_now" as const, label: "Try again", filled: true } } };
   const quietButton = tryAgainButton(renderSourcesView([quiet], false, true));
   assert.match(quietButton, /data-tone="outlined"/);
   assert.doesNotMatch(quietButton, /disabled/);
@@ -598,7 +599,7 @@ test("a runtime retry or a not_retriable stop has no row button of its own, and 
     assert.deepEqual(retry.controls, [], `runtime retry has no row button of its own, ${label}`);
     assert.deepEqual(retry.menu, SYNC_NOW_LABELS, `the menu keeps Sync now where nothing refuses it, ${label}`);
     const never = manualStarts(stoppedInstance(terminal, { armed, manual_start }));
-    assert.match(never.html, /said this sync can(?:&#x27;|')t succeed by trying again\./, label);
+    assert.match(never.html, /said this sync can’t succeed by trying again\./, label);
     assert.doesNotMatch(never.html, /try again on its own|next check/, label);
     assert.deepEqual([never.controls, never.menu], [[], SYNC_NOW_LABELS], `not_retriable, ${label}`);
   }
@@ -676,4 +677,14 @@ test("a source row groups its record count in the reader’s language", () => {
   assert.ok(source);
   const rows = toSourcesView([{ ...source, total_records: 7431, total_records_state: "known", stream_records: [] }], { language: "de-DE", now: NOW });
   assert.match(renderedCopy(renderSourcesView(rows, false, false, "de-DE")), /7\.431 records/);
+});
+
+// Sweep row 23: the list never repeats what DataConnect has not checked under every data source row.
+test("a data source row shows its status and never the unchecked-definition line", () => {
+  const { instances } = seededViews("mixed");
+  const [instance] = instances;
+  assert.ok(instance);
+  // A row carrying a definition origin of its own, as the list once read it, draws nothing about it.
+  const markup = renderToStaticMarkup(createElement(SourceRowStatus, { instance: { ...instance, definitionOrigin: "added_on_server" } as typeof instance }));
+  assert.doesNotMatch(renderedCopy(markup), /checked|added this data source|Added on this server/i);
 });

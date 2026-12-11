@@ -30,10 +30,12 @@ function Link({ children, href, ...props }: React.ComponentProps<"a"> & { href: 
   return createElement("a", { ...props, href }, children);
 }
 
-function IcButton({ children, size: _size, variant: _variant, ...props }: React.ComponentProps<"button"> & {
+function IcButton({ children, ...props }: React.ComponentProps<"button"> & {
   size?: string;
   variant?: string;
 }) {
+  delete props.size;
+  delete props.variant;
   return createElement("button", { ...props, type: props.type ?? "button" }, children);
 }
 
@@ -464,8 +466,8 @@ test("informational-only gaps stay informational alongside a skipped event", asy
     status: statusFor("completed"),
     terminal: "completed",
   });
-  assert.match(details, /This item is outside what you've chosen to collect\./);
+  assert.match(details, /This item is outside what you’ve chosen to collect\./);
   assert.match(details, /Recorded reason: out_of_scope/);
-  assert.doesNotMatch(details, /Some records could not be copied, and DataConnect doesn't know why/);
+  assert.doesNotMatch(details, /Some records could not be copied, and DataConnect doesn’t know why/);
   assert.doesNotMatch(visible, /out_of_scope/);
 });

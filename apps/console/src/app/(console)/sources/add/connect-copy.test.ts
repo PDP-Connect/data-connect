@@ -26,8 +26,8 @@ test("each browser readiness reason gives a recovery action or a new check", () 
     assert.ok(block.links.length || block.checkAgain);
     assert.doesNotMatch(block.message, /\b(host|artifact|catalog|manifest|binding|requirement)\b/i);
   }
-  assert.equal(browserSetupBlock("Example", "host_requirement_unmet").message, "This server can't open the browser Example needs.");
-  assert.equal(browserSetupBlock("Example", null).message, "Couldn't check whether Example can be added.");
+  assert.equal(browserSetupBlock("Example", "host_requirement_unmet").message, "This server can’t open the browser Example needs.");
+  assert.equal(browserSetupBlock("Example", null).message, "Couldn’t check whether Example can be added.");
   assert.equal(browserSetupBlock("Example", "artifact_invalid").links[0]?.href, "/settings/data-source-updates");
 });
 
@@ -41,7 +41,7 @@ test("storage recovery explains the missing setting and links to a guide", () =>
 test("an unsupported browser option explains the browser restriction", () => {
   assert.equal(
     browserSetupBlock("Example", "not_implemented").message,
-    "This version of DataConnect can't set up browser sign-in for Example.",
+    "This version of DataConnect can’t set up browser sign-in for Example.",
   );
 });
 
@@ -61,16 +61,16 @@ test("missing storage gives the person who runs the server the setup link and ev
       const other = addSourceBlockCopy("Example", kind, ["SETTING"], viewer);
       assert.deepEqual(other.links, []);
       assert.equal(other.settings, undefined);
-      assert.match(other.message, /^This server is not set up to store sign-in (keys|details) yet\. Ask the person who runs this server\.$/);
+      assert.match(other.message, /^This server is not set up to store sign-in (keys|details) yet\. Ask an admin\.$/);
     }
   }
   assert.equal(
     addSourceBlockCopy("Example", "sign-in-storage", [], false).message,
-    "This server is not set up to store sign-in details yet. Ask the person who runs this server.",
+    "This server is not set up to store sign-in details yet. Ask an admin.",
   );
 });
 
-test("a refused file is named for the kind it is not, with what was chosen, in the data source's own label", () => {
+test("a refused file is named for the kind it is not, with what was chosen, in the data source’s own label", () => {
   assert.equal(notThisKindOfFile("Strava account export"), "This isn’t a Strava account export.");
   assert.equal(notThisKindOfFile("Instagram data download"), "This isn’t an Instagram data download.");
   assert.equal(youChoseFile("wrong.txt"), "You chose: wrong.txt");

@@ -642,7 +642,7 @@ function PendingProposal({
         <Button tone="outlined" disabled={isPending} onClick={() => onConfirm(revision.revision)} type="button">
           {isPending ? "Confirming…" : "Confirm"}
         </Button>
-        <Button tone="outlined" disabled={isPending} onClick={onDecline} type="button">Don't change</Button>
+        <Button tone="outlined" disabled={isPending} onClick={onDecline} type="button">Don’t change</Button>
       </div>
     </div>
   );

@@ -4,13 +4,14 @@ import { optionalServerData, readServerData } from "../../lib/server-read.ts";
 // SPDX-License-Identifier: Apache-2.0
 
 import { buttonClass } from "../../components/button.tsx";
+import { CANT_REACH_DATACONNECT } from "../../components/server-unreachable-words.ts";
 import { Callout, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { dashboardRoutes } from "@pdpp/operator-ui/components/views/routes";
 import { exploreHrefFromEnvelope } from "@pdpp/operator-ui/components/views/timeline-detail-view";
 import { TimelineView } from "@pdpp/operator-ui/components/timeline-view";
 import { humanizeFieldLabel } from "@pdpp/display";
 import { TIME_NOT_AVAILABLE } from "@pdpp/display/date-words";
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { countForm, countWords, formatCount } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { readPersonDateSettings } from "../../history/server-day.ts";
 import Link from "next/link";
@@ -68,6 +69,7 @@ import {
 } from "./run-detail-labels.ts";
 import { LiveRunStatus } from "../../components/live-run-status.tsx";
 import { RunDetailPoller } from "./run-detail-poller.tsx";
+import { describeSettledSyncDetailStatus } from "@pdpp/display/run-status";
 import {
   isRunActive,
   isRunHandleActive,
@@ -137,7 +139,7 @@ export default async function RunDetailPage({
       return (
         <RecordroomShellWithPalette>
           <section className="rounded-lg border border-destructive/30 p-6">
-            <h1 className="pdpp-heading text-foreground">Can't reach DataConnect right now.</h1>
+            <h1 className="pdpp-heading text-foreground">{CANT_REACH_DATACONNECT}</h1>
             <p className="mt-3 text-muted-foreground text-sm leading-6">
               Check server settings if it still does not work.
             </p>
@@ -486,10 +488,7 @@ function describeRunState(
   status: TerminalRunStatus,
 ): string {
   if (!active) {
-    if (status === "cancelled") return "This sync was cancelled.";
-    if (status === "failed") return "This sync did not finish.";
-    if (status === "deferred") return "This sync could not start.";
-    return "This sync finished.";
+    return describeSettledSyncDetailStatus(status);
   }
   if (assistance?.ownerAction === "act_elsewhere") {
     return "Waiting for you to approve the request.";
@@ -718,7 +717,7 @@ function KnownGapsSection({
       {protocolViolationCount > 0 ? (
         <p className="pdpp-caption mt-3 text-muted-foreground">
           {countWords(protocolViolationCount, { one: "problem", other: "problems" }, language)} with what the connector sent{" "}
-          {protocolViolationCount === 1 ? "is" : "are"} not listed here. See Failure diagnosis.
+          {countForm(protocolViolationCount, { one: "is", other: "are" })} not listed here. See Failure diagnosis.
         </p>
       ) : null}
       {/* With no missing-source entries, keep that fact separate from reasons
@@ -751,15 +750,18 @@ function NoMissingSourcesClaim({ skipped }: { skipped: SkippedStreamSummary; sou
  */
 function SkippedWithoutCoverageGap({ skipped, language }: { skipped: SkippedStreamSummary; language: string }) {
   const items = countWords(skipped.count, { one: "record", other: "records" }, language);
-  const where =
-    skipped.streams.length > 0
-      ? ` in ${skipped.streams.length === 1 ? "stream" : `${formatCount(skipped.streams.length, language)} streams`} ${skipped.streams.map((stream) => `\`${stream}\``).join(", ")}`
-      : "";
+  let where = "";
+  const streamCount = skipped.streams.length;
+  if (streamCount > 0) {
+    let label = "stream";
+    if (streamCount !== 1) label = countWords(streamCount, { one: "stream", other: "streams" }, language);
+    where = ` in ${label} ${skipped.streams.map((stream) => `\`${stream}\``).join(", ")}`;
+  }
   return (
     <div className="mt-3">
       <p className="pdpp-caption text-muted-foreground">
         {items}
-        {where} {skipped.count === 1 ? "was" : "were"} skipped. No missing-source entry was reported for this sync.
+        {where} {countForm(skipped.count, { one: "was", other: "were" })} skipped. No missing-source entry was reported for this sync.
       </p>
       {skipped.reasons.length > 0 ? (
         <ul className="mt-1.5 space-y-1">
@@ -780,7 +782,7 @@ function SkippedWithoutCoverageGap({ skipped, language }: { skipped: SkippedStre
       {skipped.unexplainedCount > 0 ? (
         <p className="pdpp-caption mt-1.5 text-muted-foreground">
           {formatCount(skipped.unexplainedCount, language)} of these recorded no reason, so DataConnect cannot tell you whether anything is missing for{" "}
-          {skipped.unexplainedCount === 1 ? "it" : "them"}.
+          {countForm(skipped.unexplainedCount, { one: "it", other: "them" })}.
         </p>
       ) : null}
     </div>

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
+import { isCoverageSuccessRunStatus } from "@pdpp/display/run-status";
 import type { CoverageAxis } from "./connector-coverage-policy.ts";
 import type { CollectionReportEntry, ConnectorRunSummary, RuntimeCollectionFact } from "./ref-control.ts";
 
@@ -66,8 +67,6 @@ function isUnscopedCheckpointCommitGap(gap: unknown): boolean {
   return candidate.kind === "checkpoint_commit" && (candidate.stream === null || candidate.stream === undefined);
 }
 
-const RUN_SUCCEEDED_STATUSES: ReadonlySet<string> = new Set(["succeeded", "success"]);
-
 /**
  * An `interaction_required` gap with no `stream` records a credential/login
  * prompt raised at the connection level, not against any one stream. When the
@@ -88,7 +87,7 @@ const RUN_SUCCEEDED_STATUSES: ReadonlySet<string> = new Set(["succeeded", "succe
  * otherwise treat as a failure.
  */
 function isUnscopedSupersededInteractionGap(gap: unknown, run: ConnectorRunSummary): boolean {
-  if (!RUN_SUCCEEDED_STATUSES.has(run.status)) {
+  if (!isCoverageSuccessRunStatus(run.status)) {
     return false;
   }
   const candidate = new Object(gap) as { kind?: unknown; stream?: unknown };

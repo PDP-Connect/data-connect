@@ -13,7 +13,7 @@ import { ThingPage } from "../../components/page-kinds.tsx";
 import { Row, RowGroup } from "../../components/row.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { type AppAccess, appActiveConnections, appApprovals, appSourceName, deriveAppReadingView } from "../app-access.ts";
-import { appConnectionsLine, appIdentityDescription, appNameSharedLine, approvalEnd, localAppName } from "@pdpp/display";
+import { appIdentityDescription, appNameSharedLine, approvalEnd, localAppName } from "@pdpp/display";
 import { countWords, formatCount, joinList } from "@pdpp/display/plain-words";
 import { relativeTime } from "@pdpp/display/relative-time";
 import { personDate, personDateWithYear, personDay } from "../../history/day-cut.ts";
@@ -155,7 +155,7 @@ export function AppPage({
     <>
       {question(
         "all",
-        `Remove ${app.name}'s access?`,
+        `Remove ${app.name}’s access?`,
         `${app.name} will no longer be able to read your data. It keeps anything it already read.`,
         () => void removal.remove("all"),
         removeAllLabel
@@ -168,11 +168,20 @@ export function AppPage({
   const identity = reading ? appIdentityDescription({
     verifiedHost: app.verifiedHost,
     place: knownAppPlace(app.place),
+    registeredReturnHost: app.registeredReturnHost ?? null,
     grouped: local && joined,
     returnsToVerifiedOrigin: app.returnsToVerifiedOrigin === true,
     nameGiven: app.nameGiven !== false,
   }) : "";
   const approvals = appApprovals(app, offset);
+  // The connections of a joined or on-this-computer app are its approvals: one line each, so the list of approvals is not drawn twice.
+  const approvalsAreConnections = joined || (local && connections.length > 0);
+  // "Allowed Dec 9 · 32 data sources · last used 29 minutes ago". The sources are counted, not listed again: "What it can read" lists them.
+  const approvalLine = (connection: (typeof connections)[number], allowed: string) => [
+    allowed,
+    connection.sourceKeys.length > 0 ? countWords(connection.sourceKeys.length, { one: "data source", other: "data sources" }, language) : null,
+    connection.lastRead ? `${local ? "last used" : "last read"} ${relativeTime(connection.lastRead, relativeOptions)}` : null,
+  ].filter(Boolean).join(" · ");
   const approvalLabel = (day: string, count: number) =>
     `Allowed ${date(day)}, ${countWords(count, { one: "data source", other: "data sources" }, language)}`;
   return (
@@ -240,13 +249,13 @@ export function AppPage({
           {recent && !hasRecentReading ? <p className="rr-g-second">{recentReadingEmptyLine(app)}</p> : null}
         </RowGroup>
       )}
-      {joined || (local && connections.length > 0) ? (
-        <RowGroup label={appConnectionsLine(connections.length)}>
+      {approvalsAreConnections ? (
+        <RowGroup label="Approvals">
           {(connectionsOpen ? connections : connections.slice(0, CONNECTIONS_SHOWN)).map((connection) => {
             const key = `connection:${connection.clientId}`;
             const name = connection.since
-              ? `Connected ${date(connection.since)}`
-              : "Connection";
+              ? `Allowed ${date(connection.since)}`
+              : "Approval";
             return (
               <Row
                 action={
@@ -259,8 +268,7 @@ export function AppPage({
                 }
                 key={key}
                 label="connection"
-                name={name}
-                second={[joinList(connection.sources, language), connection.lastRead ? `${local ? "Last used" : "Read"} ${relativeTime(connection.lastRead, relativeOptions)}` : local ? "Never used" : "Never read"].filter(Boolean).join(" · ")}
+                name={approvalLine(connection, name)}
               >
                 {question(
                   key,
@@ -282,7 +290,7 @@ export function AppPage({
           ) : null}
         </RowGroup>
       ) : null}
-      {approvals.length > 1 ? (
+      {approvals.length > 1 && !approvalsAreConnections ? (
         <RowGroup label="Approvals">
           {(approvalsOpen ? approvals : approvals.slice(0, 1)).map((approval) => (
             <Row key={approval.day} label="approval" name={approvalLabel(approval.day, approval.sourceCount)} />

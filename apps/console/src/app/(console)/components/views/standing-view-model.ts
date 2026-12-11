@@ -1,4 +1,4 @@
-import { countWords, formatCount } from "@pdpp/display/plain-words";
+import { compareNames, countWords, formatCount } from "@pdpp/display/plain-words";
 import { NEEDS_YOU } from "@pdpp/display/standing-words";
 import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import { sourceRecordCount } from "../../lib/source-record-count.ts";
@@ -33,6 +33,7 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { needGroupLine, needGroupNames, needKind, NEED_ORDER, sourceActionSurface, groupKnownStopped, type NeedKind as HomeNeedKind } from "../../lib/need-groups.ts";
 import { HOME_REVIEW, homeAllApps, homeLastSyncedLine, homeMoreNeeds, homeOldestLine, homeSourcesSummary, homeWaitingLongLine } from "./home-copy.ts";
 import { approvalNeedingSince, isRecentNeed, needingSince } from "./home-recent.ts";
+import { NO_DATA_SOURCES_YET } from "../source-empty-words.ts";
 
 
 export interface HomeHrefs {
@@ -72,7 +73,7 @@ export type AppsRead = { status: "not-read" } | { status: "read"; reads: HomeApp
 export const APPS_NOT_READ: AppsRead = { status: "not-read" };
 
 /** What Home says in place of the records when the person's Today choices could not be read. */
-export const TODAY_CHOICES_UNAVAILABLE = "Couldn't load your Today choices.";
+export const TODAY_CHOICES_UNAVAILABLE = "Couldn’t load your Today choices.";
 
 export type HomeSummaryRead =
   | { status: "not-read" }
@@ -149,6 +150,8 @@ export interface HomeAppRow {
   href: string;
   id: string;
   lastRead: string | null;
+  /** When the app last asked what it can read, in the person's words; set only by the projected app list. */
+  lastLooked?: string | null;
   endSoon?: string;
   name: string;
   reads: string;
@@ -484,7 +487,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     .sort((left, right) =>
       sourceListRank(left) - sourceListRank(right) ||
       lastSyncTime(right) - lastSyncTime(left) ||
-      left.name.localeCompare(right.name)
+      compareNames(left.name, right.name)
     );
   const dataSources = sortedDataSources.slice(0, HOME_SOURCE_LIMIT);
   const sourceReadComplete = input.sourcePage.kind === "ok" && !input.sourcePage.hasMore;
@@ -498,6 +501,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
         name: app.name,
         reads: reads?.projectedApps ? appReadsPhrase(app) : access.length === 1 ? access[0]! : appReadableSourceCount(appConnectionIds(app).size),
         lastRead: reads?.projectedApps && app.lastRead ? formatAppLastRead(app.lastRead, input.now.getTime(), person) : relativeWhen(app.lastRead, input.now, person),
+        lastLooked: reads?.projectedApps && app.lastLooked ? formatAppLastRead(app.lastLooked, input.now.getTime(), person) : null,
         ...(endSoon ? { endSoon } : {}),
       };
     });
@@ -596,7 +600,7 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     needs,
     needsError: needsReadFailed,
     needsMore: (!needsReadFailed && input.approvalsHaveMore) || remainingNeeds.some(row => row.kind === "approval"),
-    moreSourceNeeds: remainingSources ? homeMoreNeeds(remainingSources) : null,
+    moreSourceNeeds: remainingSources ? homeMoreNeeds(remainingSources, language) : null,
     needingSources,
     setupSourceCount: sortedDataSources.length + needingSources.length,
     needsVisible: needs.length > 0 || needsReadIncomplete,
@@ -604,10 +608,10 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     noSources,
     now: input.now.getTime(),
     sourcesSummary: sourceReadComplete
-      ? homeSourcesSummary(connectedSources.length, syncedTodayCount)
+      ? homeSourcesSummary(connectedSources.length, syncedTodayCount, language)
       : null,
     sourcesEmptyLine: dataSources.length === 0 && !sourceReadFailed
-      ? (firstRun || noSources ? "No data sources yet." : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))
+      ? (firstRun || noSources ? NO_DATA_SOURCES_YET : sourcesEmptyLine({ needingSources, total: dataSourceTotal, language }))
       : null,
     offeredSources: (input.offeredSources ?? []).slice(0, 5).map((entry) => ({ iconId: entry.connectorKey, name: entry.displayName })),
     recordCount: recordTotal === null ? null : formatCount(recordTotal, language),
@@ -625,8 +629,8 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     serverChecksHeadline: input.serverChecksHeadline ?? null,
     olderNeeds: olderSourceCount + olderApprovalCount > 0
       ? [
-          ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0) }] : []),
-          ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount) }] : []),
+          ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0, language) }] : []),
+          ...(olderApprovalCount > 0 ? [{ href: input.hrefs.grants, line: homeWaitingLongLine(0, olderApprovalCount, language) }] : []),
         ]
       : null,
     tokensHref: input.hrefs.deploymentTokens,

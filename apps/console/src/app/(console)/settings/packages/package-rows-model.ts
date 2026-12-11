@@ -11,6 +11,7 @@ import {
   connectorInstallRowModel,
   connectorLookupKey,
 } from "../../lib/connector-install-presentation.ts";
+import { compareNames } from "@pdpp/display/plain-words";
 
 /** One row of "Data source packages": a service whose package is on this computer. */
 export interface PackageRow {
@@ -115,7 +116,7 @@ export function buildPackageRows(input: PackageRowsInput): PackageRow[] {
       version: model.installedVersion,
     });
   }
-  return rows.sort((a, b) => a.displayName.localeCompare(b.displayName));
+  return rows.sort((a, b) => compareNames(a.displayName, b.displayName));
 }
 
 export function canUpdateInBulk(row: Pick<PackageRow, "canUpdate" | "held" | "blocked" | "autoUpdateKnown">): boolean {
@@ -133,39 +134,39 @@ export function packageVersionLine(row: Pick<PackageRow, "version" | "updateTo">
 
 export const packagesCopy = {
   availableFor: (count: number) => `Updates are ready for ${count} data ${count === 1 ? "source" : "sources"}.`,
-  catalogUnavailable: "DataConnect couldn't reach the update catalog.",
+  catalogUnavailable: "DataConnect couldn’t reach the update catalog.",
   catalogBusy: "DataConnect is already checking for updates.",
   empty: "Every data source is up to date.",
   heading: "Data source updates",
-  readFailed: "Couldn't check for data source updates.",
+  readFailed: "Couldn’t check for data source updates.",
   retryUpdate: "Retry update",
   serverChecks: "Server checks",
   uninstallConsequence: "Uninstalling keeps your records, and you’ll need to reinstall before you can sync again.",
   uninstallConfirm: (service: string) => `Uninstall ${service} from DataConnect?`,
-  uninstallFailed: (service: string) => `Couldn't uninstall ${service}.`,
-  uninstallInUse: (count: number) => `Can't uninstall while ${count} ${count === 1 ? "account uses" : "accounts use"} it.`,
-  uninstallUnknown: "Can't uninstall until DataConnect can check which accounts use this service.",
-  updateHostBlocked: "This server can't run the new version.",
-  updateUnavailable: "DataConnect couldn't find an update it can install.",
+  uninstallFailed: (service: string) => `Couldn’t uninstall ${service}.`,
+  uninstallInUse: (count: number) => `Can’t uninstall while ${count} ${count === 1 ? "account uses" : "accounts use"} it.`,
+  uninstallUnknown: "Can’t uninstall until DataConnect can check which accounts use this service.",
+  updateHostBlocked: "This server can’t run the new version.",
+  updateUnavailable: "DataConnect couldn’t find an update it can install.",
   updated: (service: string) => `Updated ${service}.`,
-  updateFailed: (service: string) => `Couldn't update ${service}.`,
+  updateFailed: (service: string) => `Couldn’t update ${service}.`,
   upToDate: "Up to date",
   viewUpdates: "View updates",
 } as const;
 
 export const updateFailureDetails = {
-  registry: { note: "DataConnect couldn't reach the service that provides updates.", retry: true, checks: true },
-  server: { note: "This page couldn't reach the DataConnect server.", retry: true, checks: true },
+  registry: { note: "DataConnect couldn’t reach the service that provides updates.", retry: true, checks: true },
+  server: { note: "This page couldn’t reach the DataConnect server.", retry: true, checks: true },
   busy: { note: "Another data source update is already in progress.", retry: true, checks: false },
-  verification: { note: "DataConnect couldn't verify the new version.", retry: false, checks: true },
+  verification: { note: "DataConnect couldn’t verify the new version.", retry: false, checks: true },
   no_target: { note: packagesCopy.updateUnavailable, retry: true, checks: false },
   source_identity: {
-    note: "It was set up in an older way that this update can't replace yet. Nothing changed: your data and syncs are as they were.",
+    note: "It was set up in an older way that this update can’t replace yet. Nothing changed: your data and syncs are as they were.",
     retry: false,
     checks: true,
   },
   source_collision: {
-    note: "This update can't safely replace its current setup. Nothing changed: your data and syncs are as they were.",
+    note: "This update can’t safely replace its current setup. Nothing changed: your data and syncs are as they were.",
     retry: false,
     checks: true,
   },
@@ -175,5 +176,5 @@ export const updateFailureDetails = {
     retry: false,
     checks: false,
   },
-  unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
+  unknown: { note: "DataConnect couldn’t determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;

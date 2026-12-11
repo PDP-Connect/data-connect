@@ -63,12 +63,12 @@ const offersAllow = (html: string) => />Allow</.test(html) || /confirm=1/.test(h
 const owner = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", client_id: "client_dev", kind: "owner_device", object: "approval", created_at: "2026-08-11T12:00:00.000Z", ...extra });
 const desk = { display_name: "Desk Helper", registered_at: null, return_host: null, verified_domain: null };
 
-test("a pending list that fails or misses the request still leaves the exact request's id, and the code is checked by the server", async () => {
+test("a pending list that fails or misses the request still leaves the exact request’s id, and the code is checked by the server", async () => {
   for (const state of ["fails", { data: [] }, { data: [owner({ approval_id: "apr_other" })] }] as Listed[]) {
     listed = state;
     const html = await render("1");
     assert.match(html, /client_dev/);
-    assert.match(html.replace(/&#x27;/g, "'"), /An app that gave no name\./);
+    assert.match(html, /An app that gave no name\./);
     // The owner types the code; the page never knows one.
     assert.match(html, /name="typed_code"/);
     assert.doesNotMatch(html, /user_code/);
@@ -137,7 +137,7 @@ const consentReview = {
 };
 const consentRow = (extra: Record<string, unknown> = {}) => ({ approval_id: "apr_dev", client_id: "client_dev", kind: "consent", object: "approval", batch: false, created_at: "2026-08-11T12:00:00.000Z", ...extra });
 const couldNotCheck = (html: string) => {
-  assert.match(html, /DataConnect can(?:&#x27;|')t tell where you go after you approve\./);
+  assert.match(html, /DataConnect can’t tell where you go after you approve\./);
   assert.match(html, /<h1[^>]*>An app wants to read /);
   assert.doesNotMatch(html, /Could not check who is asking|No address given|go back to|verified at/);
 };
@@ -154,7 +154,7 @@ test("a consent request listed with no client read says it could not check who a
     listed = { data: [consentRow({ client: { display_name: "Concert Finder", registered_at: null, return_host: "concert.example", verified_domain: null } })] };
     const html = await render();
     assert.match(html, /Says it is Concert Finder\./);
-    assert.doesNotMatch(html, /can(?:&#x27;|')t tell where you go/);
+    assert.doesNotMatch(html, /can’t tell where you go/);
     // Nothing vouches for the name, so what the app promises about keeping data is said of "this app".
     assert.match(html, /This app promises to delete its copy after 30 days\./);
     assert.doesNotMatch(html, /Concert Finder promises/);
@@ -188,11 +188,11 @@ test("a request from an app the server has no record of says so, offers only Rem
   try {
     listed = { data: [consentRow({ client: null })] };
     for (const raw of ["invalid_client: Unknown client_id", "Unknown client_id: https://app.example/id.json"]) {
-      const html = (await render("", raw)).replace(/&#x27;/g, "'").replace(/&#x2019;/g, "\u2019");
+      const html = (await render("", raw)).replace(/&#x2019;/g, "\u2019");
       assert.match(html, /This server has no record of the app that sent this request\. Start again from the app\./);
       assert.match(html, /This request can\u2019t be approved/);
       assert.match(html, />Remove this request</);
-      assert.doesNotMatch(html, />Allow<|>Don't allow<|confirm=1|could not be updated/);
+      assert.doesNotMatch(html, />Allow<|>Don’t allow<|confirm=1|could not be updated/);
       assert.equal((html.match(/<button/g) ?? []).length, 1);
       // The raw text is only inside the folded Technical details.
       const [shown = "", folded = ""] = html.split(/<details[^>]*>/);

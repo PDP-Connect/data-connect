@@ -9,12 +9,6 @@ reference-implementation/runtime/scheduler/run-executor.ts
 reference-implementation/runtime/static-secret-setup-status.ts
 reference-implementation/runtime/terminal-reason.ts
 reference-implementation/server/autostart-store.ts
-reference-implementation/server/continuation-proof.ts
-reference-implementation/server/freshness.ts
 reference-implementation/server/recovery-key-store.ts
-reference-implementation/server/ref-control.ts
 reference-implementation/server/routes/ref-run-status.ts
-reference-implementation/server/routes/ref-static-secret-setup-status.ts
-reference-implementation/server/stores/run-history-writer.ts
-reference-implementation/vendor/operator-ui/src/components/run-row.tsx
 reference-implementation/vendor/operator-ui/src/components/status-vocabularies.ts

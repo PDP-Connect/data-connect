@@ -100,6 +100,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import pg from "pg";
+import { admitOwnerOperationDatabase } from "../../server/postgres-test-database-guard.ts";
 
 const { Pool } = pg;
 
@@ -323,6 +324,14 @@ export async function planOrphans(
          SELECT 1 FROM spine_events t
           WHERE t.run_id = s.run_id
             AND t.event_type = ANY($1::text[])
+            -- A run id can repeat across connections: another connection's
+            -- terminal event does not end this one. Events with no connection
+            -- (older rows) still count, as in the boot reconciler.
+            AND (
+              t.connector_instance_id = s.connector_instance_id
+              OR t.connector_instance_id IS NULL
+              OR s.connector_instance_id IS NULL
+            )
        )
        AND NOT EXISTS (
          SELECT 1 FROM spine_events r
@@ -428,10 +437,10 @@ export async function adjudicateOrphans({
            event_id, event_type, occurred_at, recorded_at,
            scenario_id, trace_id, actor_type, actor_id,
            object_type, object_id, status, run_id,
-           data_json, version
+           connector_instance_id, data_json, version
          )
          VALUES ($1, 'run.abandoned', $2, $2, $3, $4, 'runtime', $5,
-                 'run', $6, 'abandoned', $7, $8::jsonb, 'v1')
+                 'run', $6, 'abandoned', $7, $8, $9::jsonb, 'v1')
          ON CONFLICT DO NOTHING`,
         [
           eventId,
@@ -441,6 +450,7 @@ export async function adjudicateOrphans({
           orphan.actor_id,
           orphan.run_id,
           orphan.run_id,
+          orphan.connector_instance_id ?? null,
           dataJson,
         ]
       );
@@ -546,6 +556,8 @@ async function main(): Promise<void> {
     .replace(/[^0-9]/g, "")
     .slice(0, 14);
   const scope = args.connectors.length > 0 ? args.connectors.join("_") : "all";
+
+  await admitOwnerOperationDatabase("adjudicate-orphaned-runs", databaseUrl);
 
   const pool = new Pool({ connectionString: databaseUrl });
   try {

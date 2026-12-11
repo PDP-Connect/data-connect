@@ -83,6 +83,7 @@ import {
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -127,8 +128,21 @@ import {
 } from "./stream-keyboard-focus.ts";
 import { claimPopupNotice, createPopupNoticeSeenRegistry } from "./stream-popup-notice-dedupe.ts";
 import { beginPresentationSession } from "./stream-presentation-session.ts";
-import { COULDNT_REACH_BROWSER, LOST_BROWSER_MEANS, plainBrowserTrouble, retryPlan, type SurfaceErrorKind } from "./browser-trouble-words.ts";
-import { classifyStreamReachFailure, type StreamReachProbeResult } from "./stream-reach-diagnostics.ts";
+import {
+  BROWSER_TROUBLE,
+  COULDNT_REACH_BROWSER,
+  LOST_BROWSER_MEANS,
+  plainBrowserTrouble,
+  retryPlan,
+  type SurfaceErrorKind,
+} from "./browser-trouble-words.ts";
+import {
+  classifyStreamReachFailure,
+  STREAM_REACH_MESSAGE,
+  STREAM_SIGNED_OUT_MESSAGE,
+  type StreamReachProbeResult,
+  streamEndedBySignOut,
+} from "./stream-reach-diagnostics.ts";
 import { createStreamSurfaceMeasureCoordinator } from "./stream-surface-measure-gate.ts";
 import {
   cancelActiveViewerPresses,
@@ -442,14 +456,14 @@ function classifyMintError(err: unknown): ConnectionStatus {
     return {
       cause: "unavailable",
       display: "trouble",
-      troubleMessage: "The browser isn't available right now.",
+      troubleMessage: BROWSER_TROUBLE.unavailable,
     };
   }
   if (message.includes("expired") || message.includes("not_found")) {
     return {
       cause: "expired",
       display: "trouble",
-      troubleMessage: "This browser session expired. Try again.",
+      troubleMessage: BROWSER_TROUBLE.expired,
     };
   }
   return {
@@ -1000,7 +1014,9 @@ function readSurfaceDebugSnapshot(
 }
 
 function keyDebugName(key: string): string {
-  return key.length === 1 ? "character" : key;
+  // Keep typed characters out of the debug payload; this is not a count label.
+  if (key.length === 1) return "character";
+  return key;
 }
 
 function keyboardDebugPayload(event: KeyboardEvent, action: string): StreamDebugPayload {
@@ -1467,7 +1483,7 @@ function LiveStreamSurface({
 }: StreamSurfaceProps) {
   const router = useRouter();
   const [open, setOpen] = useState(Boolean(previewState && !previewState.startsWith("card")));
-  const [status, setStatus] = useState<ConnectionStatus>(previewState === "card-error" || previewState === "browser-trouble" ? classifyMintError(new Error("Couldn't reach the browser.")) : previewState ? LIVE : CONNECTING);
+  const [status, setStatus] = useState<ConnectionStatus>(previewState === "card-error" || previewState === "browser-trouble" ? classifyMintError(new Error(COULDNT_REACH_BROWSER)) : previewState ? LIVE : CONNECTING);
   // Held minted session passed down to <StreamStage>. The modal effect
   // consumes this for first attach instead of minting itself — moving the
   // mint out of `useEffect` is the architectural fix for React StrictMode's
@@ -1568,7 +1584,7 @@ function LiveStreamSurface({
         <OrientationCard
           buttonLabel={`Open ${connectorName}`}
           isMinting={isMinting}
-          message={interactionMessage || `This is ${connectorName}'s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`}
+          message={interactionMessage || `This is ${connectorName}’s own sign-in page, in a browser that DataConnect runs for you. When you are signed in, DataConnect carries on by itself.`}
           onAction={openBrowser}
           troubleMessage={status.display === "trouble" ? status.troubleMessage : null}
         />
@@ -1864,6 +1880,8 @@ function StreamStage({
   // server-provided identity separately so a replacement session cannot reuse
   // the previous session's settled presentation geometry.
   const browserSessionIdRef = useRef<string | null>(null);
+  // The same identity as state, for what is drawn from it; the ref stays for callbacks that must read the latest.
+  const [browserSessionId, setBrowserSessionId] = useState<string | null>(null);
   const mountedRef = useRef(true);
   // Hold the latest session passed in by the parent. The mount effect reads
   // from this ref so a re-render with a refreshed `initialSession` (rare —
@@ -2128,7 +2146,7 @@ function StreamStage({
           onStatus({
             cause: "network",
             display: "trouble",
-            troubleMessage: "The browser opened, but its connection was incomplete.",
+            troubleMessage: BROWSER_TROUBLE.incomplete,
           });
           return;
         }
@@ -2143,6 +2161,7 @@ function StreamStage({
           payload.browser_session_id
         );
         browserSessionIdRef.current = presentationSession.state.browserSessionId;
+        setBrowserSessionId(presentationSession.state.browserSessionId);
         if (presentationSession.reset) {
           resetPresentationForBrowserSession();
           logDebug("stream_session.presentation_reset", {
@@ -2562,6 +2581,7 @@ function StreamStage({
       cdpRemoteSurfaceTransportRef.current?.setPresentationAttachmentReady(false);
       cdpRemoteSurfaceTransportRef.current = null;
       browserSessionIdRef.current = null;
+      setBrowserSessionId(null);
       pendingCdpFrameRef.current = null;
       pendingCdpKeyboardFocusRef.current = null;
       viewerUrl = minted.viewer_url;
@@ -2642,7 +2662,7 @@ function StreamStage({
         onStatus({
           cause: "network",
           display: "trouble",
-          troubleMessage: "Couldn't open the browser after several tries.",
+          troubleMessage: STREAM_REACH_MESSAGE.unknown,
         });
         diagnoseGiveUp(viewerUrl).catch(() => {
           // Best-effort diagnostic: the generic give-up message is already shown.
@@ -2712,7 +2732,27 @@ function StreamStage({
             });
             // Live session, transient blip. EventSource handles its own
             // reconnect; the server keeps the session alive across the gap.
-            // Do not close, do not re-attach, do not re-mint.
+            // Do not close, do not re-attach, do not re-mint. The one exception
+            // is a 401: the owner session that opened this browser ended
+            // (sign-out), so stop the n.eko client now instead of letting it
+            // keep its picture while it retries.
+            probeStreamReach(viewerUrl)
+              .then((probe) => {
+                if (cancelled || !mountedRef.current || eventSourceRef.current !== source) {
+                  return;
+                }
+                if (!streamEndedBySignOut(probe)) {
+                  return;
+                }
+                logDebug("stream_owner_signed_out", { browserSessionId: browserSessionIdRef.current });
+                closeCurrentSource();
+                setNekoSession(null);
+                setReadyBackend("unknown");
+                onStatus({ cause: "network", display: "trouble", troubleMessage: STREAM_SIGNED_OUT_MESSAGE });
+              })
+              .catch(() => {
+                /* the probe reports its own failures as a result */
+              });
             return;
           }
           logDebug("stream_sse_transport_error", {
@@ -3510,7 +3550,7 @@ function StreamStage({
   );
 
   // Input closes on each picture change; the notice appears only after pictures go quiet.
-  const { pictureIsLive: nekoPictureIsLive, pictureStalled, pictureUnsupported, pictureSeen } = useStreamPictureState(status.display, nekoSession, readyBackend, browserSessionIdRef.current);
+  const { pictureIsLive: nekoPictureIsLive, pictureStalled, pictureUnsupported, pictureSeen } = useStreamPictureState(status.display, nekoSession, readyBackend, browserSessionId);
   const pictureIsLive = nekoSession ? nekoPictureIsLive : readyBackend === "cdp" && status.display === "live";
   const inputAllowed = remoteInputAllowed({ pictureIsLive, streamDisplay: status.display });
 
@@ -3762,9 +3802,11 @@ function readNekoStatusSnapshot(payload: unknown): NekoStatusSnapshot {
   };
 }
 
-async function fetchNekoStatus(statusPath: string): Promise<NekoStatusSnapshot> {
+export async function fetchNekoStatus(statusPath: string): Promise<NekoStatusSnapshot> {
   const response = await fetch(statusPath, { credentials: "same-origin" });
   if (!response.ok) {
+    // Release the connection without waiting on a body that may never finish: the caller's fallback must not depend on it.
+    void response.body?.cancel().catch(() => undefined);
     return {
       page: null,
       pageCdpAvailable: null,
@@ -3962,11 +4004,10 @@ function NekoSurface({
   const [clientConfig, setClientConfig] = useState<NekoClientConfig | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorKind, setErrorKind] = useState<SurfaceErrorKind>("mount");
-  // The parent's callback is a fresh closure each render; a ref keeps this effect firing once per error.
-  const onMountFailureRef = useRef(onMountFailure);
-  onMountFailureRef.current = onMountFailure;
+  // Report a mount error to the latest parent callback without replaying it when that callback changes.
+  const reportMountFailure = useEffectEvent((error: string) => onMountFailure?.(plainBrowserTrouble(error)));
   useEffect(() => {
-    if (error && errorKind === "mount") onMountFailureRef.current?.(plainBrowserTrouble(error));
+    if (error && errorKind === "mount") reportMountFailure(error);
   }, [error, errorKind]);
   const [configLoadRetryEpoch, setConfigLoadRetryEpoch] = useState(0);
   const [mediaRefreshEpoch, setMediaRefreshEpoch] = useState(0);
@@ -3981,7 +4022,7 @@ function NekoSurface({
       });
       if (viewerRef.current?.getViewportState() === "error") {
         setErrorKind("viewport");
-        setError("The secure browser viewport could not be applied.");
+        setError(BROWSER_TROUBLE.viewportFailed);
       }
     },
     [logDebug, viewerRef]
@@ -4162,7 +4203,7 @@ function NekoSurface({
       .catch((err: unknown) => {
         if (!cancelled) {
           setErrorKind("mount");
-          setError(err instanceof Error ? plainBrowserTrouble(err.message) : "The browser could not start. Try again.");
+          setError(err instanceof Error ? plainBrowserTrouble(err.message) : BROWSER_TROUBLE.startFailed);
         }
       });
 
@@ -5843,12 +5884,15 @@ function statusTone(state: ShownState): string {
   return "bg-[color:var(--warning)]";
 }
 
+/** The word for a browser that cannot be reached. The cause is said once, in the trouble notice beside it. */
+const NOT_CONNECTED = "Not connected";
+
 function statusLabel(state: ShownState, pictureSeen: boolean): string {
   if (state === "live") {
     return "Live";
   }
   if (state === "trouble") {
-    return "Couldn't reach the browser";
+    return NOT_CONNECTED;
   }
   if (state === "unsupported") return "This browser cannot confirm the picture is live";
   if (state === "stalled") {
@@ -5863,7 +5907,7 @@ function visibleStatusLabel(state: ShownState, pictureSeen: boolean): string | n
     return null;
   }
   if (state === "trouble") {
-    return "Not connected";
+    return NOT_CONNECTED;
   }
   if (state === "unsupported") return "Not supported";
   if (state === "stalled") {
@@ -5890,6 +5934,19 @@ export function usePictureIsLive(connectingOrLive: boolean, session: NekoSession
   const [live, setLive] = useState(false);
   const [quiet, setQuiet] = useState(false);
   const [unsupported, setPictureUnsupported] = useState(false);
+  // A new connection, session or stream state starts from not live, in the render that sees it, before anything is drawn.
+  const [startedFor, setStartedFor] = useState({ connectingOrLive, session, sessionId, streamSaysLive });
+  if (
+    startedFor.connectingOrLive !== connectingOrLive ||
+    startedFor.session !== session ||
+    startedFor.sessionId !== sessionId ||
+    startedFor.streamSaysLive !== streamSaysLive
+  ) {
+    setStartedFor({ connectingOrLive, session, sessionId, streamSaysLive });
+    setLive(false);
+    setQuiet(false);
+    setPictureUnsupported(false);
+  }
   useLayoutEffect(() => {
     if (sessionId && sessionId !== lastSessionId.current) {
       // The first id names the attempt already being waited on; only a
@@ -5902,9 +5959,6 @@ export function usePictureIsLive(connectingOrLive: boolean, session: NekoSession
       }
     }
     setNekoRemoteInputBlocked(true);
-    setLive(false);
-    setQuiet(false);
-    setPictureUnsupported(false);
     if (!connectingOrLive) {
       lastFrameAt.current = null;
       return;
@@ -6054,7 +6108,7 @@ function CloseConfirmBubble({
       <div className="pdpp-stream-toast-bubble flex w-full flex-col gap-2 text-left">
         <p className="pdpp-caption font-medium text-foreground">Stop signing in to {connectorName}?</p>
         <p className="pdpp-caption text-muted-foreground">
-          DataConnect can't copy your {connectorName} data until the sign-in is finished. You can start again from Data sources.
+          DataConnect can’t copy your {connectorName} data until the sign-in is finished. You can start again from Data sources.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button tone="danger" onClick={onConfirm} type="button">
@@ -6114,12 +6168,16 @@ function StreamInteractionDock({
   const [collapsed, setCollapsed] = useState(false);
   // The first tap in the remote page folds the card to one row so it stops
   // covering the form. `remoteTapped` only goes false -> true once per step,
-  // so the card never folds or unfolds again by itself.
-  useEffect(() => {
+  // so the card never folds or unfolds again by itself. Folded in the render
+  // that sees the tap, so the open card is never drawn after it; a person who
+  // opens it again keeps it open until the tap or the step changes.
+  const [seenTap, setSeenTap] = useState<{ interactionKind: typeof interactionKind; remoteTapped: boolean } | null>(null);
+  if (seenTap === null || seenTap.interactionKind !== interactionKind || seenTap.remoteTapped !== remoteTapped) {
+    setSeenTap({ interactionKind, remoteTapped });
     if (remoteTapped && interactionKind === "manual_action") {
       setCollapsed(true);
     }
-  }, [interactionKind, remoteTapped]);
+  }
   const [error, setError] = useState<string | null>(previewError ?? null);
   const [isPending, startTransition] = useTransition();
 
@@ -6154,7 +6212,7 @@ function StreamInteractionDock({
     if (interactionKind === "otp") {
       const trimmed = code.trim();
       if (!trimmed) {
-        setError(`Type the code, or press "I typed it into ${connectorName} already".`);
+        setError(`Type the code, or press “I typed it into ${connectorName} already”.`);
         return;
       }
       submitInteraction({ code: trimmed });
@@ -6306,7 +6364,7 @@ export function ResolvedSurface({ connector, statusHref = "/data-sources", previ
     if (preview) return;
     return scheduleSignInContinuation(statusHref, (href) => router.replace(href));
   }, [preview, router, statusHref]);
-  return <SignInFrame connector={connector} step={false} title={`You're signed in to ${connector?.displayName ?? "the data source"}.`}><Button tone="filled" onClick={() => router.replace(statusHref)} type="button">Continue</Button></SignInFrame>;
+  return <SignInFrame connector={connector} step={false} title={`You’re signed in to ${connector?.displayName ?? "the data source"}.`}><Button tone="filled" onClick={() => router.replace(statusHref)} type="button">Continue</Button></SignInFrame>;
 }
 
 // ─── Unsupported interaction kind (credentials / OTP) ────────────────────────

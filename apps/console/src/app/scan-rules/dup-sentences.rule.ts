@@ -118,6 +118,8 @@ export const rule: ScanRule = {
   // This sentence has moved to its home. A file's allowance for other sentences does not cover it.
   violationsInAllowlistedFile: (source, file) => duplicates(source, file, true),
   exempt: {
+    [`${C}chat/ask-e2e-provider.ts`]:
+      "scripted browser-test copy, loaded only by the explicit NEXT_PUBLIC_ASK_E2E build",
     [`${C}settings/sign-out-words.ts`]: "the home of the sign-out sentences",
     [`${C}settings/recovery-key-words.ts`]: "the home of the recovery key sentences",
     [LOAD_FAILURE_HOME]: "the home of the sentence for data that could not be read",

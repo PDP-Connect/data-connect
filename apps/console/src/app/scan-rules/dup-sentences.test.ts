@@ -88,7 +88,6 @@ test("a demo, practice, fixture, story or scene file may repeat any sentence", (
   for (const name of [
     "sources-demo-data.ts",
     "app-practice-sources.ts",
-    "real-gozar-shapes.fixture.ts",
     "intro.story.tsx",
     "empty-scene.tsx",
   ]) {
@@ -121,10 +120,10 @@ test("a sentence typed between JSX tags is reported when another file shows it",
 });
 
 test("JSX text with an apostrophe is read as one sentence, not cut at the apostrophe", () => {
-  const source = `export const Note = () => <p>We couldn't load this service's details. Try again.</p>;`;
+  const source = `export const Note = () => <p>We couldn’t load this service’s details. Try again.</p>;`;
   const found = rule.violations(source, NEW_FILE);
   assert.equal(found.length, 1);
-  assert.match(found[0] as string, /"We couldn't load this service's details\. Try again\."/u);
+  assert.match(found[0] as string, /"We couldn’t load this service’s details\. Try again\."/u);
   assert.match(found[0] as string, /reachability-errors\.ts/u);
 });
 

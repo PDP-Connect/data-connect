@@ -2,6 +2,5 @@
 apps/console/src/app/(console)/deployment/tokens/plain-token-list.tsx
 apps/console/src/app/(console)/deployment/tokens/token-access-list.tsx
 apps/console/src/app/(console)/settings/owner-sessions-setting.tsx
-apps/console/src/app/(console)/settings/people/people-roster.tsx
 apps/console/src/app/(console)/settings/remote-access-setting.tsx
 apps/console/src/app/(console)/settings/signed-in-sessions.tsx

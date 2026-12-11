@@ -60,7 +60,7 @@ test("names that differ only in case or number sort the way a person reads them"
   assert.deepEqual(model.rows.map((row) => row.displayName), ["apple", "Library 1", "library 2", "Library 10", "Zebra"]);
 });
 
-test("the picker says a key when the way's declared kind is a key or token, even beside another value", () => {
+test("the picker says a key when the way’s declared kind is a key or token, even beside another value", () => {
   const token = { env: ["SAMPLE_TOKEN"], label: "Access token", name: "secret", secret: true, type: "password" };
   const password = { env: ["SAMPLE_PASSWORD"], label: "Password", name: "password", secret: true, type: "password" };
   const username = { env: ["SAMPLE_USERNAME"], label: "Username", name: "username", type: "text" };
@@ -190,7 +190,7 @@ test("a fresh Add page offers published sign-in, key, file and collector setup, 
     assert.equal(card.state === "needs_install", addable, entry.connectorKey);
     assert.notEqual(card.state, "ready", entry.connectorKey);
   }
-  assert.ok(model.blocked.find((row) => row.connectorKey === "browser-unavailable")?.block?.message.includes("can't open the browser"));
+  assert.ok(model.blocked.find((row) => row.connectorKey === "browser-unavailable")?.block?.message.includes("can’t open the browser"));
 
   const blockedHost = buildAddSourceList({
     catalog,
@@ -204,7 +204,7 @@ test("a fresh Add page offers published sign-in, key, file and collector setup, 
     },
   });
   assert.deepEqual(blockedHost.rows.map((row) => row.connectorKey), ["archive", "terminal"]);
-  assert.ok(blockedHost.blocked.find((row) => row.connectorKey === "sign-in")?.block?.message.includes("can't open the browser"));
+  assert.ok(blockedHost.blocked.find((row) => row.connectorKey === "sign-in")?.block?.message.includes("can’t open the browser"));
 });
 
 function freshPackage(connectorKey: string, overrides: Partial<ConnectorInstallCatalogEntry> = {}): ConnectorInstallCatalogEntry {
@@ -424,7 +424,7 @@ test("standard search explains why an unsaved sign-in service is blocked", () =>
     const result = searchAddSourceList(model, "chase", experimentalSourcesEnabled);
     assert.equal(result.kind, "rows");
     assert.equal(result.blocked[0]?.connectorKey, "chase");
-    assert.equal(result.blocked[0]?.block?.message, "This server can't open the browser Chase needs.");
+    assert.equal(result.blocked[0]?.block?.message, "This server can’t open the browser Chase needs.");
   }
 });
 
@@ -438,7 +438,7 @@ test("search marks an installed service with an unconfirmed package and offers a
   assert.deepEqual(model.rows.map((row) => row.connectorKey), ["amazon"]);
   const result = searchAddSourceList(model, "chase");
   assert.equal(result.kind, "rows");
-  assert.equal(result.blocked[0]?.block?.message, "Couldn't check whether Chase can be added.");
+  assert.equal(result.blocked[0]?.block?.message, "Couldn’t check whether Chase can be added.");
 });
 
 const signInBlockedReadiness = { action: "configure", browserBound: true, detail: null, reason: "host_requirement_unmet" } as const;
@@ -463,7 +463,7 @@ test("an account already added in a sign-in-blocked state links to its own page"
 test("unchecked setup stays visible with a retry message", () => {
   const unchecked = { ...amazon, disposition: "setup_unchecked", supportState: "unchecked", nextStepKind: "unchecked", deploymentReadiness: { blockers: [], guidance: null, state: "unchecked", reason: "settings_read_failed" } } as ConnectorCatalogEntry;
   const model = build({}, [unchecked, chase]);
-  assert.equal(model.blocked.find((row) => row.connectorKey === "amazon")?.block?.message, "Couldn't check whether Amazon can be added.");
+  assert.equal(model.blocked.find((row) => row.connectorKey === "amazon")?.block?.message, "Couldn’t check whether Amazon can be added.");
   assert.ok(model.rows.some((row) => row.connectorKey === "chase"));
   assert.equal(isConnectableEntry(unchecked, null, false), false);
 });
@@ -512,11 +512,11 @@ test("known missing key storage blocks a key service before its package download
   });
   assert.equal(model.rows.length, 0);
   // Not confirmed as the person who runs the server: told whom to ask, shown no setup link.
-  assert.equal(model.blocked[0]?.block?.message, "This server is not set up to store sign-in keys yet. Ask the person who runs this server.");
+  assert.equal(model.blocked[0]?.block?.message, "This server is not set up to store sign-in keys yet. Ask an admin.");
   assert.deepEqual(model.blocked[0]?.block?.links, []);
 });
 
-test("the server's answer that the person runs it gives the setup link and the setting names", () => {
+test("the server’s answer that the person runs it gives the setup link and the setting names", () => {
   const model = buildAddSourceList({
     catalog: [ynab],
     catalogTransientlyUnavailable: false,
@@ -584,6 +584,14 @@ function shippedCatalog() {
   // Retain the package facts, but cover the flat-catalog fallback when service IDs are not supplied.
   return buildOwnerConnectorCatalog(manifests, []).map(entry => ({ ...entry, serviceId: undefined, serviceName: undefined }));
 }
+
+test("missing catalog labels fall back to the same service name as Sources", () => {
+  const entry = shippedCatalog().find((item) => item.connectorKey === "oura-browser");
+  assert.ok(entry);
+  const model = build({}, [{ ...entry, displayName: "", publicTier: "supported" }]);
+  const row = [...model.rows, ...model.blocked].find((item) => item.connectorKey === entry.connectorKey);
+  assert.equal(row?.catalogLabel, "Oura Browser");
+});
 
 test("published Add rows with the same service name have distinguishable ways", () => {
   const model = build({}, shippedCatalog());

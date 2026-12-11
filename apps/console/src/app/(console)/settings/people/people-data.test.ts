@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
+import { onAt } from "../remote-access-snapshots.fixture.ts";
 
 let desktop = false;
 const local = "http://127.0.0.1:1421";
@@ -10,14 +11,7 @@ const local = "http://127.0.0.1:1421";
 let reachedAt = local;
 const lan = "http://192.168.1.3";
 const publicAddress = "https://home.example.test";
-let route:
-  | {
-      origin: string;
-      presentation: { label: string };
-      published: string;
-      verification: { status: string; vantage: string; validUntil: { known: boolean; value: string } };
-    }
-  | undefined;
+let route: ReturnType<typeof onAt> | undefined;
 
 mock.module("server-only", { exports: {} });
 mock.module("../settings-host.ts", { exports: { isManagedDesktopHost: () => desktop } });
@@ -30,7 +24,7 @@ mock.module("../../lib/owner-token.ts", {
   },
 });
 mock.module("../reachability-forward.ts", {
-  exports: { forwardReachability: () => ({ result: { ok: true, data: { routes: route ? [route] : [] } } }) },
+  exports: { forwardReachability: () => ({ result: { ok: true, data: { route: route ?? null, stayOn: null } } }) },
 });
 
 test("desktop and server invitations use only an address another person can open", async (t) => {
@@ -71,18 +65,37 @@ test("desktop and server invitations use only an address another person can open
   assert.deepEqual(await peopleInviteTarget(), { kind: "desktop", origin: publicAddress, outside: true });
 
   delete process.env.PDPP_REFERENCE_ORIGIN;
-  route = {
-    origin: publicAddress,
-    presentation: { label: "Verified" },
-    published: publicAddress,
-    verification: { status: "verified", vantage: "public", validUntil: { known: true, value: "2099-01-01T00:00:00Z" } },
-  };
+  route = onAt(publicAddress);
   assert.deepEqual(await peopleInviteTarget(), { kind: "desktop", origin: publicAddress, outside: true });
-  route.presentation.label = "Needs your action";
+  // An address another device cannot open, one that is not on, and one whose proof ended all give no invite address.
+  route = onAt(publicAddress, { reach: "tailnet", check: { vantage: "tailnet", streaming: false } });
   assert.deepEqual(await peopleInviteTarget(), { kind: "unavailable" });
-  route.presentation.label = "Verified";
-  route.verification.validUntil.value = "2000-01-01T00:00:00Z";
+  route = { ...onAt(publicAddress), status: "down" };
   assert.deepEqual(await peopleInviteTarget(), { kind: "unavailable" });
+  route = onAt(publicAddress, { validUntil: "2000-01-01T00:00:00Z" });
+  assert.deepEqual(await peopleInviteTarget(), { kind: "unavailable" });
+});
+
+test("a help link may use any address the desktop answers at, so the one the person's browser used is found", async (t) => {
+  const { helpLinkAddresses } = await import("./people-data.ts");
+  const configured = process.env.PDPP_REFERENCE_ORIGIN;
+  t.after(() => {
+    if (configured === undefined) {
+      delete process.env.PDPP_REFERENCE_ORIGIN;
+    } else {
+      process.env.PDPP_REFERENCE_ORIGIN = configured;
+    }
+  });
+  desktop = true;
+  process.env.PDPP_REFERENCE_ORIGIN = `${lan}:41421`;
+  route = onAt(publicAddress);
+  // An invitation takes the first; a help link is offered both, the local-network one and the verified public one.
+  assert.deepEqual(await helpLinkAddresses(), [`${lan}:41421`, publicAddress]);
+  route = { ...onAt(publicAddress), status: "down" };
+  assert.deepEqual(await helpLinkAddresses(), [`${lan}:41421`], "an address not verified now is not one the server answers at");
+  desktop = false;
+  reachedAt = publicAddress;
+  assert.deepEqual(await helpLinkAddresses(), [publicAddress]);
 });
 
 test("a people request to a server that never answers gives up with a 503 instead of waiting", async () => {

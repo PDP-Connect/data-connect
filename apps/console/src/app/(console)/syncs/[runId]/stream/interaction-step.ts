@@ -23,5 +23,5 @@ function isCodeStep(kind: string | undefined | null, message?: string | null): b
  */
 export function interactionDoneLabel(kind: string | undefined | null, message?: string | null): string {
   if (kind === "otp") return "Continue";
-  return isCodeStep(kind, message) ? "I've entered the code" : "I've signed in";
+  return isCodeStep(kind, message) ? "I’ve entered the code" : "I’ve signed in";
 }

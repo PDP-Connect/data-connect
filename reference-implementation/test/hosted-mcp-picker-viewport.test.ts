@@ -23,8 +23,10 @@ import {
   approvalBarPinned,
   approvalDurationChoiceLabels,
   approvalDurationChoiceLength,
+  approvalCopies,
   approvalEnd,
   approvalEndSentence,
+  approvalLabels,
   approvalPickerNeedsSource,
   approvalSummaryWords,
 } from "@pdpp/display";
@@ -45,7 +47,9 @@ import {
   type ConsentPickerBinding,
   type ConsentPickerCapabilities,
   type ConsentUiRenderer,
+  renderHostedMcpDecisionReview,
   renderHostedMcpSourceSelection,
+  renderPendingGrantConsentHtml,
 } from "../server/routes/as-consent-ui-helpers.ts";
 
 const require = createRequire(import.meta.url);
@@ -114,8 +118,8 @@ const SIZES = [
   { height: 900, name: "desktop", width: 1440 },
 ] as const;
 
-/** The most the pinned decision bar, and everything inside it, may take of the screen. */
-const PINNED_MAX_HEIGHT = 132;
+/** The most the pinned decision bar, and everything inside it, may take of the screen: a third of a 390x420 window. */
+const PINNED_MAX_HEIGHT = 140;
 
 let browser: Browser;
 let html = "";
@@ -168,6 +172,24 @@ const measureInPage = readFileSync(new URL("./helpers/hosted-picker-measure.brow
   .split("\n")
   .filter((line) => !line.startsWith("//"))
   .join("\n");
+
+const footLayoutInPage = readFileSync(new URL("./helpers/hosted-foot-layout.browser.js", import.meta.url), "utf8")
+  .split("\n")
+  .filter((line) => !line.startsWith("//"))
+  .join("\n");
+
+/** What is wrong with where the foot's parts are on screen: out of order, overlapping, or the two buttons split over two rows. */
+async function footProblems(page: Page): Promise<string[]> {
+  return (await page.evaluate(`(${footLayoutInPage})(${JSON.stringify({ allow: approvalLabels.allow, deny: approvalLabels.deny })})`)) as string[];
+}
+
+/** Which of the summary line, the tick and the reason the bar shows now. */
+async function footPartsShown(page: Page): Promise<string[]> {
+  return (await page.evaluate(`["summary", "confirmation", "reason"].filter((name) => {
+    const element = document.querySelector('.hosted-ui-consent-pair [data-approval-foot="' + name + '"]');
+    return Boolean(element && element.getClientRects().length > 0);
+  })`)) as string[];
+}
 
 async function measure(page: Page, options: { reach: boolean; top: boolean }): Promise<Facts> {
   return (await page.evaluate(`(${measureInPage})(${JSON.stringify(options)})`)) as Facts;
@@ -307,6 +329,82 @@ for (const size of [
   });
 }
 
+// ── The foot, as drawn: summary, tick, reason, then the two buttons as one pair ──────────────────
+
+for (const size of SIZES) {
+  test(`the picker's foot at ${size.width}x${size.height} (${size.name}): its parts stack in order and the two buttons share one row, in each state`, async () => {
+    const page = await open(size);
+    try {
+      assert.deepEqual(await footPartsShown(page), ["confirmation", "reason"], "nothing chosen: the tick and why Allow is off");
+      assert.deepEqual(await footProblems(page), [], "nothing chosen");
+      await page.locator("[data-hosted-mcp-source-checkbox]").first().check();
+      await barSettled(page);
+      assert.deepEqual(await footPartsShown(page), ["summary", "confirmation", "reason"], "a source chosen, the tick not yet set");
+      assert.deepEqual(await footProblems(page), [], "a source chosen, the tick not yet set");
+      await page.locator('input[name="confirm_reviewed_decision"]').check();
+      await barSettled(page);
+      assert.deepEqual(await footPartsShown(page), ["summary", "confirmation"], "ticked: Allow is on, so there is no reason");
+      assert.deepEqual(await footProblems(page), [], "ticked");
+    } finally {
+      await close(page);
+    }
+  });
+}
+
+/** The pages the server draws without a picker: the request an app opens, one source or several, and the reviewed decision. */
+function serverDrawnPages(): Array<[string, string]> {
+  const cards = [{ index: 0, resolvedStreams: [{ name: "saved_tracks" }], source: { id: "source-a", kind: "connector" } }];
+  const request = { client: { client_display: { name: "Example App" }, client_id: "example-client" }, selection: {} };
+  const single = {
+    request: {
+      client: { client_display: { name: "Example App" }, client_id: "example-client", registration_mode: "pre_registered" },
+      selection: { streams: [{ name: "records" }] },
+      source_binding: { id: "example", kind: "connector" },
+    },
+    returnHost: "client.example",
+  };
+  const decision = renderHostedMcpDecisionReview(
+    {
+      client: {
+        clientFacts: [], displayName: "Example App", domainLabel: null, isUnverified: true, monogram: "EA", policyLinks: [],
+        protocolFacts: [], selfDescribedName: null, titleName: "Example App", verifiedDomain: null,
+      },
+      duration: "Until you remove it",
+      hidden: [],
+      keep: approvalCopies("Example App"),
+      returnTo: "https://app.example",
+      sources: [{ name: "Gmail", streams: [{ name: "messages" }] }],
+    },
+    "Example",
+    ui
+  );
+  return [
+    ["the request page for several data sources", renderPendingGrantConsentHtml({ batch: true, cards, request } as never, "request-uri", null, "csrf", "Example", ui, ["Source A"])],
+    ["the request page for one data source", renderPendingGrantConsentHtml(single as never, "request-uri", null, "csrf", "Example", ui)],
+    ["the reviewed decision page", decision],
+  ];
+}
+
+for (const size of SIZES.filter((candidate) => candidate.width < 600)) {
+  test(`the server-drawn approval pages' foot at ${size.width}x${size.height} (${size.name}): its parts stack in order and the two buttons share one row`, async () => {
+    const context = await browser.newContext({ viewport: { height: size.height, width: size.width } });
+    try {
+      for (const [name, page] of serverDrawnPages()) {
+        const tab = await context.newPage();
+        await tab.setContent(page.replace(/<link rel="stylesheet"[^>]*>/u, `<style>${HOSTED_UI_CSS}</style>`));
+        assert.deepEqual(await footPartsShown(tab), ["summary", "confirmation", "reason"], `${name}: the tick and why Allow is off`);
+        assert.deepEqual(await footProblems(tab), [], name);
+        await tab.locator('input[name="confirm_reviewed_decision"]').check();
+        assert.deepEqual(await footPartsShown(tab), ["summary", "confirmation"], `${name}: ticked, there is no reason`);
+        assert.deepEqual(await footProblems(tab), [], `${name}, ticked`);
+        await tab.close();
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}
+
 test("the bar follows the window: it is pinned, then ends the page when the window gets short, then pins again", async () => {
   const page = await open(SIZES[0]);
   try {
@@ -362,8 +460,10 @@ for (const clock of CLOCKS) {
     const page = await open(SIZES[0], clock);
     try {
       const summary = page.locator("[data-approval-summary]");
+      const reason = page.locator('[data-approval-foot="reason"]');
       const sentence = page.locator("[data-hosted-approval-duration]");
-      assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
+      assert.equal((await reason.textContent())?.trim(), approvalPickerNeedsSource, "nothing chosen: the reason says so");
+      assert.equal(await summary.isVisible(), false, "and the summary waits for a choice");
       const sources = page.locator("[data-hosted-mcp-source-checkbox]");
       await tickASource(page);
       for (const [choice, ttl] of Object.entries(TTL_MS)) {
@@ -391,7 +491,8 @@ for (const clock of CLOCKS) {
       );
       await sources.nth(0).uncheck();
       await sources.nth(1).uncheck();
-      assert.equal((await summary.textContent())?.trim(), approvalPickerNeedsSource);
+      assert.equal(await summary.isVisible(), false, "nothing chosen again: no summary");
+      assert.equal((await reason.textContent())?.trim(), approvalPickerNeedsSource, "and the reason is back");
     } finally {
       await close(page);
     }
@@ -423,10 +524,11 @@ test("with scripting off, Allow can still be pressed and the bar says the length
     await page.setContent(html);
     const allow = page.locator('button[name="decision"][value="allow"]');
     assert.equal(await allow.isDisabled(), false, "Allow is pressable before any script runs");
-    const summary = page.locator("[data-approval-summary]");
+    // Without scripts the summary line stays hidden; the reason line carries the length the person chose.
+    const reason = page.locator('[data-approval-foot="reason"]');
     for (const [choice, length] of Object.entries(approvalDurationChoiceLength)) {
       await page.locator(`input[name="grant_duration"][value="${choice}"]`).check();
-      assert.match((await summary.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length.replace(/[()]/gu, "\\$&")}\\.$`, "u"), choice);
+      assert.match((await reason.innerText()).replace(/\s+/gu, " "), new RegExp(`Access lasts ${length.replace(/[()]/gu, "\\$&")}\\.$`, "u"), choice);
     }
   } finally {
     await context.close();

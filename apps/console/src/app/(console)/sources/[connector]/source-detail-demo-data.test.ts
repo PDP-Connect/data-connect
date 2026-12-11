@@ -3,12 +3,15 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createElement } from "react";
+import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type SourceStatusRow, sourceStateSentence, sourceStatusWords } from "../../lib/source-status-words.ts";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 import { SourceStateSentenceText } from "./source-state-sentence.tsx";
 import { StreamCollectionFactsLine } from "./stream-collection-facts.tsx";
+
+// The shared type components compile to classic JSX under the test loader, so they find React on the global.
+Object.assign(globalThis, { React });
 
 const NOW = new Date("2026-11-24T12:00:00.000Z");
 
@@ -25,7 +28,7 @@ test("seeded detail scenarios render the shared sentence and row for each status
     // DIRECTION.md §One data source: render the pure helper's sentence and status row on the page.
     assert.equal(status.row, row, `demo row ${row}`);
     // Brief decision 3: the row 8 sentence is split into attention and second-text spans.
-    assert.ok(visibleText.includes(sentence.text), `sentence for row ${row}`);
+    assert.ok(visibleText.includes(sentence.text.replaceAll("\u00a0", " ")), `sentence for row ${row}`);
     assert.ok(html.includes(`data-status-row="${row}"`), `status row attribute ${row}`);
     assert.ok(html.includes(`data-source-id="${model.connectionId}"`), `source id attribute ${row}`);
     assert.doesNotMatch(html, /<(?:a|button)\b/, `status sentence must not contain controls for row ${row}`);

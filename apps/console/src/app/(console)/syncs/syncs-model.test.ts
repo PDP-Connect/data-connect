@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { isExcludedFromRunningSyncList } from "@pdpp/display/run-status";
 import type {
   RefCollectionReportEntry,
   RefConnectionHealthSnapshot,
@@ -33,9 +34,9 @@ const THROTTLING_RE = /throttling/i;
 const UNVERIFIED_ZERO_COPY_RE = /without proving the account was empty/;
 const SERVER_WORK_PROJECTION_RE = /serverWorkGroupHealth|source_work/;
 const RAW_VERDICT_TONE_RE = /rendered_verdict\.pill\.tone|verdict\.pill\.tone/;
+
 const SYNCS_PAGE_SOURCE = readFileSync(new URL("./current-runs.ts", import.meta.url), "utf8");
-const DEFERRED_RUN_NOT_LIVE_RE =
-  /return !\["cancelled", "completed", "deferred", "failed", "rejected", "succeeded"\]\.includes\(run\.status\);/;
+const LIVE_RUN_USES_SHARED_STATUS_SET_RE = /return !isExcludedFromRunningSyncList\(run\.status\);/;
 
 const SYNC_MODEL_SOURCE = readFileSync(new URL("./syncs-model.ts", import.meta.url), "utf8");
 
@@ -706,7 +707,10 @@ test("browser-capacity deferrals are terminal but not sync failures", () => {
 });
 
 test("syncs overview does not treat browser-capacity deferrals as live runs", () => {
-  assert.match(SYNCS_PAGE_SOURCE, DEFERRED_RUN_NOT_LIVE_RE);
+  // The status set lives in one shared place; the live list must read it, and it must exclude deferrals.
+  assert.match(SYNCS_PAGE_SOURCE, LIVE_RUN_USES_SHARED_STATUS_SET_RE);
+  assert.equal(isExcludedFromRunningSyncList("deferred"), true);
+  assert.equal(isExcludedFromRunningSyncList("started"), false);
 });
 
 test("describeCadence humanizes the schedule interval", () => {

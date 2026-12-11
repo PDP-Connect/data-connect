@@ -21,13 +21,14 @@ export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 export const EXPLORE_RESTARTED_MESSAGE = "Explore restarted from the top because it was updated.";
 
 export function presentRecordRowDate({
-  displayAt, placement, legacyEventAt, fallbackLabel, language, zone, showInstant,
+  displayAt, placement, legacyEventAt, fallbackLabel, language, now, zone, showInstant,
 }: {
   displayAt: string;
   placement: RecordPlacement | null | undefined;
   legacyEventAt: string | undefined;
   fallbackLabel: string | null;
   language: string;
+  now: number;
   zone: ViewerTimeZone;
   showInstant: boolean;
 }) {
@@ -35,7 +36,7 @@ export function presentRecordRowDate({
   const eventAt = placement === undefined
     ? legacyEventAt
     : placement?.kind === "event" && !writtenRecordDay(sortValue) ? sortValue : undefined;
-  const instant = showInstant ? declaredRecordDateTime(eventAt, zone, language) : null;
+  const instant = showInstant ? declaredRecordDateTime(eventAt, zone, language, now) : null;
   if (instant) return { sortValue, dateTime: instant.dateTime, label: instant.label };
   const label = fallbackLabel && (placement?.kind === "added" || placement?.kind === "saved")
     ? `${placement.kind} ${fallbackLabel}`
@@ -128,6 +129,7 @@ type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel" |
   snippet?: string | undefined;
   /** The person's own zone: the date a nameless record is "from" is that day, never the server's. Production callers always pass it; left out, the day is the UTC day. */
   zone?: ViewerTimeZone;
+  hideSource?: boolean;
 };
 
 /** The record's name, and whether it was built from the record's kind (the last resort). */
@@ -151,13 +153,14 @@ function namedRecordTitle(preview: ExplorerFeedEntry["preview"]): { title: strin
 /** How a date is written: the person's language, and the clock that decides which year is the current one. */
 export type TitleDates = { language: string; now?: number | undefined };
 
-export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string; fromActor?: true } {
+export function resolveRecordTitle({ preview, stream, recordLabel, recordTitleLabel, displayAt, connectionDisplayName, parentFacts, zone, hideSource }: TitleInput, dates: TitleDates): { fromKind: boolean; title: string; fromActor?: true } {
   const named = namedRecordTitle(preview);
   if (named) return { fromKind: false, ...named };
   const parentTitle = humanTitleText(parentFacts?.title);
   if (parentTitle) return { fromKind: false, title: parentTitle };
-  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || connectionDisplayName?.trim();
-  if (!from) return { fromKind: true, title: "Untitled record" };
+  const from = (displayAt ? exploreRecordCalendarDate(displayAt, zone ?? 0, dates.language, dates.now) : "") || (hideSource ? "" : connectionDisplayName?.trim());
+  // Every row is from one source: name the kind, never "Untitled record".
+  if (!from) return { fromKind: true, title: hideSource ? recordTitleLabel ?? recordLabel ?? streamSingularLabel(stream) : "Untitled record" };
   return { fromKind: true, title: `${recordTitleLabel ?? recordLabel ?? streamSingularLabel(stream)} from ${from}` };
 }
 
@@ -180,6 +183,8 @@ export function exploreKindLabel(stream: string, declared?: string | undefined):
 export function declaredKindLabels(streams: readonly Pick<StreamManifestEntry, "display" | "name">[] | undefined): Record<string, string> {
   const labels: Record<string, string> = {};
   for (const stream of streams ?? []) {
+    // Only a label the manifest wrote: an absent one is left out, even though the shared reader now words it from the name.
+    if (!stream.display?.label?.trim()) continue;
     const label = streamDisplayLabel(stream.name, stream as StreamManifestEntry).trim();
     if (label && label !== stream.name) labels[stream.name] = label;
   }
@@ -240,13 +245,29 @@ export function recordLead(entry: { hasOwnContent?: boolean | undefined }): Reco
   return entry.hasOwnContent === false ? { muted: true, text: "No text" } : undefined;
 }
 
+/**
+ * Whether every row shown is from the one connection the person chose, so no row needs to say its source. A search
+ * hit that named no connection was matched to this one by its connector type alone, so it may be another account's.
+ */
+export function oneChosenSourceShown(selectedConnectionIds: readonly string[], rows: readonly Pick<ExplorerFeedEntry, "connectionInferred">[]): boolean {
+  return selectedConnectionIds.length === 1 && !rows.some((row) => row.connectionInferred);
+}
+
 /** The one row's visible text, kept free of wire names and technical identifiers. */
-export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt">, now: number, zone: ViewerTimeZone, language: string) {
+export function exploreRecordRow(entry: TitleInput & Pick<ExplorerFeedEntry, "connectionDisplayName" | "displayAt"> & Partial<Pick<ExplorerFeedEntry, "declaredListTitle" | "declaredListEventAt" | "declaredListSender">>, now: number, zone: ViewerTimeZone, language: string) {
+  // The time cell keeps the day the record was placed on. A declared date is said, and labelled, only when it is another day.
+  const declaredDay = entry.declaredListEventAt ? recordCalendarDay(entry.declaredListEventAt, zone) : undefined;
+  const otherDay = declaredDay !== undefined && declaredDay !== recordCalendarDay(entry.displayAt, zone);
+  const date = otherDay && entry.declaredListEventAt ? exploreRecordCalendarDate(entry.declaredListEventAt, zone, language, now) : "";
+  const sender = entry.declaredListSender;
+  const dated = date ? `Dated ${date}` : "";
+  const subtitle = sender && entry.declaredListEventAt ? (dated ? `From ${sender} · ${dated}` : `From ${sender}`) : dated && humanTitleText(entry.declaredListTitle) ? dated : undefined;
   return {
     kind: exploreKindLabel(entry.stream),
     source: entry.sourceName ?? entry.connectionDisplayName ?? "Data source",
     time: exploreRecordTime(entry.displayAt, now, zone, language),
     title: exploreRecordTitle({ ...entry, language, now, zone }),
+    ...(subtitle ? { subtitle } : {}),
   };
 }
 
@@ -336,6 +357,22 @@ export function isMixedFeedRow(entry: Partial<Pick<ExplorerFeedEntry, "feedRole"
 type FallbackSource = Pick<ExplorerFeedEntry, "connectionId" | "connectorId" | "stream"> & TitleInput;
 export type FeedRowItem<T extends FallbackSource> = { entry: T } | { label: string; run: readonly T[] };
 
+/** A run's label: "3 messages from Gmail", or "3 messages" when `source` is null (every row is from it). */
+export function dateFallbackRunLabel(
+  run: readonly FallbackSource[],
+  language = DEFAULT_LANGUAGE,
+  source: string | null = run[0] ? run[0].sourceName ?? run[0].connectionDisplayName ?? "this data source" : null,
+  kindOf: KindLabeler = (stream) => exploreKindLabel(stream),
+): string {
+  const first = run[0];
+  if (!first) return "";
+  const kind = kindOf(first.stream, first.connectionId);
+  const sourceDisplayName = source ?? first.sourceName ?? first.connectionDisplayName;
+  const noun = midSentenceKind(kind, sourceDisplayName ? { displayName: sourceDisplayName } : undefined) ?? kind;
+  const label = `${formatCount(run.length, language)} ${noun}`;
+  return source === null ? label : `${label} from ${source}`;
+}
+
 /**
  * The date fallback ("Message from Dec 5, 2026") is the last resort and must not repeat down a
  * list. Consecutive records of one kind from one source that would all read that way become one
@@ -355,13 +392,8 @@ export function groupDateFallbackRuns<T extends FallbackSource>(
   const flush = () => {
     const first = open[0];
     if (first && open.length > 1) {
-      const source = sourceName(first);
-      const kind = kindOf(first.stream, first.connectionId);
-      const sourceDisplayName = source ?? first.sourceName ?? first.connectionDisplayName;
-      const noun = midSentenceKind(kind, sourceDisplayName ? { displayName: sourceDisplayName } : undefined) ?? kind;
-      const label = `${formatCount(open.length, language)} ${noun}`;
       items.push({
-        label: source === null ? label : `${label} from ${source}`,
+        label: dateFallbackRunLabel(open, language, sourceName(first), kindOf),
         run: open,
       });
     } else {

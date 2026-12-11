@@ -57,6 +57,11 @@ interface RouteRequest {
   readonly query: Readonly<Record<string, unknown>>;
 }
 
+/** A client call, not a browser page: the body is JSON, or the caller asks for JSON. One rule for every route here. */
+function isClientCall(req: RouteRequest): boolean {
+  return Boolean(req.is("application/json")) || req.accepts(["html", "json"]) === "json";
+}
+
 interface RouteResponse {
   json: (body: unknown) => unknown;
   redirect: (status: number, url: string) => unknown;
@@ -122,6 +127,13 @@ interface AgentConnectAttemptStore {
 
 // ─── Context injected by the composition root ─────────────────────────────────
 
+/** Where a denied OAuth request returns the person to its app. */
+interface DeniedOAuthResponse {
+  issuer: string | null;
+  redirectUri: string;
+  state: string | null;
+}
+
 export interface MountAsConsentContext {
   agentConnectAttemptStore: AgentConnectAttemptStore;
   buildPendingConsentRequestUri: (deviceCode: string) => string;
@@ -144,14 +156,15 @@ export interface MountAsConsentContext {
   issueOAuthAuthorizationCodeForDeviceCode: (
     deviceCode: string | null,
     opts: { grantId: string; token: string }
-  ) => Promise<{ redirect_uri: string; code: string; state?: string | null } | null>;
+  ) => Promise<{ redirect_uri: string; code: string; issuer?: string | null; state?: string | null } | null>;
   issueOAuthAuthorizationCodeForPackageDeviceCode: (
     deviceCode: string | null,
     opts: { packageId: string; token: string }
-  ) => Promise<{ redirect_uri: string; code: string; state?: string | null } | null>;
+  ) => Promise<{ redirect_uri: string; code: string; issuer?: string | null; state?: string | null } | null>;
   ownerAuth: OwnerAuth;
   pdppError: PdppErrorFn;
   providerName: string;
+  readDeniedOAuthResponse?: (deviceCode: string, scope: PersonScope) => Promise<DeniedOAuthResponse | null>;
   resolveBaseUrl: (req: RouteRequest) => string;
   resolveSourceName?: ConsentSourceNameLookup;
   resolveReturnHost?: (clientId: string, deviceCode: string | null) => Promise<string | null>;
@@ -280,7 +293,8 @@ async function dispatchApproveResponse(
   if (oauthCode) {
     res.redirect(
       302,
-      buildAuthorizationResponseUrl(oauthCode.redirect_uri, ctx.resolveIssuer(req), {
+      // The issuer the app discovered when it asked, not this request's: the console answers from loopback.
+      buildAuthorizationResponseUrl(oauthCode.redirect_uri, oauthCode.issuer ?? ctx.resolveIssuer(req), {
         code: oauthCode.code,
         state: oauthCode.state,
       })
@@ -288,8 +302,7 @@ async function dispatchApproveResponse(
     return;
   }
   await ctx.agentConnectAttemptStore.complete(approvedRequestUri, { grant, status: "approved", token });
-  const wantsJson = req.is("application/json") || req.accepts(["html", "json"]) === "json";
-  if (wantsJson) {
+  if (isClientCall(req)) {
     applyCredentialResponseNoStoreHeaders(res);
     if (isPackage) {
       res.json({ grant, package_id: packageInfo?.package_id ?? grant.grant_id, token });
@@ -527,6 +540,24 @@ function parseApprovedSourceIndexes(body: Readonly<Record<string, unknown>> | un
   return indexes;
 }
 
+// A page that showed a source's type choices marks it (`narrow_choice_<index>`). Such a source with every type
+// unticked shares nothing, as the page's own count says, so it is dropped instead of falling back to the types
+// first asked for. A source with no marker (another client, or no choices shown) keeps its meaning.
+function withoutSourcesLeftEmpty(
+  indexes: number[] | undefined,
+  body: Readonly<Record<string, unknown>> | undefined
+): number[] | undefined {
+  if (!(indexes && body)) {
+    return indexes;
+  }
+  return indexes.filter((index) => {
+    if (body[`narrow_choice_${index}`] === undefined) {
+      return true;
+    }
+    return asStringArray(body[`narrow_streams_${index}`]).length > 0;
+  });
+}
+
 function isApproveAllConfirmed(body: Readonly<Record<string, unknown>> | undefined): boolean {
   const confirm = body?.confirm_approve_all;
   return confirm === true || confirm === "true" || confirm === "1" || confirm === "on";
@@ -542,7 +573,7 @@ function parseBatchApproveSelection(body: Readonly<Record<string, unknown>> | un
     confirmedApproveAll?: boolean;
     sourceNarrowing?: Record<number, SourceNarrowing>;
   } = {};
-  const approvedSourceIndexes = parseApprovedSourceIndexes(body);
+  const approvedSourceIndexes = withoutSourcesLeftEmpty(parseApprovedSourceIndexes(body), body);
   if (approvedSourceIndexes) {
     out.approvedSourceIndexes = approvedSourceIndexes;
   }
@@ -630,7 +661,10 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     return resolvePendingSourceNames(pending, ctx.resolveSourceName ?? (async () => null), owner);
   }
 
-  function buildConsentDecisionDeps(req: RouteRequest): AsConsentDecisionDependencies {
+  /** The decision's dependencies, plus the denied callback read by the same person scope as the denial. */
+  function buildConsentDecisionDeps(req: RouteRequest): AsConsentDecisionDependencies & {
+    readDeniedResponse: (deviceCode: string) => Promise<DeniedOAuthResponse | null>;
+  } {
     const baseUrl = resolveBaseUrlForRequest(req);
     const owner = ownDataOwner(req);
     const scope = ownPersonScope(req);
@@ -644,6 +678,7 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
       buildPendingConsentRequestUri: (deviceCode) => ctx.buildPendingConsentRequestUri(deviceCode),
       denyGrant: (deviceCode) => ctx.consentStore.denyGrant(deviceCode, { scope }),
       getPendingConsentByApprovalId: (id) => pendingApprovalForPerson(id, scope),
+      readDeniedResponse: async (deviceCode) => (await ctx.readDeniedOAuthResponse?.(deviceCode, scope)) ?? null,
       getPendingFromRequestUri: async (uri) => {
         const deviceCode = ctx.consentStore.parseRequestUri(uri);
         if (!deviceCode) {
@@ -781,6 +816,14 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
+        // A browser form post here is the Allow on a page drawn before the review, so it carries the person's own tick
+        // like every other Allow. A client call (a JSON body, or a caller that asks for JSON: the console, a client
+        // library) only stages the review and approves nothing; its approval is refused at `/consent/approve`
+        // without the same tick.
+        if (!isClientCall(req) && !isApprovalConfirmed(req.body)) {
+          ctx.pdppError(res, approvalNotConfirmed.status, approvalNotConfirmed.code, approvalNotConfirmed.message);
+          return;
+        }
         const scope = ownPersonScope(req);
         const subjectId = scope.personId;
         const batchSelection = parseBatchApproveSelection(req.body);
@@ -942,6 +985,8 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     ctx.ownerAuth.requireCsrf as RouteArg<RouteHandler | MiddlewareFn>,
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
+        const deps = buildConsentDecisionDeps(req);
+        const committed: { deviceCode: string | null } = { deviceCode: null };
         const outcome = await executeAsConsentDecision(
           {
             action: "deny",
@@ -950,7 +995,14 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
             // biome-ignore lint/suspicious/noUnnecessaryConditions: TypeScript boundary permits nullish input; this guard preserves runtime behavior.
             requestUri: (req.body?.request_uri || req.query?.request_uri) as string | null | undefined,
           },
-          buildConsentDecisionDeps(req)
+          {
+            ...deps,
+            denyGrant: async (deviceCode) => {
+              const changed = await deps.denyGrant(deviceCode);
+              if (changed) committed.deviceCode = deviceCode;
+              return changed;
+            },
+          }
         );
         if (outcome.outcome === "failure") {
           ctx.pdppError(res, outcome.status, outcome.errorCode, outcome.errorMessage);
@@ -967,6 +1019,20 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
           return;
         }
         await ctx.agentConnectAttemptStore.fail(outcome.requestUri, "denied");
+        // A missing or unreadable return target does not undo the recorded denial.
+        const callback = committed.deviceCode ? await deps.readDeniedResponse(committed.deviceCode).catch(() => null) : null;
+        if (callback) {
+          // The issuer recorded at /authorize, as the approval redirect uses it; the resolver only when none was kept.
+          res.redirect(
+            302,
+            buildAuthorizationResponseUrl(callback.redirectUri, callback.issuer ?? ctx.resolveIssuer(req), {
+              error: "access_denied",
+              error_description: "The owner denied the request",
+              state: callback.state,
+            })
+          );
+          return;
+        }
         res.send(
           ctx.consentUi.renderHostedDocument({
             body: [

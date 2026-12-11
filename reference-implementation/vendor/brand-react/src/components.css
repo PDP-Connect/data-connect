@@ -22,7 +22,7 @@
   padding: 0.5rem 0.625rem;
   color: var(--foreground);
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   line-height: 1.4;
   background: var(--card);
   border: 1px solid var(--border-strong);
@@ -53,13 +53,13 @@
 .pdpp-sheet__title {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 1rem;
+  font-size: var(--text-lede);
   font-weight: 700;
 }
 .pdpp-sheet__serial {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -99,7 +99,7 @@
 /* The carbon caption that accompanies a retained object. */
 .pdpp-copyline {
   font-family: var(--font-sans);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   font-weight: 500;
   color: var(--muted-foreground);
   white-space: nowrap;
@@ -118,20 +118,20 @@
 }
 .pdpp-scope__name {
   font-family: var(--font-sans);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   font-weight: 500;
 }
 .pdpp-scope__terms {
   align-self: center;
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
 .pdpp-scope__desc {
   grid-column: 1 / -1;
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 /* Declined scope — struck, not erased */
@@ -163,7 +163,7 @@
 }
 .pdpp-table__h {
   font-family: var(--font-sans);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   font-weight: 500;
   color: var(--foreground-faint);
   white-space: nowrap;
@@ -204,14 +204,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-sans);
-  font-size: 0.875rem;
+  font-size: var(--text-body);
   font-weight: 600;
   white-space: nowrap;
 }
 .pdpp-data-row__id {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -220,13 +220,13 @@
   text-overflow: ellipsis;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
 .pdpp-data-row__meta {
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
   text-align: right;
@@ -250,7 +250,7 @@
   height: 26px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--muted-foreground);
   letter-spacing: 0.04em;
@@ -288,7 +288,7 @@
 .pdpp-endorse {
   padding: 3px 8px;
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 500;
   letter-spacing: 0.06em;
   white-space: nowrap;
@@ -325,7 +325,7 @@
 .pdpp-tag {
   padding: 3px 8px;
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 400;
   color: var(--muted-foreground);
   white-space: nowrap;
@@ -346,7 +346,7 @@
   min-height: 44px;
   padding: 9px 18px;
   font-family: var(--font-sans);
-  font-size: 0.84rem;
+  font-size: var(--text-body);
   font-weight: 700;
   color: var(--background);
   white-space: nowrap;
@@ -411,17 +411,17 @@
      field), not a bar violation the P2 touch-target fix targets. */
   min-height: 0;
   padding: 6px 12px;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
 }
 /* Round 11 (F27): an outlined button has one size, whichever size it asks for. */
 .pdpp-btn--ghost.pdpp-btn--sm {
   min-height: 44px;
   padding: 9px 18px;
-  font-size: 0.84rem;
+  font-size: var(--text-body);
 }
 .pdpp-btn--lg {
   padding: 12px 22px;
-  font-size: 0.92rem;
+  font-size: var(--text-body);
 }
 
 /* ─── Inputs + Fields ─────────────────────────────────────────────── */
@@ -430,7 +430,7 @@
   padding: 8px 12px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   color: var(--foreground);
   background: var(--card);
   border: 1px solid var(--control-border, var(--input));
@@ -454,13 +454,13 @@
 }
 .pdpp-field__label {
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 500;
   color: var(--foreground);
 }
 .pdpp-field__hint {
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 
@@ -489,7 +489,7 @@
   padding: 8px 30px 8px 12px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   color: var(--foreground);
   text-align: left;
   -webkit-appearance: none;
@@ -523,7 +523,7 @@
   right: 11px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.95rem;
+  font-size: var(--text-body);
   line-height: 1;
   color: var(--muted-foreground);
   pointer-events: none;
@@ -572,7 +572,7 @@
   padding: 7px 32px 7px 12px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   color: var(--foreground);
   cursor: pointer;
   user-select: none;
@@ -597,7 +597,7 @@
 .pdpp-select-item-indicator {
   position: absolute;
   right: 10px;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--primary);
 }
 
@@ -682,18 +682,34 @@
   transform: none;
 }
 
+/* Phone sheet (`presentation="sheet"`): on a narrow screen the popup rises from
+   the bottom edge, full width over the shared backdrop. Wider screens keep the
+   centered dialog, so this mode has no desktop effect. */
+@media (max-width: 40rem) {
+  .pdpp-dialog--sheet {
+    inset: auto 0 0;
+    max-width: none;
+    max-height: 86dvh;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+    border-width: 1px 0 0;
+    border-radius: var(--radius) var(--radius) 0 0;
+    transform: none;
+  }
+}
+
 /* Plain sans title for the modal heading. */
 .pdpp-dialog__title {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   font-weight: 500;
   color: var(--foreground);
 }
 .pdpp-dialog__desc {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 0.84rem;
+  font-size: var(--text-body);
   color: var(--muted-foreground);
 }
 
@@ -711,13 +727,13 @@
 }
 .pdpp-kv__k {
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 500;
   color: var(--muted-foreground);
 }
 .pdpp-kv__v {
   font-family: var(--font-sans);
-  font-size: 0.78rem;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   overflow-wrap: break-word;
 }
@@ -742,13 +758,13 @@
 }
 .pdpp-band__v {
   font-family: var(--font-sans);
-  font-size: 1.2rem;
+  font-size: var(--text-heading);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
 }
 .pdpp-band__k {
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 500;
   color: var(--muted-foreground);
   letter-spacing: 0;
@@ -772,14 +788,14 @@
    live in packages/pdpp-brand/styles/typography.css. */
 .pdpp-typed {
   font-family: var(--font-sans);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   line-height: 1.55;
 }
 .pdpp-typed-sm {
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
@@ -803,7 +819,7 @@
 .rr-recbody__empty {
   padding: 8px 0;
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--text-small);
   font-style: italic;
   color: var(--muted-foreground);
 }
@@ -817,7 +833,7 @@
 }
 .rr-hero--money .rr-hero__amount {
   font-family: var(--font-sans);
-  font-size: 2rem;
+  font-size: var(--text-title);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -827,12 +843,12 @@
   color: var(--foreground);
 }
 .rr-hero__cap {
-  font-size: 0.8rem;
+  font-size: var(--text-small);
   font-weight: 500;
   color: var(--foreground);
 }
 .rr-hero__wire {
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 
@@ -854,7 +870,7 @@
   border: 1px solid var(--border);
 }
 .rr-rec-image__cap {
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 
@@ -868,14 +884,14 @@
   background: var(--muted);
 }
 .rr-bodytext__label {
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
 .rr-bodytext__text {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: var(--text-body);
   line-height: 1.6;
   color: var(--foreground);
   overflow-wrap: anywhere;
@@ -900,20 +916,20 @@
   border-bottom: 0;
 }
 .rr-fld__label {
-  font-size: 0.8rem;
+  font-size: var(--text-small);
   font-weight: 500;
 }
 .rr-fld__wire {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 .rr-fld__val {
   min-width: 0;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.8rem;
+  font-size: var(--text-small);
   text-align: right;
   overflow-wrap: anywhere;
 }
@@ -955,7 +971,7 @@
   padding: 0;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
   cursor: pointer;
@@ -988,14 +1004,14 @@
 }
 .rr-sync__title {
   margin: 0;
-  font-size: 1.3rem;
+  font-size: var(--text-heading);
   font-weight: 800;
   letter-spacing: -0.02em;
 }
 .rr-sync__sub {
   max-width: 70ch;
   margin: 0;
-  font-size: 0.82rem;
+  font-size: var(--text-body);
   color: var(--muted-foreground);
 }
 .rr-sync__seeded {
@@ -1044,7 +1060,7 @@
 }
 .rr-sync__section-title {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: var(--text-body);
   font-weight: 700;
 }
 .rr-sync__fix-section-count {
@@ -1052,7 +1068,7 @@
   min-width: 1.4em;
   padding: 0 5px;
   margin-left: 4px;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
@@ -1093,7 +1109,7 @@
   text-overflow: ellipsis;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -1104,7 +1120,7 @@
   min-width: 0;
 }
 .rr-recent-row__duration {
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
@@ -1119,7 +1135,7 @@
    stays neutral on purpose — an unclassified run must not read as a success. */
 .rr-recent-row__chip {
   padding: 1px 7px;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--muted-foreground);
   white-space: nowrap;
@@ -1149,7 +1165,7 @@
 .rr-sync__overflow {
   max-width: 78ch;
   margin: -6px 0 0;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   line-height: 1.5;
   color: var(--muted-foreground);
 }
@@ -1165,7 +1181,7 @@
 .rr-sync-health__note {
   max-width: 80ch;
   margin: 0;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   line-height: 1.5;
   color: var(--muted-foreground);
 }
@@ -1193,7 +1209,7 @@
 }
 .rr-sync__fix-section-title {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-small);
   font-weight: 700;
   letter-spacing: 0;
 }
@@ -1244,7 +1260,7 @@
 }
 .rr-fix__title {
   margin: 0;
-  font-size: 0.95rem;
+  font-size: var(--text-body);
   font-weight: 700;
 }
 /* "Not measured" and system-side issues are not the person's to act on:
@@ -1256,14 +1272,14 @@
 .rr-fix__expl {
   max-width: 70ch;
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--text-small);
   line-height: 1.55;
   color: var(--muted-foreground);
 }
 .rr-fix__meta {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 .rr-fix__act {
@@ -1279,7 +1295,7 @@
 .rr-fix__waiting {
   padding: 3px 8px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
   white-space: nowrap;
@@ -1297,27 +1313,27 @@
   display: block;
   margin-bottom: 5px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
 .rr-sync-duplicates__head {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: var(--text-body);
   font-weight: 700;
   color: var(--foreground);
 }
 .rr-sync-duplicates__note {
   max-width: 72ch;
   margin: 5px 0 0;
-  font-size: 0.76rem;
+  font-size: var(--text-small);
   line-height: 1.55;
   color: var(--muted-foreground);
 }
 .rr-sync-duplicates__link {
   display: inline-block;
   margin-top: 8px;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
 }
 /* At mobile the side-by-side (body | action) layout crushes both columns.
    Stack body then action full-width so Reconnect / wait badge sits clearly
@@ -1371,12 +1387,12 @@
   background: var(--warning);
 }
 .rr-sync-group__name {
-  font-size: 0.9rem;
+  font-size: var(--text-body);
   font-weight: 700;
 }
 .rr-sync-group__status {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 700;
   letter-spacing: 0;
   white-space: nowrap;
@@ -1394,14 +1410,14 @@
   text-overflow: ellipsis;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
 .rr-sync-group__count {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -1410,7 +1426,7 @@
   gap: 8px;
   align-items: center;
   margin-left: auto;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 .rr-sync-group__delta {
@@ -1424,7 +1440,7 @@
   white-space: nowrap;
 }
 .rr-sync-group__run-link {
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 700;
   color: var(--foreground);
   white-space: nowrap;
@@ -1463,14 +1479,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-sans);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   font-weight: 500;
   white-space: nowrap;
 }
 .rr-sync-row__cadence {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -1479,7 +1495,7 @@
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-small);
   font-weight: 500;
 }
 .rr-sync-row__delta.is-quiet {
@@ -1493,7 +1509,7 @@
 .rr-sync-row__when {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 400;
   color: var(--muted-foreground);
 }
@@ -1502,13 +1518,13 @@
   color: var(--muted-foreground);
 }
 .rr-sync-row__coverage {
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-weight: 400;
   color: var(--muted-foreground);
 }
 .rr-sync-row__next {
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
   white-space: nowrap;
@@ -1546,7 +1562,7 @@
   /* Stream leads on its own full-width line. */
   .rr-sync .rr-sync-row__stream {
     flex: 1 0 100%;
-    font-size: 0.875rem;
+    font-size: var(--text-body);
     overflow-wrap: anywhere;
     white-space: normal;
   }
@@ -1567,7 +1583,7 @@
   border-bottom: 1px solid var(--border);
 }
 .rr-sync-detail__browse {
-  font-size: 0.75rem;
+  font-size: var(--text-small);
 }
 
 /* ═══════════════════════════════════════════════════════════════════
@@ -1594,7 +1610,7 @@
 }
 .rr-stand-hero__kicker {
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
@@ -1602,7 +1618,7 @@
   max-width: 22ch;
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 2.4rem;
+  font-size: var(--text-display);
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.025em;
@@ -1614,7 +1630,7 @@
 .rr-stand-hero__sub {
   max-width: 60ch;
   margin: 2px 0 0;
-  font-size: 0.95rem;
+  font-size: var(--text-body);
   line-height: 1.55;
   color: var(--muted-foreground);
 }
@@ -1659,7 +1675,7 @@
 .rr-link {
   padding: 0;
   font-family: var(--font-sans);
-  font-size: 0.78rem;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--primary);
   white-space: nowrap;
@@ -1711,7 +1727,7 @@
   overflow: hidden;
   -webkit-line-clamp: 2;
   line-clamp: 2;
-  font-size: 0.95rem;
+  font-size: var(--text-body);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -1721,7 +1737,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--font-sans);
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -1731,7 +1747,7 @@
   align-self: baseline;
   padding: 2px 7px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--human);
   letter-spacing: 0;
@@ -1744,7 +1760,7 @@
   grid-column: 1 / 3;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
@@ -1758,7 +1774,7 @@
 .rr-bearer__note {
   padding: 11px 16px 13px;
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-small);
   line-height: 1.55;
   color: var(--muted-foreground);
 }
@@ -1793,7 +1809,7 @@
 .rr-stand-block__title {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 1.05rem;
+  font-size: var(--text-lede);
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -1825,12 +1841,12 @@
   border-bottom: 0;
 }
 .rr-rel__who {
-  font-size: 0.95rem;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 .rr-rel__reads {
   grid-column: 1;
-  font-size: 0.84rem;
+  font-size: var(--text-body);
   line-height: 1.45;
   color: var(--muted-foreground);
 }
@@ -1838,7 +1854,7 @@
   grid-column: 1;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 /* biome-ignore lint/style/noDescendingSpecificity: the bearer-row override intentionally retains its more-specific grid placement. */
@@ -1848,7 +1864,7 @@
   align-self: center;
   padding: 4px 2px;
   font-family: var(--font-sans);
-  font-size: 0.78rem;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--destructive);
   text-decoration: none;
@@ -1894,13 +1910,13 @@
   box-shadow: inset 2px 0 0 var(--warning);
 }
 .rr-lately__text {
-  font-size: 0.84rem;
+  font-size: var(--text-body);
   line-height: 1.45;
 }
 .rr-lately__when {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -1924,14 +1940,14 @@
 }
 .rr-attn__section-title {
   margin: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-small);
   font-weight: 700;
   letter-spacing: 0;
 }
 .rr-attn__section-count {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -1961,14 +1977,14 @@
   border-bottom: 0;
 }
 .rr-attn__what {
-  font-size: 0.9rem;
+  font-size: var(--text-body);
   font-weight: 600;
 }
 .rr-attn__why {
   grid-column: 1;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   line-height: 1.45;
   color: var(--muted-foreground);
 }
@@ -2000,7 +2016,7 @@
 }
 .rr-attn__syncs-link {
   margin-top: 2px;
-  font-size: 0.78rem;
+  font-size: var(--text-small);
 }
 
 /* All clear */
@@ -2014,12 +2030,12 @@
   border-radius: var(--radius);
 }
 .rr-allclear__text {
-  font-size: 0.88rem;
+  font-size: var(--text-body);
   color: var(--foreground);
 }
 .rr-stand-empty {
   margin: 8px 0 0;
-  font-size: 0.84rem;
+  font-size: var(--text-body);
   color: var(--muted-foreground);
 }
 
@@ -2030,7 +2046,7 @@
     gap: 26px;
   }
   .rr-stand-hero__line {
-    font-size: 2rem;
+    font-size: var(--text-title);
   }
 }
 @media (max-width: 560px) {
@@ -2038,7 +2054,7 @@
     padding: 22px 18px;
   }
   .rr-stand-hero__line {
-    font-size: 1.6rem;
+    font-size: var(--text-title);
   }
   /* Bearer rows: at narrow viewports the 3-column grid
      (identity | READS EVERYTHING | revoke) is too tight.
@@ -2151,7 +2167,7 @@
 .rr-x-views__label {
   margin-bottom: 4px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
@@ -2162,7 +2178,7 @@
   justify-content: space-between;
   padding: 3px 6px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--foreground);
   border-radius: var(--radius-control);
 }
@@ -2173,7 +2189,7 @@
 }
 .rr-x-views__count {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
@@ -2207,7 +2223,7 @@
   align-items: baseline;
   padding: 3px 9px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--muted-foreground);
   white-space: nowrap;
   cursor: pointer;
@@ -2234,7 +2250,7 @@
 /* Count rides ONLY on the active tab → mono (machine value), muted. */
 .rr-x-views-tab__count {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
@@ -2246,7 +2262,7 @@
   flex: 0 0 auto;
   padding: 0 4px;
   margin-left: -2px;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -2277,7 +2293,7 @@
   width: 7.5rem;
   padding: 2px 8px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--foreground);
   background: var(--card);
   border: 1px solid var(--primary);
@@ -2298,7 +2314,7 @@
   /* Give the section eyebrow real room below before the first facet row. */
   margin-bottom: 8px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
   border-bottom: 1px solid var(--border-strong);
@@ -2307,7 +2323,7 @@
    as a bounded, countable set rather than an endless wall. */
 .rr-x-facets__count {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
   letter-spacing: 0.04em;
@@ -2328,7 +2344,7 @@
 }
 .rr-x-facets__note {
   padding: 0 0 4px;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.4;
   color: var(--muted-foreground);
 }
@@ -2342,7 +2358,7 @@
   margin-bottom: 6px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--foreground);
   background: var(--input);
   border: 1px solid var(--border);
@@ -2384,7 +2400,7 @@
 /* A quiet disclosure caret (▸ collapsed / ▾ open) so the parent reads as a group
    the owner can fold, without a heavy icon. */
 .rr-x-source-group__summary::before {
-  font-size: 9px;
+  font-size: var(--text-eyebrow);
   color: var(--muted-foreground);
   content: "▸";
   transition: none;
@@ -2397,13 +2413,13 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12.5px;
+  font-size: var(--text-small);
   font-weight: 600;
   white-space: nowrap;
 }
 .rr-x-source-group__n {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -2420,7 +2436,7 @@
   padding: 4px 0;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0.04em;
   cursor: pointer;
@@ -2462,7 +2478,7 @@
   align-items: center;
   min-width: 0;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: var(--text-small);
   white-space: nowrap;
 }
 .rr-x-facet__label {
@@ -2474,7 +2490,7 @@
 .rr-x-facet__name--mono {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 .rr-x-facet.is-revoked .rr-x-facet__name {
   text-decoration: line-through;
@@ -2482,7 +2498,7 @@
 }
 .rr-x-facet__flag {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
@@ -2491,7 +2507,7 @@
 }
 .rr-x-facet__n {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
 }
 /* Loaded-window qualifier — a facet/day count is never a claimed total (item #8 /
@@ -2499,7 +2515,7 @@
    unmistakably "what's loaded", not "the total". */
 .rr-x-facet__inview {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
   /* Sidebar count contrast (verifier polish): lifted from 0.75 so the
@@ -2526,7 +2542,7 @@
   position: relative;
   padding: 4px 5px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -2562,7 +2578,7 @@
   padding: 1px 5px;
   margin-right: 7px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   vertical-align: 1px;
   color: var(--muted-foreground);
   letter-spacing: 0;
@@ -2574,7 +2590,7 @@
 .rr-lens {
   padding: 3px 8px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0.04em;
   cursor: pointer;
@@ -2597,7 +2613,7 @@
 .rr-link {
   padding: 0;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--primary);
   text-decoration: none;
   cursor: pointer;
@@ -2622,7 +2638,7 @@
 .rr-x-h1 {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   font-weight: 600;
   color: var(--muted-foreground);
   letter-spacing: 0;
@@ -2663,7 +2679,7 @@
 }
 .rr-x-sort__label {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
@@ -2710,7 +2726,7 @@
   align-items: center;
   padding: 4px 8px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
   cursor: pointer;
@@ -2739,7 +2755,7 @@
   align-items: center;
   justify-content: center;
   padding: 4px 6px 4px 2px;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1;
   color: var(--primary);
   cursor: pointer;
@@ -2786,7 +2802,7 @@
 .rr-x-datechip__preset {
   padding: 6px 8px;
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--foreground);
   text-align: left;
   cursor: pointer;
@@ -2818,7 +2834,7 @@
 }
 .rr-x-datechip__custom-label {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--muted-foreground);
   letter-spacing: 0;
@@ -2836,7 +2852,7 @@
 }
 .rr-x-datechip__field-label {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 /* The literal date inputs are MACHINE values → mono (the mono-rule). */
@@ -2846,7 +2862,7 @@
   padding: 5px 6px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--foreground);
   background: var(--background);
   border: 1px solid var(--border);
@@ -2859,7 +2875,7 @@
   align-self: flex-end;
   padding: 5px 12px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--primary-foreground, #fff);
   cursor: pointer;
   background: var(--primary);
@@ -2895,7 +2911,7 @@
 }
 .rr-x-browse-all-escape {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -2919,7 +2935,7 @@
 }
 .rr-x-goto__label {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
   white-space: nowrap;
@@ -2929,7 +2945,7 @@
 }
 .rr-x-goto__feedback {
   grid-column: 2 / -1;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.35;
   color: var(--muted-foreground);
 }
@@ -2950,7 +2966,7 @@
 }
 .rr-x-queryinput__icon {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: var(--text-small);
   user-select: none;
   opacity: 0.6;
 }
@@ -2963,14 +2979,14 @@
      the natural-language search input). Operator tokens still render mono via the
      typeahead (.rr-x-typeahead__op) and chips, where mono IS correct. */
   font-family: var(--font-sans);
-  font-size: 0.875rem;
+  font-size: var(--text-body);
 }
 .rr-x-queryinput__chevron {
   flex: 0 0 auto;
   padding: 4px 7px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -2993,7 +3009,7 @@
   padding: 4px 9px;
   margin-top: 6px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--primary);
   cursor: pointer;
   background: var(--primary-tint);
@@ -3060,12 +3076,12 @@
   border: 0;
 }
 .rr-x-typeahead__label {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--foreground);
 }
 .rr-x-typeahead__op {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -3075,7 +3091,7 @@
   padding: 6px 8px 2px;
   /* Separate from the previous group without a visible divider. */
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--muted-foreground);
   letter-spacing: 0;
@@ -3088,7 +3104,7 @@
   flex-shrink: 0;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -3108,7 +3124,7 @@
   padding: 4px 8px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--primary);
   text-decoration: none;
   border: 1px solid var(--border);
@@ -3129,7 +3145,7 @@
 .rr-x-help > summary {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--primary);
   cursor: pointer;
   outline: none;
@@ -3160,7 +3176,7 @@
      border-top uses --primary at low opacity so the card reads visually
      anchored to its trigger (the primary-colored "operators" summary). */
   padding: 14px 16px;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 2;
   color: var(--muted-foreground);
   /* D-12: allow inline code chips to wrap rather than overflow */
@@ -3176,7 +3192,7 @@
   display: inline-block;
   padding: 1px 5px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--foreground);
   background: var(--muted);
 }
@@ -3194,7 +3210,7 @@
 .rr-x-options__summary {
   padding: 4px 8px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
   cursor: pointer;
@@ -3239,7 +3255,7 @@
 }
 .rr-x-options__label {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--muted-foreground);
   letter-spacing: 0;
@@ -3262,7 +3278,7 @@
   align-items: center;
   overflow: hidden;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   /* keep the legacy color on the container for border/background tinting */
   color: var(--primary);
   user-select: none;
@@ -3272,7 +3288,7 @@
 /* Property zone — muted label so the value leads */
 .rr-x-chip__property {
   padding: 3px 6px;
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 500;
   color: var(--primary);
   background: var(--primary-tint);
@@ -3281,7 +3297,7 @@
 /* Operator zone — secondary; click toggles is ↔ is not when canNegate */
 .rr-x-chip__op {
   padding: 3px 5px;
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 400;
   color: var(--muted-foreground);
   background: color-mix(in oklab, var(--primary-tint) 60%, var(--background));
@@ -3315,7 +3331,7 @@
 /* Value zone */
 .rr-x-chip__value {
   padding: 3px 6px;
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 400;
   color: var(--primary);
   background: var(--primary-tint);
@@ -3327,7 +3343,7 @@
   align-items: center;
   padding: 3px 7px 3px 5px;
   font-family: inherit;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1;
   color: var(--primary);
   cursor: pointer;
@@ -3345,7 +3361,7 @@
 .rr-x-clearall {
   padding: 4px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   cursor: pointer;
   background: none;
@@ -3371,7 +3387,7 @@
   gap: 4px;
   align-items: center;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0.04em;
   cursor: pointer;
@@ -3385,7 +3401,7 @@
 }
 .rr-x-compiled__label::before {
   display: inline-block;
-  font-size: 11px;
+  font-size: var(--text-eyebrow);
   content: "›";
   transition: none;
 }
@@ -3413,14 +3429,14 @@
 .rr-x-raw > summary {
   padding: 8px 10px;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0.04em;
   cursor: pointer;
 }
 .rr-x-inspector-details > summary {
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--text-body);
   letter-spacing: 0;
 }
 .rr-x-inspector-details__body {
@@ -3431,7 +3447,7 @@
 }
 .rr-x-inspector-details__fields {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 .rr-x-inspector-details__row {
@@ -3448,7 +3464,7 @@
 }
 .rr-x-inspector-details__body > p {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 .rr-x-raw > summary:focus-visible {
@@ -3458,7 +3474,7 @@
   margin: 0;
   overflow-x: auto;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.45;
   color: var(--foreground);
   word-break: break-word;
@@ -3467,7 +3483,7 @@
 }
 .rr-x-stream-all {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--foreground);
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -3482,7 +3498,7 @@
 .rr-x-pulse__note {
   min-height: 1lh;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 .rr-x-scope-note {
@@ -3491,7 +3507,7 @@
 .rr-x-feeddesc {
   max-width: 70ch;
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.5;
   color: var(--muted-foreground);
 }
@@ -3526,16 +3542,16 @@
 }
 .rr-x-chart__caption {
   /* Prose caption (sans) — names the set kind + bucket unit; never a machine wall. */
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 .rr-x-chart__total {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
 .rr-x-chart__gap {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 .rr-x-chart__total-num {
@@ -3603,7 +3619,7 @@
 .rr-x-chart__readout {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--primary);
   letter-spacing: 0.04em;
 }
@@ -3628,7 +3644,7 @@
 }
 /* The human message is the headline — legible, plain language, sentence-case */
 .rr-x-warn__msg {
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.4;
   color: var(--foreground);
   overflow-wrap: anywhere;
@@ -3638,7 +3654,7 @@
 .rr-x-warn__line {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 400;
   color: var(--muted-foreground);
   text-transform: lowercase;
@@ -3676,21 +3692,21 @@
      structure (read via weight + caps + tracking), recessive in COLOR so it never
      out-shouts the actual records below it. An earlier polish made this 12.5px full-
      foreground non-caps — that out-competed the row titles; reverted to the gate. */
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--muted-foreground);
   letter-spacing: 0;
   white-space: nowrap;
 }
 .rr-x-day__n {
-  font-size: 12px;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
 /* Day header qualifier — the count is records LOADED for the day, not a true
    day total (review red line: a bare number reads like a total). */
 .rr-x-day__inview {
-  font-size: 12px;
+  font-size: var(--text-small);
   letter-spacing: 0;
   opacity: 0.7;
 }
@@ -3708,7 +3724,7 @@
   align-items: baseline;
   width: 100%;
   padding: 6px 0;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   text-align: left;
   cursor: pointer;
@@ -3730,7 +3746,7 @@
   color: var(--foreground);
 }
 .rr-x-upcoming__hint {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
@@ -3753,7 +3769,7 @@
 }
 .rr-x-upcoming__more-note {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   color: var(--muted-foreground);
 }
@@ -3777,7 +3793,7 @@
   gap: 0 6px;
   align-items: baseline;
   padding: 4px 0 2px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   text-align: left;
 }
@@ -3795,7 +3811,7 @@
   align-self: flex-start;
   padding: 4px 0;
   margin-top: 2px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   text-align: left;
   cursor: pointer;
@@ -3812,7 +3828,7 @@
    stream) within the day, not a claimed complete day-total — so it reads "N in
    view", never implying completeness the client can't prove. */
 .rr-x-burst__inview {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
@@ -3871,7 +3887,7 @@ a.rr-x-row {
 .rr-x-row__glyph {
   flex: 0 0 auto;
   width: 1.25rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   line-height: 1.45;
   color: var(--muted-foreground);
   text-align: center;
@@ -3903,7 +3919,7 @@ a.rr-x-row {
 /* Stream name = a quiet label (sans, lightly accented by color). Not a protocol
    string, so NOT mono — it rides as supporting context alongside the content. */
 .rr-x-row__stream {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--primary);
   white-space: nowrap;
 }
@@ -3912,7 +3928,7 @@ a.rr-x-row {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -3925,7 +3941,7 @@ a.rr-x-row {
      ids/timestamps/amounts/operators). It was sans; this aligns it with the
      verified target type scale. tabular-nums keeps the times column-aligned. */
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
   line-height: 1.45;
   color: var(--muted-foreground);
@@ -3934,7 +3950,7 @@ a.rr-x-row {
 .rr-x-row__action {
   flex: 0 0 auto;
   padding: 1px 6px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
   white-space: nowrap;
@@ -3963,7 +3979,7 @@ a.rr-x-row {
 .rr-x-row__title {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 0.875rem;
+  font-size: var(--text-body);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
@@ -3984,7 +4000,7 @@ a.rr-x-row {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
+  font-size: var(--text-body);
   /* Secondary text reads QUIETER than the title — muted, not full foreground — so
      the title clearly leads (the two-tier hierarchy the benchmarks converge on).
      Was --foreground (same darkness as the title); now muted. */
@@ -4025,7 +4041,7 @@ a.rr-x-row {
 .rr-x-identity__glyph {
   flex: 0 0 auto;
   width: 1.25rem;
-  font-size: 0.8125rem;
+  font-size: var(--text-body);
   line-height: 1.45;
   color: var(--muted-foreground);
   text-align: center;
@@ -4045,7 +4061,7 @@ a.rr-x-row {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 0.875rem;
+  font-size: var(--text-body);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
@@ -4062,7 +4078,7 @@ a.rr-x-row {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
+  font-size: var(--text-body);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -4072,7 +4088,7 @@ a.rr-x-row {
   flex: 0 0 auto;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -4107,7 +4123,7 @@ a.rr-x-row {
   text-overflow: clip;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 400;
   color: var(--muted-foreground);
   white-space: normal;
@@ -4130,13 +4146,13 @@ a.rr-x-row {
 }
 .rr-x-kv__label {
   min-width: 0;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
 .rr-x-kv__value {
   min-width: 0;
-  font-size: 0.78rem;
+  font-size: var(--text-small);
   color: var(--foreground);
   overflow-wrap: anywhere;
 }
@@ -4217,7 +4233,7 @@ a.rr-x-row {
   padding: 5px 10px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0.04em;
   cursor: pointer;
@@ -4465,7 +4481,7 @@ a.rr-x-row {
   margin-left: 8px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -4501,7 +4517,7 @@ a.rr-x-row {
 .rr-x-role {
   flex-shrink: 0;
   padding: 1px 5px;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
   box-shadow: inset 0 0 0 1px var(--border-strong);
@@ -4517,14 +4533,14 @@ a.rr-x-row {
 }
 .rr-x-empty__eyebrow {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
 .rr-x-empty__line {
   max-width: 50ch;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.55;
   color: var(--muted-foreground);
 }
@@ -4548,14 +4564,14 @@ a.rr-x-row {
 }
 .rr-x-empty__preview-k {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
   white-space: nowrap;
 }
 .rr-x-empty__preview-v {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.4;
   color: color-mix(in oklab, var(--muted-foreground) 80%, var(--foreground));
 }
@@ -4573,12 +4589,12 @@ a.rr-x-row {
   padding: 4px 0;
 }
 .rr-x-zero__icon {
-  font-size: 22px;
+  font-size: var(--text-heading);
   color: var(--muted-foreground);
   opacity: 0.5;
 }
 .rr-x-zero__heading {
-  font-size: 15px;
+  font-size: var(--text-body);
   font-weight: 600;
   color: var(--foreground);
   letter-spacing: -0.2px;
@@ -4586,14 +4602,14 @@ a.rr-x-row {
 .rr-x-zero__desc {
   max-width: 58ch;
   margin: -8px 0 0;
-  font-size: 13px;
+  font-size: var(--text-body);
   line-height: 1.55;
   color: var(--muted-foreground);
 }
 .rr-x-zero__label {
   margin-top: 4px;
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
   color: var(--muted-foreground);
   letter-spacing: 0;
@@ -4643,25 +4659,25 @@ a.rr-x-row {
   min-width: 0;
 }
 .rr-x-zero__action-title {
-  font-size: 13px;
+  font-size: var(--text-body);
   font-weight: 500;
   color: var(--foreground);
 }
 .rr-x-zero__action-desc {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 .rr-x-zero__action-count {
   flex-shrink: 0;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   opacity: 0.8;
 }
 .rr-x-zero__clearall {
   margin-top: -4px;
-  font-size: 12px;
+  font-size: var(--text-small);
 }
 
 /* ─── Record inspector (right column) ─── */
@@ -4683,7 +4699,7 @@ a.rr-x-row {
 }
 .rr-x-foldnote {
   margin: 10px 0 0;
-  font-size: 12px;
+  font-size: var(--text-small);
   line-height: 1.5;
   color: var(--muted-foreground);
 }
@@ -4699,7 +4715,7 @@ a.rr-x-row {
 }
 .rr-ex-lens__label {
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0;
 }
@@ -4719,18 +4735,18 @@ a.rr-x-row {
   border-top: 1px solid var(--border);
 }
 .rr-ex-keep__label {
-  font-size: 12px;
+  font-size: var(--text-small);
   font-weight: 600;
 }
 .rr-ex-keep__fields {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
 }
 .rr-ex-keep__note {
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
 }
 
@@ -4764,7 +4780,7 @@ a.rr-x-row {
 .rr-x-rel__k {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
@@ -4772,7 +4788,7 @@ a.rr-x-row {
 .rr-x-rel__v {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--text-small);
   white-space: nowrap;
 }
 /* Navigable relation → protocol link (anchor); inert advisory → muted text. */
@@ -4813,7 +4829,7 @@ a.rr-x-row {
 .rr-x-blob__open {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--primary);
   text-decoration: none;
   text-underline-offset: 2px;
@@ -4828,7 +4844,7 @@ a.rr-x-row {
   padding: 2px 8px;
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 12px;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   letter-spacing: 0.04em;
   border-radius: 999px;
@@ -4940,7 +4956,7 @@ a.rr-x-row {
     align-items: center;
     padding: 4px 8px;
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: var(--text-small);
     color: var(--muted-foreground);
     white-space: nowrap;
     cursor: pointer;
@@ -4970,7 +4986,7 @@ a.rr-x-row {
   }
   .rr-x-rail__toggle-n {
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: var(--text-small);
     font-variant-numeric: tabular-nums;
     color: var(--primary);
   }
@@ -5208,11 +5224,11 @@ a.rr-x-row {
    label text. No JS toggle needed. */
 @media (max-width: 640px) {
   .rr-x-compiled__label {
-    font-size: 12px;
+    font-size: var(--text-small);
   }
   /* Operators help text — also secondary on mobile */
   .rr-x-help > summary {
-    font-size: 12px;
+    font-size: var(--text-small);
   }
 }
 
@@ -5387,7 +5403,7 @@ a.rr-x-row {
 .rr-s-item__name {
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 0.84rem;
+  font-size: var(--text-body);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -5397,14 +5413,14 @@ a.rr-x-row {
   align-items: baseline;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   color: var(--muted-foreground);
   white-space: nowrap;
 }
 .rr-s-item__kind {
   font-family: var(--font-sans);
   font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
+  font-size: var(--text-small);
   opacity: 0.75;
 }
 .rr-s-item__flag {
@@ -5414,5 +5430,5 @@ a.rr-x-row {
   margin-top: 1px;
 }
 .rr-s-dot {
-  font-size: 12px;
+  font-size: var(--text-small);
 }

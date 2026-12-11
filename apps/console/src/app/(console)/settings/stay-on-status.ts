@@ -11,17 +11,20 @@ import { CLEANUP_UNCONFIRMED_SENTENCE, TEMPORARY_STOPPED_SENTENCE } from "./rout
 /** What /v1/owner/reachability/state reports as `stayOn`. Null where the host keeps nothing on across restarts. */
 export type StayOnState =
   | { state: "off"; routeId: string | null }
+  /** The server is checking an address left on (a check in progress, never a failed one). */
+  | { state: "checking"; routeId: string | null }
   | { state: "returning"; since: string | null; routeId: string | null }
   | { state: "on"; address: string; changedFrom: string | null; routeId: string | null }
   | { state: "needs-you"; reason: "approval-changed" | "setup"; routeId: string | null }
   | { state: "off-since"; since: string; cause: string; oldAddress: string | null; routeId: string | null }
   | { state: "cleanup-unconfirmed"; routeId: string | null };
 
+export const CHECKING_WHAT_WAS_LEFT_ON = "Checking what was left on…";
 export const TURNING_ON_AGAIN = "Turning on again…";
 export const TURN_ON_AGAIN = "Turn on again";
 export const REVIEW_AND_TURN_ON = "Review and turn on";
 /** The address changed: never a silent change. */
-export const NEW_ADDRESS_LEAD = "Apps that use the old address can't reach this server. Give them the new one:";
+export const NEW_ADDRESS_LEAD = "Apps that use the old address can’t reach this server. Give them the new one:";
 /** Before the address that stopped working: shown, never with a Copy control, never listed as an address. */
 export const OLD_ADDRESS_LEAD = "Old address, no longer works:";
 /** For a way the app does not bring back by itself. */
@@ -33,17 +36,17 @@ const OFF_REASONS: Record<string, string> = {
   not_confirmed: "DataConnect could not confirm that the address still works.",
   saved_choice_unreadable: "DataConnect could not read that it was left on.",
   owner_password_required: "Remote access needs your password first.",
-  host_policy_denied: "Remote access is turned off in this computer's settings.",
+  host_policy_denied: "Remote access is turned off in this computer’s settings.",
   host_supervisor_unavailable: "DataConnect could not reach its own window to share.",
   invalid_input: "DataConnect could not reach its own window to share.",
-  requirements_unsatisfied: "The temporary way cannot run on this computer now.",
-  provider_unavailable: "The temporary way did not answer.",
+  requirements_unsatisfied: "The way you chose cannot run on this computer now.",
+  provider_unavailable: "The way you chose did not answer.",
   stopped_by_user: "It was turned off.",
 };
 const OFF_FALLBACK = "DataConnect could not turn it on again.";
 
 export type StayOnWords = {
-  headline: "On" | typeof TURNING_ON_AGAIN | "Off" | typeof NEEDS_YOU;
+  headline: "On" | typeof CHECKING_WHAT_WAS_LEFT_ON | typeof TURNING_ON_AGAIN | "Off" | typeof NEEDS_YOU;
   /** The sentence under the headline, or null when the headline says it all. */
   sentence: string | null;
   /** The one button, or null. Both lead to the normal Turn on, where the owner sees what they approve. */
@@ -60,6 +63,8 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
   switch (status.state) {
     case "off":
       return null;
+    case "checking":
+      return { headline: CHECKING_WHAT_WAS_LEFT_ON, sentence: null, action: null, newAddress: null, oldAddress: null };
     case "returning":
       return { headline: TURNING_ON_AGAIN, sentence: null, action: null, newAddress: null, oldAddress: null };
     case "on":
@@ -68,8 +73,8 @@ export function stayOnWords(status: StayOnState | null | undefined, options: Loc
       return {
         headline: NEEDS_YOU,
         sentence: status.reason === "approval-changed"
-          ? "The temporary way changed what it tells you. Review it to turn the address on again."
-          : "The temporary way needs a step from you before it can turn on again.",
+          ? "The way you chose changed what it tells you. Review it to turn the address on again."
+          : "The way you chose needs a step from you before it can turn on again.",
         action: REVIEW_AND_TURN_ON,
         newAddress: null,
         oldAddress: null,
@@ -107,4 +112,14 @@ export function stayOnRowWords(status: StayOnState | null | undefined, options: 
 export function stayOnOf(data: unknown): StayOnState | null {
   const value = (data as { stayOn?: unknown } | null)?.stayOn;
   return value && typeof value === "object" && typeof (value as { state?: unknown }).state === "string" ? (value as StayOnState) : null;
+}
+
+/**
+ * The status every place shows, from one /state answer. The server says when it is checking an address left on;
+ * this adds no guess of its own. While what may be reachable is unknown, it never says Off since.
+ */
+export function stayOnForDisplay(data: unknown): StayOnState | null {
+  const status = stayOnOf(data);
+  if ((data as { exposure?: unknown } | null)?.exposure === "unknown" && status?.state === "off-since") return { routeId: null, state: "cleanup-unconfirmed" };
+  return status;
 }

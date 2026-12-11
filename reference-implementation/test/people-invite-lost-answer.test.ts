@@ -52,7 +52,7 @@ before(async () => {
 	const relayUrl = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
 	consoleHarness = await startConsoleHarness({ asUrl: relayUrl, rsUrl: world.rsUrl });
 	const check = await fetch(new URL("/owner/people/first-invite", world.asUrl), {
-		body: JSON.stringify({ signInName: "ada" }),
+		body: JSON.stringify({ name: "Ada", signInName: "ada" }),
 		headers: { Accept: "application/json", "Content-Type": "application/json", Cookie: world.people.A.sessionCookie },
 		method: "POST",
 	});

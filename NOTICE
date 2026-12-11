@@ -11,21 +11,12 @@ PDP-Connect project strictly to identify the products and companies a
 connector integrates with; their use implies no sponsorship, affiliation, or
 endorsement by the mark holder.
 
-Two sources of icon are in play:
+The Console uses icons declared by the installed connector manifests and
+can also use its bundled snapshot of manifest-declared SVGs. See
+[provenance](apps/console/public/connector-icons/PROVENANCE.md) and the
+[bundled icon notice](apps/console/public/connector-icons/NOTICE).
 
-- Icons bundled with `@pdpp/polyfill-connectors`' shipped connector
-  manifests (`manifests/icons/*.svg`, referenced by each manifest's
-  `brand.icon` field). That package is an external dependency of this repo,
-  not vendored source here.
-- When a connector's manifest declares no bundled icon, the console falls
-  back to a same-name lookup in `simple-icons` (https://simpleicons.org), an
-  offline npm package of ~3,300 brand SVGs. simple-icons' SVG markup is
-  released under CC0 1.0, but per its own LICENSE.md that waiver explicitly
-  does not extend to trademark or patent rights, and the project maintains a
-  brand-owner takedown channel. See
-  https://github.com/simple-icons/simple-icons/blob/master/DISCLAIMER.md.
-
-A connector with no icon from either source renders a deterministic
+A connector with no declared or bundled icon renders a deterministic
 monogram (the connector's initial(s) and a color derived from its name) —
 this is the normal, first-class default, not an error state.
 

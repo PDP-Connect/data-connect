@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { getGrantPackageAccess } from "../server/auth.ts";
 import { startServer } from "../server/index.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
 import { TEST_INTROSPECTION_SERVER_OPTS } from "./helpers/introspection-test-credentials.ts";
@@ -268,16 +269,7 @@ for (const shape of [LOCALHOST_RUN, LOCALHOST_RUN_EXPLICIT_PORT, TAILSCALE_FUNNE
 test("a Temporary address whose proof is accepted is what discovery, the MCP challenge and Connect's address to paste name", async (t) => {
   const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
   const origin = LOCALHOST_RUN.origin;
-  const start = await stubbedStart(t, {
-    route: (base) => ({
-      ...base,
-      handle: { ...base.handle, id: "temporary-address", kind: "session" },
-      hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
-      origin,
-      published: origin,
-      verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
-    }),
-  });
+  const start = await stubbedStart(t, { origin });
   // The desktop app always has an owner password, and Connect reads this address with the owner's
   // session. While a route may carry requests from outside, the server takes no request as the owner's
   // without one, not even from this computer.
@@ -289,11 +281,9 @@ test("a Temporary address whose proof is accepted is what discovery, the MCP cha
       assert.equal(response.status, 200);
       return ((await response.json()) as { mcp_resource: string | null }).mcp_resource;
     };
-    await start.exposeCalled;
     assert.deepEqual(start.service.publishedOrigins(), [], "no proof yet");
     assert.equal(await toPaste(), "http://127.0.0.1:7664/mcp", "until then, Connect is given this computer's address");
     start.answer();
-    assert.equal((await start.recorded()).failureCode, null);
     assert.deepEqual(start.service.publishedOrigins(), [origin], "the service accepted the start's proof");
     assert.equal(await toPaste(), `${origin}/mcp`, "Connect offers the public address to paste");
     for (const url of publishedAddresses(await readDiscoveryThroughConsole(LOCALHOST_RUN.consoleBase, LOCALHOST_RUN.headers))) {
@@ -316,19 +306,8 @@ for (const password of [null, "held route owner password 7731"] as const) {
     const { canonicalConnectorKeyFromManifest } = await import("../server/connector-key.ts");
     const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
     const origin = LOCALHOST_RUN.origin;
-    const start = await stubbedStart(t, {
-      route: (base) => ({
-        ...base,
-        handle: { ...base.handle, id: "temporary-address", kind: "session" },
-        hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
-        origin,
-        published: origin,
-        verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
-      }),
-    });
-    await start.exposeCalled;
+    const start = await stubbedStart(t, { origin });
     start.answer();
-    assert.equal((await start.recorded()).failureCode, null);
     assert.deepEqual(start.service.publishedOrigins(), [origin], "the service accepted the start's proof");
     const spotify = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/spotify.json", import.meta.url), "utf8")) as Record<string, unknown>;
     const manifest = JSON.stringify({ ...spotify, connector_id: canonicalConnectorKeyFromManifest(spotify) });
@@ -573,21 +552,10 @@ test("Connect shows no address and no Available until discovery through the rout
   const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
   const serverAddressPath = "../../apps/console/src/app/(console)/connect/server-address.ts";
   const remoteAccessPath = "../../apps/console/src/app/(console)/connect/remote-access.ts";
-  const routeDisplayPath = "../../apps/console/src/app/(console)/settings/route-display.ts";
   const { classifyServerAddress } = await import(serverAddressPath);
   const { addressReach } = await import(remoteAccessPath);
-  const { givenToAppsFromInternet } = await import(routeDisplayPath);
   const origin = LOCALHOST_RUN.origin;
-  const start = await stubbedStart(t, {
-    route: (base) => ({
-      ...base,
-      handle: { ...base.handle, id: "temporary-address", kind: "session" },
-      hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
-      origin,
-      published: origin,
-      verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
-    }),
-  });
+  const start = await stubbedStart(t, { origin });
   // The desktop app always has an owner password, and Connect reads its address with the owner's session.
   const password = "connect address owner password 6604";
   await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async ({ asUrl }) => {
@@ -601,14 +569,12 @@ test("Connect shows no address and no Available until discovery through the rout
       const response = await fetch(`${asUrl}/_ref/server-address`, { headers: { Accept: "application/json", Cookie: session } });
       assert.equal(response.status, 200);
       const connect = classifyServerAddress(await response.json() as { mcp_resource: string | null }).kind;
-      const available = start.service.state().routes.some(route =>
-        givenToAppsFromInternet({ verification: route.verification, presentation: start.service.presentation(route) }));
+      const snapshot = start.service.snapshot();
+      const available = snapshot?.status === "on" && snapshot.address?.reach === "internet";
       return { available, connect, discovery };
     };
-    await start.exposeCalled;
     assert.deepEqual(await shown(), { available: false, connect: "this-computer", discovery: "refused" }, "before the proof");
     start.answer();
-    assert.equal((await start.recorded()).failureCode, null);
     assert.deepEqual(await shown(), { available: true, connect: "public", discovery: "the route" }, "once the proof is accepted");
   }, { ownerAuthPassword: password });
 });
@@ -619,96 +585,249 @@ test("Connect shows no address and no Available until discovery through the rout
 // to authorization, and on to the approval page. Every step stays on the published address, and the
 // approval page has the request to show. In walk 3 the authorization endpoint itself was
 // http://127.0.0.1:7664/oauth/authorize; the approval page link was this computer's address too.
-test("on a fresh install, ChatGPT's sign-in link through a Temporary address lands on the approval page there", async (t) => {
-  const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
+async function signInToApprovalPage(shape: RelayShape, password: string) {
   const { pkceChallenge } = (await import("./hosted-mcp-oauth.fixture.ts")) as typeof import("./hosted-mcp-oauth.fixture.ts");
   const oauthRoute = "../../apps/console/src/app/oauth/[...path]/route.ts";
   const ownerRoute = "../../apps/console/src/app/owner/[...path]/route.ts";
   const { GET: oauthGet, POST: oauthPost } = await import(oauthRoute);
   const { GET: ownerGet, POST: ownerPost } = await import(ownerRoute);
-  const origin = LOCALHOST_RUN.origin;
-  const password = "fresh-install-owner-password";
-  const start = await stubbedStart(t, {
-    route: (base) => ({
-      ...base,
-      handle: { ...base.handle, id: "temporary-address", kind: "session" },
-      hostConfiguration: { ...base.hostConfiguration, origin: { known: true, value: origin } },
-      origin,
-      published: origin,
-      verification: { ...base.verification, subject: { ...base.verification.subject!, origin }, vantage: "public" },
+  const origin = shape.origin;
+  // What the browser asks for, through the relay: the published host, as the console sees it.
+  const viaRoute = (url: string) => {
+    const published = new URL(url, origin);
+    assert.equal(published.origin, origin, `${url} is on the published address`);
+    return `${shape.consoleBase}${published.pathname}${published.search}`;
+  };
+  // The catch-all route's params: the path after its /oauth or /owner prefix.
+  const route = (url: string) => ({ params: Promise.resolve({ path: new URL(url).pathname.split("/").filter(Boolean).slice(1) }) });
+  const [, , authorizationServer] = await readDiscoveryThroughConsole(shape.consoleBase, shape.headers);
+  const asDoc = JSON.parse(authorizationServer?.body ?? "{}") as Record<string, string>;
+  assert.equal(asDoc.issuer, origin);
+
+  const registrationUrl = viaRoute(asDoc.registration_endpoint ?? "");
+  const registered = await oauthPost(new Request(registrationUrl, {
+    body: JSON.stringify({
+      application_type: "web", client_name: "ChatGPT", grant_types: ["authorization_code"],
+      redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"], response_types: ["code"],
+      token_endpoint_auth_method: "none",
     }),
-  });
-  await start.exposeCalled;
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  }), route(registrationUrl));
+  assert.equal(registered.status, 201, await registered.clone().text());
+  const clientId = ((await registered.json()) as { client_id: string }).client_id;
+
+  const authorize = new URL(viaRoute(asDoc.authorization_endpoint ?? ""));
+  authorize.search = new URLSearchParams({
+    client_id: clientId, code_challenge: pkceChallenge("fresh-install-verifier-long-enough-for-pkce-s256"),
+    code_challenge_method: "S256", redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+    resource: `${origin}/mcp`, response_type: "code", state: "walk-3",
+  }).toString();
+  const browser = { accept: "text/html" };
+  const toSignIn = await oauthGet(new Request(authorize, { headers: browser, redirect: "manual" }), route(authorize.href));
+  assert.equal(toSignIn.status, 302, await toSignIn.clone().text());
+  const signInUrl = viaRoute(toSignIn.headers.get("location") ?? "");
+  assert.equal(new URL(signInUrl).pathname, "/owner/login");
+  const signInPage = await ownerGet(new Request(signInUrl, { headers: browser }), route(signInUrl));
+  assert.equal(signInPage.status, 200, "the sign-in page opens on the published address");
+
+  const signedIn = await ownerPost(new Request(signInUrl, {
+    body: JSON.stringify({ password, return_to: new URL(signInUrl).searchParams.get("return_to") }),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+    redirect: "manual",
+  }), route(signInUrl));
+  assert.equal(signedIn.status, 302, await signedIn.clone().text());
+  const session = signedIn.headers.getSetCookie().find((cookie: string) => cookie.startsWith("pdpp_owner_session="))?.split(";")[0];
+  assert.ok(session, "signing in through the published address gives a session");
+  const backToAuthorize = new URL(viaRoute(signedIn.headers.get("location") ?? ""));
+  assert.equal(backToAuthorize.pathname, "/oauth/authorize");
+
+  const toApproval = await oauthGet(
+    new Request(backToAuthorize, { headers: { ...browser, cookie: session }, redirect: "manual" }),
+    route(backToAuthorize.href)
+  );
+  assert.equal(toApproval.status, 302, await toApproval.clone().text());
+  const approvalUrl = new URL(viaRoute(toApproval.headers.get("location") ?? ""));
+  assert.equal(approvalUrl.pathname, "/consent", "the browser lands on the approval page");
+  const challenge = approvalUrl.searchParams.get("challenge") ?? "";
+  assert.match(challenge, /^cc_/);
+  // What the approval page loads for its request (app/consent/page.tsx), read through the same address.
+  const challengeUrl = viaRoute(`/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}`);
+  const shown = await oauthGet(
+    new Request(challengeUrl, { headers: { accept: "application/json", cookie: session } }),
+    route(challengeUrl)
+  );
+  return { challenge, clientId, issuer: asDoc.issuer as string, session, shown };
+}
+
+test("on a fresh install, ChatGPT's sign-in link through a Temporary address lands on the approval page there", async (t) => {
+  const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
+  const password = "fresh-install-owner-password";
+  const start = await stubbedStart(t, { origin: LOCALHOST_RUN.origin });
   start.answer();
-  assert.equal((await start.recorded()).failureCode, null);
   await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async () => {
-    // What the browser asks for, through the relay: the published host, as the console sees it.
-    const viaRoute = (url: string) => {
-      const published = new URL(url, origin);
-      assert.equal(published.origin, origin, `${url} is on the published address`);
-      return `${LOCALHOST_RUN.consoleBase}${published.pathname}${published.search}`;
-    };
-    // The catch-all route's params: the path after its /oauth or /owner prefix.
-    const route = (url: string) => ({ params: Promise.resolve({ path: new URL(url).pathname.split("/").filter(Boolean).slice(1) }) });
-    const [, , authorizationServer] = await readDiscoveryThroughConsole(LOCALHOST_RUN.consoleBase, LOCALHOST_RUN.headers);
-    const asDoc = JSON.parse(authorizationServer?.body ?? "{}") as Record<string, string>;
-    assert.equal(asDoc.issuer, origin);
-
-    const registrationUrl = viaRoute(asDoc.registration_endpoint ?? "");
-    const registered = await oauthPost(new Request(registrationUrl, {
-      body: JSON.stringify({
-        application_type: "web", client_name: "ChatGPT", grant_types: ["authorization_code"],
-        redirect_uris: ["https://chatgpt.com/connector_platform_oauth_redirect"], response_types: ["code"],
-        token_endpoint_auth_method: "none",
-      }),
-      headers: { "content-type": "application/json" },
-      method: "POST",
-    }), route(registrationUrl));
-    assert.equal(registered.status, 201, await registered.clone().text());
-    const clientId = ((await registered.json()) as { client_id: string }).client_id;
-
-    const authorize = new URL(viaRoute(asDoc.authorization_endpoint ?? ""));
-    authorize.search = new URLSearchParams({
-      client_id: clientId, code_challenge: pkceChallenge("fresh-install-verifier-long-enough-for-pkce-s256"),
-      code_challenge_method: "S256", redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
-      resource: `${origin}/mcp`, response_type: "code", state: "walk-3",
-    }).toString();
-    const browser = { accept: "text/html" };
-    const toSignIn = await oauthGet(new Request(authorize, { headers: browser, redirect: "manual" }), route(authorize.href));
-    assert.equal(toSignIn.status, 302, await toSignIn.clone().text());
-    const signInUrl = viaRoute(toSignIn.headers.get("location") ?? "");
-    assert.equal(new URL(signInUrl).pathname, "/owner/login");
-    const signInPage = await ownerGet(new Request(signInUrl, { headers: browser }), route(signInUrl));
-    assert.equal(signInPage.status, 200, "the sign-in page opens on the published address");
-
-    const signedIn = await ownerPost(new Request(signInUrl, {
-      body: JSON.stringify({ password, return_to: new URL(signInUrl).searchParams.get("return_to") }),
-      headers: { "content-type": "application/json" },
-      method: "POST",
-      redirect: "manual",
-    }), route(signInUrl));
-    assert.equal(signedIn.status, 302, await signedIn.clone().text());
-    const session = signedIn.headers.getSetCookie().find((cookie: string) => cookie.startsWith("pdpp_owner_session="))?.split(";")[0];
-    assert.ok(session, "signing in through the published address gives a session");
-    const backToAuthorize = new URL(viaRoute(signedIn.headers.get("location") ?? ""));
-    assert.equal(backToAuthorize.pathname, "/oauth/authorize");
-
-    const toApproval = await oauthGet(
-      new Request(backToAuthorize, { headers: { ...browser, cookie: session }, redirect: "manual" }),
-      route(backToAuthorize.href)
-    );
-    assert.equal(toApproval.status, 302, await toApproval.clone().text());
-    const approvalUrl = new URL(viaRoute(toApproval.headers.get("location") ?? ""));
-    assert.equal(approvalUrl.pathname, "/consent", "the browser lands on the approval page");
-    const challenge = approvalUrl.searchParams.get("challenge") ?? "";
-    assert.match(challenge, /^cc_/);
-    // What the approval page loads for its request (app/consent/page.tsx), read through the same address.
-    const challengeUrl = viaRoute(`/oauth/authorize/consent-challenges/${encodeURIComponent(challenge)}`);
-    const shown = await oauthGet(
-      new Request(challengeUrl, { headers: { accept: "application/json", cookie: session } }),
-      route(challengeUrl)
-    );
+    const { shown } = await signInToApprovalPage(LOCALHOST_RUN, password);
     assert.equal(shown.status, 200, await shown.clone().text());
     assert.equal(((await shown.json()) as { client: { name: string } }).client.name, "ChatGPT");
   }, { ownerAuthPassword: password });
 });
+
+// The last step of that sign-in: the person presses Allow or Reject on the approval page. The page's
+// server action calls the server through `referenceFetch`, with the headers `forwardingHeadersFor`
+// makes from the request the console is serving (the published host, no X-Forwarded-Proto: the relay
+// sent none). The redirect back to ChatGPT must carry the issuer ChatGPT read from discovery
+// (RFC 9207), which discovery says it will: authorization_response_iss_parameter_supported.
+for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
+  for (const decision of ["accept", "reject"] as const) {
+    test(`on a fresh install through ${shape.name}, pressing ${decision === "accept" ? "Allow" : "Reject"} sends ChatGPT back with the issuer it discovered`, async (t) => {
+      const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
+      const { introspectAccessToken, pickerConsentAcceptBody, seedDefaultHostedInstance } =
+        (await import("./hosted-mcp-oauth.fixture.ts")) as typeof import("./hosted-mcp-oauth.fixture.ts");
+      const { canonicalConnectorKeyFromManifest } = await import("../server/connector-key.ts");
+      const forwarding = "../../apps/console/src/lib/forward-incoming-request.ts";
+      const { forwardingHeadersFor } = await import(forwarding);
+      const password = "fresh-install-owner-password";
+      const start = await stubbedStart(t, { origin: shape.origin });
+      start.answer();
+      await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async ({ asUrl }) => {
+        // One source for the person to allow. While a route is held the server takes an owner write only with the owner's session.
+        const spotify = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/spotify.json", import.meta.url), "utf8")) as Record<string, unknown>;
+        const manifest = { ...spotify, connector_id: canonicalConnectorKeyFromManifest(spotify) };
+        const registered = await fetch(`${asUrl}/connectors`, {
+          body: JSON.stringify(manifest),
+          headers: { "Content-Type": "application/json", Cookie: await ownerSession(asUrl, password) },
+          method: "POST",
+        });
+        assert.equal(registered.status, 201, await registered.clone().text());
+        await seedDefaultHostedInstance(manifest as unknown as Parameters<typeof seedDefaultHostedInstance>[0]);
+        const { challenge, clientId, issuer, session, shown } = await signInToApprovalPage(shape, password);
+        assert.equal(shown.status, 200, await shown.clone().text());
+        const model = (await shown.json()) as Parameters<typeof pickerConsentAcceptBody>[0]["model"];
+        // The request the console's server action is serving: the browser's, at the published host.
+        const incoming = new Headers({ ...shape.headers, host: new URL(shape.origin).host, origin: shape.origin });
+        const source = model.sources[0];
+        assert.ok(source?.streams[0], "the approval page offers a source to allow");
+        const body = decision === "accept"
+          ? pickerConsentAcceptBody({ model, clientId, chosen: [{ source, streams: [source.streams[0]] }] })
+          : {};
+        const response = await fetch(`${asUrl}/oauth/authorize/consent-challenges/${challenge}/${decision}`, {
+          body: JSON.stringify(body),
+          headers: {
+            accept: "application/json", "content-type": "application/json", cookie: session,
+            ...Object.fromEntries(forwardingHeadersFor(incoming, "GET")),
+          },
+          method: "POST",
+        });
+        assert.equal(response.status, 200, await response.clone().text());
+        const callback = new URL(((await response.json()) as { redirect_url: string }).redirect_url);
+        assert.equal(callback.origin, "https://chatgpt.com");
+        assert.equal(callback.searchParams.get("state"), "walk-3");
+        assert.equal(callback.searchParams.get(decision === "accept" ? "code" : "error") !== null, true);
+        assert.equal(callback.searchParams.get("iss"), issuer, "RFC 9207 iss matches the discovered issuer");
+        if (decision === "accept") {
+          // The console answered from loopback, but the request ChatGPT made named this computer's own MCP address:
+          // the grant is the filter-capable one (0.2.0), which is decided from what /authorize saw.
+          const exchanged = await fetch(`${asUrl}/oauth/token`, {
+            body: new URLSearchParams({
+              client_id: clientId, code: callback.searchParams.get("code") ?? "",
+              code_verifier: "fresh-install-verifier-long-enough-for-pkce-s256", grant_type: "authorization_code",
+              redirect_uri: "https://chatgpt.com/connector_platform_oauth_redirect",
+            }).toString(),
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            method: "POST",
+          });
+          assert.equal(exchanged.status, 200, await exchanged.clone().text());
+          const packageId = ((await exchanged.json()) as { grant_package_id: string }).grant_package_id;
+          const pkg = (await getGrantPackageAccess(packageId)) as { members: Array<{ token: string }> } | null;
+          assert.ok(pkg?.members[0], "the approval made a grant");
+          const info = await introspectAccessToken(asUrl, pkg.members[0].token);
+          assert.equal((info.pdpp as Record<string, unknown> | undefined)?.grant_version, "0.2.0");
+        }
+      }, { ownerAuthPassword: password });
+    });
+  }
+}
+
+// The other way to a pending approval: an app (the Apps page, or an app that sends the grant it wants)
+// starts the sign-in with the data it asks for, the person approves it later on the approval page, and
+// the page's server action presses the button from loopback. The redirect back to the app still names
+// the address the app asked on.
+for (const shape of [LOCALHOST_RUN, TAILSCALE_FUNNEL]) {
+  test(`an approval waiting through ${shape.name} sends the app back with the issuer it discovered when it is answered from loopback`, async (t) => {
+    const { stubbedStart } = await import("./helpers/reachability-stubbed-start.ts");
+    const { pkceChallenge, seedDefaultHostedInstance } =
+      (await import("./hosted-mcp-oauth.fixture.ts")) as typeof import("./hosted-mcp-oauth.fixture.ts");
+    const { canonicalConnectorKeyFromManifest } = await import("../server/connector-key.ts");
+    const forwarding = "../../apps/console/src/lib/forward-incoming-request.ts";
+    const { forwardingHeadersFor } = await import(forwarding);
+    const password = "fresh-install-owner-password";
+    const start = await stubbedStart(t, { origin: shape.origin });
+    start.answer();
+    await withRemoteAccessDesktop(() => start.service.publishedOrigins(), async ({ asUrl }) => {
+      const session = await ownerSession(asUrl, password);
+      const spotify = JSON.parse(readFileSync(new URL("../fixtures/seed-manifests/spotify.json", import.meta.url), "utf8")) as Record<string, unknown>;
+      const manifest = { ...spotify, connector_id: canonicalConnectorKeyFromManifest(spotify) };
+      const registered = await fetch(`${asUrl}/connectors`, {
+        body: JSON.stringify(manifest),
+        headers: { "Content-Type": "application/json", Cookie: session },
+        method: "POST",
+      });
+      assert.equal(registered.status, 201, await registered.clone().text());
+      await seedDefaultHostedInstance(manifest as unknown as Parameters<typeof seedDefaultHostedInstance>[0]);
+      const client = await fetch(`${asUrl}/oauth/register`, {
+        body: JSON.stringify({
+          application_type: "web", client_name: "Apps", grant_types: ["authorization_code"],
+          redirect_uris: ["https://app.example/callback"], response_types: ["code"], token_endpoint_auth_method: "none",
+        }),
+        headers: { "content-type": "application/json", cookie: session },
+        method: "POST",
+      });
+      assert.equal(client.status, 201, await client.clone().text());
+      const clientId = ((await client.json()) as { client_id: string }).client_id;
+
+      // The app's request, as the relay delivers it: the published host and scheme.
+      const published = { "x-forwarded-host": new URL(shape.origin).host, "x-forwarded-proto": new URL(shape.origin).protocol.slice(0, -1) };
+      const authorize = new URL(`${asUrl}/oauth/authorize`);
+      authorize.search = new URLSearchParams({
+        authorization_details: JSON.stringify([{
+          access_mode: "continuous",
+          purpose_code: "https://pdpp.dev/purpose/personal_ai_assistant",
+          purpose_description: "Use my data in an app.",
+          source: { id: `https://registry.pdpp.dev/connectors/${encodeURIComponent(String(manifest.connector_id))}`, kind: "connector" },
+          streams: [{ name: "*" }],
+          type: "https://pdpp.dev/data-access",
+        }]),
+        client_id: clientId, code_challenge: pkceChallenge("pending-approval-verifier-long-enough-for-pkce-s256"),
+        code_challenge_method: "S256", redirect_uri: "https://app.example/callback", response_type: "code", state: "apps-1",
+      }).toString();
+      const started = await fetch(authorize, { headers: { ...published, cookie: session }, redirect: "manual" });
+      assert.equal(started.status, 302, await started.clone().text());
+      const requestUri = new URL(started.headers.get("location") ?? "", shape.origin).searchParams.get("request_uri");
+      assert.ok(requestUri, "the request waits for the person's answer");
+
+      // The person presses Allow: the page's server action sends the request from loopback with only the host.
+      const incoming = new Headers({ ...shape.headers, host: new URL(shape.origin).host, origin: shape.origin });
+      const answerHeaders = { cookie: session, ...Object.fromEntries(forwardingHeadersFor(incoming, "GET")) };
+      const review = await fetch(`${asUrl}/consent/review`, {
+        body: JSON.stringify({ request_uri: requestUri, subject_id: "owner_local" }),
+        headers: { ...answerHeaders, accept: "application/json", "content-type": "application/json" },
+        method: "POST",
+      });
+      assert.equal(review.status, 200, await review.clone().text());
+      const revision = ((await review.json()) as { approval_review_revision: string }).approval_review_revision;
+      const approve = await fetch(`${asUrl}/consent/approve`, {
+        body: JSON.stringify({ approval_review_revision: revision, confirm_reviewed_decision: true, request_uri: requestUri }),
+        headers: { ...answerHeaders, accept: "application/json", "content-type": "application/json" },
+        method: "POST",
+        redirect: "manual",
+      });
+      assert.equal(approve.status, 302, await approve.clone().text());
+      const callback = new URL(approve.headers.get("location") ?? "");
+      assert.equal(callback.origin, "https://app.example");
+      assert.equal(callback.searchParams.get("state"), "apps-1");
+      assert.ok(callback.searchParams.get("code"), "a success redirect carries the code");
+      assert.equal(callback.searchParams.get("iss"), shape.origin, "RFC 9207 iss names the address the app asked on");
+    }, { ownerAuthPassword: password });
+  });
+}

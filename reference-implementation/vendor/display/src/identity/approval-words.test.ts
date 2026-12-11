@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { APPROVAL_SECTION_ORDER, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalSections, approvalSelectionLimits, approvalSentenceName, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
+import { APPROVAL_FOOT_ORDER, APPROVAL_SECTION_ORDER, approvalFoot, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalSections, approvalSelectionLimits, approvalSentenceName, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
 
 test("approval section order is identity, duration, after, read, independent of insertion order", () => {
   assert.deepEqual(APPROVAL_SECTION_ORDER, ["identity", "duration", "after", "read"]);
@@ -29,7 +29,7 @@ test("the headline names the app only when the app gave a name, and the sources 
 test("a request that was not checked says only what the app says it is, and that it cannot tell where you go", () => {
   const unchecked = approvalIdentity({ name: "Concert Finder", checked: false, returnHost: "evil.example", verifiedHost: "evil.example" });
   assert.equal(unchecked.title, "Says it is Concert Finder.");
-  assert.equal(unchecked.address, "DataConnect can't tell where you go after you approve.");
+  assert.equal(unchecked.address, "DataConnect can’t tell where you go after you approve.");
   assert.equal(unchecked.warning, unverifiedAppWarning);
   assert.ok(!unchecked.summary.includes("evil.example"));
   assert.equal(approvalIdentity({ name: null, checked: false }).title, "An app that gave no name.");
@@ -61,4 +61,18 @@ test("a sentence names an app only when the headline would, and otherwise says t
   assert.equal(approvalSentenceName(approvalHeadlineName({ name: "Concert Finder" })), "This app");
   assert.equal(approvalSentenceName(approvalHeadlineName({ name: "Concert Finder" }), "middle"), "this app");
   assert.equal(approvalSentenceName(unknownAppName), "This app");
+});
+
+test("the foot is technical details, summary line, tick, reason, actions; the bar starts at the summary line", () => {
+  assert.deepEqual(APPROVAL_FOOT_ORDER, ["technical", "summary", "confirmation", "reason", "actions"]);
+  assert.deepEqual(
+    approvalFoot({ actions: "e", confirmation: "c", reason: "d", summary: "b", technical: "a" }),
+    { bar: ["b", "c", "d", "e"], page: ["a"] },
+  );
+});
+
+test("the headline names a data source only when there is one; two of the same service are counted", () => {
+  assert.equal(approvalHeadline(null, ["Steam"]), "An app wants to read Steam");
+  assert.equal(approvalHeadline(null, ["Steam", "Steam"]), "An app wants to read data from 2 data sources");
+  assert.equal(approvalHeadline("Scene Assistant", ["Steam", "Amazon", "YNAB"]), "Scene Assistant wants to read data from 3 data sources");
 });

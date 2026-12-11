@@ -13,13 +13,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PersonDateProvider } from "../history/person-date-context.tsx";
 import { remoteAccessRowNeedsAttention, remoteAccessWords } from "./remote-access-summary.ts";
 import { StayOnNotice, StayOnNoticeView } from "./stay-on-notice.tsx";
-import { type StayOnState, stayOnOf, stayOnWords } from "./stay-on-status.ts";
+import { type StayOnState, stayOnForDisplay, stayOnOf, stayOnWords } from "./stay-on-status.ts";
 
 const NOON_UTC = Date.parse("2026-12-08T12:00:00.000Z");
 const utc = { language: "en-US", zone: 0, now: NOON_UTC };
 
 /** The /state answer the server gives, with nothing else on. */
-const answer = (stayOn: StayOnState) => ({ routes: [], reasons: {}, stayOn });
+const answer = (stayOn: StayOnState) => ({ route: null, stayOn });
 const view = (stayOn: StayOnState, settings = { language: "en-US", zone: 0 }, showAction = true) =>
   renderToStaticMarkup(
     <PersonDateProvider settings={settings}>
@@ -53,13 +53,38 @@ test("a stopped address reads Off since <time> and the old address, with no Copy
     assert.doesNotMatch(html, /Copy|rr-g-copy|<code/u, `${surface}: no Copy control for the old address`);
   }
   assert.equal(view(status).match(/<a /gu)?.length, 1, "one button");
-  assert.doesNotMatch(view(status, undefined, false), /<a /u, "the card's own Turn on is its one button");
+  assert.doesNotMatch(view(status, undefined, false), /<a /u, "the card’s own Turn on is its one button");
   // The Settings row: the same status, shortest form.
   assert.match(remoteAccessWords(answer(status), Date.now(), { language: "en-US", zone: 0 }), /^Off since [^.]+$/u);
   assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: answer(status) }), true);
 });
 
-test("Off since names the time in the person's own zone and the day when it was not today", () => {
+test("while what may be reachable is unknown, no surface says Off since", () => {
+  const status: StayOnState = { state: "off-since", since: new Date().toISOString(), cause: "address_stopped", oldAddress: "https://old-name.example", routeId: null };
+  const route = { status: "off", intent: "on", exposure: "unknown" };
+  const unknown = { route, exposure: "unknown", stayOn: status };
+  const shown = stayOnForDisplay(unknown);
+  assert.equal(shown?.state, "cleanup-unconfirmed");
+  const words = stayOnWords(shown, utc);
+  assert.notEqual(words?.headline, "Off");
+  assert.match(words?.sentence ?? "", /may still work/u);
+  // Home and Connect (StayOnNotice) and the Settings card read the same display status.
+  const html = renderToStaticMarkup(
+    <PersonDateProvider settings={{ language: "en-US", zone: 0 }}>
+      <StayOnNoticeView status={shown} />
+    </PersonDateProvider>
+  );
+  assert.doesNotMatch(html, /Off since|Remote access is off/u);
+  assert.match(html, /may still work/u);
+  // The Settings row and its warning mark.
+  const row = remoteAccessWords(unknown as never, Date.now(), { language: "en-US", zone: 0 });
+  assert.doesNotMatch(row, /^Off/u);
+  assert.equal(remoteAccessRowNeedsAttention({ ok: true, data: unknown }), true);
+  // Once nothing may be reachable, Off since is said again.
+  assert.equal(stayOnForDisplay({ ...unknown, exposure: "none" })?.state, "off-since");
+});
+
+test("Off since names the time in the person’s own zone and the day when it was not today", () => {
   const status: StayOnState = { state: "off-since", since: "2026-12-08T23:30:00.000Z", cause: "address_stopped", oldAddress: null, routeId: "r1" };
   // 23:30 UTC is already the 9th at 00:30 one hour east: the day is named.
   const east = stayOnWords(status, { language: "en-US", zone: 60, now: Date.parse("2026-12-09T08:00:00.000Z") });
@@ -67,7 +92,7 @@ test("Off since names the time in the person's own zone and the day when it was 
   assert.match(east?.sentence ?? "", /^Off since 12:30\sAM\./u);
   assert.match(west?.sentence ?? "", /^Off since 6:30\sPM\./u);
   const yesterday = stayOnWords(status, { language: "en-US", zone: 0, now: Date.parse("2026-12-10T09:00:00.000Z") });
-  assert.match(yesterday?.sentence ?? "", /^Off since Dec 8, 11:30\sPM\./u);
+  assert.match(yesterday?.sentence ?? "", /^Off since Dec\s8, 11:30\sPM\./u);
 });
 
 test("an unknown cause reads the plain fallback, never a code", () => {
@@ -87,7 +112,7 @@ test("coming back reads Turning on again… on every surface, with no button", (
 test("on at a new address gives the new address to copy; on at the same address says nothing more", () => {
   const moved: StayOnState = { state: "on", address: "https://new.example", changedFrom: "https://old.example", routeId: "r1" };
   const html = view(moved);
-  assert.match(html, /Apps that use the old address can&#x27;t reach this server\. Give them the new one:/u);
+  assert.match(html, /Apps that use the old address can’t reach this server\. Give them the new one:/u);
   assert.match(html, /https:\/\/new\.example/u);
   assert.equal(view({ state: "on", address: "https://same.example", changedFrom: null, routeId: "r1" }), "");
 });
@@ -100,13 +125,13 @@ test("a changed approval asks the owner to review it, with one button", () => {
   assert.equal(html.match(/<a /gu)?.length, 1);
 });
 
-test("off with no cause shows nothing beyond the page's own Off", () => {
+test("off with no cause shows nothing beyond the page’s own Off", () => {
   assert.equal(view({ state: "off", routeId: null }), "");
   assert.equal(remoteAccessWords(answer({ state: "off", routeId: null })), "Off");
 });
 
 test("a /state answer without stayOn (a host that keeps nothing on) shows nothing", () => {
-  assert.equal(stayOnOf({ routes: [] }), null);
+  assert.equal(stayOnOf({ route: null }), null);
   assert.equal(stayOnOf(null), null);
 });
 

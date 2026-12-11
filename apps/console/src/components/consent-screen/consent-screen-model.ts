@@ -84,6 +84,8 @@ export function clientPublishedLinks(
 
 export interface ConsentScreenModel {
   readonly accessMode: { readonly supported: readonly string[]; readonly value: string };
+  /** Whose approval this is. Present only where several people share the install. */
+  readonly approver?: { readonly name: string };
   readonly challenge: string;
   readonly client: {
     /** The origin the client PROVED it controls, or null when it proved none. */
@@ -158,6 +160,8 @@ export interface ConsentSelectedSource {
  */
 export interface ConsentDecision {
   readonly accessMode: string;
+  /** True only while the person's own tick on "This is what I want to share." is set. Nothing else makes it true. */
+  readonly confirmed: boolean;
   /** A grant-expiry option id (`90d` / `1y` / `never`), or an ISO date the owner picked. */
   readonly grantExpiry: string;
   /** The person's named zone the picked day ends in; absent when no day was picked or the zone is not known (UTC). */
