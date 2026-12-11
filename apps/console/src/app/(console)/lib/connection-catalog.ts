@@ -423,14 +423,19 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
+  // A package that is not installed yet declares its credential kind with no
+  // fields yet; the declared kind alone still names how it connects.
+  const declaredKind = cleanManifestText(manifest.setup?.credential_capture?.kind)
+    ?? cleanManifestText(manifest.setup?.credential_capture?.credential_kind);
   return {
     description: uploadSetup?.description ?? credentialSetup?.description ?? null,
     helpText: uploadSetup?.helpText ?? null,
     helpUrl: uploadSetup?.helpUrl ?? null,
     requiresCredentialStorage: credentialSetup?.required === true,
     singlePastedKey: credentialSetup !== null && isSinglePastedKey(credentialSetup),
-    declaresKey: credentialSetup !== null && declaresKey(credentialSetup.kind),
-    credentialKind: credentialSetup?.kind ?? null,
+    declaresKey: credentialSetup !== null ? declaresKey(credentialSetup.kind)
+      : declaredKind !== null && declaresKey(declaredKind),
+    credentialKind: credentialSetup?.kind ?? declaredKind,
   };
 }
 
