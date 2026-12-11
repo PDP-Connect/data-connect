@@ -3769,9 +3769,9 @@ export async function renderHostedMcpSourceSelection(
             ? `<div class="hosted-ui-service-head" data-hosted-mcp-service-head data-service="${ui.escapeHtml(row.connectorId)}">${renderConsentSourceMark(row.icon?.svg)}<span><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span><span class="pdpp-caption">${ui.escapeHtml(approvalSourceCount(serviceAccounts))}</span></div>`
             : "";
           const offered = Array.isArray(row.streams) ? row.streams.length : 0;
-          const availableTypes = offered === 1 ? "1 data type available" : `${offered} data types available`;
+          const typeCount = countOfWords(0, offered, approvalTypeCountWords.forms, "en-US", approvalTypeCountWords.tail);
           const countBlock = offered > 0
-            ? `<span class="hosted-ui-option-meta" id="${summaryId}" data-hosted-mcp-type-count><bdi>${ui.escapeHtml(availableTypes)}</bdi></span>`
+            ? `<span class="hosted-ui-option-meta" id="${summaryId}" data-hosted-mcp-type-count><bdi>${ui.escapeHtml(typeCount)}</bdi></span>`
             : "";
           const sourceKey = ui.escapeHtml(row.sourceKey);
           const sourceDisabled = !Array.isArray(row.streams) || row.streams.length === 0;

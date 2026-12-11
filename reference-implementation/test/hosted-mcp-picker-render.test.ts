@@ -480,8 +480,7 @@ test("picker row meta never repeats a URL-shaped connector id as the technical k
   for (const meta of metas) {
     assert.equal(meta.includes("https"), false, "row meta must not echo a registry URL");
     assert.equal(meta.includes("/connectors/"), false, "row meta must not echo a registry URL path");
-    // server-consent.md item 2: "data types" is replaced by "types of data".
-    assert.match(meta, /\d+ types? of data/, "row meta still summarizes the count of data the owner holds");
+    assert.match(meta, /^0 of \d+ types? of data$/, "row meta counts selected types out of all offered, not held records");
     assert.equal(/\bstreams?\b/.test(meta), false, '"stream" is a protocol noun, not owner-facing copy');
   }
 });
