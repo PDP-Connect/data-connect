@@ -65,7 +65,9 @@ export function BeforeInviteCheck({
   // Every answer replaces the typed names with the ones the server saved, so the page never shows a name the
   // server did not keep, and "Make them mine" sends the names the server last checked.
   const [names, setNames] = useState<Names>({
-    displayName: state.displayName ?? "",
+    // While no name is held, the field starts from the service's name for the admin; leaving it unchanged
+    // keeps it the service's on the server, and typing over it makes it their own.
+    displayName: state.displayName || state.serviceName || "",
     signInName: state.signInName ?? "",
   });
   const [checked, setChecked] = useState<Names>();

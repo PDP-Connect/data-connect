@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { type OidcIdentity, profileFromClaims } from "../server/people-oidc.ts";
-import { applyServiceProfile } from "../server/stores/people-oidc-store.ts";
+import { applyServiceProfile, useOwnServiceName } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -221,6 +221,66 @@ eachBackend("a sign-in's profile lands on nobody once its link has moved or its 
 	assert.deepEqual(await stored("owner-moved"), { name: "Admin", name_source: "default", contact: null });
 });
 
+async function serviceNameOnLink(subject: string) {
+	const [row] = await sqlAll<{ name: string | null }>(
+		`SELECT i.name FROM people p JOIN people_oidc_identities i ON i.person_id = p.person_id WHERE p.subject_id = ?`,
+		[subject],
+	);
+	return row?.name ?? null;
+}
+
+eachBackend("sign-in records the service's name on the link, under a typed name, and a missing claim keeps it", async () => {
+	const person = await createPeopleStore().createPerson({
+		isAdmin: false, name: "Mom", signInName: null, subjectId: "typed-keeps-service", verifier: null,
+	});
+	await link(person.personId, "sub-typed-keeps");
+	await applySignIn(signIn("sub-typed-keeps", { name: "Maya Rivera", email: "maya@example.test" }));
+	assert.equal(await serviceNameOnLink("typed-keeps-service"), "Maya Rivera");
+	assert.deepEqual(await stored("typed-keeps-service"), { name: "Mom", name_source: "typed", contact: "maya@example.test" });
+	await applySignIn(signIn("sub-typed-keeps", {}));
+	assert.equal(await serviceNameOnLink("typed-keeps-service"), "Maya Rivera", "no name claim keeps the last service name");
+});
+
+eachBackend("'Use that name' restores the service's name and the next sign-in with a new one updates it", async () => {
+	const store = createPeopleStore();
+	const person = await store.createPerson({
+		isAdmin: false, name: "Mom", signInName: null, subjectId: "back-to-service", verifier: null,
+	});
+	await link(person.personId, "sub-back");
+	await applySignIn(signIn("sub-back", { name: "Maya Rivera" }));
+	assert.equal((await stored("back-to-service")).name, "Mom", "typed name survives the sign-in");
+	assert.equal(
+		await useOwnServiceName("back-to-service"),
+		"ok",
+	);
+	assert.deepEqual(
+		{ name: (await stored("back-to-service")).name, source: (await stored("back-to-service")).name_source },
+		{ name: "Maya Rivera", source: "provider" },
+	);
+	await applySignIn(signIn("sub-back", { name: "Maya R. Chen" }));
+	assert.equal((await stored("back-to-service")).name, "Maya R. Chen", "the name follows the service again");
+});
+
+eachBackend("going back is refused when the service has given no name", async () => {
+	const store = createPeopleStore();
+	const person = await store.createPerson({
+		isAdmin: false, name: "Mom", signInName: null, subjectId: "no-service-name", verifier: null,
+	});
+	assert.equal(
+		await useOwnServiceName("no-service-name"),
+		"no_service_name",
+		"no link at all",
+	);
+	await link(person.personId, "sub-no-name");
+	await applySignIn(signIn("sub-no-name", {}));
+	assert.equal(
+		await useOwnServiceName("no-service-name"),
+		"no_service_name",
+		"a link whose service never gave a name",
+	);
+	assert.equal((await stored("no-service-name")).name, "Mom");
+});
+
 /**
  * A database as an earlier release left it, started again. The install owner is still called Admin, another
  * person chose "Admin" for themself, and a third has an ordinary name.
@@ -253,6 +313,7 @@ async function assertLegacyNamesUpgrade(options: {
 		{ subject_id: "upgrade-owner", name_source: "default" },
 	], "only the install owner's placeholder is the default name; a person who chose Admin keeps it; a person with no password who signs in through a service has an invitation name");
 	await sqlAll("SELECT contact FROM people_oidc_identities LIMIT 1");
+	await sqlAll("SELECT name FROM people_oidc_identities LIMIT 1");
 	if (options.adopted) {
 		// A name that upgraded to 'typed' survives the first sign-in through a service.
 		const [blake] = await sqlAll<{ person_id: string }>("SELECT person_id FROM people WHERE subject_id = 'upgrade-blake'");
@@ -275,6 +336,7 @@ for (const adopted of [true, false]) {
 				dropColumns: async () => {
 					getDb().exec("ALTER TABLE people DROP COLUMN name_source");
 					getDb().exec("ALTER TABLE people_oidc_identities DROP COLUMN contact");
+					getDb().exec("ALTER TABLE people_oidc_identities DROP COLUMN name");
 				},
 				reopen: async () => {
 					closeDb();
@@ -299,6 +361,7 @@ for (const adopted of [true, false]) {
 					dropColumns: async () => {
 						await sqlAll("ALTER TABLE people DROP COLUMN name_source");
 						await sqlAll("ALTER TABLE people_oidc_identities DROP COLUMN contact");
+						await sqlAll("ALTER TABLE people_oidc_identities DROP COLUMN name");
 					},
 					reopen: async () => {
 						await closePostgresStorage();
