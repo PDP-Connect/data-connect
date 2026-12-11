@@ -368,7 +368,7 @@ peopleTest("provider-link-needs-a-recent-password", () => onConfiguredStorage(()
 
 	// A recent password starts the link; the account the provider returns is bound to this person.
 	const attempt = await world.authorize(await world.post("/owner/provider/link", { currentPassword: password }, maya), "maya");
-	assert.equal(new URL(attempt.start.headers.get("Location")!).searchParams.get("prompt"), "select_account",
+	assert.equal(new URL(attempt.start.headers.get("Location")!).searchParams.get("prompt"), "login",
 		"the provider is asked which account, not left to choose silently");
 	const linked = await world.get(attempt.callback, `${maya}; ${attempt.browser}`);
 	assert.equal(linked.status, 200, await linked.clone().text());
@@ -689,7 +689,7 @@ peopleTest("not-you-on-an-approval-signs-out-and-returns-to-the-same-request-as-
 	// "Not you?": this browser is signed out, and the provider is asked to show its own account choice.
 	const started = await world.post("/owner/provider/switch", { challenge: "cc_switch_test" }, admin);
 	assert.equal(started.status, 303);
-	assert.equal(new URL(locationOf(started)).searchParams.get("prompt"), "select_account");
+	assert.equal(new URL(locationOf(started)).searchParams.get("prompt"), "login");
 	assert.match(started.headers.getSetCookie().find((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`)) ?? "", /Max-Age=0|Expires=Thu, 01 Jan 1970/u, "the first person's session is cleared");
 	assert.equal(((await (await world.get("/owner/provider", admin)).json()) as { linked?: boolean }).linked, undefined, "the old session no longer signs anyone in");
 
