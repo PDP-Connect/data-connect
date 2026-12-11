@@ -28,7 +28,7 @@ import { CONTINUE_SETUP_LABEL, REMOVE_KEEP_LABEL, VIEW_SYNC_LABEL } from "./sour
 import { RETRY_AFTER_FAILURE_LABEL } from "../lib/sync-cause.ts";
 import { SourceRowStatus } from "./source-row-status.tsx";
 import type { DuplicateSourceReview, SourceInstanceView, SourcesRuntimeAdvisory } from "./sources-view-model.ts";
-import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, type SourceListSort } from "./sources-view-model.ts";
+import { buildDuplicateSourceReview, filterSourcesForList, groupSourcesForList, isActiveSourceListRow, orderSourcesForList, reactivateRecordCopy, sourceRowMenuItems, type SourceListSort } from "./sources-view-model.ts";
 import { UpdatesReadySlot } from "./updates-ready.tsx";
 import type { UpdatesReadyModel } from "./updates-ready-model.ts";
 import "./sources-view.css";
@@ -97,9 +97,7 @@ export function SourcesView({
   const setupAttempts = instances.filter((instance) => instance.setupUnfinished && !instance.archived);
   const archived = instances.filter((instance) => instance.archived && !instance.setupUnfinished);
   const disconnected = instances.filter((instance) => instance.revoked && !instance.archived && !instance.setupUnfinished);
-  const listRows = orderSourcesForList(instances.filter((instance) =>
-    !(instance.archived || instance.revoked || instance.setupUnfinished)
-  ));
+  const listRows = orderSourcesForList(instances.filter(isActiveSourceListRow));
   const filteredRows = filterSourcesForList(listRows, query);
   const showFilter = listRows.length > 10 || pagingInPlay;
   // Nothing is connected: the disconnected group is the whole list, so no empty list is drawn above it.
@@ -498,7 +496,7 @@ function ReactivateCeremony({
       <p>This data source will sync again at its next scheduled time. Your {records} kept.{signInNote}</p>
       <div className="rr-s-confirm__actions">
         <Button onClick={onCancel} type="button" tone="outlined">Cancel</Button>
-        <PendingButton type="submit" pendingLabel="Working…">Reactivate</PendingButton>
+        <PendingButton tone="outlined" type="submit" pendingLabel="Working…">Reactivate</PendingButton>
       </div>
     </form>
   );

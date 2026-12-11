@@ -1856,6 +1856,12 @@ export async function listRuns(opts: ListQuery = {}): Promise<ListResponse<RunSu
   )) as ListResponse<RunSummary>;
 }
 
+export async function scheduledOwnerWaitConnections(connectionIds: readonly string[]): Promise<readonly string[]> {
+  if (!connectionIds.length) return [];
+  const result = await refFetch("/_ref/sync-history/scheduled-waits", { connections: connectionIds.join(",") }) as { connection_ids?: unknown };
+  return Array.isArray(result.connection_ids) ? result.connection_ids.filter((value): value is string => typeof value === "string") : [];
+}
+
 export async function getWebPushConfig(): Promise<WebPushConfig> {
   return (await refFetch("/_ref/web-push/config")) as WebPushConfig;
 }

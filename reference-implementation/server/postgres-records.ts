@@ -33,6 +33,7 @@ import {
 import { canonicalConnectorKey } from "./connector-key.ts";
 import { assertConnectorManifestStreamSubsetWithClient } from "./connector-manifest-write-fence.ts";
 import { assertGrantedManifestReadAuthority, assertManifestReadAuthority } from "./manifest-read-authority.ts";
+import { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 import {
   type BulkChunkBudget,
   isPostgresStorageBackend,
@@ -3869,10 +3870,6 @@ async function deletePostgresRecordTailForPair(
   connectorInstanceId: string,
   stream: string
 ): Promise<void> {
-  const semanticScopePrefix = `[${JSON.stringify(stream)},`
-    .replaceAll("\\", "\\\\")
-    .replaceAll("%", "\\%")
-    .replaceAll("_", "\\_");
   await client.query("DELETE FROM record_changes WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -3893,10 +3890,10 @@ async function deletePostgresRecordTailForPair(
     connectorInstanceId,
     stream,
   ]);
-  await client.query("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\'", [
-    connectorInstanceId,
-    `${semanticScopePrefix}%`,
-  ]);
+  await client.query(
+    'DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3',
+    [connectorInstanceId, ...semanticScopeByteBounds(stream)],
+  );
   await client.query("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,

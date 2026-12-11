@@ -103,7 +103,7 @@ test("each existing list control L1–L21 still has a visible destination", asyn
   assert.match(sourcePage, /<ConnectionIdentityLine/);
   assert.match(sourcePage, /technical=\{`\/data-sources\//);
   assert.match(page, /purgeRetryId/);
-  assert.match(page, /SourcesPage error=\{params\.error\} message=\{params\.message\} purgeRetryId=\{params\.purge_retry\}/);
+  assert.match(page, /SourcesPage addAction=\{addSourceAction\(visible\)\} error=\{params\.error\} message=\{params\.message\} purgeRetryId=\{params\.purge_retry\}/);
 });
 
 // DIRECTION.md, “Data sources /sources”: the row action follows the shared table and the menu contains only remaining actions.

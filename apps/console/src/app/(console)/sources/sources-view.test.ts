@@ -547,6 +547,11 @@ test("the quiet first-failure retry is outlined and the required third-failure r
   assert.doesNotMatch(requiredButton, /disabled/);
 });
 
+test("reactivating a disconnected source is a secondary action, not the list's primary", async () => {
+  const source = await readFile(new URL("./sources-view.tsx", import.meta.url), "utf8");
+  assert.match(source, /<PendingButton tone="outlined"[^>]*>Reactivate<\/PendingButton>/);
+});
+
 // The row's "Update" does not run the update: the update lives on the source's own page, so the row opens it.
 test("a row whose stop needs an update links to the source's page instead of acting in place", () => {
   const [base] = seededViews("healthy").instances;

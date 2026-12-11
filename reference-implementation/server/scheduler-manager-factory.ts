@@ -12,7 +12,8 @@
  * startServer-internal reach-back (no import from index.js).
  */
 
-import { getRunTerminalEvent } from "../lib/spine.ts";
+import { emitSpineEvent, getRunTerminalEvent } from "../lib/spine.ts";
+import { SCHEDULED_OWNER_WAIT_EVENT } from "../lib/scheduled-owner-waits.ts";
 import { isHealthRelevant as isAttentionHealthRelevant } from "../runtime/attention.ts";
 import { attentionIdFor } from "../runtime/attention-writer.ts";
 import type { ConnectorEnvironmentPolicy } from "../runtime/connector-child-environment.ts";
@@ -941,6 +942,19 @@ export function createReferenceSchedulerManager({
         const interactionRecord: Interaction = isRecord(interaction) ? interaction : {};
         const connectorDisplayName = buildSchedulerPushText(interactionRecord, interactionRecord).connectorDisplayName;
         const runId = typeof interactionRecord.run_id === "string" ? interactionRecord.run_id : null;
+        const waitConnection = typeof interactionRecord.connector_instance_id === "string" ? interactionRecord.connector_instance_id : null;
+        if (runId && waitConnection) {
+          // Record the fact before notification delivery; never store the prompt or response.
+          try {
+            await emitSpineEvent({
+              event_type: SCHEDULED_OWNER_WAIT_EVENT, run_id: runId,
+              ...(typeof interactionRecord.connector_id === "string" ? { connector_id: interactionRecord.connector_id } : {}),
+              data: { connector_instance_id: waitConnection },
+            });
+          } catch {
+            logger("[PDPP] Could not record a scheduled run's owner wait; recommendation remains unknown");
+          }
+        }
         if (runId) {
           try {
             await fanoutPendingInteractionWebPush({
