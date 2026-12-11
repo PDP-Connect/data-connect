@@ -103,6 +103,9 @@ export function SourcesView({
   const groups = groupSourcesForList(filteredRows, sort);
   const older = groups.needs.filter((instance) => instance.listSync?.olderNeed);
   const recent = groups.needs.filter((instance) => !instance.listSync?.olderNeed);
+  const recentNeeds = sourceNeedsEntries(recent, !!query, rowProps);
+  const olderNeeds = sourceNeedsEntries(older, !!query, rowProps);
+  const hasRecentAction = recentNeeds.some((entry) => "row" in entry ? entry.hasAction : true);
 
   return (
     <>
@@ -127,10 +130,11 @@ export function SourcesView({
         ) : null}
 
 
-        {recent.length > 0 ? <NeedsYou entries={sourceNeedsEntries(recent, !!query, rowProps)} label={sourcesNeedsLabel(pagingInPlay ? null : recent.length)} /> : null}
+        {recent.length > 0 ? <NeedsYou entries={recentNeeds} label={sourcesNeedsLabel(pagingInPlay ? null : recent.length)} /> : null}
         <div id="older-source-needs">
           {older.length > 0 ? <NeedsYou
-            entries={sourceNeedsEntries(older, !!query, rowProps)}
+            allowPrimary={!hasRecentAction}
+            entries={olderNeeds}
             label={recent.length > 0 ? "Waiting more than a week" : sourcesNeedsLabel(pagingInPlay ? null : older.length)}
           /> : null}
         </div>

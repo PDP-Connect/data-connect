@@ -564,7 +564,7 @@ test("a row whose stop needs an update links to the source's page instead of act
 function stoppedInstance(connector_error: unknown, { armed, updateReady, manual_start }: { armed: boolean; updateReady?: boolean; manual_start?: RefConnectorSummary["manual_start"] }) {
   const summary = buildSourcesDemoSummaries("healthy").find((candidate) => candidate.source_kind === "account" || candidate.source_kind === undefined) ?? buildSourcesDemoSummaries("healthy")[0]!;
   const schedule = armed
-    ? { ...(summary.schedule ?? {}), object: "schedule", enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: new Date(NOW.getTime() + 30 * 60_000).toISOString() }
+    ? { ...(summary.schedule ?? {}), object: "schedule", interval_seconds: 3600, enabled: true, effective_mode: "automatic", human_attention_needed: false, ineligibility_reason: null, scheduler_backoff: null, next_due_at: new Date(NOW.getTime() + 30 * 60_000).toISOString() }
     : null;
   const stopped = { ...summary, schedule, manual_start, last_run: { ...summary.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", trigger_kind: "scheduled", connector_error } } as never;
   // The owner reads the list: they may update.
@@ -588,7 +588,7 @@ test("a stop with no hint still lets the list start a sync, so the checks below 
 const SYNC_NOW_MENU = [{ kind: "sync", label: "Sync now" }];
 const SYNC_NOW_LABELS = ["Sync now"];
 
-test("a runtime retry or a not_retriable stop has no row button of its own, and the menu's Sync now follows the server's answer", () => {
+test("stops do not add a row button outside manual sync; all starts still follow the server", () => {
   const runtime = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "retry_by_runtime" } };
   const terminal = { code: "some_new_source_code", retryable: false, recovery_hint: { action: "not_retriable" } };
   for (const armed of [true, false]) for (const manual_start of [undefined, { admitted: true as const }]) {
@@ -596,12 +596,13 @@ test("a runtime retry or a not_retriable stop has no row button of its own, and 
     const retry = manualStarts(stoppedInstance(runtime, { armed, manual_start }));
     assert.match(retry.html, /asked DataConnect to try again later\./, label);
     assert.equal(/try again on its own/.test(retry.html), armed, label);
-    assert.deepEqual(retry.controls, [], `runtime retry has no row button of its own, ${label}`);
+    const expectedRow = armed ? [] : SYNC_NOW_LABELS;
+    assert.deepEqual(retry.controls, expectedRow, `runtime retry follows the group rule, ${label}`);
     assert.deepEqual(retry.menu, SYNC_NOW_LABELS, `the menu keeps Sync now where nothing refuses it, ${label}`);
     const never = manualStarts(stoppedInstance(terminal, { armed, manual_start }));
     assert.match(never.html, /said this sync can’t succeed by trying again\./, label);
     assert.doesNotMatch(never.html, /try again on its own|next check/, label);
-    assert.deepEqual([never.controls, never.menu], [[], SYNC_NOW_LABELS], `not_retriable, ${label}`);
+    assert.deepEqual([never.controls, never.menu], [expectedRow, SYNC_NOW_LABELS], `not_retriable, ${label}`);
   }
   // The server refused: nothing offers a start, whatever the stop suggests.
   for (const armed of [true, false]) for (const error of [runtime, terminal]) {
@@ -661,15 +662,15 @@ test("the list keeps Sync now through a failure back-off and under a paused sche
   assert.equal(ordinary.manualStartWithheld, false);
 });
 
-test("one record count follows the status inside the row's responsive detail group", () => {
+test("one record count follows the status in row details, separate from Last synced", () => {
   const { instances } = seededViews("healthy");
   const source = instances.find((row) => !row.archived && !row.revoked && !row.setupUnfinished);
   assert.ok(source);
   const html = renderSourcesView([{ ...source, recordsLabel: "7,431", totalRecords: 7431 }]);
   assert.equal((html.match(/7,431 records/g) ?? []).length, 1);
-  assert.match(html, /rr-g-row__details[^>]*>[\s\S]*?rr-s-row__status[^>]*>[\s\S]*?rr-g-row__time[^>]*>7,431 records<\/span>/);
+  assert.match(html, /rr-g-row__second[^>]*>[\s\S]*?rr-s-row__status[^>]*>[\s\S]*?rr-s-row__record-count[^>]*>7,431 records<\/span>/);
   assert.doesNotMatch(html, /aria-label="[^"]*7,431 records/);
-  assert.doesNotMatch(renderSourcesView([{ ...source, recordsLabel: "—" }]), /data-time-flow/);
+  assert.doesNotMatch(renderSourcesView([{ ...source, recordsLabel: "—" }]), /rr-s-row__record-count/);
 });
 
 test("a source row groups its record count in the reader’s language", () => {
