@@ -389,6 +389,7 @@ export const pageScenes = [
       { expect: "Collectors", name: "collectors", path: "/device-exporters" },
       { expect: "Webhooks", name: "webhooks", path: "/webhooks" },
       { expect: "Server", name: "server", path: "/server-checks" },
+      { expect: "Server", name: "troubleshooting", path: "/settings/troubleshooting" },
       { expect: "Sign-in apps", name: "provider-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
     ],
     step: 2,
