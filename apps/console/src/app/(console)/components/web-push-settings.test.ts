@@ -59,6 +59,7 @@ const DIAGNOSTICS_SERVER_UNRECOGNIZED_PATTERN = /server does not know it/;
 const DIAGNOSTICS_DEVICE_DISPLAY_CONFIRMATION_PATTERN = /Only the device can confirm that it showed/;
 // history-pages brief, decision 4: the one enable control reads "Turn on notifications".
 const DIAGNOSTICS_ENABLE_DEVICE_BUTTON_PATTERN = />\s*Turn on notifications\s*</;
+const DIAGNOSTICS_ENABLE_DEVICE_BUTTON_PATTERN_GLOBAL = />\s*Turn on notifications\s*</g;
 const DIAGNOSTICS_TURN_OFF_BUTTON_PATTERN = />Turn off</;
 const TURN_OFF_CONFIRMATION_PATTERN = /Turn off notifications for \{label\}\? This device will stop receiving them\./;
 const SERVER_LIST_GATES_ENABLE_PATTERN = /const enabled = matchesThisBrowser && !unavailable/;
@@ -232,7 +233,13 @@ test("dashboard test notification button posts to /_ref/web-push/test and gates 
   assert.match(src, DIAGNOSTICS_TEST_PUSH_PATTERN);
   assert.match(src, DIAGNOSTICS_TEST_PUSH_METHOD_PATTERN);
   assert.match(src, DIAGNOSTICS_ENABLE_DEVICE_BUTTON_PATTERN);
-  assert.equal(src.match(/>\s*Turn on notifications\s*</g)?.length, 3, "Settings has two surfaces and the first waiting sync adds one opt-in");
+  assert.equal(src.match(DIAGNOSTICS_ENABLE_DEVICE_BUTTON_PATTERN_GLOBAL)?.length, 2,
+    "the waiting-sync offer is separate from the one reusable Settings action");
+  const offer = src.slice(src.indexOf("  if (offerOnWait) {"), src.indexOf("  const enableNotifications ="));
+  assert.match(offer, /<Button tone="outlined"[^>]*>Turn on notifications<\/Button>/);
+  assert.match(src, /const enableNotifications = <Button tone="filled"/);
+  assert.equal((src.match(/\benableNotifications\b/g) ?? []).length, 3, "one definition, used in both Settings shapes");
+  assert.match(src, /role="alertdialog"[^\n]*<Button tone="danger"[^\n]*disable\(confirmingEndpoint\)/);
   assert.doesNotMatch(src, /Enable this device/);
   assert.match(src, DIAGNOSTICS_TURN_OFF_BUTTON_PATTERN);
   assert.match(src, TURN_OFF_CONFIRMATION_PATTERN);

@@ -126,11 +126,18 @@ test("source: an imported replacement loses only one filled action and no credit
   assert.deepEqual(pageFilledButtonScreens(pathname, extensions), pageFilledButtonScreens(pathname, []), "another draw without a fallback is not discounted");
 });
 
-test("source: source details meet the ratchet and no listed page's count rises", () => {
-  const relativePages = ["(console)/data-sources/[connector]/page.tsx", "(console)/data-sources/[connector]/technical/page.tsx", "(console)/data-sources/page.tsx"];
-  for (const [page, expected] of relativePages.map((page, i) => [page, i === 2 ? 8 : 17] as const)) {
-    assert.equal(rule.violations("", relative(REPO_ROOT, join(APP, page))).length, expected, page);
+test("source: Home and Data sources meet their filled-button budgets without weakening any replacement checks", () => {
+  const budgets = [
+    ["(console)/page.tsx", 2],
+    ["(console)/data-sources/[connector]/page.tsx", 17],
+    ["(console)/data-sources/[connector]/technical/page.tsx", 17],
+    ["(console)/data-sources/page.tsx", 0],
+  ] as const;
+  for (const [page, maximum] of budgets) {
+    const filled = rule.violations("", relative(REPO_ROOT, join(APP, page))).length;
+    assert.ok(filled <= maximum, `${page}: ${filled} excess actions, budget ${maximum}`);
   }
+  const replacementPages = budgets.slice(1, 3).map(([page]) => page);
   const allowlists = join(APP, "scan-allowlists", "page-filled-buttons");
   const counts = ({ base, overlays }: ReturnType<typeof pageFilledButtonScreens>) =>
     [base, ...overlays].reduce((sum, buttons) => sum + Math.max(0, buttons - 1), 0);
@@ -139,12 +146,12 @@ test("source: source details meet the ratchet and no listed page's count rises",
       const match = /^(apps\/console\/src\/app\/.+\/page\.tsx)\s+\d+$/u.exec(line.trim());
       return match ? [match[1]!] : [];
     }));
-  assert.ok(listed.length >= relativePages.length);
+  assert.ok(listed.length >= budgets.length);
   for (const repoPath of new Set(listed)) {
     const page = relative(APP, join(REPO_ROOT, repoPath));
     const before = counts(pageFilledButtonScreens(page, []));
     const after = counts(pageFilledButtonScreens(page));
     assert.ok(after <= before, `${repoPath}: ${before} to ${after}`);
-    if (!relativePages.slice(0, 2).includes(page)) assert.equal(after, before, `${repoPath} should not change`);
+    if (!replacementPages.some(replacementPage => replacementPage === page)) assert.equal(after, before, `${repoPath} should not change`);
   }
 });

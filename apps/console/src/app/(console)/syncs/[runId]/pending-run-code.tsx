@@ -12,15 +12,17 @@ import {
 import { RunInteractionForm } from "./interaction-form.tsx";
 import { isRunHandleActive } from "./run-terminal-status.ts";
 
-export function RunCodeEntry({ runId, assistance, preview = false }: {
+export function RunCodeEntry({ runId, assistance, preview = false, inNeedsRow = false }: {
   runId: string;
   assistance: CurrentRunAssistance;
   preview?: boolean;
+  inNeedsRow?: boolean;
 }) {
   return (
     <RunInteractionForm
       fields={assistance.fields}
       heading={false}
+      inNeedsRow={inNeedsRow}
       interactionId={assistance.id}
       key={assistance.id}
       kind="otp"
@@ -32,10 +34,11 @@ export function RunCodeEntry({ runId, assistance, preview = false }: {
 }
 
 /** A summary is a hint to look up a run, not authority to display or answer a stale prompt. */
-export async function PendingRunCode({ runId, connectionId, fallback }: {
+export async function PendingRunCode({ runId, connectionId, fallback, inNeedsRow }: {
   runId: string;
   connectionId: string;
   fallback: ReactNode;
+  inNeedsRow?: boolean;
 }) {
   let assistance: ReturnType<typeof pendingCodeAssistance>;
   try {
@@ -47,5 +50,5 @@ export async function PendingRunCode({ runId, connectionId, fallback }: {
     rethrowControlFlow(error);
     return fallback;
   }
-  return assistance ? <RunCodeEntry runId={runId} assistance={assistance} /> : fallback;
+  return assistance ? <RunCodeEntry runId={runId} assistance={assistance} inNeedsRow={inNeedsRow ?? false} /> : fallback;
 }

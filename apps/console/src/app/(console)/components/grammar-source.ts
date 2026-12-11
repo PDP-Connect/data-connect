@@ -436,7 +436,7 @@ export function filledButtons(source: string): number {
 type FilledButtonReplacement = Readonly<{ file: string; component: string; reason: string }>;
 export const FILLED_BUTTON_REPLACEMENTS: readonly FilledButtonReplacement[] = [
   { file: "(console)/syncs/[runId]/pending-run-code.tsx", component: "PendingRunCode",
-    reason: "Shows the run's code form or the ordinary header action, never both." },
+    reason: "Shows the run’s code form or the ordinary header action, never both." },
 ];
 
 function replacementEdge(from: string, to: string, component: string): boolean {

@@ -62,7 +62,7 @@ function ReadFailure({ href, message }: { href: string; message: string }) {
 // tests that render Home outside Next never show one.
 async function HomePendingRunCode(props: ComponentProps<typeof PendingRunCode>) {
   const { PendingRunCode: CodeStep } = await import("../../syncs/[runId]/pending-run-code.tsx");
-  return <CodeStep {...props} />;
+  return <CodeStep {...props} inNeedsRow />;
 }
 
 export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "summaryShown" | "deploymentHref" | "reloadHref"> }) {
@@ -109,9 +109,14 @@ function HomeNeedItemRow({ need, notificationOffer }: { need: HomeNeedItem; noti
   );
 }
 
+/** A group can be opened; a single item needs a real visible action. */
+function hasHomeNeedAction(need: HomeNeedRow): boolean {
+  return need.kind === "group" || Boolean(need.actionLabel || (need.source && activePendingCodeRunId(need.source)));
+}
+
 function homeNeedEntry(need: HomeNeedRow, offerId: string | undefined, offer: ReactNode): NeedEntry {
   if (need.kind !== "group") {
-    return { id: need.id, hasAction: Boolean(need.actionLabel), row: <HomeNeedItemRow need={need} notificationOffer={need.id === offerId ? offer : null} /> };
+    return { id: need.id, hasAction: hasHomeNeedAction(need), row: <HomeNeedItemRow need={need} notificationOffer={need.id === offerId ? offer : null} /> };
   }
   return {
     id: need.id,
@@ -125,13 +130,13 @@ function homeNeedEntry(need: HomeNeedRow, offerId: string | undefined, offer: Re
   };
 }
 
-export function NeedsBlock({ data, notificationOffer }: { data: HomeData; notificationOffer?: ReactNode }) {
+export function NeedsBlock({ data, notificationOffer, allowPrimary }: { data: HomeData; notificationOffer?: ReactNode; allowPrimary?: boolean }) {
   if (!data.needsVisible) return null;
   const firstWaiting = data.needs.flatMap((need) => need.kind === "group" ? need.items : [need])
     .find((item) => item.kind === "waiting_sync");
 
   return (
-    <NeedsYou entries={data.needs.map((need) => homeNeedEntry(need, firstWaiting?.id, notificationOffer))} id="home-needs-heading" label={NEEDS_YOU}>
+    <NeedsYou allowPrimary={allowPrimary ?? true} entries={data.needs.map((need) => homeNeedEntry(need, firstWaiting?.id, notificationOffer))} id="home-needs-heading" label={NEEDS_YOU}>
       {data.needsError ? <ReadFailure href={data.reloadHref} message="Couldn’t check what needs your attention." /> : null}
       {data.moreSourceNeeds ? (
         <Link className="rr-g-second" href={data.sourcesHref}>{data.moreSourceNeeds}</Link>
@@ -213,7 +218,7 @@ function AppRow({ app }: { app: HomeData["apps"][number] }) {
 
 /** With data sources and no app, nothing else on Today is the page's main action, so this section's own call is. */
 function leadsWithAssistant(data: HomeData): boolean {
-  return data.appsState === "empty" && data.shownSourceCount > 0 && !data.needsVisible;
+  return data.appsState === "empty" && !data.firstRun && !data.noSources && data.shownSourceCount > 0 && !(data.needsVisible && data.needs.some(hasHomeNeedAction));
 }
 
 export function AppsBlock({ data }: { data: HomeData }) {
@@ -305,6 +310,7 @@ export function StandingOverview({ data, notificationOffer, notice, records = []
   const addSourceFirst = data.firstRun || data.noSources;
   // Apps may arrive after the first paint, so the page's head never leads with them: the Apps section's own call does.
   const nextStep = addSourceFirst ? { href: data.addSourceHref, label: "Add a data source" } : undefined;
+  const addSourceTone = data.needsVisible && data.needs.some(hasHomeNeedAction) ? "outlined" : "filled";
   // The empty state's all-clear is a readiness claim, so it stands only when
   // the server checks say everything is working. A check that needs attention,
   // a blocked check, or a headline Home could not read uses the Server checks
@@ -320,7 +326,7 @@ export function StandingOverview({ data, notificationOffer, notice, records = []
   return (
     <ListPage
       action={nextStep ? (
-        <Link className={buttonClass({ tone: "filled" })} href={nextStep.href}>{nextStep.label}</Link>
+        <Link className={buttonClass({ tone: addSourceTone })} href={nextStep.href}>{nextStep.label}</Link>
       ) : undefined}
       summary={addSourceFirst ? emptySummary : activitySlot ?? data.subtitle}
       title={productPageNames.today}
