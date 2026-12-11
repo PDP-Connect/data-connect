@@ -4053,6 +4053,9 @@ export async function renderHostedMcpSourceSelection(
   gap: 0.5rem;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode-option {
+  /* The hidden radio is placed against its own choice, so it scrolls with the terms instead of staying where the
+     page put it; otherwise focusing or pressing it lands under the pinned bar. */
+  position: relative;
   align-items: center;
   min-height: 44px;
   padding: 0.5rem 0.75rem;

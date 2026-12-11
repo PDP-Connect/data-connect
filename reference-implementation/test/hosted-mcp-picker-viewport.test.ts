@@ -269,6 +269,8 @@ async function barFacts(page: Page) {
       innerHeight,
       fixed,
       barAtWindowBottom: Math.abs(box.bottom - innerHeight) <= 1,
+      // Where each part of the page sits, so a failure says what pushed the bar off the bottom.
+      layout: [...bar.parentElement.children].map((part) => { const b = part.getBoundingClientRect(); return \`\${part.className || part.tagName} \${Math.round(b.top)}..\${Math.round(b.bottom)}\`; }).concat(\`scroll \${document.documentElement.scrollHeight} at \${Math.round(scrollY)}\`),
       wholePage: document.documentElement.scrollHeight > innerHeight,
       summary: bar.querySelector("[data-approval-summary]").textContent.trim(),
       reached: (() => {
@@ -282,6 +284,7 @@ async function barFacts(page: Page) {
     fixed: string[];
     height: number;
     innerHeight: number;
+    layout: string[];
     reached: { allow: boolean; deny: boolean; summary: boolean };
     state: string;
     summary: string;
@@ -297,7 +300,7 @@ for (const size of SIZES) {
       const facts = await barFacts(page);
       assert.ok(facts.height * 3 <= facts.innerHeight, `the bar is ${facts.height}px of a ${facts.innerHeight}px window`);
       assert.equal(facts.state, "pinned");
-      assert.equal(facts.barAtWindowBottom, true, "a pinned bar sits at the bottom of the window");
+      assert.equal(facts.barAtWindowBottom, true, `a pinned bar sits at the bottom of the window: ${facts.layout.join("; ")}`);
       assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
     } finally {
       await close(page);
