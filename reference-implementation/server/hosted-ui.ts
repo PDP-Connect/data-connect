@@ -1346,6 +1346,26 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
 .hosted-ui-console-page:has([data-approval-bar="flow"]) { block-size: auto; }
 .hosted-ui-console-page:has([data-approval-bar="flow"]) .hosted-ui-picker-scroll { overflow: visible; }
 .hosted-ui-decision-actions[data-approval-bar="flow"] { position: static; }
+/* While the picker's bar is pinned it sits at the bottom of the window itself: no page padding
+   below it (the small-screen page padding would otherwise leave it floating above the bottom,
+   over the end of the scrolling terms), and the scrolling terms keep a bar's height of clearance
+   at their end so a length choice scrolled into view never lands under the bar. The clearance is
+   the most a pinned bar may take: a third of a 390x420 window. */
+.hosted-ui-console-page:has(.hosted-ui-picker-scroll):has([data-approval-bar="pinned"]) {
+  block-size: 100dvh;
+  padding-block-end: 0;
+}
+.hosted-ui-picker-scroll {
+  min-block-size: 0;
+  scroll-padding-block-end: 9rem;
+}
+.hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair[data-approval-bar="pinned"] {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  background: var(--background);
+  border-top: var(--hairline) solid var(--border);
+}
 .hosted-ui-consent-kinds > :is([data-approval-note], [data-approval-source-count]) { margin: 0; }
 .hosted-ui-consent-after { display: flex; flex-direction: column; gap: var(--gap-inline); }
 .hosted-ui-consent-source-mark[src] {
