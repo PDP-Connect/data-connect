@@ -181,9 +181,10 @@ test("only an admin can open the server sign-in settings and Storage", async () 
   assert.doesNotMatch(member, /href="\/settings\/storage"/)
 })
 
-test("the Experimental data sources switch lives on For developers, not on Settings", async () => {
+test("the Early features switches live on Settings, and For developers links to them", async () => {
   const settings = readFileSync(new URL("./page.tsx", import.meta.url), "utf8")
   const developers = readFileSync(new URL("./for-developers/page.tsx", import.meta.url), "utf8")
-  assert.ok(!settings.includes("DeveloperModeSetting"))
-  assert.ok(developers.includes("<DeveloperModeSetting />"))
+  assert.ok(settings.includes("<EarlyFeatureRows"))
+  assert.ok(!developers.includes("<EarlyFeatureRows"))
+  assert.ok(developers.includes('href="/settings#early-features"'))
 })

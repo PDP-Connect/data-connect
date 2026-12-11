@@ -42,7 +42,7 @@ const pages = [
   ["/settings/data-source-updates", () => import("./data-source-updates/page.tsx")],
   ["/settings/how-people-sign-in", () => import("./how-people-sign-in/page.tsx")],
   ["/settings/remote-access", () => import("./remote-access/page.tsx")],
-  ["/server-checks", () => import("../server-checks/page.tsx")],
+  ["/settings/troubleshooting", () => import("./troubleshooting/page.tsx")],
   ["/server-checks/technical", () => import("../server-checks/technical/page.tsx")],
   ["/server-checks/sign-in-apps-for-data-sources", () => import("../server-checks/sign-in-apps-for-data-sources/page.tsx")],
   ["/server-checks/access-for-scripts-and-tools/technical", () => import("../server-checks/access-for-scripts-and-tools/technical/page.tsx")],
@@ -162,7 +162,7 @@ test("each server management page opens for the admin and answers Page not found
     });
   }
 
-  await t.test("Settings, For developers and Technical, read with the invited person's own session, hide the server rows", async () => {
+  await t.test("Settings, For developers and Troubleshooting, read with the invited person's own session, hide the server rows", async () => {
     const render = async (session: string, load: () => Promise<{ default: (props: { searchParams: Promise<object> }) => Promise<React.ReactElement> }>) => {
       cookie = session;
       const { default: Page } = await load();
@@ -170,7 +170,7 @@ test("each server management page opens for the admin and answers Page not found
     };
     const settings = () => import("./page.tsx");
     const developers = () => import("./for-developers/page.tsx") as never;
-    const technical = () => import("./technical/page.tsx") as never;
+    const troubleshooting = () => import("./troubleshooting/page.tsx") as never;
 
     const memberSettings = await render(member, settings);
     assert.doesNotMatch(memberSettings, /href="\/settings\/data-source-updates"/u);
@@ -188,13 +188,12 @@ test("each server management page opens for the admin and answers Page not found
     assert.doesNotMatch(memberDevelopers, /Sign-in apps for data sources/);
     assert.match(memberDevelopers, /Webhooks/);
     const adminDevelopers = await render(admin, developers);
-    assert.match(adminDevelopers, /Troubleshooting/);
+    assert.doesNotMatch(adminDevelopers, /Troubleshooting/);
     assert.match(adminDevelopers, /Sign-in apps for data sources/);
 
-    const memberTechnical = await render(member, technical);
-    assert.doesNotMatch(memberTechnical, /data-widget="remote-access"/);
-    assert.match(memberTechnical, /Versions/);
-    assert.match(await render(admin, technical), /data-widget="remote-access"/);
+    // The person they invited gets Page not found from the pages list above; the admin gets the one page.
+    const adminTroubleshooting = await render(admin, troubleshooting);
+    for (const group of ["What is running", "Remote access", "Measuring and rebuilding"]) assert.match(adminTroubleshooting, new RegExp(group));
   });
 
   // Add a data source opens for both; only what it lists differs.

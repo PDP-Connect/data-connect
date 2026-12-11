@@ -141,7 +141,7 @@ export const dashboardRoutes: Routes = {
   section: {
     ...liveRoutes.section,
     connect: "/connect-an-app",
-    deployment: "/server-checks",
+    deployment: "/settings/troubleshooting",
     deploymentTokens: "/server-checks/access-for-scripts-and-tools",
     eventSubscriptions: "/webhooks",
   },

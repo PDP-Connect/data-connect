@@ -2401,6 +2401,20 @@
 			"readAuthority": "function",
 			"adminGate": "session"
 		},
+		"RS GET /v1/owner/early-features": {
+			"class": "public",
+			"evidence": "replayed",
+			"result": "not_applicable",
+			"reason": "Every signed-in person reads the same server-wide early feature switches; it holds no person's data."
+		},
+		"RS POST /v1/owner/early-features": {
+			"class": "admin",
+			"evidence": "replayed",
+			"result": "refused",
+			"status": 403,
+			"readAuthority": "function",
+			"adminGate": "session"
+		},
 		"RS POST /v1/owner/autostart": {
 			"class": "admin",
 			"evidence": "replayed",
@@ -3715,11 +3729,10 @@
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), so it may call a route the map does not name."
 		},
 		"console page /server-checks": {
-			"class": "admin",
+			"class": "public",
 			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch), so it may call a route the map does not name."
+			"result": "not_applicable",
+			"reason": "A redirect to /settings/troubleshooting. Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
 		},
 		"console page /server-checks/access-for-scripts-and-tools": {
 			"class": "person",
@@ -3785,11 +3798,10 @@
 			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestReauthenticatedOwnerPasswordWindowAction), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requireOwnerOsReauthGrant), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction), so it may call a route the map does not name."
 		},
 		"console page /settings/technical": {
-			"class": "person",
+			"class": "public",
 			"evidence": "graph",
-			"result": "cannot_drive",
-			"code": "console_session_forward",
-			"reason": "a console page, handler or action that forwards the caller's own session cookie to authorization-server routes and never reaches the owner bearer; driving it needs the Next.js runtime. The routes it forwards to are listed in fixtures/people/console-session-forward-map.json, and each has its own manifest entry that settles it, so the action can reach only what those entries allow. Unproven: the walk cannot place or follow a dynamic import() the walk does not follow (../../../src/lib/open-resource.ts#openResource), a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction), a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction), so it may call a route the map does not name."
+			"result": "not_applicable",
+			"reason": "A redirect to /settings/troubleshooting. Its import graph names no call to a server listener (console-reach.ts): no person's data to reach."
 		},
 		"console page /data-sources": {
 			"class": "person",

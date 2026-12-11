@@ -12,7 +12,8 @@ import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { ProviderLinkSetting } from "../provider-link-setting.tsx"
 import { ProviderPasswordSetting } from "../provider-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
-import { settingsPracticeFor } from "../settings-host.ts"
+import { isManagedDesktopHost, settingsPracticeFor } from "../settings-host.ts"
+import { technicalPasswordNote } from "../technical/technical-words.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
 import { loadSignInHelp } from "../sign-in-help/sign-in-help-data.ts"
 import { SignInHelpSetting } from "../sign-in-help/sign-in-help-setting.tsx"
@@ -49,6 +50,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="My sign-in" trail={settingsTrail("My sign-in")}>
+        <p>{technicalPasswordNote(isManagedDesktopHost(practice))}</p>
         {yourName !== undefined ? (
           // The textbox's own label says "Your name"; a heading over it would print it twice.
           <RowGroup id="your-name">

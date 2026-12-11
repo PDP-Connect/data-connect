@@ -30,11 +30,9 @@ export default async function DeveloperSettingsPage() {
           <Row href="/webhooks" name="Webhooks" second="Tell another app when something new arrives." />
         </RowGroup>
         <RowGroup label={canManageServer ? "Your server" : "Your devices"}>
-          {canManageServer ? <Row href="/settings/troubleshooting" name="Troubleshooting" second="See whether DataConnect itself is working." /> : null}
           {flags?.deviceSources ? <Row href="/device-exporters" name="Collectors on your devices · Early" second="Send data from a phone or computer DataConnect cannot reach." /> : null}
           <Row id="developer-mode" href="/settings#early-features" name="Early features" />
         </RowGroup>
-
       </ListPage>
     </RecordroomShellWithPalette>
   )

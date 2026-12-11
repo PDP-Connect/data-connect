@@ -177,8 +177,10 @@ test("mobile drawer opens as a named dialog, traps focus, and restores the trigg
   assert.ok(close);
   const firstNavItem = dialog.querySelector<HTMLAnchorElement>('.rr-nav-item[href="/"]');
   assert.ok(firstNavItem);
-  const themeToggle = dialog.querySelector<HTMLButtonElement>(".rr-side__theme");
-  assert.ok(themeToggle);
+  // With no account slot, the drawer's last stop is its last menu entry; the frame foot has no theme button.
+  assert.equal(dialog.querySelector(".rr-side__theme"), null);
+  const lastStop = [...dialog.querySelectorAll<HTMLElement>("a[href], button")].at(-1);
+  assert.ok(lastStop);
   const outside = host.querySelector<HTMLButtonElement>(".rr-content button");
   assert.ok(outside);
   assert.equal(outside.closest('[role="dialog"]'), null);
@@ -187,7 +189,7 @@ test("mobile drawer opens as a named dialog, traps focus, and restores the trigg
   await settle();
   assert.equal(currentBrowser.dom.window.document.activeElement, close);
   await pressTab(user, { shift: true });
-  assert.equal(currentBrowser.dom.window.document.activeElement, themeToggle);
+  assert.equal(currentBrowser.dom.window.document.activeElement, lastStop);
   assert.equal(currentBrowser.dom.window.document.activeElement?.closest('[role="dialog"]'), dialog);
 
   close.focus();
@@ -197,9 +199,9 @@ test("mobile drawer opens as a named dialog, traps focus, and restores the trigg
   assert.equal(currentBrowser.dom.window.document.activeElement, firstNavItem);
   assert.equal(currentBrowser.dom.window.document.activeElement?.closest('[role="dialog"]'), dialog);
 
-  themeToggle.focus();
+  lastStop.focus();
   await settle();
-  assert.equal(currentBrowser.dom.window.document.activeElement, themeToggle);
+  assert.equal(currentBrowser.dom.window.document.activeElement, lastStop);
   await pressTab(user);
   assert.equal(currentBrowser.dom.window.document.activeElement, close);
   assert.equal(currentBrowser.dom.window.document.activeElement?.closest('[role="dialog"]'), dialog);

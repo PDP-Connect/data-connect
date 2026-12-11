@@ -12,6 +12,7 @@ import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client
 import { RemoteAccessRow } from "./remote-access-row.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
+import { AppearanceSetting } from "./appearance-setting.tsx"
 import { loadSettingsSummary } from "./settings-summary-data.ts"
 import { QuitDesktop } from "./quit-desktop.tsx"
 import { readRunningSyncs } from "./quit-desktop-actions.ts"
@@ -65,6 +66,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           <Row href="/settings/password-and-sign-in" name="My sign-in" second={signInWords} />
           <Row href="/settings/password-and-sign-in#signed-in-devices" name="Signed-in devices" second={signedIn ?? undefined} />
           <NotificationsRow practice={!!practice} />
+          <AppearanceSetting />
           <Row href="/privacy" name="Privacy" />
         </RowGroup>
         {canManageServer ? (

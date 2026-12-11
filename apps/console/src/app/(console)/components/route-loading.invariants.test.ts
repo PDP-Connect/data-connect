@@ -50,7 +50,7 @@ const LOADING_FILES = [
   "settings/password-and-sign-in/loading.tsx",
   "settings/data-source-updates/loading.tsx",
   "settings/remote-access/loading.tsx",
-  "settings/technical/loading.tsx",
+  "settings/troubleshooting/loading.tsx",
   "server-checks/access-for-scripts-and-tools/loading.tsx",
   "server-checks/sign-in-apps-for-data-sources/loading.tsx",
   "notifications/loading.tsx",
