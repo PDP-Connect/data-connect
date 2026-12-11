@@ -2,7 +2,7 @@ import { BoundedLoading } from "../bounded-loading.tsx";
 import { formatCount } from "@pdpp/display/plain-words";
 import { productPageNames } from "@pdpp/display/product-words";
 import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
-import { Suspense, type ReactNode } from "react";
+import { Suspense, type ComponentProps, type ReactNode } from "react";
 import { SourceName } from "../../../../components/source-name.tsx";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -21,12 +21,12 @@ import { ListPage } from "../page-kinds.tsx";
 import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
 import { activePendingCodeRunId } from "../../lib/source-status-words.ts";
-import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
+import type { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { FailureNotice } from "../failure-notice.tsx";
 import { TryAgainLink } from "../try-again.tsx";
 import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
-import { connectorInstanceIdForConnection } from "../../sources/connection-route.ts";
+import { connectorInstanceIdForConnection } from "../../sources/connection-id.ts";
 import { HomeNeedSync } from "./home-need-sync.tsx";
 import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain-checks.ts";
@@ -55,6 +55,13 @@ function PageWarning({ href }: { href: string }) {
 
 function ReadFailure({ href, message }: { href: string; message: string }) {
   return <FailureNotice retry={<TryAgainLink href={href} />}>{message}</FailureNotice>;
+}
+
+// Loaded only when a source is waiting for a code: the code step reads the run on the server, and the
+// tests that render Home outside Next never show one.
+async function HomePendingRunCode(props: ComponentProps<typeof PendingRunCode>) {
+  const { PendingRunCode: CodeStep } = await import("../../syncs/[runId]/pending-run-code.tsx");
+  return <CodeStep {...props} />;
 }
 
 export function HomeSummaryFeedback({ data }: { data: Pick<HomeData, "warning" | "summaryError" | "summaryShown" | "deploymentHref" | "reloadHref"> }) {
@@ -86,7 +93,7 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
           {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
       {codeRunId && need.source ? <div className="rr-g-need-action"><Suspense fallback={actionLink}>
-        <PendingRunCode connectionId={connectorInstanceIdForConnection(need.source)} fallback={actionLink} runId={codeRunId} />
+        <HomePendingRunCode connectionId={connectorInstanceIdForConnection(need.source)} fallback={actionLink} runId={codeRunId} />
       </Suspense></div> : need.source && action?.kind === "sync_now" ? (
         <HomeNeedSync
           connectionId={connectorInstanceIdForConnection(need.source)}

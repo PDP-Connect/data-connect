@@ -52,10 +52,8 @@ import {
   type StreamMetadata,
   type StreamRecord,
 } from "../../../../lib/rs-client.ts";
-import {
-  connectorInstanceIdForConnection,
-  resolveConnectionForRecordsRoute,
-} from "../../../../sources/connection-route.ts";
+import { connectorInstanceIdForConnection } from "../../../../sources/connection-id.ts";
+import { resolveConnectionForRecordsRoute } from "../../../../sources/connection-route.ts";
 import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
 import {
   buildRelatedLinks,

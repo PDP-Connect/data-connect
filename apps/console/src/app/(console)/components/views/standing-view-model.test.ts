@@ -4,7 +4,7 @@ import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test, { before, mock } from "node:test";
+import test from "node:test";
 import { JSDOM } from "jsdom";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import * as React from "react";
@@ -27,6 +27,7 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
 import { newRecordsBadge } from "./home-copy.ts";
+import { NeedsBlock, StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
   buildHomeViewModel,
@@ -37,14 +38,6 @@ import {
   type HomeHrefs,
   type HomeInputs,
 } from "./standing-view-model.ts";
-
-// The Home view reaches server actions (sync now, codes); the stub lets this file load them outside Next.
-mock.module("server-only", { exports: {} });
-let NeedsBlock: typeof import("./standing-overview.tsx").NeedsBlock;
-let StandingOverview: typeof import("./standing-overview.tsx").StandingOverview;
-before(async () => {
-  ({ NeedsBlock, StandingOverview } = await import("./standing-overview.tsx"));
-});
 
 const NOW = new Date("2026-11-24T12:00:00Z");
 const SUCCESS = "2026-11-24T10:00:00.000Z";
