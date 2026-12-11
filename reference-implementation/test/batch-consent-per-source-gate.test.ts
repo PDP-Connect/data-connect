@@ -490,7 +490,8 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
     assert.match(html, REGEXP_2);
     assert.match(html, REGEXP_1);
     assert.match(html, REGEXP_3);
-    assert.match(html, REGEXP_4);
+    // #1768: the per-source confirmation note was removed; per-source choice itself stays (below).
+    assert.doesNotMatch(html, REGEXP_4);
     assert.doesNotMatch(html, REGEXP_5);
     // server-consent.md #1 and #6: source rows and the action pair keep the existing decision contract.
     assert.match(html, /name="approved_source_indexes" value="0" checked form="hosted-ui-batch-per-source-form"/);
@@ -514,7 +515,7 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
   });
 });
 
-test("batch consent gate: the note that approve-all is withheld says types of data, not streams", async () => {
+test("batch consent gate: no per-source confirmation note, and approve-all stays withheld", async () => {
   await withHarness(async ({ asUrl, spotify, reddit }) => {
     const body = unwrapBody(
       await par(asUrl, [
@@ -523,11 +524,15 @@ test("batch consent gate: the note that approve-all is withheld says types of da
       ])
     );
     const html = await (await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(body.request_uri))}`)).text();
-    const note = html.match(/<div class="hosted-ui-warning" role="note">[\s\S]*?Per-source confirmation required[\s\S]*?<\/div>/)?.[0];
-    assert.ok(note, "the page says why one approve-all is withheld");
-    const words = note.replace(/<[^>]*>/g, " ");
-    assert.match(words, /continuous access to all types of data/);
-    assert.doesNotMatch(words, /\bstreams?\b/i, "`stream` is a protocol noun the person never agreed to learn");
+    // #1768 removed the "Per-source confirmation required … approve-all" note entirely.
+    assert.doesNotMatch(html, /Per-source confirmation required/);
+    assert.doesNotMatch(html, /continuous access to all types of data/);
+    assert.doesNotMatch(html, /I confirm allowing all/);
+    // Withholding is still real: each source is confirmed on its own checkbox, exactly two of them.
+    assert.deepEqual(
+      [...html.matchAll(/name="approved_source_indexes" value="(\d+)" checked form="hosted-ui-batch-per-source-form"/g)].map(([, index]) => index),
+      ["0", "1"]
+    );
   });
 });
 
@@ -776,7 +781,8 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
     const pairStart = firstPage.indexOf('<div class="hosted-ui-consent-pair"');
     const pair = firstPage.slice(pairStart, firstPage.indexOf('<p class="hosted-ui-client-policy-links"', pairStart));
     assert.equal((pair.match(/<button\b/g) || []).length, 2);
-    assert.equal((firstPage.match(/data-variant="primary"/g) || []).length, 1);
+    // Count primary buttons, not the tick's grey-until-ticked CSS selectors that also name data-variant="primary".
+    assert.equal((firstPage.match(/<button\b[^>]*data-variant="primary"/g) || []).length, 1);
 
     const missingConfirmation = await approve(
       asUrl,
