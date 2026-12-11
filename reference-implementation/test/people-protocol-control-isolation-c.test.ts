@@ -13,11 +13,13 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { createConsentExchangeCode } from "../server/auth.ts";
+import { introspectionHeaders } from "./helpers/introspection.ts";
 import { type ActingClient, type ActorRequest, actAs, personActor, sendActorRequest } from "./helpers/people/actors.ts";
 import { registerClient } from "./helpers/people/oauth-challenges.ts";
 import { detail, list } from "./helpers/people/par-requests.ts";
 import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
-import { changedTables, hashPersonRows } from "./helpers/people/row-fingerprint.ts";
+import { changedTables, hashPersonRows, type RowHashes } from "./helpers/people/row-fingerprint.ts";
 import { sameRefusal, unknownTarget } from "./helpers/people/server-isolation.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
@@ -31,6 +33,16 @@ after(async () => world?.close());
 async function rowsOf(subject: string) {
 	const db = openPersonalDb(world.backend);
 	return hashPersonRows(db, await readSchema(db), subject);
+}
+
+function assertHashes(hashes: RowHashes | undefined): asserts hashes is RowHashes {
+	assert.ok(hashes, "row hashes were taken before comparing");
+}
+
+/** The tables one redemption changed, without the row counts that move on every redemption. */
+function changedTableNames(before: RowHashes | undefined, after: RowHashes): string[] {
+	assertHashes(before);
+	return changedTables(before, after).map((entry) => entry.split(" (")[0] ?? entry);
 }
 
 async function ownClients(person: Pick<ActingClient, "as">): Promise<string[]> {
@@ -215,5 +227,171 @@ test("AS POST /owner/desktop-pairings/identity", async (t) => {
 		[[], []],
 		"asking wrote neither A's nor B's rows",
 	);
+	t.diagnostic(`People protocol backend: ${world.backend}`);
+});
+
+test("AS POST /consent/exchange", async (t) => {
+	const b = actAs(world, personActor(world, "B"));
+	const { A, B } = world.people;
+	const db = openPersonalDb(world.backend);
+	const grantRows = await db.all("SELECT grant_json FROM grants WHERE grant_id = ?", [A.app.grantId]);
+	assert.equal(grantRows.length, 1, "A's grant is stored");
+	const storedGrant = grantRows[0]?.grant_json;
+	const grant = (typeof storedGrant === "string" ? JSON.parse(storedGrant) : storedGrant) as Record<
+		string,
+		unknown
+	>;
+	assert.ok(grant && typeof grant === "object", "A's stored grant is an object");
+
+	// The exchange code is the whole credential and already names A, so B
+	// presenting a fresh code for A's grant is answered exactly as nobody
+	// presenting the next fresh code is, and A's rows change in the same
+	// tables. Minting a code invalidates any older outstanding code, so each
+	// code is minted just before it is redeemed.
+	const mintCode = () =>
+		createConsentExchangeCode({ grant, grantId: A.app.grantId, token: A.app.accessToken });
+	const redeem = (person: Pick<ActingClient, "as">, code: string) =>
+		person.as("/consent/exchange", { body: { code }, method: "POST" });
+	const nobody = { as: (path: string, init?: ActorRequest) => sendActorRequest(world.asUrl, path, {}, init) };
+	const rowsBefore: (RowHashes | undefined)[] = [];
+
+	const codeForB = await mintCode();
+	rowsBefore.push(await rowsOf(A.subject));
+	const rowsOfB = await rowsOf(B.subject);
+	const ofB = await redeem(b, codeForB);
+	const changedByB = changedTableNames(rowsBefore[0], await rowsOf(A.subject));
+	assert.deepEqual(changedTables(rowsOfB, await rowsOf(B.subject)), [], "redeeming as B wrote nothing of B's");
+
+	const codeForNobody = await mintCode();
+	rowsBefore.push(await rowsOf(A.subject));
+	const ofNobody = await redeem(nobody, codeForNobody);
+	assert.deepEqual(
+		changedTableNames(rowsBefore[1], await rowsOf(A.subject)),
+		changedByB,
+		"B's redemption changed different tables of A's than nobody's",
+	);
+
+	assert.equal(ofB.status, 200, ofB.text);
+	assert.equal(ofNobody.status, 200, ofNobody.text);
+	assert.deepEqual(ofB.body, ofNobody.body, "B and nobody are answered alike");
+	const envelope = ofB.body as { grant_id: string; token: string };
+	assert.equal(envelope.grant_id, A.app.grantId, "the code redeemed A's grant, not B's");
+	assert.equal(envelope.token, A.app.accessToken, "the code redeemed A's token, not B's");
+	t.diagnostic(`People protocol backend: ${world.backend}`);
+});
+
+test("AS POST /introspect", async (t) => {
+	const b = actAs(world, personActor(world, "B"));
+	const { A, B } = world.people;
+
+	// The presented token is the whole credential and already names A, so B
+	// presenting it (with the resource server's own caller credential) is
+	// answered exactly as nobody presenting it is, and A's rows change in
+	// the same tables.
+	const aim = (person: Pick<ActingClient, "as">) =>
+		person.as("/introspect", {
+			body: { token: A.app.accessToken },
+			headers: introspectionHeaders(),
+			method: "POST",
+		});
+	const nobody = { as: (path: string, init?: ActorRequest) => sendActorRequest(world.asUrl, path, {}, init) };
+	const rowsBefore: (RowHashes | undefined)[] = [];
+
+	rowsBefore.push(await rowsOf(A.subject));
+	const rowsOfB = await rowsOf(B.subject);
+	const ofB = await aim(b);
+	const changedByB = changedTableNames(rowsBefore[0], await rowsOf(A.subject));
+	assert.deepEqual(changedTables(rowsOfB, await rowsOf(B.subject)), [], "introspecting as B wrote nothing of B's");
+
+	rowsBefore.push(await rowsOf(A.subject));
+	const ofNobody = await aim(nobody);
+	assert.deepEqual(
+		changedTableNames(rowsBefore[1], await rowsOf(A.subject)),
+		changedByB,
+		"B's introspection changed different tables of A's than nobody's",
+	);
+
+	assert.equal(ofB.status, 200, ofB.text);
+	assert.equal(ofNobody.status, 200, ofNobody.text);
+	assert.deepEqual(ofB.body, ofNobody.body, "B and nobody are answered alike");
+	const answer = ofB.body as { active: boolean; client_id: string; grant_id: string; subject_id: string };
+	assert.equal(answer.active, true, "A's token is active");
+	assert.equal(answer.subject_id, A.subject, "the answer names A, not B");
+	assert.equal(answer.grant_id, A.app.grantId, "the answer names A's grant");
+	assert.equal(answer.client_id, A.app.clientId, "the answer names A's client");
+	t.diagnostic(`People protocol backend: ${world.backend}`);
+});
+
+test("AS POST /oauth/token", async (t) => {
+	const a = actAs(world, personActor(world, "A"));
+	const b = actAs(world, personActor(world, "B"));
+	const { A, B } = world.people;
+	const db = openPersonalDb(world.backend);
+
+	// A starts and approves a device authorization, so the device code is
+	// the whole credential and already names A. B redeeming a fresh approved
+	// code is answered as nobody redeeming the next fresh approved code is
+	// (apart from the token values themselves), the tokens issued belong to
+	// A, and A's rows change in the same tables.
+	const approvedDeviceCode = async () => {
+		const started = await a.as("/oauth/device_authorization", {
+			body: new URLSearchParams({ client_id: "pdpp_cli" }),
+			method: "POST",
+		});
+		assert.equal(started.status, 200, started.text);
+		const { device_code: deviceCode, user_code: userCode } = started.body as {
+			device_code: string;
+			user_code: string;
+		};
+		const approved = await a.as("/device/approve", { body: { user_code: userCode }, method: "POST" });
+		assert.equal(approved.status, 200, approved.text);
+		return deviceCode;
+	};
+	const redeem = (person: Pick<ActingClient, "as">, deviceCode: string) =>
+		person.as("/oauth/token", {
+			body: new URLSearchParams({
+				client_id: "pdpp_cli",
+				device_code: deviceCode,
+				grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+			}),
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			method: "POST",
+		});
+	const nobody = { as: (path: string, init?: ActorRequest) => sendActorRequest(world.asUrl, path, {}, init) };
+	const rowsBefore: (RowHashes | undefined)[] = [];
+
+	const codeForB = await approvedDeviceCode();
+	rowsBefore.push(await rowsOf(A.subject));
+	const rowsOfB = await rowsOf(B.subject);
+	const ofB = await redeem(b, codeForB);
+	const changedByB = changedTableNames(rowsBefore[0], await rowsOf(A.subject));
+	assert.deepEqual(changedTables(rowsOfB, await rowsOf(B.subject)), [], "redeeming as B wrote nothing of B's");
+
+	const codeForNobody = await approvedDeviceCode();
+	rowsBefore.push(await rowsOf(A.subject));
+	const ofNobody = await redeem(nobody, codeForNobody);
+	assert.deepEqual(
+		changedTableNames(rowsBefore[1], await rowsOf(A.subject)),
+		changedByB,
+		"B's redemption changed different tables of A's than nobody's",
+	);
+
+	assert.equal(ofB.status, 200, ofB.text);
+	assert.equal(ofNobody.status, 200, ofNobody.text);
+	const withoutTokens = (body: unknown) =>
+		Object.fromEntries(
+			Object.entries(body as Record<string, unknown>).filter(([key]) => !key.endsWith("_token")),
+		);
+	assert.deepEqual(withoutTokens(ofB.body), withoutTokens(ofNobody.body), "B and nobody are answered alike");
+	const tokens = [ofB, ofNobody].map((reply) => (reply.body as { access_token: string }).access_token);
+	assert.ok(
+		tokens.every((token) => typeof token === "string" && token.length > 0),
+		"each redemption issued a token",
+	);
+	assert.notEqual(tokens[0], tokens[1], "each approved code issued its own token");
+	for (const token of tokens) {
+		const rows = await db.all("SELECT subject_id, client_id FROM tokens WHERE token_id = ?", [token]);
+		assert.deepEqual(rows, [{ client_id: "pdpp_cli", subject_id: A.subject }], "the token issued belongs to A");
+	}
 	t.diagnostic(`People protocol backend: ${world.backend}`);
 });

@@ -3,10 +3,7 @@
     "AS GET /_ref/collection-profile": "Install-wide statement of the collection profile this server implements. The handler (server/index.ts, mounted behind requireOwnerSession only) reads no person and holds no person-owned object, so a test cannot fail by a missing person check.",
     "AS GET /_ref/web-push/config": "Install-wide Web Push settings: the public key and whether it is enabled. The handler (server/routes/web-push.ts, mounted behind requireOwnerSession only) reads no person and holds no subscription, so a test cannot fail by a missing person check.",
     "AS GET /oauth/consent-client-logos/:key": "Public cache of client logos. The handler (server/routes/client-logo.ts:30) looks the opaque key up in a process-wide cache and reads no session and no person, so a person-scoping mutation has nothing to break.",
-    "AS GET /owner/recover": "Public form: it reads no session and no person's row, and lists the ways back in for the whole install, so no person check exists to mutate. Left unproven on purpose.",
-    "AS POST /consent/exchange": "The one-time exchange code is the whole credential. The handler reads no person, session or scope; the person was fixed when the code was minted at approval, so there is no person check in this route to remove.",
-    "AS POST /introspect": "The resource server's own client credential authenticates the call and the answer describes only the presented token. The handler reads no person, session or scope; the token's subject was fixed when it was minted at approval.",
-    "AS POST /oauth/token": "The code, device code or refresh token is the whole credential. The handler reads no person, session or scope; the person was fixed when the token was minted at approval, so there is no person check in this route to remove. people-protocol-credentials.test.ts exercises the exchange."
+    "AS GET /owner/recover": "Public form: it reads no session and no person's row, and lists the ways back in for the whole install, so no person check exists to mutate. Left unproven on purpose."
   },
   "sqlite": {},
   "postgres": {}
