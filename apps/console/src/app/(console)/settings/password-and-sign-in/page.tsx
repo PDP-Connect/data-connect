@@ -18,7 +18,7 @@ import { loadSignInHelp } from "../sign-in-help/sign-in-help-data.ts"
 import { SignInHelpSetting } from "../sign-in-help/sign-in-help-setting.tsx"
 import { settingsTrail } from "../settings-trail.ts"
 import { TurnOnServerSignIn } from "../turn-on-server-sign-in.tsx"
-import { saveYourName, useServiceName } from "../your-name-actions.ts"
+import { saveYourName, restoreServiceName } from "../your-name-actions.ts"
 import { loadYourName } from "../your-name-data.ts"
 import { YourNameSetting } from "../your-name-setting.tsx"
 
@@ -58,7 +58,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
               save={saveYourName}
               serviceLabel={yourName.serviceLabel}
               serviceName={yourName.serviceName}
-              useServiceName={useServiceName}
+              restoreServiceName={restoreServiceName}
             />
           </RowGroup>
         ) : null}

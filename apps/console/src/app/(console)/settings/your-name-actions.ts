@@ -24,7 +24,7 @@ export async function saveYourName(name: string): Promise<SaveYourNameResult> {
 }
 
 /** Goes back to the sign-in service's name for the signed-in person; the request names no person. */
-export async function useServiceName(): Promise<SaveYourNameResult> {
+export async function restoreServiceName(): Promise<SaveYourNameResult> {
   await requireDashboardAccess(MY_SIGN_IN_PATH)
   return postOwnName("/owner/me/name/use-service", {})
 }

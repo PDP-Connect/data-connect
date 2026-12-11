@@ -59,7 +59,6 @@ export function PersonAvatar({ person }: { person: Pick<RosterPerson, "hasPictur
   if (person.hasPicture && !pictureFailed) {
     return (
       // Served by this install from the stored bytes, never hotlinked from the service.
-      // eslint-disable-next-line @next/next/no-img-element
       <img
         alt={person.name}
         className={styles.avatarPicture}
