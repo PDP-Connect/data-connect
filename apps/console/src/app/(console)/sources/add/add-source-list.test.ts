@@ -232,9 +232,16 @@ test("a search with no matches hides connected services and shows the empty mess
 test("service rows show method and existing account count with an explicit add action", () => {
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
   assert.match(html, />Sign in</);
-  assert.match(html, />2 accounts connected</);
+   assert.match(html, /href="\/data-sources\?source_connector=chase"[^>]*>2 accounts connected<\/a>/);
   assert.match(html, /href="\/data-sources\/add\/chase"[^>]*>Add another account</);
   assert.doesNotMatch(html, />Clear search</);
+
+test("a complete single account links directly; an incomplete account read shows no count", () => {
+  const input = { catalog: [chase], catalogTransientlyUnavailable: false, existingConnectionIds: { chase: ["saved account"] }, lifecycleFor: (entry: typeof chase) => installed(entry.connectorKey) };
+  const render = (existingAccountsUnavailable: boolean) => renderToStaticMarkup(React.createElement(AddSourceList, { model: buildAddSourceList({ ...input, existingAccountsUnavailable }), query: "" }));
+  assert.match(render(false), /href="\/data-sources\/chase\?connection_id=saved%20account"[^>]*>1 account connected<\/a>/);
+  assert.doesNotMatch(render(true), /\d+ accounts? connected/);
+});
 });
 
 test("a catalog of blocked services shows their reasons and available actions", () => {
