@@ -372,6 +372,8 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-record-index-bootstrap.test.ts",
   "test/postgres-record-index-idempotency-oracle.test.ts",
   "test/postgres-record-index-repair-oracle.test.ts",
+  // Rebuilds the semantic table into its legacy key layout, then reruns the cutover and bootstrap.
+  "test/postgres-semantic-c-key-cutover.test.ts",
   "test/postgres-semantic-pgvector.test.ts",
   // Verifies scope-index bootstrap identity and replacement of a bad definition.
   "test/postgres-semantic-scope-index-idempotence.test.ts",
