@@ -264,8 +264,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const { document } = view.window;
       assert.equal(document.querySelectorAll('section[aria-label="People"] li').length, 1);
       const text = document.body.textContent ?? "";
-      assert.match(text, /137 MB/);
-      assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
+      const withoutMeasurementDate = text.replace(/\s+·\s+measured [A-Za-z]{3} \d{1,2}\b/gu, "");
+      assert.match(withoutMeasurementDate, /137\s+MB/u);
+      assert.deepEqual(withoutMeasurementDate.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
       assert.doesNotMatch(text, /space used by everyone|\b(?:two|three) people\b/i);
     } finally {
       view.window.close();
@@ -280,8 +281,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const { document } = view.window;
       assert.equal(document.querySelector('[data-row="server-total"]'), null, "the total covers everyone's data");
       const text = document.body.textContent ?? "";
-      assert.match(text, /137 MB/);
-      assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
+      const withoutMeasurementDate = text.replace(/\s+·\s+measured [A-Za-z]{3} \d{1,2}\b/gu, "");
+      assert.match(withoutMeasurementDate, /137\s+MB/u);
+      assert.deepEqual(withoutMeasurementDate.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
     } finally {
       view.window.close();
     }
