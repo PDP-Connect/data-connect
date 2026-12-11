@@ -187,7 +187,10 @@ function withheldWords(facts: Pick<FirstSyncFacts, "manualStart" | "now" | "lang
 /** A note with the current word on a start that is not offered, after what the outcome says. */
 function withNextStep(note: string | null, facts: Pick<FirstSyncFacts, "manualStart" | "now" | "language" | "zone">, name: string | null): string | null {
   const next = withheldWords(facts, name);
-  return next ? [note, next].filter(Boolean).join(" ") : note;
+  // An install that no longer verifies is the reason it cannot sync: say that
+  // once, not after a sentence saying the reason is unknown.
+  const said = next && manualStartNeedsInstall(facts.manualStart) && note === words.unknownStop ? null : note;
+  return next ? [said, next].filter(Boolean).join(" ") : note;
 }
 
 /**

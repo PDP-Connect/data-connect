@@ -1507,9 +1507,9 @@ test("Home omits a saved caption only when its inventory proves a single live ac
     { ...base({ sourcePage: { hasMore, kind: "ok", sources } }), language: "en-US" },
   );
   assert.equal(model([office], false).dataSources[0]?.name, "Parcel service");
-  assert.equal(model([office], true).dataSources[0]?.name, "Parcel service - Office");
+  assert.equal(model([office], true).dataSources[0]?.name, "Parcel service · Office");
   assert.deepEqual(new Set(model([office, other], false).dataSources.map(row => row.name)),
-    new Set(["Parcel service - Home", "Parcel service - Office"]));
+    new Set(["Parcel service · Home", "Parcel service · Office"]));
 });
 
 test("Home distinguishes collector accounts in the same Needs you group", () => {
@@ -1521,7 +1521,7 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
       source_kind: "local_device",
     }));
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
-  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service - Laptop and Parcel service - Office|Parcel service - Office and Parcel service - Laptop/);
+  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service · Laptop and Parcel service · Office|Parcel service · Office and Parcel service · Laptop/);
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {

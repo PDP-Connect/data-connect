@@ -194,9 +194,9 @@ test("a self-named app shows its known host and offers removal beside it", () =>
   const app = { ...buildAppPractice("app-unverified").apps[0]!, state: "reading" as const };
   assert.equal(app.verified, false);
   const html = renderToStaticMarkup(React.createElement(AppPage, { app }));
-  assert.match(html, /This app gave its own name\. After you approve, it goes back to chatgpt\.com\./);
+  assert.match(html, /This app gave its own name\. When you approved it, it went back to chatgpt\.com\./);
   assert.doesNotMatch(html, /DataConnect checked|not confirmed|runs this app|access goes/);
-  assert.ok(html.indexOf("After you approve, it goes back to") < html.indexOf("Remove access"));
+  assert.ok(html.indexOf("When you approved it, it went back to") < html.indexOf("Remove access"));
   assert.ok(html.indexOf("Remove access") < html.indexOf("What it can read"));
 });
 
