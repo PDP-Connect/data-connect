@@ -342,6 +342,7 @@ export function ConnectView({
       state: "current",
       content: (
         <>
+          {remoteAccess}
           <p className="rr-g-second">
             An address does not open your data. An app still has to ask, and you still have to allow it.
           </p>
@@ -352,7 +353,6 @@ export function ConnectView({
             </>
           ) : null}
           {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
-          {remoteAccess}
           {!remoteAccess || explainLoopback ? (
             <RowGroup note={explainLoopback || unknownServer ? undefined : askSentence("admin") || undefined}>
               <Row external href={keyStorageSetupGuide} name="Server setup guide" />

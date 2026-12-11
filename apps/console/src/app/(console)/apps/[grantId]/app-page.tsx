@@ -256,7 +256,7 @@ export function AppPage({
             const name = connection.since
               ? `Allowed ${date(connection.since)}`
               : "Approval";
-            const removeApprovalLabel = `Remove ${app.name}`;
+            const removeApprovalLabel = "Remove this approval";
             return (
               <Row
                 action={
@@ -276,7 +276,7 @@ export function AppPage({
                   removeConnectionQuestion(app.name, name),
                   "That connection will no longer be able to read your data. It keeps anything it already read.",
                   () => void removal.remove(key, undefined, [connection.clientId]),
-                  removeApprovalLabel
+                  "Remove approval"
                 )}
                 {failure(key, () => void removal.remove(key, undefined, [connection.clientId]))}
               </Row>

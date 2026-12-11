@@ -23,8 +23,8 @@ export const redesignScenes = [
     title: "Connect ChatGPT: the server address works only on this computer",
     steps: [],
     pages: [{
-      ...healthyAssistantPage("Get an address ChatGPT can reach"),
-      also: [loopbackExplanation],
+      ...healthyAssistantPage("No way to reach this computer is ready."),
+      also: ["Get an address ChatGPT can reach", loopbackExplanation],
       expectedConsole: [{
         match: "status of 409.*\\[/api/reachability/(?:catalog|host-settings|host-capabilities)(?:\\?[^\\]]*)?\\]$",
         requireText: loopbackExplanation,
