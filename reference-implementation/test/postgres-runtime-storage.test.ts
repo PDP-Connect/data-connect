@@ -2498,10 +2498,10 @@ if (POSTGRES_URL) {
         listStatements.every((sql) => !sql.includes("people viewer")),
         "the connection's runs are read without the owner predicate on each row"
       );
-      // The scan reads newest-first inside the connection, so a wider scan costs its width, not the connection's whole
-      // history or every other connection of the same connector.
-      await postgresQuery("ANALYZE spine_events", []);
-      const scan = scans[0];
+      // The scan reads newest-first inside the connection from the index alone, so even the widest scan costs its width,
+      // not the connection's whole history or every other connection of the same connector.
+      await postgresQuery("VACUUM (ANALYZE) spine_events", []);
+      const scan = scans.at(-1);
       assert.ok(scan, "the connection's newest runs came from a newest-first scan");
       // The test table is small enough that reading it whole always wins; rule that out so the plan shows the index choice.
       const client = await pool.connect();
@@ -2509,13 +2509,16 @@ if (POSTGRES_URL) {
       try {
         await client.query("BEGIN");
         await client.query("SET LOCAL enable_seqscan = off");
-        await client.query("SET LOCAL enable_bitmapscan = off");
         plan = JSON.stringify((await client.query(`EXPLAIN (FORMAT JSON) ${scan.sql}`, scan.params)).rows);
         await client.query("ROLLBACK");
       } finally {
         client.release();
       }
-      assert.match(plan, /idx_pg_spine_events_instance_run_recent/, `the scan walks the connection's newest-first index: ${plan.replace(/\s+/g, " ").slice(0, 1500)}`);
+      assert.match(
+        plan,
+        /"Node Type":"Index Only Scan"[^}]*?"Index Name":"idx_pg_spine_events_instance_run_newest"/,
+        `the scan reads the connection's newest-first index alone: ${plan.replace(/\s+/g, " ").slice(0, 1500)}`
+      );
 
       // Another person's connection: no runs, as the full aggregate says.
       assert.deepEqual(await oracle(theirs, 5), []);
