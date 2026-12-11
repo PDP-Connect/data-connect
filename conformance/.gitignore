@@ -1,0 +1,3 @@
+node_modules/
+# The root .gitignore ignores *.env; this one is the pins and must be tracked.
+!suite.env

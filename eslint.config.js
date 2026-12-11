@@ -8,7 +8,8 @@ import tseslint from "typescript-eslint"
 import prettierConfig from "eslint-config-prettier"
 
 export default tseslint.config(
-  { ignores: ["dist"] },
+  // conformance/ runs on the pinned PDPP suite's toolchain (its own tsconfig, tests and lint style).
+  { ignores: ["dist", "conformance"] },
   {
     files: ["**/*.{ts,tsx}"],
     extends: [
