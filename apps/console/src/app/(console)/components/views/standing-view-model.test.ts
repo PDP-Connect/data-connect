@@ -5,6 +5,8 @@ import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
@@ -25,7 +27,7 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
 import { newRecordsBadge } from "./home-copy.ts";
-import { StandingOverview } from "./standing-overview.tsx";
+import { NeedsBlock, StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
   buildHomeViewModel,
@@ -1193,6 +1195,13 @@ test("a failed source in Needs you says what happens next, with the same cause s
   assert.equal(need.status?.words, "Steam was not available.");
   assert.equal(need.actionLabel, "Try again");
   assert.equal(data.needs.length, 1);
+  const noop = () => undefined;
+  const router = { refresh: noop } as NonNullable<React.ContextType<typeof AppRouterContext>>;
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: router },
+    React.createElement(NeedsBlock, { data })));
+  const { document } = new JSDOM(html).window;
+  assert.equal(document.querySelector('button[aria-label="Try again for Steam"]')?.textContent, "Try again");
+  assert.ok(![...document.querySelectorAll("a")].some((link) => link.textContent?.trim() === "Try again"));
 });
 
 // Risk: Home offered Update to an invited member, whose press the server refuses (Dot, #1479; the design lead's ruling 13).
