@@ -2,7 +2,7 @@ import { BoundedLoading } from "../bounded-loading.tsx";
 import { formatCount } from "@pdpp/display/plain-words";
 import { productPageNames } from "@pdpp/display/product-words";
 import { NEEDS_YOU, needsYouOf } from "@pdpp/display/standing-words";
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { SourceName } from "../../../../components/source-name.tsx";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
@@ -20,6 +20,8 @@ import { sourceRecordCountLabel } from "../../lib/source-record-count.ts";
 import { ListPage } from "../page-kinds.tsx";
 import { appHomeReadingLine } from "../../apps/app-access-words.ts";
 import { SourceStatusText } from "../source-status-text.tsx";
+import { activePendingCodeRunId } from "../../lib/source-status-words.ts";
+import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { FailureNotice } from "../failure-notice.tsx";
 import { TryAgainLink } from "../try-again.tsx";
 import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
@@ -76,6 +78,8 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
       <SourceStatusText status={need.status} />
     </span>
   ) : need.detail;
+  const codeRunId = need.source ? activePendingCodeRunId(need.source) : null;
+  const actionLink = need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? need.reviewLabel ?? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null;
   const { identity } = need;
   return (
     <NeedListRow>
@@ -87,7 +91,9 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
           {identity?.warning ? <span className="rr-g-need-note">{identity.warning}</span> : null}
           {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
-      {need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? need.reviewLabel ?? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null}
+      {codeRunId && need.source ? <div className="rr-g-need-action"><Suspense fallback={actionLink}>
+        <PendingRunCode connectionId={need.source.connector_instance_id ?? need.source.connection_id} fallback={actionLink} runId={codeRunId} />
+      </Suspense></div> : actionLink}
     </NeedListRow>
   );
 }

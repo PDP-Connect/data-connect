@@ -23,6 +23,7 @@ import {
   getCurrentRunAssistance,
   hasActiveBrowserSurface,
   hasResolvedBrowserSurfaceAssistance,
+  pendingCodeAssistance,
   requiresBrowserSurfaceAssistance,
 } from "../../../lib/run-assistance.ts";
 import {
@@ -196,8 +197,11 @@ export default async function RunInteractionStreamPage({
     return null;
   }
 
-  const streamableAssistance = getCurrentBrowserSurfaceAssistance(envelope.events);
   const currentAssistance = getCurrentRunAssistance(envelope.events);
+  if (!envelope.terminal_status && pendingCodeAssistance(currentAssistance)) {
+    redirect(`/sync-history/${encodeURIComponent(runId)}`);
+  }
+  const streamableAssistance = getCurrentBrowserSurfaceAssistance(envelope.events);
   const connectorId = getConnectorIdFromTimeline(envelope.events);
   const connectorInstanceId = runStatus?.connector_instance_id ?? getConnectorInstanceIdFromTimeline(envelope.events);
   const connector = await resolveConnectorContext(connectorId, connectorInstanceId);

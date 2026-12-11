@@ -112,7 +112,8 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
 import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
@@ -979,7 +980,8 @@ export function ConnectorPageView({
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
   // The header draws the button only when nothing above it takes the place: a run going hides it, so the Manage list keeps its own.
   const headerDrawsSetUpAgain = pageStatusAction?.kind === "set_up_again" && interruptedExportHref === null && !hasDeviceLocalRemediation && !running;
-  const headerAction = interruptedExportHref ? (
+  const codeRunId = activePendingCodeRunId(answerSource);
+  const ordinaryHeaderAction = interruptedExportHref ? (
     <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
   ) : (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
@@ -1002,6 +1004,9 @@ export function ConnectorPageView({
             statusAction: pageStatusAction,
           })
   );
+  const headerAction = codeRunId ? <Suspense fallback={ordinaryHeaderAction}>
+    <PendingRunCode connectionId={connectorInstanceId ?? connectionId} fallback={ordinaryHeaderAction} runId={codeRunId} />
+  </Suspense> : ordinaryHeaderAction;
 
   // A device membership list does not prove how many accounts exist. Keep the saved account under the service title.
   const header = archived

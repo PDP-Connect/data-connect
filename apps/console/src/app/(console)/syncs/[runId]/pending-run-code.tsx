@@ -1,0 +1,50 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { ReactNode } from "react";
+import { rethrowControlFlow } from "../../lib/control-flow.ts";
+import { getRunStatus, getRunTimeline } from "../../lib/ref-client.ts";
+import {
+  getCurrentRunAssistance,
+  type CurrentRunAssistance,
+  pendingCodeAssistance,
+} from "../../lib/run-assistance.ts";
+import { RunInteractionForm } from "./interaction-form.tsx";
+import { isRunHandleActive } from "./run-terminal-status.ts";
+
+export function RunCodeEntry({ runId, assistance, preview = false }: {
+  runId: string;
+  assistance: CurrentRunAssistance;
+  preview?: boolean;
+}) {
+  return (
+    <RunInteractionForm
+      fields={assistance.fields}
+      heading={false}
+      interactionId={assistance.id}
+      key={assistance.id}
+      kind="otp"
+      message={assistance.message}
+      preview={preview}
+      runId={runId}
+    />
+  );
+}
+
+/** A summary is a hint to look up a run, not authority to display or answer a stale prompt. */
+export async function PendingRunCode({ runId, connectionId, fallback }: {
+  runId: string;
+  connectionId: string;
+  fallback: ReactNode;
+}) {
+  try {
+    const [status, timeline] = await Promise.all([getRunStatus(runId), getRunTimeline(runId, { cursor: null })]);
+    if (!status || !timeline || timeline.terminal_status || !isRunHandleActive(status.status) ||
+        status.connector_instance_id !== connectionId) return fallback;
+    const assistance = pendingCodeAssistance(getCurrentRunAssistance(timeline.events));
+    return assistance ? <RunCodeEntry runId={runId} assistance={assistance} /> : fallback;
+  } catch (error) {
+    rethrowControlFlow(error);
+    return fallback;
+  }
+}
