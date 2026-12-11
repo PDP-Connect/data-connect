@@ -913,7 +913,7 @@ test("toSourceInstanceView omits passport identity rows that duplicate the sourc
     })
   );
 
-  assert.equal(view.displayName, "Amazon - Personal");
+  assert.equal(view.displayName, "Amazon · Personal");
   assert.equal(view.listKind, null);
   assert.deepEqual(view.passportFields.map((field) => field.k).slice(0, 2), ["config", "auth"]);
   assert.equal(
@@ -1077,7 +1077,7 @@ test("Data sources uses the same account labels as the approval picker", () => {
     display_name: account.displayName,
   }));
 
-  const expected = ["SteamUser", "User", "Work - Home"];
+  const expected = ["SteamUser", "User", "Home"];
   assert.deepEqual(accounts.map(account => pickerLabels.get(account.id)), expected);
   assert.deepEqual(toSourcesView(rows).map(view => view.rowLabel), expected);
   assert.deepEqual(rows.map(row => toSourceInstanceView(row).rowLabel), expected);
@@ -1108,7 +1108,7 @@ test("toSourcesView disambiguates duplicate unnamed connections without exposing
   assert.equal(views[0]?.displayName, "Amazon · Account 1");
   assert.equal(views[1]?.displayName, "Amazon · Account 2");
   assert.equal(views[0]?.accountLine, "Amazon source · 100 records · 2 streams");
-  assert.equal(views[2]?.displayName, "Amazon - Personal");
+  assert.equal(views[2]?.displayName, "Amazon · Personal");
   assert.equal(views[2]?.accountLine, "100 records · 2 streams");
   assert.equal(views[2]?.listKind, null);
 });
@@ -1130,7 +1130,7 @@ test("toSourcesView keeps the account label assigned before a page was filtered"
     connector_display_name: "Notebook",
     display_name: "Work",
   });
-  assert.equal(toSourcesView([row])[0]?.displayName, "Notebook · Work · Account 2");
+  assert.equal(toSourcesView([row])[0]?.displayName, "Notebook · Account 2");
 });
 
 test("an archived row is its service, then its account: never a date or a number, and it is no second account for the live one", () => {
@@ -1519,7 +1519,7 @@ test("duplicate source review flags same-type unnamed active sources without hid
   assert.equal(views.length, 3, "duplicate configured sources remain visible");
   assert.deepEqual(
     views.map((view) => view.displayName),
-    ["Amazon - Personal", "Amazon · Account 1", "Amazon · Account 2"]
+    ["Amazon · Personal", "Amazon · Account 1", "Amazon · Account 2"]
   );
   const reviews = buildDuplicateSourceReview(views);
   assert.equal(reviews.length, 1);

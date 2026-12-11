@@ -362,15 +362,15 @@ test("the technical page labels a reason the data source gave and DataConnect do
   const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "some_new_source_code", retryable: false } };
   const withReason = { ...model, source: { ...model.source, last_run: failed } };
   const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model: withReason, now: NOW.toISOString() })));
-  const line = dom.window.document.querySelector('details[data-testid="sync-details"] [data-testid="unrecognised-reason"]');
+  const line = dom.window.document.querySelector('details[data-testid="sync-details"] [data-testid="unrecognized-reason"]');
   assert.equal(line?.textContent, "Reason this data source gave: some_new_source_code");
   const none = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
-  assert.equal(none.window.document.querySelector('[data-testid="unrecognised-reason"]'), null);
+  assert.equal(none.window.document.querySelector('[data-testid="unrecognized-reason"]'), null);
   // Free text from the data source is never rendered, only a bounded identifier.
   const prose = { ...model, source: { ...model.source, last_run: { ...failed, connector_error: { message: "the upstream said: boom-7731 for jane@example.test", retryable: false } } } };
   const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model: prose, now: NOW.toISOString() }));
   assert.doesNotMatch(html, /boom-7731|jane@example|upstream said/);
-  assert.equal(new JSDOM(html).window.document.querySelector('[data-testid="unrecognised-reason"]'), null);
+  assert.equal(new JSDOM(html).window.document.querySelector('[data-testid="unrecognized-reason"]'), null);
 });
 
 // Second step of the row's "Update": the source's own page says why it stopped and holds the one control that runs the update.

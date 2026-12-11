@@ -93,13 +93,13 @@ test("at zero the code and link are gone and the panel says to make a new one", 
   assert.doesNotMatch(html, />Copy</)
 })
 
-test("the settings page shows the section whenever owner sessions are shown", async () => {
+test("the settings page shows the section whenever owner sessions are shown to an admin", async () => {
   const page = await readFile(`${HERE}page.tsx`, "utf8")
-  const sessions = page.indexOf("{ownerSessions.enabled ? (")
+  const sessions = page.indexOf("{ownerSessions.enabled && canManageServer ? (")
   const pairing = page.indexOf("<DesktopPairingSetting", page.indexOf('label="Access and alerts"'))
   assert.ok(sessions >= 0 && pairing > sessions)
-  const gate = page.slice(page.lastIndexOf("{ownerSessions.enabled ? (", pairing), pairing)
-  assert.match(gate, /ownerSessions\.enabled/)
+  const gate = page.slice(page.lastIndexOf("{ownerSessions.enabled && canManageServer ? (", pairing), pairing)
+  assert.match(gate, /ownerSessions\.enabled && canManageServer/)
   assert.match(page, /<DesktopPairingSetting \/>/)
   // Brief settings-pages, decision 1: desktop pairing stays within the Sign-in section.
   assert.match(page, /label="Access and alerts"[\s\S]*?<DesktopPairingSetting/)
