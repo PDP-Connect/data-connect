@@ -126,6 +126,8 @@
 }
 
 .explore-page .rr-x-facets__search {
+  width: 100%;
+  background: var(--background);
   border-color: var(--control-border);
 }
 
@@ -445,6 +447,64 @@
   overflow: visible;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+
+.explore-page .rr-x-facet__name--source {
+  min-width: 0;
+}
+
+/* Keep the full label in the title, but make the account a separate line. */
+.explore-page .rr-x-facet__identity {
+  display: block;
+  min-width: 0;
+}
+
+.explore-page .rr-x-facet__identity > span,
+.explore-page .rr-x-facet__name--source > .rr-x-facet__label {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explore-page .rr-x-facet__account {
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+}
+
+.explore-page .rr-x-source-disclosure {
+  flex: 0 0 auto;
+  min-block-size: var(--button-regular);
+  min-inline-size: var(--scale-20);
+  color: var(--foreground);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+@media (min-width: 861px) {
+  .rr-x.explore-page {
+    grid-template-columns: 250px minmax(0, 1fr);
+  }
+
+  .rr-x.explore-page.has-selection {
+    grid-template-columns: 250px minmax(0, 1fr) minmax(0, min(38%, 420px));
+  }
+
+  .explore-page .rr-x-rail {
+    align-self: start;
+    position: sticky;
+    top: var(--gap-inline);
+    max-block-size: calc(100dvh - 2 * var(--gap-inline));
+    overflow-y: auto;
+  }
+
+  .explore-page .rr-x-facets__scroll {
+    max-block-size: none;
+    max-height: none;
+    overflow: visible;
+  }
 }
 
 
