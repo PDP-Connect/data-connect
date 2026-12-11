@@ -2,7 +2,7 @@
   "name": "@pdpp/brand-react",
   "version": "0.1.0",
   "private": true,
-  "description": "Ink Carbon React component library \u2014 the framework-bound layer atop @pdpp/brand tokens. Ships .tsx sources directly (no build step); transpiled by the consuming app's Next bundler via transpilePackages. Component styling (components.css / shell.css) ships alongside the components.",
+  "description": "Ink Carbon React component library — the framework-bound layer atop @pdpp/brand tokens. Ships .tsx sources directly (no build step); transpiled by the consuming app's Next bundler via transpilePackages. Component styling (components.css / shell.css) ships alongside the components.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
@@ -29,10 +29,10 @@
     "@pdpp/display": "*",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "tailwind-merge": "^3.7.1"
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
-    "@testing-library/user-event": "^14.6.13",
+    "@testing-library/user-event": "^14.6.14",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
@@ -42,10 +42,10 @@
     "react-dom": "^19.3.1",
     "tsx": "^4.23.15",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "ultracite": "8.3.1"
+    "ultracite": "8.3.2"
   },
   "peerDependencies": {
-    "next": "^16.4.6",
+    "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }
