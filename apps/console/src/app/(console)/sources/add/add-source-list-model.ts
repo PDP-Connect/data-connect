@@ -207,8 +207,9 @@ const SETUP_METHOD: Readonly<Record<Exclude<SetupGroup, "key">, string | null>> 
 
 function setupMethod(entry: ConnectorCatalogEntry): string | null {
   const group = setupGroup(entry);
-  // A way whose declared kind is a key says so, even when it also asks for something else (an account id).
-  if (group === "key") return addWayWords(entry.declaresKey === true);
+  // The declared credential kind alone decides the words, here as on the connect
+  // page: a key beside another value (an account id) still reads "Enter a key".
+  if (group === "key") return addWayWords(entry.credentialKind);
   return SETUP_METHOD[group];
 }
 

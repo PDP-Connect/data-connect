@@ -130,7 +130,14 @@ function catalogManifestFromInstallEntry(entry: ConnectorInstallCatalogEntry): C
     connector_key: entry.connector_key,
     ...(entry.display_name ? { display_name: entry.display_name } : {}),
     runtime_requirements: { bindings: entry.bindings },
-    setup: entry.setup_modality ? { modality: entry.setup_modality } : null,
+    // The declared credential kind travels with the package, so a service that is
+    // not installed yet is named by the same rule as a registered one.
+    setup: entry.setup_modality || entry.credential_kind
+      ? {
+        ...(entry.setup_modality ? { modality: entry.setup_modality } : {}),
+        ...(entry.credential_kind ? { credential_capture: { kind: entry.credential_kind, fields: [] } } : {}),
+      }
+      : null,
   };
 }
 
@@ -208,6 +215,8 @@ export interface OwnerConnectorTemplateLike {
   definition_revision?: string | null;
   setup_plan?: {
     catalog_disposition?: string | null;
+    /** The connector's declared credential kind, when it declares credential capture. */
+    credential_kind?: string | null;
     deployment_readiness?: ConnectorSetupDeploymentReadiness | null;
     enrollment_key?: string | null;
     next_step_kind?: string | null;
@@ -352,6 +361,8 @@ export interface ConnectorCatalogEntry {
   singlePastedKey?: true;
   /** The declared kind of the sign-in details is a key or token (it may ask for more than that one value). */
   declaresKey?: true;
+  /** The connector's declared credential kind, the one fact the setup words are decided from. */
+  credentialKind?: string;
   /** Optional runbook path surfaced in advanced/details copy. */
   runbookPath: string | null;
   /** Manifest-authored setup description, when the setup modality provides one. */
@@ -408,6 +419,7 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
   requiresCredentialStorage: boolean;
   singlePastedKey: boolean;
   declaresKey: boolean;
+  credentialKind: string | null;
 } {
   const uploadSetup = manualUploadSetupFromManifest(manifest);
   const credentialSetup = staticSecretCredentialCaptureFromManifest(manifest);
@@ -418,6 +430,7 @@ function setupCopyFromManifest(manifest: CatalogManifestLike): {
     requiresCredentialStorage: credentialSetup?.required === true,
     singlePastedKey: credentialSetup !== null && isSinglePastedKey(credentialSetup),
     declaresKey: credentialSetup !== null && declaresKey(credentialSetup.kind),
+    credentialKind: credentialSetup?.kind ?? null,
   };
 }
 
@@ -507,6 +520,7 @@ export function buildConnectorCatalog(
       runbookPath: plan.runbookPath,
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
+      ...(setupCopy.credentialKind ? { credentialKind: setupCopy.credentialKind } : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,
@@ -781,6 +795,11 @@ export function buildOwnerConnectorCatalog(
       runbookPath: cleanManifestText(setupPlan.runbook_path),
       ...(setupCopy.singlePastedKey ? { singlePastedKey: true } : {}),
       ...(setupCopy.declaresKey ? { declaresKey: true } : {}),
+      // A registered template whose manifest is not at hand still carries its
+      // declared kind in the server projection; the words follow the declaration.
+      ...((setupCopy.credentialKind ?? cleanManifestText(setupPlan.credential_kind))
+        ? { credentialKind: setupCopy.credentialKind ?? cleanManifestText(setupPlan.credential_kind)! }
+        : {}),
       setupDescription: setupCopy.description,
       setupHelpText: setupCopy.helpText,
       setupHelpUrl: setupCopy.helpUrl,

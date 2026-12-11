@@ -11,8 +11,32 @@ import type { ArchivedEntryFacts } from "./archived-entry.ts";
 export const NO_NAME_FALLBACK = "this data source";
 
 /**
+ * A saved name that joins the service to its account with a hyphen
+ * ("Amazon - family@example.com") reads with the middle dot every joined label
+ * uses. Only a join after the service's own name is rewritten; a name a person
+ * chose for itself keeps its punctuation.
+ */
+function joinedSavedName(saved: string, connectorName: string | null | undefined, connectorId: string | null | undefined): string {
+  const services = [connectorName?.trim(), connectorId ? formatConnectorKeyForDisplay(connectorId) : null]
+    .filter((name): name is string => Boolean(name));
+  for (const service of services) {
+    if (saved.toLowerCase().startsWith(`${service.toLowerCase()} - `)) {
+      const rest = saved.slice(service.length + 3).trim();
+      if (rest) return sourcePresentationName({ id: "", serviceId: connectorId ?? "", service: saved.slice(0, service.length), account: rest }).line;
+    }
+    if (saved.toLowerCase().startsWith(`${service.toLowerCase()} · `)) {
+      const rest = saved.slice(service.length + 3).trim();
+      if (rest) return sourcePresentationName({ id: "", serviceId: connectorId ?? "", service: saved.slice(0, service.length), account: rest }).line;
+    }
+  }
+  return saved;
+}
+
+/**
  * Resolve the name shown for a connection when the saved value may be its connector key.
  * The rule lives in `@pdpp/display` so the console and the vendored Explore assembler share it.
+ * A disambiguator is appended only where two names would otherwise read the same,
+ * so a three-part name appears only when both parts are needed to tell two apart.
  */
 export function connectionDisplayName(
   connectionName: string | null | undefined,
@@ -20,7 +44,7 @@ export function connectionDisplayName(
   connectorId: string | null | undefined,
   disambiguator?: string | null
 ): string {
-  const base = formatConnectionDisplayName(connectionName, connectorName, connectorId);
+  const base = joinedSavedName(formatConnectionDisplayName(connectionName, connectorName, connectorId), connectorName, connectorId);
   return sourcePresentationName({ id: "", serviceId: connectorId ?? "", service: base, account: disambiguator }).line;
 }
 export interface ConnectionNameRow {
@@ -82,9 +106,10 @@ export function sourceConnectionDisplayName(row: ConnectionNameRow, accountLabel
   const service = connectionDisplayName(null, row.connector_display_name, row.connector_id);
   if (isArchivedRow(row)) return removedSourceName(archivedEntryName(service, accountLabel ?? statedAccountOf(row)), row.archive?.name_detail);
   const saved = connectionDisplayName(row.display_name, row.connector_display_name, row.connector_id);
-  return !accountLabel || saved === accountLabel || saved === `${service} - ${accountLabel}`
-    ? saved
-    : sourcePresentationName({ id: row.connection_id, serviceId: row.connector_id, service, account: accountLabel }).line;
+  if (!accountLabel || saved === accountLabel) return saved;
+  // A saved hyphen join is the same joined label, never a name of its own: the
+  // one helper makes it, with the middle dot and the shorter account form.
+  return sourcePresentationName({ id: row.connection_id, serviceId: row.connector_id, service, account: accountLabel }).line;
 }
 
 /** The visible connector inventory contains all available siblings; never add a sibling solely by its name. */
@@ -148,5 +173,5 @@ function removedSourceName(name: string, detail?: string | null): string {
 /** An archived entry's name inside the Archived group: its service, then its account after "·" when it had one. */
 export function archivedEntryName(service: string, account?: string | null): string {
   const name = account?.trim();
-  return name ? `${service} · ${name}` : service;
+  return name ? sourcePresentationName({ id: "", serviceId: "", service, account: name }).line : service;
 }

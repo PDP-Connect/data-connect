@@ -95,6 +95,29 @@ test("the picker says a key when the way’s declared kind is a key or token, ev
   }
 });
 
+test("a package that is not installed yet is named from its declared credential kind", () => {
+  // The fresh-install catalog carries the declaration with the package, so Steam
+  // reads "Enter a key" there as it does once registered, and a sign-in-details
+  // service keeps its own words.
+  for (const [kind, label] of [["api_key", "Enter a key"], ["personal_access_token", "Enter a key"], ["username_password", "Enter your sign-in details"]] as const) {
+    const packages = [freshPackage("key-service", {
+      bindings: { network: { required: true } },
+      credential_kind: kind,
+      setup_modality: "static_secret",
+    })];
+    const catalog = buildOwnerConnectorCatalog([], [], packages);
+    const lifecycle = buildConnectorInstallLifecycleByConnector(packages, []);
+    const model = buildAddSourceList({
+      catalog,
+      existingAccountsUnavailable: false,
+      catalogTransientlyUnavailable: false,
+      existingConnectionIds: {},
+      lifecycleFor: (entry) => lifecycle[entry.connectorKey] ?? null,
+    });
+    assert.equal(model.rows[0]?.method, label, kind);
+  }
+});
+
 // Design 6A: an existing service keeps an account action beside its setup verdict.
 test("an added service that cannot take a second account is still a row, and opens its own page", () => {
   const model = build({ amazon: ["cin_a"], whoop: ["cin_w"] });
