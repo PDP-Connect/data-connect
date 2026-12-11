@@ -274,9 +274,15 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
           {rosterOrder(roster.people).map((person) => (
             <li className={styles.person} data-state={person.state} key={person.id}>
               <div className={styles.identity}>
-                <span aria-hidden="true" className={styles.avatar}>
-                  {initials(person.name)}
-                </span>
+                {person.hasPicture ? (
+                  // Served by this install from the stored bytes, never hotlinked from the service.
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img alt={person.name} className={styles.avatarPicture} src={`/owner/people/${encodeURIComponent(person.id)}/picture`} />
+                ) : (
+                  <span aria-hidden="true" className={styles.avatar}>
+                    {initials(person.name)}
+                  </span>
+                )}
                 <div className={styles.nameBlock}>
                   <p className={styles.name}>
                     {person.name}

@@ -100,7 +100,7 @@ test("only an admin's session sees People and its per-person stored bytes", asyn
     const stored = await people.findBySubject(person.subject);
     const entry = entries.find((candidate: { name: string }) => candidate.name === stored?.name);
     assert.ok(entry, person.id);
-    assert.deepEqual(Object.keys(entry).sort(), ["name", "role", "signInContact", "signInMethod", "signInName", "state", "storageBytes"]);
+    assert.deepEqual(Object.keys(entry).sort(), ["hasPicture", "name", "role", "signInContact", "signInMethod", "signInName", "state", "storageBytes"]);
     assert.equal(entry.signInContact, person.id === "A" ? "owner@provider.example.test" : null, "the service's email shows only for a person linked to it");
     assert.equal(stored?.name, person.id === "A" ? "Owner At Pocket" : "B", "linking gives a person on the default name the service's name; nobody else changes");
     assert.equal(entry.signInName, stored?.signInName);

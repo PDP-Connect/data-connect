@@ -1287,6 +1287,11 @@ CREATE TABLE IF NOT EXISTS people_oidc_identities (
   client_id TEXT,
   -- The service's email for this person, else its username. Shown under their name in People.
   contact TEXT,
+  -- The person's picture from the service: the claim URL it came from, its image type, and the bytes (base64,
+  -- so the same column serves both storage backends). Kept when the claim disappears or a fetch fails.
+  picture_url TEXT,
+  picture_content_type TEXT,
+  picture_base64 TEXT,
   -- The service's latest name for this person, kept even while their own typed name is shown, so they can
   -- go back to it. Null until a sign-in through the service gives one.
   name TEXT,
@@ -7342,6 +7347,9 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   addColumnIfMissing(raw, "people_oidc_config", "tested_contact", "TEXT");
   addColumnIfMissing(raw, "people_oidc_config", "tested_groups_json", "TEXT");
   addColumnIfMissing(raw, "people_oidc_identities", "contact", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_url", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_content_type", "TEXT");
+  addColumnIfMissing(raw, "people_oidc_identities", "picture_base64", "TEXT");
   addColumnIfMissing(raw, "people_oidc_identities", "name", "TEXT");
   ensureConnectorMaintenanceCursorColumns(raw);
   migrateManifestWriteViolations(scope, raw);
