@@ -11,7 +11,7 @@ import type { ConnectorInstallLifecycle } from "../../lib/connector-install-pres
 import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
 import { browserBoundWithStoredCredentials, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
-import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
+import { filterCatalogForDevelopmentVisibility, isConnectorTierShownInAdd } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, addWayWords, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
@@ -433,9 +433,14 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || developerMode || row.publicTier !== "development";
+  const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode);
+  const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
-    .sort((a, b) => rank(b) - rank(a));
+    .sort((a, b) => rank(b) - rank(a))
+    // Keep access to existing accounts, but don't offer a new Early connection with the switch off.
+    .map((row) => offer(row) ? row : {
+      ...row, action: row.accountHref ? { href: row.accountHref, label: ADD_SOURCE_COPY.viewAccounts } : null,
+    });
   const rows = matchingRows(model.rows);
   const blocked = matchingRows(model.blocked);
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };
