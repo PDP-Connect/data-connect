@@ -617,7 +617,7 @@ test("accepts every closed-vocabulary rendered pill label RI actually serves, bu
   const baseVerdict = healthyConnection().rendered_verdict as Json;
   for (const label of [
     "Archived",
-    "Can't collect",
+    "Can’t collect",
     "Checking",
     "Expired while waiting for you",
     "Healthy",
@@ -1058,7 +1058,7 @@ test("a hard block (blocked_maintainer) still covers every sibling, even one wit
     connector_id: "gmail",
     streams: ["messages", "attachments"],
     owner_state: { resolver: "blocked_maintainer", owner_of_state: "maintainer", posture: "observed" },
-    rendered_verdict: { pill: { tone: "red", label: "Can't collect" } },
+    rendered_verdict: { pill: { tone: "red", label: "Can’t collect" } },
     connection_health: {
       state: "degraded",
       axes: { coverage: "terminal_gap", freshness: "fresh", attention: "none", outbox: "unknown" },

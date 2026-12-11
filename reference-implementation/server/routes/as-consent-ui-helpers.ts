@@ -15,6 +15,7 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import { escapeHtml } from "../hosted-ui.ts";
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
 import { APPROVAL_SOURCE_STAND_IN } from "../../vendor/brand-react/src/approval-marks.ts";
@@ -3622,9 +3623,16 @@ function buildHostedMcpRetentionSentence(clientName: string): string {
   return `${silence} This server requires that it ${onExpiry} the data within ${days}.`;
 }
 
-/** Selection is not known until the browser decides; no-script users see no stale reason. */
+/**
+ * Selection is not known until the browser decides, so no instruction is drawn here; the page script writes the
+ * reason. Without scripts the line says only the length of the chosen choice, picked by CSS from the checked radio.
+ * It cannot know the person's time zone; the script replaces it with a local end date when it runs.
+ */
 export function renderHostedMcpPickerReason(): string {
-  return `<p data-approval-foot="reason" data-hosted-mcp-picker-reason hidden></p>`;
+  const noScriptLength = `<noscript>Access lasts ${GRANT_DURATION_IDS.map(
+    (id) => `<span data-length-for="${escapeHtml(id)}" hidden>${escapeHtml(approvalDurationChoiceLength[id])}</span>`
+  ).join("")}.</noscript>`;
+  return `<p data-approval-foot="reason" data-hosted-mcp-picker-reason>${noScriptLength}</p>`;
 }
 
 /** While dates are invalid there is no stable length to summarize. */

@@ -378,11 +378,15 @@ test("AS POST /oauth/token", async (t) => {
 
 	assert.equal(ofB.status, 200, ofB.text);
 	assert.equal(ofNobody.status, 200, ofNobody.text);
+	// expires_in counts down from the code's own clock, so two redemptions a moment apart may differ by a second.
 	const withoutTokens = (body: unknown) =>
 		Object.fromEntries(
-			Object.entries(body as Record<string, unknown>).filter(([key]) => !key.endsWith("_token")),
+			Object.entries(body as Record<string, unknown>).filter(([key]) => !key.endsWith("_token") && key !== "expires_in"),
 		);
 	assert.deepEqual(withoutTokens(ofB.body), withoutTokens(ofNobody.body), "B and nobody are answered alike");
+	const lifetimes = [ofB, ofNobody].map((reply) => (reply.body as { expires_in?: unknown }).expires_in);
+	assert.ok(lifetimes.every((n) => typeof n === "number"), "each redemption says how long its token lasts");
+	assert.ok(Math.abs((lifetimes[0] as number) - (lifetimes[1] as number)) <= 2, "B and nobody get the same token lifetime");
 	const tokens = [ofB, ofNobody].map((reply) => (reply.body as { access_token: string }).access_token);
 	assert.ok(
 		tokens.every((token) => typeof token === "string" && token.length > 0),

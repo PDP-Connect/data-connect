@@ -132,8 +132,9 @@ test("an empty hosted batch disables Allow even after the confirmation is ticked
 
 test("the hosted picker does not render a stale no-script reason", () => {
   const html = renderHostedMcpPickerReason();
-  assert.match(html, /<p[^>]+hidden[^>]*><\/p>/u);
   assert.ok(!html.includes(approvalPickerNeedsSource));
+  // The only thing drawn without scripts is the chosen length, inside noscript.
+  assert.match(html, /^<p [^>]*data-hosted-mcp-picker-reason><noscript>Access lasts (<span data-length-for="[^"]+" hidden>[^<]+<\/span>)+\.<\/noscript><\/p>$/u);
 });
 
 test("the hosted picker hides the summary for either kind of invalid date", () => {

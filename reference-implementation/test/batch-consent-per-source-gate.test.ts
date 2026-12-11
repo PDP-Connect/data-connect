@@ -354,14 +354,15 @@ async function approveForm(asUrl: string, fields: Record<string, unknown>): Prom
   };
   assert.ok(reviewedBody.approval_review && typeof reviewedBody.approval_review === "object");
   assert.equal(typeof reviewedBody.approval_review_revision, "string");
-  const finalParams = new URLSearchParams({
-    approval_review_revision: reviewedBody.approval_review_revision as string,
-    confirm_reviewed_decision: "1",
-    request_uri: String(fields.request_uri ?? ""),
-  });
+  // The form under test is the review post above. A form-encoded approve is answered with the page, so the
+  // final step asks for JSON to read the issued grant.
   const resp = await fetch(`${asUrl}/consent/approve`, {
-    body: finalParams.toString(),
-    headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+    body: JSON.stringify({
+      approval_review_revision: reviewedBody.approval_review_revision,
+      confirm_reviewed_decision: "1",
+      request_uri: String(fields.request_uri ?? ""),
+    }),
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
   return { body: (await resp.json().catch(() => null)) as GateResponseBody | null, status: resp.status };

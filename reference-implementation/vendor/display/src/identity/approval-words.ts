@@ -486,7 +486,7 @@ export const approvalDurationWords = {
   ongoing: "Until you remove it.",
   pending: "The end date will be shown when you review this request.",
   dated: "Until",
-  unknown: "Access duration is not known yet.",
+  unknown: "The end date is not known yet.",
 };
 
 export function approvalDuration(mode: unknown, expiresAt?: string | null): string {

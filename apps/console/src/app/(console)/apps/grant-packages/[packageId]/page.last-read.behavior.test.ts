@@ -96,7 +96,7 @@ test("a child that cannot be read leaves the page and its controls, and says Las
   failingGrant = "grant_54";
   try {
     const html = renderToStaticMarkup(await Page({ params: Promise.resolve({ packageId: "pkg_1" }), searchParams: Promise.resolve({}) }));
-    assert.match(html, /Last read<\/dt><dd>Couldn&#x27;t be read right now/);
+    assert.match(html, /Last read<\/dt><dd>Couldn’t be read right now/);
     assert.match(html, /What it can read/);
   } finally {
     failingGrant = null;

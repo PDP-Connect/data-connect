@@ -7,7 +7,7 @@
  * THE LIVE DEFECT (2026-08-25). `HEB - jane.doe@example.com` rendered, from ONE
  * `rendered_verdict` object, in one row:
  *
- *     pill:              "Can't collect"
+ *     pill:              "Can’t collect"
  *     forward_statement: "Some data from this source can't be collected."
  *     action cta:        "Some data from this source can't be collected"
  *
@@ -225,7 +225,7 @@ test("the two H-E-B rows still render different, honest verdicts", () => {
 
   // ...while the terminal account still has no owner action at all.
   assert.ok(!terminalCoverage.required_actions.some((action) => action.audience === "owner"));
-  assert.equal(terminalCoverage.pill.label, "Can't collect");
+  assert.equal(terminalCoverage.pill.label, "Can’t collect");
 });
 
 /** The softened branch is untouched — it was never the duplicate. */

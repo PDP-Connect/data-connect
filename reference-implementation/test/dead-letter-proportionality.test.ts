@@ -6,7 +6,7 @@
  * magnitudes.
  *
  * The defect this file exists to prevent: ONE permanently-stuck record out of
- * 10,001 rendered a 2,511,513-record source RED and "Can't collect" — while
+ * 10,001 rendered a 2,511,513-record source RED and "Can’t collect" — while
  * that same source was demonstrably still collecting. The owner read the row
  * and asked what it meant. A source that is collecting must not claim it
  * cannot collect (false red); a source that lost records must not hide the
@@ -96,12 +96,12 @@ function assertLossStaysVisible(counts: OutboxDiagnosticCounts, expectedSummary:
 
 // ─── Severity by proportion ─────────────────────────────────────────────────
 
-test("minority backlog: the live 1-of-10,001 shape reads stuck, NOT 'Can't collect'", () => {
+test("minority backlog: the live 1-of-10,001 shape reads stuck, NOT 'Can’t collect'", () => {
   // The exact production state the owner reported on his `/sources` row.
   const { verdict } = verdictFor({ dead_letter: 1, succeeded: 10_000, total: 10_001 });
   assert.equal(verdict.pill.tone, "amber", "a source that uploaded 10,000 of 10,001 records is collecting");
   assert.equal(verdict.pill.label, "Some records stuck");
-  assert.notEqual(verdict.pill.label, "Can't collect");
+  assert.notEqual(verdict.pill.label, "Can’t collect");
   // ...and the loss is still fully visible at this, the smallest magnitude.
   assertLossStaysVisible(
     { dead_letter: 1, succeeded: 10_000, total: 10_001 },
@@ -121,10 +121,10 @@ test("minority backlog: a large ABSOLUTE loss still reads stuck when it is a min
   );
 });
 
-test("majority backlog: a genuinely broken source still reads 'Can't collect'", () => {
+test("majority backlog: a genuinely broken source still reads 'Can’t collect'", () => {
   const { verdict } = verdictFor({ dead_letter: 8432, succeeded: 1569, total: 10_001 });
   assert.equal(verdict.pill.tone, "red", "most records never landed — the host is broken");
-  assert.equal(verdict.pill.label, "Can't collect");
+  assert.equal(verdict.pill.label, "Can’t collect");
   assertLossStaysVisible(
     { dead_letter: 8432, succeeded: 1569, total: 10_001 },
     "8,432 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
@@ -136,13 +136,13 @@ test("half-and-half backlog: exactly 50% is NOT a minority and stays red", () =>
   // host failed as much as it succeeded, which is not "some records".
   const { verdict } = verdictFor({ dead_letter: 5000, succeeded: 5000, total: 10_000 });
   assert.equal(verdict.pill.tone, "red");
-  assert.equal(verdict.pill.label, "Can't collect");
+  assert.equal(verdict.pill.label, "Can’t collect");
 });
 
-test("total loss: every record stuck reads 'Can't collect'", () => {
+test("total loss: every record stuck reads 'Can’t collect'", () => {
   const { verdict } = verdictFor({ dead_letter: 10_001, succeeded: 0, total: 10_001 });
   assert.equal(verdict.pill.tone, "red", "nothing uploaded — the source truly cannot collect");
-  assert.equal(verdict.pill.label, "Can't collect");
+  assert.equal(verdict.pill.label, "Can’t collect");
   assertLossStaysVisible(
     { dead_letter: 10_001, succeeded: 0, total: 10_001 },
     "10,001 of 10,001 records on the computer that holds this data failed to upload and will not try again on their own. Sending them is a manual step."
@@ -152,7 +152,7 @@ test("total loss: every record stuck reads 'Can't collect'", () => {
 test("single-record total loss: 1 of 1 is a total loss, not a minority", () => {
   const { verdict } = verdictFor({ dead_letter: 1, succeeded: 0, total: 1 });
   assert.equal(verdict.pill.tone, "red");
-  assert.equal(verdict.pill.label, "Can't collect");
+  assert.equal(verdict.pill.label, "Can’t collect");
 });
 
 // ─── Fail-closed: an unmeasured proportion never buys a gentler label ────────
@@ -171,7 +171,7 @@ test("an absent or partial count classifies conservatively as red", () => {
   ] as const) {
     const { verdict } = verdictFor(counts as OutboxDiagnosticCounts | null);
     assert.equal(verdict.pill.tone, "red", `counts ${JSON.stringify(counts)} must not soften the tone`);
-    assert.equal(verdict.pill.label, "Can't collect");
+    assert.equal(verdict.pill.label, "Can’t collect");
   }
 });
 

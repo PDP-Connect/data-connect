@@ -123,7 +123,7 @@ const COVERAGE_LABELS: Record<CoverageAxis, AxisChip> = {
   },
   terminal_gap: {
     dimension: "Coverage",
-    label: "Coverage · won't backfill",
+    label: "Coverage · won’t backfill",
     title:
       "Some details will not be copied on their own. The connector or source needs a change first. Records already copied stay valid. This is not data loss. Open the latest sync to see which types of data are affected and what to do.",
     tone: "danger",
@@ -135,7 +135,7 @@ const COVERAGE_LABELS: Record<CoverageAxis, AxisChip> = {
     // remediation but not the specific cause/stream/time — that contract gap is
     // noted in the workstream report; the per-stream detail lives in the latest
     // run's known_gaps, which the connection detail page links to.
-    value: "won't backfill",
+    value: "won’t backfill",
   },
   unavailable: {
     dimension: "Coverage",

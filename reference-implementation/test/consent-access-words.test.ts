@@ -9,8 +9,8 @@ test("consent uses permission expiry, never a data-retention duration, for how l
   assert.equal(consentAccessWords("continuous", "2027-01-02T12:00:00Z"), "Until Jan\u00a02,\u00a02027.");
   assert.equal(consentAccessWords("single_use"), "The end date will be shown when you review this request.");
   assert.equal(consentAccessWords("single_use", "2027-01-02T12:00:00Z"), "Until Jan\u00a02,\u00a02027.");
-  assert.equal(consentAccessWords("one_time"), "Access duration is not known yet.");
-  assert.equal(consentAccessWords(undefined), "Access duration is not known yet.");
+  assert.equal(consentAccessWords("one_time"), "The end date is not known yet.");
+  assert.equal(consentAccessWords(undefined), "The end date is not known yet.");
 });
 
 test("the console review, console picker and server pages use the shared approval words", async () => {
