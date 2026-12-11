@@ -15,6 +15,7 @@ test("Settings groups your account before server-only settings and developer ent
   assert.match(accountRows, /name="Signed-in devices"/);
   assert.doesNotMatch(accountRows, /RemoteAccessRow/);
   assert.match(src, /\{canManageServer \? \(\s*<RowGroup label="This server" note="Only admins see this part\."/);
+  assert.match(src.slice(account, server), /<AppearanceSetting\s*\/>/);
   assert.match(src.slice(server, developers), /href="\/settings\/troubleshooting"/);
   assert.doesNotMatch(src, /technical="\/settings\/technical"/);
 });
