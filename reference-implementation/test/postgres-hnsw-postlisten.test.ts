@@ -17,8 +17,10 @@ import { startServer } from "../server/index.ts";
 import {
   closePostgresStorage,
   initPostgresStorage,
+  isPostgresSemanticInstanceHnswUsable,
   postgresQuery,
   runPostgresSemanticHnswMaintenance,
+  withPostgresTransaction,
 } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -757,6 +759,40 @@ if (POSTGRES_URL) {
           process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = previousMinRows;
         }
       }
+    });
+  });
+  test("a verified per-connection HNSW partial works without the global index", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const index = "idx_pg_semantic_hnsw_hot_partial_plan_fixture";
+      const instance = "cin_hnsw_partial_plan";
+      const vector = JSON.stringify(Array.from({ length: 384 }, (_, n) => (n % 7) / 7));
+      const global = await postgresQuery("SELECT to_regclass('idx_pg_semantic_search_embedding_hnsw') AS name");
+      assert.equal(global.rows[0]?.name, null, "the test must not be accelerated by the global index");
+      assert.equal(await isPostgresSemanticInstanceHnswUsable(instance), false);
+      await postgresQuery(
+        `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
+         VALUES ($1, $2, $3, $4, $5::vector)`,
+        ["hnsw-test", instance, '["messages","body"]', "nearest", vector]
+      );
+      // The predicate and index identifier are fixed synthetic fixture strings.
+      await postgresQuery(`CREATE INDEX ${index} ON semantic_search_blob
+        USING hnsw ((embedding::vector(384)) vector_cosine_ops)
+        WHERE connector_instance_id = 'cin_hnsw_partial_plan' AND vector_dims(embedding) = 384`);
+      assert.equal(await isPostgresSemanticInstanceHnswUsable(instance), true);
+      assert.equal(await isPostgresSemanticInstanceHnswUsable("cin_hnsw_other"), false);
+      await withPostgresTransaction(async (client) => {
+        // This tiny fixture proves index eligibility, not the planner's cost decision on a production table.
+        await client.query("SET LOCAL enable_seqscan = off");
+        await client.query("SET LOCAL enable_sort = off");
+        const explain = await client.query(
+          `EXPLAIN (COSTS OFF) SELECT record_key FROM semantic_search_blob
+           WHERE connector_instance_id = $1 AND vector_dims(embedding) = 384
+           ORDER BY embedding::vector(384) <=> $2::vector(384) LIMIT $3`,
+          [instance, vector, 4]
+        );
+        assert.ok(explain.rows.some((row) => String(row["QUERY PLAN"]).includes(index)));
+      });
     });
   });
 } else {

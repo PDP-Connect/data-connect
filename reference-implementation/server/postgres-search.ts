@@ -15,6 +15,7 @@ import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
   isPostgresSemanticGlobalHnswUsable,
+  isPostgresSemanticInstanceHnswUsable,
   isPostgresSemanticIterativeScanSupported,
   isPostgresSemanticVectorEmbedding,
   postgresBulkQuery,
@@ -1687,7 +1688,7 @@ async function postgresSemanticSearchVector({
     broadProductionSearch &&
     retainedEstimate !== null &&
     retainedEstimate > postgresSemanticExactMaxRows() &&
-    (await isPostgresSemanticGlobalHnswUsable());
+    ((await isPostgresSemanticGlobalHnswUsable()) || (await isPostgresSemanticInstanceHnswUsable(connectorInstanceId)));
   const candidateLimit = useCandidateWindow ? postgresSemanticCandidateLimit(boundedLimit) : boundedLimit;
   // The HNSW default ef_search (40) would silently cap a larger overscan;
   // clamp to pgvector's [1, 1000] GUC range. Integer-validated above via
