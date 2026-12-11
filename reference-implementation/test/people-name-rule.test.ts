@@ -22,6 +22,8 @@ import { resetAdminPassword, AdminResetRefusedError } from "../server/people-adm
 import { isPostgresStorageBackend, postgresQuery } from "../server/postgres-storage.ts";
 import { createOwnerPasswordVerifierStore } from "../server/stores/owner-password-verifier-store.ts";
 import { createPeopleStore } from "../server/stores/people-store.ts";
+import { openPersonalDb, readSchema } from "./helpers/people/personal-data.ts";
+import { hashPersonRows } from "./helpers/people/row-fingerprint.ts";
 import {
 	B_PASSWORD,
 	OWNER_PASSWORD,
@@ -310,8 +312,15 @@ test("a removed person's sessions and sign-in stop at once, and nobody else's do
 	}
 });
 
+/** Every row of the person's, read straight from the database and hashed, to show a request left them alone. */
+async function rowsOf(subject: string): Promise<unknown> {
+	const db = openPersonalDb(world.backend);
+	return await hashPersonRows(db, await readSchema(db), subject);
+}
+
+// Going back to the service's name acts only on the signed-in person, whoever the request names.
 // Runs before the recovery test below, which changes B's password.
-test("going back to the service's name acts only on the signed-in person, whoever the request names", async () => {
+test("AS POST /owner/me/name/use-service", async () => {
 	const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
 	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
 	// B is linked to the active service, which calls them Bee Service; B's shown name is their own.
@@ -326,15 +335,38 @@ test("going back to the service's name acts only on the signed-in person, whoeve
 		[b.personId],
 	);
 	// A asks, naming B in the body: A has no service name, and B is untouched.
+	const bRows = await rowsOf(world.people.B.subject);
 	const asA = await post(aCookie, "/owner/me/name/use-service", { personId: b.personId, subjectId: world.people.B.subject });
 	assert.equal(asA.status, 409, JSON.stringify(asA.body));
 	assert.equal((await createPeopleStore().findBySubject(world.people.B.subject))?.name, "Bee Typed");
+	assert.deepEqual(await rowsOf(world.people.B.subject), bRows, "none of B's rows changed");
 	// B asks for themself: their name goes back to the service's.
 	const asB = await post(bCookie, "/owner/me/name/use-service", {});
 	assert.equal(asB.status, 204, JSON.stringify(asB.body));
 	const after = await createPeopleStore().findBySubject(world.people.B.subject);
 	assert.equal(after?.name, "Bee Service");
 	assert.equal(after?.nameSource, "provider");
+});
+
+// The name read takes no person id, so each person sees only their own name, and reading changes nothing.
+test("AS GET /owner/me/name", async () => {
+	const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
+	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const a = await createPeopleStore().findBySubject(world.people.A.subject);
+	const b = await createPeopleStore().findBySubject(world.people.B.subject);
+	assert.ok(a && b && a.name !== b.name);
+	const [aRows, bRows] = [await rowsOf(world.people.A.subject), await rowsOf(world.people.B.subject)];
+	const asA = await get(aCookie, "/owner/me/name");
+	assert.equal(asA.status, 200, JSON.stringify(asA.body));
+	assert.equal((asA.body as { object?: string }).object, "own_name");
+	assert.ok(!JSON.stringify(asA.body).includes(b.name), "nothing of B's in A's answer");
+	const asB = await get(bCookie, "/owner/me/name");
+	assert.equal(asB.status, 200, JSON.stringify(asB.body));
+	assert.equal((asB.body as { name?: string }).name, b.name);
+	assert.ok(!JSON.stringify(asB.body).includes(a.name), "nothing of A's in B's answer");
+	assert.equal((await get("", "/owner/me/name")).status, 401, "no session sees nothing");
+	assert.deepEqual(await rowsOf(world.people.A.subject), aRows);
+	assert.deepEqual(await rowsOf(world.people.B.subject), bRows);
 });
 
 test("a person reads only their own name and picture, and an admin reads anyone's picture", async () => {
