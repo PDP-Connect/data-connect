@@ -4,7 +4,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "../components/button.tsx";
-import { deleteScheduleAction } from "./actions.ts";
+import { pauseScheduleAction } from "./actions.ts";
 
 export function WaitRecommendation({ connectorId, connectionId, displayName }: { connectorId: string; connectionId: string; displayName: string }) {
   const [done,setDone] = useState(false);
@@ -17,12 +17,12 @@ export function WaitRecommendation({ connectorId, connectionId, displayName }: {
     <Button tone="outlined" type="button" disabled={pending} onClick={() => start(async () => {
       setFailed(false);
       try {
-        const result = await deleteScheduleAction(connectorId, connectionId);
+        const result = await pauseScheduleAction(connectorId, connectionId);
         if (!result.ok) { setFailed(true); return; }
         setDone(true);
         router.refresh();
       } catch { setFailed(true); }
-    })}>Sync only when I press Sync now</Button>
+    })}>Pause automatic syncs</Button>
     {failed ? <p role="status">Couldn’t change the schedule. Try again.</p> : null}
   </div>;
 }
