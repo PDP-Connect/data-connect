@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import type { QueryResultRow } from "pg";
-import type { OidcIdentity } from "../people-oidc.ts";
+import { fetchServicePicture, type FetchServicePictureOptions, type OidcIdentity } from "../people-oidc.ts";
 import { requireStorageScope, type StorageScope } from "../person-scope.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
@@ -66,11 +66,63 @@ function profileUpdates(link: ProvenLink, profile: ServiceProfile): Array<[strin
 }
 
 /** Record what the service said about the person it just signed in, through the link that sign-in proved. */
-export async function applyServiceProfile(identity: OidcIdentity, person: PersonRecord, revision: string): Promise<void> {
+export async function applyServiceProfile(
+	identity: OidcIdentity,
+	person: PersonRecord,
+	revision: string,
+	pictureFetch: FetchServicePictureOptions = {},
+): Promise<void> {
 	const link = { issuer: identity.issuer, subject: identity.subject, personId: person.personId, revision };
 	for (const [sql, params] of profileUpdates(link, identity)) {
 		await sqlAll(`${sql} RETURNING 1 AS changed`, params);
 	}
+	await applyServicePicture(link, identity.picture ?? null, pictureFetch);
+}
+
+/**
+ * Keep the person's picture from the service. Fetched only when the claim URL differs from the one stored for
+ * the link; a missing claim or a failed fetch keeps the last picture and never blocks sign-in. The read and the
+ * write are fenced by the same proven link as the profile updates.
+ */
+async function applyServicePicture(
+	link: ProvenLink,
+	picture: string | null,
+	pictureFetch: FetchServicePictureOptions,
+): Promise<void> {
+	if (!picture) return;
+	try {
+		const current = `issuer = ? AND oidc_subject = ? AND person_id = ? AND client_id = (
+			SELECT c.client_id FROM people_oidc_config c WHERE c.slot = 'active' AND c.revision = ? AND c.issuer = ?
+		)`;
+		const fence = [link.issuer, link.subject, link.personId, link.revision, link.issuer];
+		const [stored] = await sqlAll<{ picture_url: string | null }>(
+			`SELECT picture_url FROM people_oidc_identities WHERE ${current}`,
+			fence,
+		);
+		if (!stored || stored.picture_url === picture) return;
+		const fetched = await fetchServicePicture(picture, pictureFetch);
+		if (!fetched) return;
+		await sqlAll(
+			`UPDATE people_oidc_identities SET picture_url = ?, picture_content_type = ?, picture_base64 = ?
+			 WHERE ${current} RETURNING 1 AS changed`,
+			[picture, fetched.contentType, fetched.bytes.toString("base64"), ...fence],
+		);
+	} catch {
+		// A picture is decoration: no failure here may block or fail the sign-in that proved the link.
+	}
+}
+
+/** A person's stored service picture, for the authenticated picture route. Null when they have none. */
+export async function readServicePicture(
+	personId: string,
+): Promise<{ bytes: Buffer; contentType: string } | null> {
+	const [row] = await sqlAll<{ picture_content_type: string | null; picture_base64: string | null }>(
+		`SELECT picture_content_type, picture_base64 FROM people_oidc_identities
+		 WHERE person_id = ? AND picture_base64 IS NOT NULL AND picture_content_type IS NOT NULL`,
+		[personId],
+	);
+	if (!row?.picture_base64 || !row.picture_content_type) return null;
+	return { bytes: Buffer.from(row.picture_base64, "base64"), contentType: row.picture_content_type };
 }
 
 const activeAdmin = ACTIVE_ADMIN;
@@ -187,11 +239,11 @@ export async function recordOidcTest(input: {
  * The people with a link at the active service, each with the contact the service gave for them and whether the link
  * is proven. A link made before links carried a client has none: it is proven only by its person signing in.
  */
-export async function listActiveOidcSubjects(revision: string, scope: StorageScope): Promise<Map<string, { contact: string | null; proven: boolean }>> {
+export async function listActiveOidcSubjects(revision: string, scope: StorageScope): Promise<Map<string, { contact: string | null; proven: boolean; hasPicture: boolean }>> {
 	const rosterScope = requireStorageScope(scope);
 	const personOnly = rosterScope.kind === "person";
-	const rows = await sqlAll<{ subject_id: string; contact: string | null; proven: number | boolean }>(
-		`SELECT DISTINCT p.subject_id, i.contact, (i.client_id IS NOT NULL) AS proven FROM people_oidc_config c
+	const rows = await sqlAll<{ subject_id: string; contact: string | null; proven: number | boolean; has_picture: number | boolean }>(
+		`SELECT DISTINCT p.subject_id, i.contact, (i.client_id IS NOT NULL) AS proven, (i.picture_base64 IS NOT NULL) AS has_picture FROM people_oidc_config c
 		JOIN people_oidc_identities i ON i.issuer = c.issuer AND (i.client_id = c.client_id OR i.client_id IS NULL)
 		JOIN people p ON p.person_id = i.person_id
 		WHERE c.slot = 'active' AND c.revision = ?${personOnly ? " AND p.subject_id = ?" : ""}`,

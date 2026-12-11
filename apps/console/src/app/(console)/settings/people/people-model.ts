@@ -24,6 +24,8 @@ const person = z.object({
   name: z.string(),
   signInName: z.string().nullable(),
   signInContact: z.string().nullable(),
+  /** A picture from their sign-in service is stored; the roster shows it instead of initials. */
+  hasPicture: z.boolean().optional(),
   signInMethod: z.string(),
   role: z.enum(["admin", "person"]),
   state: z.enum(["active", "paused", "being removed"]),

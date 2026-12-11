@@ -25,6 +25,7 @@
  *   POST /owner/people/claim-unowned       "Make them mine": give the only person ever here what names no person, then check again
  */
 
+import { createHash } from "node:crypto";
 import { UNNAMED_ACCOUNT_LABEL } from "@pdpp/display";
 import { DAY_COOKIE, personDate, personDateSettings, TIME_ZONE_COOKIE } from "@pdpp/display/date-words";
 import { LINK_WAITING, NO_WAY_IN, removedPersonDateLine } from "./sign-in-service-words.ts";
@@ -74,7 +75,7 @@ import { READS_THROUGH_READ_AUTHORITY, type ReadAuthority, type ReadAuthorityDep
 import { personScopeFromCheckedSubject, systemScope } from "./person-scope.ts";
 import { listPersonRetainedBytes, readPeopleStorageSnapshot } from "./retained-size-read-model.ts";
 import { listJoinedByRule, markJoinsNoticed } from "./stores/people-admission-store.ts";
-import { isPersonLinkedToActiveOidc, listActiveOidcSubjects, readOidcConfig } from "./stores/people-oidc-store.ts";
+import { isPersonLinkedToActiveOidc, listActiveOidcSubjects, readOidcConfig, readServicePicture } from "./stores/people-oidc-store.ts";
 import {
 	cancelPeopleInvite,
 	changePersonAccess,
@@ -107,7 +108,7 @@ interface Req {
 interface Res {
 	end: () => void;
 	json: (body: Record<string, unknown>) => Res;
-	send: (body: string) => Res;
+	send: (body: string | Buffer) => Res;
 	sendNotFound: () => Res;
 	setHeader: (name: string, value: string | string[]) => Res;
 	status: (code: number) => Res;
@@ -644,6 +645,39 @@ ${elsewhere}
 		return req.readAuthority.reader.subjectId;
 	}
 
+	// A person's picture from their sign-in service, stored on sign-in (never hotlinked). Only a signed-in
+	// person of this install may see it; with sign-in off, the same open-person gate as naming yourself.
+	get("/owner/people/:personId/picture", async (req, res) => {
+		if (deps.readOpenPerson) {
+			if (deps.requireOpenServerRequest) {
+				let admitted = false;
+				await deps.requireOpenServerRequest(req, res, () => { admitted = true; });
+				if (!admitted) return;
+			}
+			if (!(await deps.readOpenPerson(req))) {
+				error(res, 403, "person_unavailable", "Turn on sign-in to see pictures.");
+				return;
+			}
+		} else if (!(await deps.requireSignedIn(req, res))) {
+			return;
+		}
+		const picture = await readServicePicture(req.params?.personId ?? "");
+		if (!picture) {
+			error(res, 404, "picture_unavailable", "This person has no picture.");
+			return;
+		}
+		const etag = `"${createHash("sha256").update(picture.bytes).digest("hex")}"`;
+		res.setHeader("ETag", etag);
+		res.setHeader("Cache-Control", "private, max-age=300, must-revalidate");
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		if (req.headers["if-none-match"] === etag) {
+			res.status(304).end();
+			return;
+		}
+		res.setHeader("Content-Type", picture.contentType);
+		res.status(200).send(picture.bytes);
+	});
+
 	get("/owner/people", pageAdmin, async (req, res) => {
 		const subjectId = adminSubject(req);
 		const rosterScope = deps.enabled
@@ -668,7 +702,7 @@ ${elsewhere}
 		// History is available only on the authorized full roster, even if there is no active sign-in service.
 		// Restricted People mode still reads only the administrator's own row.
 		const [providerContacts, joinedByRule] = await Promise.all([
-			activeProvider ? listActiveOidcSubjects(activeProvider.revision, rosterScope) : new Map<string, { contact: string | null; proven: boolean }>(),
+			activeProvider ? listActiveOidcSubjects(activeProvider.revision, rosterScope) : new Map<string, { contact: string | null; proven: boolean; hasPicture: boolean }>(),
 			rosterScope.kind === "system" ? listJoinedByRule(rosterScope, activeProvider) : [],
 		]);
 		const joins = new Map(joinedByRule.map((join) => [join.subjectId, join]));
@@ -692,6 +726,7 @@ ${elsewhere}
 			// The service's email (else username): the line under the name for a person who signs in through it.
 			// A link waiting for its next sign-in still shows it; the sign-in method line marks the wait.
 			signInContact: providerContacts.get(person.subjectId)?.contact ?? null,
+			hasPicture: providerContacts.get(person.subjectId)?.hasPicture ?? false,
 			signInMethod: [
 				["disabled", "provider"].includes(deps.credentialSourceFor(person)) ? null : "Password",
 				providerMethod(providerContacts.get(person.subjectId), activeProvider?.label),
@@ -732,6 +767,7 @@ ${elsewhere}
 					name: person.name,
 					signInName: person.signInName,
 					signInContact: person.signInContact,
+					hasPicture: person.hasPicture,
 					signInMethod: person.signInMethod,
 					role: person.isAdmin ? "admin" : "person",
 					state: person.removedAt !== null ? "being removed" : person.pausedAt !== null ? "paused" : "active",
