@@ -233,7 +233,11 @@ export async function startOidc(
 		params.set("prompt", "login");
 		params.set("max_age", "0");
 	} else if (signIn === "choose-account") {
-		params.set("prompt", "select_account");
+		// Some providers (Keycloak) do not support select_account and silently reuse
+		// their session, so the person can never switch. Ask for the account choice
+		// only where discovery says it is supported; otherwise show the sign-in form.
+		const prompts = metadata.prompt_values_supported;
+		params.set("prompt", Array.isArray(prompts) && prompts.includes("select_account") ? "select_account" : "login");
 	}
 	for (const [key, value] of params) authorization.searchParams.set(key, value);
 
