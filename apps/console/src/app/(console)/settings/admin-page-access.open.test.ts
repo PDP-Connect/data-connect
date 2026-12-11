@@ -161,7 +161,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   assert.doesNotMatch(signIn, /Loading sign-in settings/);
   const otherManagementPages = [
     () => import("./remote-access/page.tsx"),
-    () => import("../server-checks/page.tsx"),
+    () => import("./troubleshooting/page.tsx"),
     () => import("../server-checks/technical/page.tsx"),
     () => import("../server-checks/sign-in-apps-for-data-sources/page.tsx"),
     () => import("../server-checks/access-for-scripts-and-tools/technical/page.tsx"),
@@ -332,7 +332,6 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   ];
   const { default: NotFound } = await import("../not-found.tsx");
   const { default: ForDevelopers } = await import("./for-developers/page.tsx");
-  const { default: Technical } = await import("./technical/page.tsx");
   const managementLinks = /href="\/(?:settings\/(?:people|data-source-updates|how-people-sign-in|remote-access)|server-checks(?:\/(?:technical|sign-in-apps-for-data-sources|access-for-scripts-and-tools\/technical))?)(?:[?#][^"]*)?"/;
   const setupLink = /href="\/owner\/login#turn-on-sign-in">Turn on sign-in to manage this server\.<\/a>/;
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
@@ -372,9 +371,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       else assert.equal(nameControl(password), null);
       const developers = pageMarkup(await ForDevelopers());
       assert.match(developers, /href="\/server-checks\/access-for-scripts-and-tools"/);
-      const technical = pageMarkup(await Technical());
-      assert.match(technical, /Technical details for Settings/);
-      for (const markup of [settings, password, developers, technical]) {
+      for (const markup of [settings, password, developers]) {
         assert.doesNotMatch(markup, managementLinks);
       }
       for (const path of ["/owner/people", "/owner/people/first-invite"]) {

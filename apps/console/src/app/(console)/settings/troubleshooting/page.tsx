@@ -1,5 +1,110 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-export { default } from "../../server-checks/page.tsx";
+import Link from "next/link";
+import { settingsTrail } from "../settings-trail.ts";
+import { requireAdminConsolePage } from "../admin-page-guard.ts";
+import { CheckPage } from "../../components/page-kinds.tsx";
+import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
+import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
+import { extractReadinessInputs } from "../../components/deployment-readiness-rows.ts";
+import { getDatasetSummary, getDeploymentDiagnostics, type DeploymentDiagnostics } from "../../lib/ref-client.ts";
+import { ServerChecks } from "../../deployment/server-checks.tsx";
+import { SupportCopy } from "../../components/support-copy.tsx";
+import { buildServerPractice } from "../../deployment/plain-checks.ts";
+import { getProductIdentity } from "../../lib/product-identity.ts";
+import { Row, RowGroup } from "../../components/row.tsx";
+import { loadStorage } from "../people/people-data.ts";
+import { desktopRestartOffer } from "../desktop-restart.ts";
+import { RemoteAccessSetting } from "../remote-access-setting.tsx";
+import { spaceUsedWords } from "../space-used-words.ts";
+import { personDateWithYear } from "@pdpp/display/date-words";
+
 export const dynamic = "force-dynamic";
+
+interface DeploymentPageParams {
+  demo?: string;
+  error?: string;
+  notice?: string;
+}
+
+// Operator-facing diagnostics for the reference deployment. Not a PDPP
+// protocol surface — this page consumes /_ref/deployment and renders the
+// report the RS already redacted. The goal is "why isn't retrieval working"
+// answered in one glance, without the operator reading logs or SSHing in.
+//
+// Spec: openspec/changes/make-semantic-retrieval-operational/
+//       specs/reference-implementation-architecture/spec.md
+export default async function DeploymentPage({ searchParams }: { searchParams: Promise<DeploymentPageParams> }) {
+  const params = await searchParams;
+  const practice = process.env.NODE_ENV !== "production" && params.demo ? buildServerPractice(params.demo) : null;
+  if (practice) return <RecordroomShellWithPalette><CheckPage technical="/server-checks/technical" title="Troubleshooting" trail={settingsTrail("Troubleshooting")}><ServerChecks inputs={practice.inputs} practice={practice} /></CheckPage></RecordroomShellWithPalette>;
+  await requireAdminConsolePage("/settings/troubleshooting");
+  const identity = getProductIdentity();
+  const datasetPromise = getDatasetSummary().catch((error: unknown) => {
+    if (error instanceof ReferenceServerUnreachableError) return null;
+    throw error;
+  });
+  const storagePromise = loadStorage().catch((error: unknown) => {
+    if (error instanceof ReferenceServerUnreachableError) return null;
+    throw error;
+  });
+  let report: DeploymentDiagnostics | null = null;
+  let unreachable = false;
+  try {
+    report = await getDeploymentDiagnostics();
+  } catch (err) {
+    if (err instanceof ReferenceServerUnreachableError) {
+      unreachable = true;
+    } else {
+      throw err;
+    }
+  }
+
+  const [storage, dataset] = await Promise.all([storagePromise, datasetPromise]);
+  const computedAt = dataset?.projection?.computed_at ?? dataset?.computed_at;
+  const activeSummary = dataset?.projection?.rebuild_status === "running" || dataset?.projection?.state === "rebuilding" || dataset?.projection?.state === "refreshing";
+  const storageWords = storage === null ? "Couldn’t read the storage size." : spaceUsedWords(storage.serverStorageBytes ?? null, storage.serverMeasuredAt);
+  const installation = <>
+    <RowGroup label="What is running"><Row name="DataConnect" second={identity.version} /><Row name={identity.protocolName} second="Protocol" /></RowGroup>
+    <RowGroup label="Remote access"><RemoteAccessSetting appVersion={identity.version} restart={desktopRestartOffer()} technical /></RowGroup>
+    <RowGroup label="Measuring and rebuilding">
+      <Row name="Server storage" href="/settings/storage" time={storageWords} />
+      <Row name="Storage list" second={<>{activeSummary ? "Measuring now. " : null}{computedAt ? <>Last completed <time dateTime={computedAt}>{personDateWithYear(computedAt.slice(0, 10), "en", false)}</time>.</> : "No completed measurement reported."}</>} />
+      {report?.lexical.index.backfill_progress ? <Row name="Text search" second="Rebuilding the search index." /> : null}
+      {report?.semantic.index.backfill_progress ? <Row name="Semantic search" second="Rebuilding the search index." /> : null}
+    </RowGroup>
+  </>;
+  if (unreachable || !report) {
+    return (
+      <RecordroomShellWithPalette>
+        <CheckPage technicalFold={<SupportCopy kind="load_failed" />} title="Troubleshooting" trail={settingsTrail("Troubleshooting")}>
+          {installation}
+          <p>Server checks couldn’t load. <a href="/settings/troubleshooting">Try again</a>.</p>
+        </CheckPage>
+      </RecordroomShellWithPalette>
+    );
+  }
+
+  return (
+    <RecordroomShellWithPalette>
+      <CheckPage
+        technical="/server-checks/technical"
+        technicalFold={params.error ? <SupportCopy kind="load_failed" /> : null}
+        title="Troubleshooting"
+        trail={settingsTrail("Troubleshooting")}
+      >
+        {params.error ? (
+          <p role="status">
+            The stored data list couldn’t be rebuilt.{" "}
+            <Link href="/server-checks/technical#server-diagnostics">See server diagnostics</Link>.
+          </p>
+        ) : null}
+        {params.notice === "dataset_summary_rebuilt" ? <p role="status">The stored data list was rebuilt.</p> : null}
+        {installation}
+        <SupportCopy kind="technical_details" />
+        <ServerChecks desktop={process.env.PDPP_MANAGED_DESKTOP_HOST === "1"} inputs={extractReadinessInputs(report)} />
+      </CheckPage>
+    </RecordroomShellWithPalette>
+  );
+}

@@ -19,7 +19,7 @@ mock.module("server-only", { namedExports: {} })
 mock.module("next/navigation", {
   namedExports: {
     notFound: () => { throw new Error("NEXT_NOT_FOUND") },
-    redirect: () => { throw new Error("NEXT_REDIRECT") },
+    redirect: (url: string) => { throw new Error(`NEXT_REDIRECT ${url}`) },
     unstable_rethrow: () => {},
     usePathname: () => "/settings",
     useRouter: () => ({ refresh: () => {} }),
@@ -113,7 +113,7 @@ test("Remote access and the server’s own check pages are not there for a membe
   await assert.rejects(as(false, () => RemoteAccess({})), /NEXT_NOT_FOUND/)
   await as(true, () => RemoteAccess({}))
   for (const path of [
-    "../server-checks/page.tsx",
+    "./troubleshooting/page.tsx",
     "../server-checks/technical/page.tsx",
     "../server-checks/sign-in-apps-for-data-sources/page.tsx",
     "../server-checks/access-for-scripts-and-tools/technical/page.tsx",
@@ -152,17 +152,16 @@ test("the For developers page gives a member their own tokens, webhooks and devi
   assert.match(member, /Webhooks/)
   assert.match(member, /Collectors on your devices/)
   const adminHtml = await as(true, async () => renderToStaticMarkup(await Page()))
-  assert.match(adminHtml, /Troubleshooting/)
+  assert.doesNotMatch(adminHtml, /Troubleshooting/)
   assert.match(adminHtml, /Sign-in apps for data sources/)
 })
 
-test("Technical details for Settings shows a member no remote-access settings", async () => {
-  const { default: Page } = await import("./technical/page.tsx")
-  const member = await as(false, async () => renderToStaticMarkup(await Page()))
-  assert.doesNotMatch(member, /data-widget="remote-access"/)
-  assert.match(member, /Versions/)
-  const adminHtml = await as(true, async () => renderToStaticMarkup(await Page()))
-  assert.match(adminHtml, /data-widget="remote-access"/)
+test("Troubleshooting is not there for a member, and the old Technical details address keeps its query values", async () => {
+  const { default: Page } = await import("./troubleshooting/page.tsx")
+  await assert.rejects(as(false, () => Page({ searchParams: Promise.resolve({}) })), /NEXT_NOT_FOUND/)
+  const { default: Legacy } = await import("./technical/page.tsx")
+  await assert.rejects(Legacy({ searchParams: Promise.resolve({ demo: "a", notice: "b", other: "c" }) }), /NEXT_REDIRECT \/settings\/troubleshooting\?demo=a&notice=b$/)
+  await assert.rejects(Legacy({}), /NEXT_REDIRECT \/settings\/troubleshooting$/)
 })
 
 test("the data source updates page is not there for a member", async () => {
