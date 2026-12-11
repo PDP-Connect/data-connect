@@ -23,7 +23,7 @@ import { CopyField } from "../../components/copy-field.tsx";
 import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, helpLinkAddressGone, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
 import { PersonMark } from "../../components/person-mark.tsx";
-import { spaceWords } from "../space-used-words.ts";
+import { spaceUsedWords } from "../space-used-words.ts";
 import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, signInWay } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 import { personDate } from "../../history/day-cut.ts";
@@ -95,15 +95,9 @@ function WaysAndSpace({ person, service, removalDate }: { person: RosterPerson; 
           {removalLine ? <p>{removalLine}</p> : null}
         </div>
       ) : null}
-      {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
       <p className={styles.space}>
-        {person.storageBytes === null ? null : (
-          <>
-            {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. Nothing stored reads alone. */}
-            {person.storageBytes > 0 ? <span className="sr-only max-sm:not-sr-only">Space used: </span> : null}
-            {spaceWords(person.storageBytes)}
-          </>
-        )}
+        {person.storageBytes === null || person.storageBytes > 0 ? <span className="sr-only max-sm:not-sr-only">Space used: </span> : null}
+        {spaceUsedWords(person.storageBytes, person.storageMeasuredAt)}
       </p>
     </div>
   );

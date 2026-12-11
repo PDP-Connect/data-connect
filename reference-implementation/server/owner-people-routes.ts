@@ -740,14 +740,14 @@ ${elsewhere}
 		const rosterScope = deps.enabled
 			? systemScope("signed-in administrator's People roster")
 			: personScopeFromCheckedSubject(subjectId, "read_authority");
-		const [people, { totals, serverStorage }, invites, activeProvider, canBeHelped, peopleCount] = await Promise.all([
+		const [people, { totals, measuredAt, serverStorage }, invites, activeProvider, canBeHelped, peopleCount] = await Promise.all([
 			rosterScope.kind === "system"
 				? deps.people.list()
 				: deps.people.findBySubject(rosterScope.personId).then((person) => person ? [person] : []),
 			// Only the signed-in roster gets the install-wide total, on the same snapshot as its people figures.
 			rosterScope.kind === "system"
 				? readPeopleStorageSnapshot(rosterScope)
-				: listPersonRetainedBytes(rosterScope).then((totals) => ({ totals, serverStorage: undefined })),
+				: listPersonRetainedBytes(rosterScope).then((totals) => ({ totals, measuredAt: undefined, serverStorage: undefined })),
 			rosterScope.kind === "system" ? listPeopleInvites() : [],
 			readOidcConfig("active"),
 			// With sign-in off the roster is the administrator's own row, and nobody can be helped.
@@ -799,6 +799,7 @@ ${elsewhere}
 			removedAt: person.removedAt,
 			pausedAt: person.pausedAt,
 			storageBytes: totals.get(person.subjectId) ?? null,
+			storageMeasuredAt: measuredAt?.get(person.subjectId),
 			join: joins.get(person.subjectId) ?? null,
 			signInService: providerContacts.has(person.subjectId) ? activeProvider?.label ?? null : null,
 		}));
@@ -829,6 +830,7 @@ ${elsewhere}
 					role: person.isAdmin ? "admin" : "person",
 					state: person.removedAt !== null ? "being removed" : person.pausedAt !== null ? "paused" : "active",
 					storageBytes: person.storageBytes,
+					storageMeasuredAt: person.storageMeasuredAt,
 				})),
 				invites: invites.map((invite) => ({
 					...(management ? { id: invite.id, expiresAt: invite.expiresAt } : {}),

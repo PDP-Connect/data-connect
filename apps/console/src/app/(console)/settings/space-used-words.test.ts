@@ -36,7 +36,7 @@ test("a tiny, empty or still-unmeasured size keeps its existing wording", () => 
   assert.equal(spaceWords(999_999), "Less than 1 MB");
   assert.equal(spaceWords(0), "Nothing stored yet");
   assert.equal(spaceWords(-1), "Nothing stored yet");
-  assert.equal(spaceUsedWords(null), "Working out the size");
+  assert.equal(spaceUsedWords(null), "Not measured yet");
   assert.equal(spaceUsedWords(0), "Nothing stored yet");
   assert.equal(spaceUsedWords(1_400_000), "1.4 MB");
 });

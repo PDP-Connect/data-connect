@@ -30,6 +30,7 @@ const person = z.object({
   role: z.enum(["admin", "person"]),
   state: z.enum(["active", "paused", "being removed"]),
   storageBytes: z.number().nonnegative().nullable(),
+  storageMeasuredAt: z.string().optional(),
   /** R26: the service this person signs in through now; the service they joined through by the rule, by the name it had then, and when; whether they have left its groups. */
   signInService: z.string().nullable().optional(),
   joinedThroughService: z.object({ service: z.string(), at: z.string() }).nullable().optional(),
@@ -87,9 +88,10 @@ export { signInWay } from "pdpp-reference-implementation/sign-in-service-words";
  */
 export const peopleStorage = z.object({
   serverStorageBytes: z.number().nonnegative().nullable().optional(),
+  serverMeasuredAt: z.string().optional(),
   countedWithoutPerson: z.boolean().optional(),
   uncountedWithoutSource: z.boolean().optional(),
-  people: z.array(person.pick({ id: true, name: true, storageBytes: true })),
+  people: z.array(person.pick({ id: true, name: true, storageBytes: true, storageMeasuredAt: true })),
 });
 
 export type PeopleStorageModel = z.infer<typeof peopleStorage>;

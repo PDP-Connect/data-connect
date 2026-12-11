@@ -69,7 +69,7 @@ test("Storage shows the server's total and each person's size, with no capacity"
   assert.doesNotMatch(document.body.textContent ?? "", NO_CAPACITY_OR_DASH, "no capacity is claimed and no dash");
 });
 
-test("Storage says a size is being worked out, for a person and for the total", () => {
+test("Storage distinguishes an unmeasured size from a running measurement", () => {
   const { document, total, people } = render(
     storageFrom(
       new Map([
@@ -80,9 +80,14 @@ test("Storage says a size is being worked out, for a person and for the total", 
       null
     )
   );
-  assert.deepEqual(total, ["Server totalWorking out the size"]);
-  assert.deepEqual(people, ["Sam Rivera6.4 GB", "Maya RiveraWorking out the size"]);
+  assert.deepEqual(total, ["Server totalNot measured yet"]);
+  assert.deepEqual(people, ["Sam Rivera6.4 GB", "Maya RiveraNot measured yet"]);
   assert.ok(!document.body.textContent?.includes("—"));
+});
+
+test("Storage shows the recorded full measurement date beside the size", () => {
+  const model = peopleStorage.parse({ serverStorageBytes: 6_400_000_000, serverMeasuredAt: "2026-12-11T21:00:00Z", people: [] });
+  assert.deepEqual(render(model).total, ["Server total6.4 GB · measured Dec 11"]);
 });
 
 test("Storage with one person has no line about sizes adding up to more than the total", () => {
