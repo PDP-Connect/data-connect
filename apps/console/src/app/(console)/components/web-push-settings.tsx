@@ -628,6 +628,21 @@ function earlierAddress(webOrigin: string | null | undefined, currentOrigin: str
   return Boolean(webOrigin && currentOrigin && webOrigin !== currentOrigin);
 }
 const subscribeBrowser = () => () => {};
+// Whether the sync-wait offer was already made before this page load. Read once
+// and kept, so the offer stays on screen for the visit that records it.
+let syncOfferMadeBeforeLoad: boolean | undefined;
+function readSyncOfferMadeBeforeLoad(): boolean {
+  if (syncOfferMadeBeforeLoad === undefined) {
+    try {
+      syncOfferMadeBeforeLoad = localStorage.getItem(SYNC_NOTIFICATION_OFFER_KEY) !== null;
+    } catch {
+      // If remembering the choice is unavailable, do not offer it at all.
+      syncOfferMadeBeforeLoad = true;
+    }
+  }
+  return syncOfferMadeBeforeLoad;
+}
+const syncOfferMadeOnServer = () => true;
 
 export function WebPushSettings({
   config,
@@ -664,7 +679,6 @@ export function WebPushSettings({
     ? (PRACTICE_CAUSES[practice] ?? null)
     : webPushUnavailableCause({ config, device: capabilities, permission });
   const [busy, setBusy] = useState(false);
-  const [offerShown, setOfferShown] = useState(false);
   const [testStatus, setTestStatus] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const [confirmingEndpoint, setConfirmingEndpoint] = useState<string | null>(null);
@@ -901,25 +915,27 @@ export function WebPushSettings({
     : <Button tone="outlined" disabled={busy || Boolean(practice) || !config.enabled} onClick={enable} type="button">Turn on alerts here</Button>;
   const cleanupNotice = pendingLocalCleanup ? <div role="alert"><p>Off on this browser. Could not confirm removal from the server.</p><Button tone="outlined" disabled={busy} onClick={() => disable(pendingLocalCleanup)}>Retry removal</Button></div> : null;
 
+  const syncOfferMade = useSyncExternalStore(subscribeBrowser, readSyncOfferMadeBeforeLoad, syncOfferMadeOnServer);
+  const offerShown = offerOnWait && canOfferSyncNotifications({
+    checked: swState === "registered" || swState === "absent",
+    canSubscribe: config.enabled && Boolean(config.public_key) && !unavailable && !switchAddress,
+    subscribed: endpoint !== null,
+    // Granted but not subscribed here (for example just after pressing the offer):
+    // keep the offer so "Finish setting up notifications" shows.
+    permission: permission === "granted" ? "default" : permission,
+    offered: syncOfferMade,
+  });
   useEffect(() => {
-    if (!offerOnWait) return;
+    if (!offerShown) return;
     try {
-      if (!canOfferSyncNotifications({
-        checked: swState === "registered" || swState === "absent",
-        canSubscribe: config.enabled && Boolean(config.public_key) && !unavailable && !switchAddress,
-        subscribed: endpoint !== null,
-        permission,
-        offered: localStorage.getItem(SYNC_NOTIFICATION_OFFER_KEY) !== null,
-      })) return;
       localStorage.setItem(SYNC_NOTIFICATION_OFFER_KEY, "1");
-      setOfferShown(true);
     } catch {
-      // If remembering the choice is unavailable, do not repeatedly offer it.
+      // Storage refused the write; the offer may show again on a later visit.
     }
-  }, [config.enabled, config.public_key, endpoint, offerOnWait, permission, swState, switchAddress, unavailable]);
+  }, [offerShown]);
 
   if (offerOnWait) {
-    if (!offerShown || permission === "denied" || endpoint !== null || unavailable) return null;
+    if (!offerShown) return null;
     return <div className="rr-g-stack">
       <p>Want a message on this device the next time a data source needs you?</p>
       <Button tone="outlined" disabled={busy} onClick={enable} type="button">Turn on notifications</Button>
