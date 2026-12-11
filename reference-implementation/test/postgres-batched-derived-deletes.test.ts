@@ -5,9 +5,10 @@ import test from "node:test";
 import pg from "pg";
 import { postgresDeleteCurrentDerivedRows } from "../server/postgres-search.ts";
 import type { PostgresTransactionClient } from "../server/postgres-storage.ts";
+import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
-const url = configuredPostgresTestUrl();
+const url = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
 test("1,000 planned deletes use three SQL statements per chunk and preserve a rewritten row", { skip: !url }, async () => {
   const client = new pg.Client({ connectionString: url! });
