@@ -20,7 +20,7 @@
   .pdpp-connector-icon--subject,
   .pdpp-connector-icon--list {
     border-radius: 26%;
-    box-shadow: 0 2px 5px rgb(0 0 0 / 14%);
+    box-shadow: var(--shadow-tile);
   }
 
   .pdpp-connector-icon--subject {

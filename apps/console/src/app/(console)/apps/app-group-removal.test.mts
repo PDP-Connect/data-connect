@@ -478,7 +478,7 @@ async function failRemovalOf(message: string, reason?: "partial" | "unknown") {
 
 test("a failed removal says why only when known, never prints raw failure text, and keeps Try again", async () => {
   await failRemovalOf("fixture failure: internal request detail");
-  assert.ok(screen.getByText("DataConnect doesn’t know why."));
+  assert.ok(screen.getByText("DataConnect couldn’t tell why."));
   assert.equal(screen.queryByText(/fixture failure|internal request detail/), null, "no raw error text");
   failRemoval = false;
   await React.act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
@@ -489,13 +489,13 @@ test("a failed removal says why only when known, never prints raw failure text, 
 test("a partial removal receipt says some access is still in place", async () => {
   await failRemovalOf("Some access could not be removed. Try again.", "partial");
   assert.ok(screen.getByText("Some of this access is still in place."));
-  assert.equal(screen.queryByText("DataConnect doesn’t know why."), null);
+  assert.equal(screen.queryByText("DataConnect couldn’t tell why."), null);
   assert.ok(screen.getByRole("button", { name: "Try again" }));
 });
 
 test("failure text alone does not count as a partial receipt", async () => {
   await failRemovalOf("Some access could not be removed. Try again.", "unknown");
-  assert.ok(screen.getByText("DataConnect doesn’t know why."));
+  assert.ok(screen.getByText("DataConnect couldn’t tell why."));
   assert.equal(screen.queryByText("Some of this access is still in place."), null);
 });
 

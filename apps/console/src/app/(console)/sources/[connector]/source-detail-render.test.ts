@@ -949,7 +949,7 @@ test("real-data shapes never expose raw errors or actionless waiting states", as
   assert.doesNotMatch(visibleOutsideDetails(raw), /offset=|refusing_to_advance|machine_failure/);
   assert.match(visibleOutsideDetails(raw), /Not copied: messages/);
   const waiting = await renderDemo("waiting-unknown");
-  assert.match(visibleOutsideDetails(waiting), /The last sync stopped and DataConnect doesn’t know why/);
+  assert.match(visibleOutsideDetails(waiting), /The last sync stopped\. DataConnect couldn’t tell why/);
   assert.ok([...waiting.window.document.querySelectorAll("button")].some((node) => node.textContent === "Try again"));
   const code = await renderDemo("waiting-for-code");
   assert.match(visibleOutsideDetails(code), /Northwind is waiting for a security code\./);
