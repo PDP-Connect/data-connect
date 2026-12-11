@@ -26,6 +26,8 @@ import { FailureNotice } from "../failure-notice.tsx";
 import { TryAgainLink } from "../try-again.tsx";
 import { HOME_SUMMARY_NOT_LOADED, HOME_SUMMARY_NOT_UPDATED, homeFullAccessLine } from "./home-copy.ts";
 import type { HistorySource } from "../../history/source-names.ts";
+import { connectorInstanceIdForConnection } from "../../sources/connection-route.ts";
+import { HomeNeedSync } from "./home-need-sync.tsx";
 import { HOME_APP_LIMIT, TODAY_CHOICES_UNAVAILABLE, type HomeData, type HomeNeedItem, type HomeNeedRow, type HomeSourceRow } from "./standing-view-model.ts";
 import { CHECKING_DATACONNECT, EVERYTHING_WORKING } from "../../deployment/plain-checks.ts";
 
@@ -79,6 +81,7 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
     </span>
   ) : need.detail;
   const codeRunId = need.source ? activePendingCodeRunId(need.source) : null;
+  const action = need.status?.action;
   const actionLink = need.actionLabel ? <NeedActionLink href={need.actionHref} label={need.actionLabel === "Review" ? need.reviewLabel ?? `Review ${need.name}` : undefined}>{need.actionLabel}</NeedActionLink> : null;
   const { identity } = need;
   return (
@@ -92,8 +95,16 @@ function HomeNeedItemRow({ need }: { need: HomeNeedItem }) {
           {need.syncNote ? <span className="rr-g-need-note">{need.syncNote}</span> : null}</>}
       />
       {codeRunId && need.source ? <div className="rr-g-need-action"><Suspense fallback={actionLink}>
-        <PendingRunCode connectionId={need.source.connector_instance_id ?? need.source.connection_id} fallback={actionLink} runId={codeRunId} />
-      </Suspense></div> : actionLink}
+        <PendingRunCode connectionId={connectorInstanceIdForConnection(need.source)} fallback={actionLink} runId={codeRunId} />
+      </Suspense></div> : need.source && action?.kind === "sync_now" ? (
+        <HomeNeedSync
+          connectionId={connectorInstanceIdForConnection(need.source)}
+          connectorId={need.source.connector_id}
+          displayName={need.name}
+          label={action.label}
+          retryOlderItems={action.retryOlderItems}
+        />
+      ) : actionLink}
     </NeedListRow>
   );
 }

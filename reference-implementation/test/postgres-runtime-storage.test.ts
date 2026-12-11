@@ -2420,6 +2420,93 @@ if (POSTGRES_URL) {
       closeDb();
     }
   });
+  test("one connection's newest runs come from a newest-first scan with the owner decided once, and match the full aggregate", async () => {
+    const tag = `recent_conn_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    const scenario = `scn_${tag}`;
+    const connectorId = `conn_${tag}`;
+    const mine = `cin_mine_${tag}`;
+    const theirs = `cin_theirs_${tag}`;
+    initDb(":memory:");
+    await initPostgresStorage({ backend: "postgres", databaseUrl: POSTGRES_URL });
+    await createPeopleStore().adoptInstallOwner("owner_local");
+    const { postgresListSpineCorrelations } = await import("../lib/postgres-spine.ts");
+    const pool = (await import("../server/postgres-storage.ts")).getPostgresPool();
+
+    const at = (ms: string) => `to_char(timestamp '2999-01-01 00:00:00' + (${ms}) * interval '1 millisecond', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+    async function seed(instance: string, runs: number, events: number, startMs: number) {
+      await postgresQuery(
+        `INSERT INTO spine_events (event_id, event_type, occurred_at, recorded_at, scenario_id, trace_id, actor_type, actor_id,
+           object_type, object_id, status, run_id, source_kind, source_id, connector_instance_id, data_json, version)
+         SELECT $1 || '_' || t || '_' || e, 'run.progress_reported', ${at("$4::int + t * 100000 + e")}, ${at("$4::int + t * 100000 + e")},
+           $5, $1 || '_' || t, 'runtime', 'rt', 'run', 'o', 'in_progress', $1 || '_' || t, 'connector', $6, $1, '{}'::jsonb, 'reference.spine.v1'
+         FROM generate_series(1, $2::int) t CROSS JOIN generate_series(1, $3::int) e`,
+        [instance, runs, events, startMs, scenario, connectorId]
+      );
+    }
+    // The aggregate this list answered with before: every run of the connection, owner checked on each row.
+    async function oracle(instance: string, limit: number) {
+      const result = await postgresQuery<{ id: string; last_at: string; event_count: number }>(
+        `SELECT run_id AS id, MAX(occurred_at) AS last_at, COUNT(*)::int AS event_count FROM spine_events
+         WHERE run_id IS NOT NULL AND ${spineOwnerPredicate("$1")} AND connector_instance_id = $2 AND source_kind = 'connector' AND source_id = $3
+         GROUP BY run_id ORDER BY last_at DESC, id ASC LIMIT $4`,
+        ["owner_local", instance, connectorId, limit]
+      );
+      return result.rows;
+    }
+    const list = (instance: string, limit: number) =>
+      postgresListSpineCorrelations("run", { connectorInstanceId: instance, limit, sourceId: connectorId, sourceKind: "connector", subjectId: "owner_local" });
+    const listStatements: string[] = [];
+    const original = pool.query.bind(pool);
+
+    try {
+      await postgresQuery("INSERT INTO connectors(connector_id, manifest) VALUES($1, '{}'::jsonb)", [connectorId]);
+      for (const [instance, owner] of [[mine, "owner_local"], [theirs, `someone_else_${tag}`]]) {
+        await postgresQuery(
+          `INSERT INTO connector_instances(connector_instance_id, owner_subject_id, connector_id, display_name, status, source_kind,
+             source_binding_key, source_binding_json, created_at, updated_at)
+           VALUES ($1, $2, $3, $3, 'active', 'account', $1, '{}'::jsonb, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`,
+          [instance, owner, connectorId]
+        );
+      }
+      // Thirty runs of 40 events on this person's connection, and newer runs on another person's connection.
+      await seed(mine, 30, 40, 0);
+      await seed(theirs, 5, 40, 10_000_000);
+
+      let capturing = false;
+      (pool as unknown as { query: unknown }).query = (...args: unknown[]) => {
+        if (capturing && typeof args[0] === "string" && /^(WITH batch AS|SELECT run_id AS id)/.test(args[0].trim())) listStatements.push(args[0]);
+        return (original as (...a: unknown[]) => unknown)(...args);
+      };
+      for (const limit of [1, 5]) {
+        capturing = true;
+        const page = await list(mine, limit);
+        capturing = false;
+        const expected = await oracle(mine, limit);
+        assert.deepEqual(
+          page.summaries.map((summary) => ({ event_count: summary.event_count, id: summary.id, last_at: summary.last_at })),
+          expected.map((row) => ({ event_count: row.event_count, id: row.id, last_at: row.last_at })),
+          `limit ${limit}`
+        );
+        assert.equal(page.hasMore, true, `limit ${limit} has more runs`);
+      }
+      assert.ok(listStatements.length > 0, "the list read the connection's runs");
+      assert.ok(
+        listStatements.every((sql) => !sql.includes("people viewer")),
+        "the connection's runs are read without the owner predicate on each row"
+      );
+
+      // Another person's connection: no runs, as the full aggregate says.
+      assert.deepEqual(await oracle(theirs, 5), []);
+      assert.deepEqual((await list(theirs, 5)).summaries, []);
+    } finally {
+      (pool as unknown as { query: unknown }).query = original;
+      await postgresQuery("DELETE FROM spine_events WHERE scenario_id = $1", [scenario]);
+      await postgresQuery("DELETE FROM connector_instances WHERE connector_id = $1", [connectorId]);
+      await postgresQuery("DELETE FROM connectors WHERE connector_id = $1", [connectorId]);
+      await closePostgresStorage();
+      closeDb();
+    }
+  });
   test("the trace list pages through ids tied at the boundary in the database's order, mixed case and non-ASCII included", async () => {
     const scenario = `scn_tie_order_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
     initDb(":memory:");
