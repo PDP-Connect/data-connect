@@ -146,7 +146,7 @@ test("recovery: an attention-channel owner action is owner-required, not passive
   const step = deriveRecoveryStep(
     verdict({
       channel: "attention",
-      pill: { label: "Can't collect", tone: "red" },
+      pill: { label: "Can’t collect", tone: "red" },
       required_actions: [
         action({
           audience: "owner",
@@ -167,7 +167,7 @@ test("recovery: a connector-defect code_fix verdict is a system issue with no re
   const step = deriveRecoveryStep(
     verdict({
       channel: "advisory",
-      pill: { label: "Can't collect", tone: "red" },
+      pill: { label: "Can’t collect", tone: "red" },
       required_actions: [
         action({ audience: "maintainer", cta: "Some data from this source can't be collected", kind: "code_fix", terminal: true }),
       ],
@@ -356,7 +356,7 @@ test("failed backlog reads remain unavailable and never fabricate zero or caught
     health({ detail_gap_backlog: null, unknown_reasons: ["detail_gap_backlog_read_failed"] }),
   );
   assert.deepEqual(panel.progress, { pending: null, pendingOther: null, recovered: null, terminal: null });
-  assert.equal(panel.primarySentence, "Couldn't check for waiting work.");
+  assert.equal(panel.primarySentence, "Couldn’t check for waiting work.");
   assert.doesNotMatch(JSON.stringify(panel), /caught up|0 items/i);
 });
 

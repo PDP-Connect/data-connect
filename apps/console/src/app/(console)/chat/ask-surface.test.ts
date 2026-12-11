@@ -364,7 +364,7 @@ test("when the session ends the thread is cleared and the page offers sign-in", 
 		"earlier answers are gone",
 	);
 	assert.equal(ui.container.querySelector("[data-ask-answer]"), null);
-	assert.match(ui.text(), /Chat's access ended\. Sign in again to keep going\./);
+	assert.match(ui.text(), /Chat’s access ended\. Sign in again to keep going\./);
 	const link = [...ui.container.querySelectorAll("a")].find(
 		(a) => a.textContent === "Sign in again to keep going.",
 	);
@@ -457,8 +457,8 @@ test("a device that cannot run the model says so and offers no download", async 
 		consoleWorld(m);
 		return engineRig(m, { onDevice: false, webgl2: false }).provider;
 	});
-	await ui.ask("Which coffee filters did I buy?", /can't work out answers/);
-	assert.match(ui.text(), /This device can't work out answers\./);
+	await ui.ask("Which coffee filters did I buy?", /can’t work out answers/);
+	assert.match(ui.text(), /This device can’t work out answers\./);
 	assert.ok(![...ui.container.querySelectorAll("button")].some((b) => b.textContent === "Download"));
 	await ui.unmount();
 });

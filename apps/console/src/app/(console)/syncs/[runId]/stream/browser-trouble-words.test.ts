@@ -20,9 +20,11 @@ test("only authored sentences pass; any other text becomes the one generic sente
   for (const raw of ["The browser could not start.", "Something odd happened with sk-live-abc123", "The server said no", "Timeout"]) {
     assert.equal(plainBrowserTrouble(raw), COULDNT_REACH_BROWSER, raw);
   }
-  for (const known of ["The browser isn't available right now.", "This browser session expired. Try again.", "The browser could not start. Try again.", COULDNT_REACH_BROWSER]) {
+  for (const known of ["The browser isn’t available right now.", "This browser session expired. Try again.", "The browser could not start. Try again.", COULDNT_REACH_BROWSER]) {
     assert.equal(plainBrowserTrouble(known), known);
   }
+  // Older code may send the straight-apostrophe spelling; it is accepted and shown curly.
+  assert.equal(plainBrowserTrouble("The browser isn't available right now."), "The browser isn’t available right now.");
 });
 
 

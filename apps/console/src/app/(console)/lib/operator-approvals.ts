@@ -162,7 +162,7 @@ export function appAuthorizationResponse(location: string | null): string {
   }
   const allowedScheme = url.protocol === "https:" || (url.protocol === "http:" && isThisDeviceHost(url.hostname));
   if (!(allowedScheme && url.searchParams.get("code"))) {
-    throw new Error("consent approval redirected somewhere other than the app's authorization response");
+    throw new Error("consent approval redirected somewhere other than the app’s authorization response");
   }
   return url.toString();
 }

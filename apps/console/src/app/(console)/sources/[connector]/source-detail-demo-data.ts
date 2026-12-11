@@ -93,7 +93,7 @@ export function buildRecoveryDemoModel(
     channel: "attention",
     detail: { suppressed: [] },
     forward_statement: "The local collector has saved records that did not upload to this server.",
-    pill: { label: "Can't collect", tone: "red" },
+    pill: { label: "Can’t collect", tone: "red" },
     progress: {
       gaps_drained_last_run: null,
       headline: "3 local rows need recovery before collection can resume.",
@@ -545,7 +545,7 @@ function applyStatusRow(model: ConnectorPageModel, row: SourceStatusRow, include
         owner_state: { evidence_as_of: demoSuccess(), owner_of_state: "owner", posture: "observed", resolver: "needs_owner" },
         rendered_verdict: {
           ...source.rendered_verdict!,
-          pill: { label: "Can't collect", tone: "red" },
+          pill: { label: "Can’t collect", tone: "red" },
           required_actions: [ownerAction("Sign in again", "reauth", "browser_session")],
         },
         source_binding_kind: "browser_collector",

@@ -512,7 +512,9 @@ const LEGACY_VERDICT_CODES: ReadonlyMap<string, string> = new Map([
   ["Missing optional data", "missing_optional_data"],
   ["Some records stuck", "records_stuck"],
   ["Missing data", "missing_data"],
-  ["Can't collect", "cannot_collect"],
+  ["Can’t collect", "cannot_collect"],
+  // Older responses spell the label with a straight apostrophe; accept it as an input.
+  ["Can’t collect".replace("’", "'"), "cannot_collect"],
   ["Import complete", "import_complete"],
   ["Needs refresh", "needs_refresh"],
   ["Not measured", "not_measured"],

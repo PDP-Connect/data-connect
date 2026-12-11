@@ -587,7 +587,7 @@ export function resolveAvailability(config: ConnectionConfigWire): ConfigAvailab
     return {
       kind: "unreadable",
       message:
-        "This data source's settings description is invalid, so it cannot be shown as a form. Update the data source to fix it.",
+        "This data source’s settings description is invalid, so it cannot be shown as a form. Update the data source to fix it.",
     };
   }
   if (config.options_schema_status === "not_declared" || config.options_schema === null) {

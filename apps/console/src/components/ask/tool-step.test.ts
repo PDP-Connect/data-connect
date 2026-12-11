@@ -179,7 +179,7 @@ test("a failed call uses the fixed sentence and keeps raw details behind a tap; 
 	assert.equal(row.open, false);
 	assert.equal(
 		container.querySelector("[data-ask-step-outcome]")?.textContent,
-		"Couldn't read your records: something went wrong.",
+		"Couldn’t read your records: something went wrong.",
 	);
 	assert.doesNotMatch(row.querySelector("summary")?.textContent ?? "", /query_records|not_found/);
 	// Closed rows still hold the raw call and reply for the tap.

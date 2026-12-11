@@ -44,7 +44,7 @@ test("a connector_not_installed refusal becomes a typed result with the install 
   );
   assert.deepEqual(await runConnectorNowAction("chase", "cin_chase"), {
     connector_id: "chase",
-    message: "This connector isn't installed on this server yet, so it can't sync.",
+    message: "This data source isn’t installed on this server yet, so it can’t sync.",
     ok: false,
     reason: "connector_not_installed",
   });

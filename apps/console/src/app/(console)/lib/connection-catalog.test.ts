@@ -108,7 +108,7 @@ const DATA_PORTABILITY_SEPARATE_RE = /separate from Google Maps Timeline Import/
 const TIMELINE_API_DISTINCTION_RE = /not exposed by Google's documented Data Portability API/i;
 const TIMELINE_NO_SIGN_IN_RE = /no Google account sign-in is used/i;
 const GOOGLE_DEPLOYMENT_BLOCKER_RE = /GOOGLE_DATAPORTABILITY_CLIENT_ID/;
-const PROVIDER_BROWSER_GUIDANCE_RE = /provider's browser/;
+const PROVIDER_BROWSER_GUIDANCE_RE = /provider’s browser/;
 const OWNER_INTENT_URL_RE = /\/v1\/owner\/connections\/intents$/;
 const LIVE_VALIDATION_RE = /live validation/i;
 const NOT_YET_SHIPPED_RE = /does not yet ship/i;
@@ -1699,7 +1699,7 @@ test("the catalog retains a template whose settings could not be checked", () =>
   const entry = buildOwnerConnectorCatalog([], [unchecked])[0];
   assert.ok(entry);
   assert.equal(entry.deploymentReadiness.state, "unchecked");
-  assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
+  assert.equal(sourceSetupGuidance(entry), "Couldn’t check this source’s setup. Try again.");
 });
 
 test("catalog entries exposed to setup pages take the name the source's manifest supplies", () => {

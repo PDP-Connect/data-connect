@@ -107,7 +107,7 @@ export async function acknowledgeConnectionLossAction(formData: FormData): Promi
       scope,
       ...(stream ? { streams: [stream] } : {}),
     });
-    message = "Loss acknowledged. This does not recover the data — it records that you've seen and accepted it.";
+    message = "Loss acknowledged. This does not recover the data — it records that you’ve seen and accepted it.";
   } catch (err) {
     error = errorMessage(err);
   }

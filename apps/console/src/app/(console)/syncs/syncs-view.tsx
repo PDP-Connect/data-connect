@@ -744,7 +744,7 @@ export function SyncsView({
           <section className="rr-sync__streams">
             <div className="rr-sync__section-head">
               <h2 className="rr-sync__section-title">Streams by source</h2>
-              <Caption>Each source's schedule and what every stream collected last time.</Caption>
+              <Caption>Each source’s schedule and what every stream collected last time.</Caption>
             </div>
             {model.groups.length > 0 ? (
               <div className="rr-sync__groups">

@@ -26,7 +26,7 @@ type RunResult =
 
 let runResult: RunResult = {
   connector_id: "chase",
-  message: "This connector isn't installed on this server yet, so it can't sync.",
+  message: "This data source isn’t installed on this server yet, so it can’t sync.",
   ok: false,
   reason: "connector_not_installed",
 };
@@ -104,7 +104,7 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
 test("a connector_not_installed refusal reads as plain copy with an Install action", async () => {
   runResult = {
     connector_id: "chase",
-    message: "This connector isn't installed on this server yet, so it can't sync.",
+    message: "This data source isn’t installed on this server yet, so it can’t sync.",
     ok: false,
     reason: "connector_not_installed",
   };

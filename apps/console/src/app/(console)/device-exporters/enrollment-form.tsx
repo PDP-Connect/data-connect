@@ -76,7 +76,7 @@ export function EnrollmentForm({
           <IcInput id="collector-binding" name="local_binding_name" placeholder="personal-laptop" required />
         </Field>
         <Field id="collector-display" label="Device name">
-          <IcInput id="collector-display" name="display_name" placeholder="the owner's laptop" />
+          <IcInput id="collector-display" name="display_name" placeholder="the owner’s laptop" />
         </Field>
         <input name="expires_in_seconds" type="hidden" value="900" />
         <div className="rr-g-form__submit">

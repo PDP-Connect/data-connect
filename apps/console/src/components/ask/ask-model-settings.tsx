@@ -195,7 +195,7 @@ export function AskModelSettings({
 								) : null}
 								<span className="block text-muted-foreground text-xs">
 									{mode === "full"
-										? "The server's own descriptions. Most reliable."
+										? "The server’s own descriptions. Most reliable."
 										: "First sentence only. Faster to start on a slow device."}
 								</span>
 							</span>

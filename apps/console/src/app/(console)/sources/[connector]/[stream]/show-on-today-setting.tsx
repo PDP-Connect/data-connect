@@ -28,7 +28,7 @@ export function ShowOnTodaySetting({ connectionId, streamName, initialShow }: {
     setSaving(false)
   }
   const second = unknown
-    ? "Couldn't load your Today choices."
+    ? "Couldn’t load your Today choices."
     : failed
       ? "Could not save this choice. Try again."
       : "Apps can still read it if you allow them."
