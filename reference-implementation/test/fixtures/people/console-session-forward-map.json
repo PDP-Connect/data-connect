@@ -259,6 +259,14 @@
 			"RS GET /v1/owner/autostart",
 			"RS POST /v1/owner/autostart"
 		],
+		"console action (console)/settings/early-feature-actions.ts#saveEarlyFeatureAction": [
+			"AS GET /owner/login",
+			"AS GET /owner/session",
+			"AS POST /oauth/owner_bearer",
+			"AS POST /owner/login",
+			"RS GET /v1/owner/early-features",
+			"RS POST /v1/owner/early-features"
+		],
 		"console action (console)/settings/owner-password-actions.ts#changeOwnerPasswordAction": [
 			"AS GET /owner/session",
 			"AS POST /owner/password/change"
@@ -1412,8 +1420,10 @@
 			"RS GET /v1/owner/connector-install/local-sources",
 			"RS GET /v1/owner/connector-install/status",
 			"RS GET /v1/owner/connector-templates",
+			"RS GET /v1/owner/early-features",
 			"RS POST /v1/owner/app-config",
 			"RS POST /v1/owner/autostart",
+			"RS POST /v1/owner/early-features",
 			"RS POST /v1/owner/recovery-kit/export"
 		],
 		"console page /settings/data-source-updates": [
@@ -1439,9 +1449,14 @@
 			"RS POST /v1/owner/connector-install/update-batch"
 		],
 		"console page /settings/for-developers": [
+			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
-			"AS POST /owner/logout"
+			"AS POST /oauth/owner_bearer",
+			"AS POST /owner/login",
+			"AS POST /owner/logout",
+			"RS GET /v1/owner/early-features",
+			"RS POST /v1/owner/early-features"
 		],
 		"console page /settings/how-people-sign-in": [
 			"AS GET /owner/password",
@@ -1906,6 +1921,9 @@
 		],
 		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/autostart-client.ts#autostartFetch)"
+		],
+		"console action (console)/settings/early-feature-actions.ts#saveEarlyFeatureAction": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch)"
 		],
 		"console action (console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction": [
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction)",
@@ -2397,6 +2415,9 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/connector-install-client.ts#connectorInstallFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
+		"console page /settings/for-developers": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/app-config-client.ts#appConfigFetch)"
+		],
 		"console page /settings/password-and-sign-in": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-actions.ts#requestDesktopOwnerPasswordChangeAction)",
@@ -2698,6 +2719,12 @@
 		"console action (console)/settings/desktop-settings-actions.ts#setAutostartAction": [
 			"app/(console)/lib/autostart-client.ts#autostartFetch@1",
 			"app/(console)/lib/autostart-client.ts#autostartFetch@2",
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
+		],
+		"console action (console)/settings/early-feature-actions.ts#saveEarlyFeatureAction": [
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@1",
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@2",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/owner-token.ts#mintOwnerToken@1"
 		],
@@ -3334,7 +3361,10 @@
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /settings/for-developers": [
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@1",
+			"app/(console)/lib/app-config-client.ts#appConfigFetch@2",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/lib/owner-token.ts#mintOwnerToken@1",
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /settings/how-people-sign-in": [
