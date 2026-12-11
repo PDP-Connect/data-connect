@@ -818,11 +818,33 @@ export async function postgresLexicalSearch({
   return result.rows;
 }
 
-function semanticScopeLikePattern(stream: string): string {
-  const scopePrefix = `[${JSON.stringify(stream)},`;
-  const escapedPrefix = scopePrefix.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
-  return `${escapedPrefix}%`;
+/** Use byte order, matching the existing repair index and the exact serialized stream prefix. */
+export function semanticScopeByteBounds(stream: string): [string, string] {
+  const prefix = `[${JSON.stringify(stream)},`;
+  return [prefix, `${prefix.slice(0, -1)}-`];
 }
+
+export const POSTGRES_SEMANTIC_EXACT_DELETE_SQL = `WITH RECURSIVE stream_scopes(scope_key) AS (
+  (SELECT scope_key
+     FROM semantic_search_blob
+    WHERE connector_instance_id = $1
+      AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3
+    ORDER BY scope_key COLLATE "C" LIMIT 1)
+  UNION ALL
+  SELECT next_scope.scope_key FROM stream_scopes prior
+  CROSS JOIN LATERAL (
+    SELECT scope_key FROM semantic_search_blob
+     WHERE connector_instance_id = $1
+       AND scope_key COLLATE "C" < $3
+       AND scope_key COLLATE "C" > prior.scope_key COLLATE "C"
+     ORDER BY scope_key COLLATE "C" LIMIT 1
+  ) next_scope
+)
+DELETE FROM semantic_search_blob
+ WHERE connector_instance_id = $1
+   AND scope_key = ANY(ARRAY(SELECT scope_key FROM stream_scopes))
+   AND record_key = ANY($4::text[])
+   AND scope_key <> ALL($5::text[])`;
 
 export interface SemanticIndexCandidate {
   scope_key: string;
@@ -859,8 +881,7 @@ export async function postgresSemanticIndexCandidatesPage({
   client?: PostgresTransactionClient;
 }): Promise<SemanticIndexCandidate[]> {
   const query = client ? client.query.bind(client) : postgresQuery;
-  const lower = `${JSON.stringify([stream]).slice(0, -1)},`;
-  const upper = `${lower.slice(0, -1)}-`;
+  const [lower, upper] = semanticScopeByteBounds(stream);
   const result = await query(
     `WITH page AS MATERIALIZED (
        SELECT scope_key, record_key, input_identity, xmin::text AS index_version
@@ -923,8 +944,8 @@ export async function postgresSemanticIndexDelete({
   recordKey,
 }: RecordScope) {
   await postgresQuery(
-    "DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\' AND record_key = $3",
-    [connectorInstanceId, semanticScopeLikePattern(stream), recordKey]
+    POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
+    [connectorInstanceId, ...semanticScopeByteBounds(stream), [recordKey], []]
   );
 }
 
@@ -933,10 +954,10 @@ export async function postgresSemanticIndexDeleteByConnectorStream({
   connectorInstanceId = defaultConnectorInstanceId(connectorId),
   stream,
 }: ConnectorStreamScope) {
-  await postgresQuery("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\'", [
-    connectorInstanceId,
-    semanticScopeLikePattern(stream),
-  ]);
+  await postgresQuery(
+    'DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3',
+    [connectorInstanceId, ...semanticScopeByteBounds(stream)]
+  );
   await postgresQuery("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -1326,15 +1347,11 @@ export async function postgresSemanticIndexPublishWithClient(
     if (!current.rowCount) throw new Error("semantic retained input changed before publication");
   }
   await client.query(
-    `DELETE FROM semantic_search_blob
-     WHERE connector_instance_id = $1
-       AND scope_key LIKE $2 ESCAPE '\\'
-       AND record_key = $3
-       AND scope_key <> ALL($4::text[])`,
+    POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
     [
       connectorInstanceId,
-      semanticScopeLikePattern(stream),
-      recordKey,
+      ...semanticScopeByteBounds(stream),
+      [recordKey],
       expectedScopeKeys ?? [...rows.map((row) => row.scopeKey), ...retained.map((row) => row.scopeKey)],
     ]
   );
@@ -1347,8 +1364,8 @@ export async function postgresSemanticIndexDeleteWithClient(
   { connectorInstanceId, stream, recordKey }: { connectorInstanceId: string; stream: string; recordKey: string }
 ): Promise<void> {
   await client.query(
-    "DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\' AND record_key = $3",
-    [connectorInstanceId, semanticScopeLikePattern(stream), recordKey]
+    POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
+    [connectorInstanceId, ...semanticScopeByteBounds(stream), [recordKey], []]
   );
 }
 
