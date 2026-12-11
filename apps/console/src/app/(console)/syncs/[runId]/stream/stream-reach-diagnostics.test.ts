@@ -91,7 +91,7 @@ test("unknown with a known status appends the status code to the generic give-up
   // is now visible in the message even though the reason stays `unknown`.
   const { troubleMessage } = classifyStreamReachFailure({ probeStatus: 500 });
   // DIRECTION.md, “What must stay true” #3: use plain words in browser status messages.
-  assert.equal(troubleMessage, "Couldn't open the browser after several tries. (error 500)");
+  assert.equal(troubleMessage, "Couldn’t open the browser after several tries. (error 500)");
 });
 
 test("every reason yields a non-empty operator message that never claims success", () => {

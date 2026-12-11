@@ -115,8 +115,8 @@ export function assessDevice(
 	if (backend === "webgl2-gpu") {
 		return report(
 			"should-run",
-			"Runs on this device's graphics card (WebGL 2, no WebGPU).",
+			"Runs on this device’s graphics card (WebGL 2, no WebGPU).",
 		);
 	}
-	return report("should-run", "Runs on this device's graphics card (WebGPU).");
+	return report("should-run", "Runs on this device’s graphics card (WebGPU).");
 }

@@ -76,7 +76,7 @@ const BLOCKED_VERDICT = {
   channel: "attention",
   detail: {},
   forward_statement: "Reconnect this account to resume collection.",
-  pill: { label: "Can't collect", tone: "red" },
+  pill: { label: "Can’t collect", tone: "red" },
   progress: {
     gaps_drained_last_run: null,
     headline: "Collection needs attention.",

@@ -37,11 +37,11 @@ test("owner copy is plain and names the connector", () => {
   assert.equal(connectorInstallActionLabel("Chase"), "Install Chase");
   assert.equal(
     connectorInstallFailureCopy("Chase", "Requested connector digest is not a verified catalog target."),
-    "Couldn't install Chase: Requested connector digest is not a verified catalog target."
+    "Couldn’t install Chase: Requested connector digest is not a verified catalog target."
   );
   assert.equal(
     connectorInstallFailureCopy("Chase", "  "),
-    "Couldn't install Chase. Try again, or check the server logs."
+    "Couldn’t install Chase. Try again, or check the server logs."
   );
 });
 

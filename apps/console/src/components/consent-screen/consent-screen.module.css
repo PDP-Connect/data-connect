@@ -649,6 +649,7 @@
   .page :global(.rr-g-page__submit[data-bar]) { padding-block: 0; }
   .decision { gap: 0; }
   .decision > p { font-size: var(--text-small); line-height: var(--scale-16); }
+  .confirmTick { font-size: var(--text-small); line-height: var(--scale-16); }
   .decision :global(.rr-g-buttons) { flex-direction: column; gap: var(--scale-2); }
 }
 .sourceRow { padding-block: var(--scale-4); }

@@ -9,6 +9,7 @@
 import { Input } from "@pdpp/operator-ui/ui/input";
 import { useRef, useState } from "react";
 import { Button, buttonClass } from "../components/button.tsx";
+import { Disclosure as Fold } from "../components/disclosure.tsx";
 import { Field } from "../components/field.tsx";
 import { OpenExternalLink } from "../components/open-external-link.tsx";
 import { CopyButton } from "./diagnostics.tsx";
@@ -93,13 +94,22 @@ export function StepCard({ step, busy, onAnswer }: { step: StepView; busy: boole
             </div>
           ) : null}
           <Disclosure rows={step.facts} />
-          <Disclosure
-            rows={[
-              ...(step.target ? [{ label: "Sends to", value: step.target }] : []),
-              ...(step.reach ? [{ label: "Reachable from", value: step.reach }] : []),
-              ...(step.checkedFrom ? [{ label: "Checked from", value: step.checkedFrom }] : []),
-            ]}
-          />
+          <Disclosure rows={step.reach ? [{ label: "Reachable from", value: step.reach }] : []} />
+          {step.target || step.checkedFrom || step.technicalNotes.length > 0 ? (
+            <Fold label="Connection details">
+              {step.technicalNotes.map((note) => (
+                <p className="rr-g-text-body" key={note}>
+                  {note}
+                </p>
+              ))}
+              <Disclosure
+                rows={[
+                  ...(step.target ? [{ label: "Sends to", value: step.target }] : []),
+                  ...(step.checkedFrom ? [{ label: "Checked from", value: step.checkedFrom }] : []),
+                ]}
+              />
+            </Fold>
+          ) : null}
           <div className="rr-g-buttons">
             <Button disabled={busy} onClick={() => void send({ approve: true })} tone="filled" type="button">
               {ALLOW}

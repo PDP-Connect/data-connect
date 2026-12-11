@@ -227,7 +227,7 @@ const TONE_TO_LABEL: Record<VerdictTone, string> = {
   amber: "Missing data",
   green: "Healthy",
   grey: "Not measured",
-  red: "Can't collect",
+  red: "Can’t collect",
 };
 const CALM_ADVISORY_KINDS = new Set(["freshness", "schedule", "activity"]);
 const BASE_STATE_TONE: Record<ConnectionHealthState, VerdictTone> = {
@@ -1065,7 +1065,7 @@ test("channel: stalled outbox state-read block asks for re-run, not dead-letter 
   const action = v.required_actions[0];
   assert.ok(action, "primary required action exists");
   assert.equal(v.pill.tone, "red");
-  assert.equal(v.pill.label, "Can't collect");
+  assert.equal(v.pill.label, "Can’t collect");
   assert.equal(v.channel, "attention");
   assert.equal(
     v.forward_statement,
@@ -1128,7 +1128,7 @@ test("freshness: stalled local-device outbox with prior ingest evidence names th
     { last_refreshed_at: "2026-08-22T01:00:17.599Z", mode: "local_device", observed_at: "2026-08-26T20:44:55.204Z" }
   );
   assert.equal(v.pill.tone, "red");
-  assert.equal(v.pill.label, "Can't collect");
+  assert.equal(v.pill.label, "Can’t collect");
   const freshness = v.annotations.find((annotation) => annotation.kind === "freshness")?.text ?? "";
   assert.equal(freshness, "Last known collection 4 days ago.");
   // biome-ignore lint/performance/useTopLevelRegex: localized test assertion preserves its explicit contract.
@@ -2403,7 +2403,7 @@ test("golden: USAA-shaped awaiting_owner attention-open gap stays Degraded, not 
   assert.notEqual(v.pill.label, "Needs refresh");
 });
 
-test("golden: terminal coverage stays Can't collect, not Needs refresh", () => {
+test("golden: terminal coverage stays Can’t collect, not Needs refresh", () => {
   const snap = snapshot({
     axes: { coverage: "terminal_gap", freshness: "stale" },
     forward_disposition: "terminal",
@@ -2417,7 +2417,7 @@ test("golden: terminal coverage stays Can't collect, not Needs refresh", () => {
     true
   );
   assert.equal(v.pill.tone, "red");
-  assert.equal(v.pill.label, "Can't collect");
+  assert.equal(v.pill.label, "Can’t collect");
 });
 
 test("degraded state (real degrading condition) with only stale freshness, no coverage/attention/outbox axis, still stays Degraded", () => {
@@ -2542,7 +2542,7 @@ test("golden: broken but recently successful source says last successful refresh
       retained_records: 1200,
     }
   );
-  assert.equal(v.pill.label, "Can't collect");
+  assert.equal(v.pill.label, "Can’t collect");
   assert.ok(v.annotations.some((a) => a.kind === "freshness" && a.text === "Last successful refresh yesterday."));
   assert.ok(!JSON.stringify(v.annotations).includes("Fresh yesterday"));
 });
@@ -2565,7 +2565,7 @@ test("golden: stream-level terminal gap overrides healthy-state freshness copy",
       retained_records: 1200,
     }
   );
-  assert.equal(v.pill.label, "Can't collect");
+  assert.equal(v.pill.label, "Can’t collect");
   assert.ok(v.annotations.some((a) => a.kind === "freshness" && a.text === "Last successful refresh yesterday."));
   assert.ok(!JSON.stringify(v.annotations).includes("Fresh yesterday"));
 });
@@ -2865,7 +2865,7 @@ test("refresh_now: paused active schedule stays manual and keeps the owner refre
 // `SourceCoverageComplete: true` with reason
 // `coverage_complete_unfillable_accounted` — while the disposition still read
 // `terminal`, so `buildRequiredActions` emitted a maintainer `code_fix` and the
-// pill rendered red ("Can't collect"). All five streams were settled; the only
+// pill rendered red ("Can’t collect"). All five streams were settled; the only
 // shortfall was `attachments`, whose every terminal gap carried durable
 // size-vs-cap proof (a 29MB attachment against a 25MB cap is not a bug, and
 // there is no code fix to make). These tests pin the whole rendered verdict.
@@ -2889,7 +2889,7 @@ test("unfillable-accounted: an all-proven terminal_gap stream renders non-red wi
 
   assert.equal(v.detail.forward_disposition, "complete");
   assert.notEqual(v.pill.tone, "red");
-  assert.notEqual(v.pill.label, "Can't collect");
+  assert.notEqual(v.pill.label, "Can’t collect");
   assert.ok(
     !v.required_actions.some((a) => a.kind === "code_fix"),
     "a fully-accounted terminal gap has no code fix to make"
@@ -2917,7 +2917,7 @@ test("ANTI-FALSE-GREEN: one unproven terminal gap beside a proven one stays red 
 
   assert.equal(v.detail.forward_disposition, "terminal");
   assert.equal(v.pill.tone, "red");
-  assert.equal(v.pill.label, "Can't collect");
+  assert.equal(v.pill.label, "Can’t collect");
   const codeFix = v.required_actions.find((a) => a.kind === "code_fix");
   assert.ok(codeFix, "an unproven terminal gap still owes a maintainer code_fix");
   assert.equal(codeFix.audience, "maintainer");

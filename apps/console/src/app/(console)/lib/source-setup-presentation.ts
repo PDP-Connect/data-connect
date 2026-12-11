@@ -219,8 +219,8 @@ export function sourceSetupRowIsUnavailable(entry: ConnectorCatalogEntry): boole
 export function sourceSetupStatus(entry: ConnectorCatalogEntry): SourceSetupStatus {
   if (entry.deploymentReadiness.state === "unchecked") {
     return {
-      description: "Couldn't check this source's setup. Try again.",
-      label: "Couldn't check setup",
+      description: "Couldn’t check this source’s setup. Try again.",
+      label: "Couldn’t check setup",
       tone: "border-border bg-muted/30 text-muted-foreground",
     };
   }
@@ -372,9 +372,9 @@ function unclassifiedSetupGuidance(entry: ConnectorCatalogEntry): string {
     return `This source is waiting on server settings: ${blockers.join(", ")}. Set them as environment variables where this instance runs, then restart the server — the source becomes available here automatically once its settings are present.`;
   }
   if (entry.runbookPath) {
-    return `This dashboard does not recognize this source's setup path (${entry.connectorKey}), so it cannot offer an add flow. An operator can follow this source's runbook at ${entry.runbookPath} on the machine running this instance.`;
+    return `This dashboard does not recognize this source’s setup path (${entry.connectorKey}), so it cannot offer an add flow. An operator can follow this source’s runbook at ${entry.runbookPath} on the machine running this instance.`;
   }
-  return `This dashboard does not recognize this source's setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing syncs keep working. An operator can check this instance's connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
+  return `This dashboard does not recognize this source’s setup path, so it cannot offer an add flow yet. Nothing is wrong with your data — existing syncs keep working. An operator can check this instance’s connector manifest for '${entry.connectorKey}' (reported setup state '${entry.disposition}') and upgrade the instance, or report it so the setup path can be added.`;
 }
 
 /**
@@ -433,14 +433,14 @@ function developmentFallbackGuidance(entry: ConnectorCatalogEntry): string {
   }
   const note = entry.listingNote ?? entry.refreshPolicyRationale ?? entry.setupDescription;
   const base =
-    "In development: this connector's setup path is implemented, but no live run against a real account has proven it yet.";
+    "In development: this connector’s setup path is implemented, but no live run against a real account has proven it yet.";
   return note ? `${base} ${note}` : `${base} Test it with non-critical data.`;
 }
 
 /** One short owner-facing guidance line for first-account setup. */
 export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
   if (entry.deploymentReadiness.state === "unchecked") {
-    return "Couldn't check this source's setup. Try again.";
+    return "Couldn’t check this source’s setup. Try again.";
   }
   // A self-testable Development entry (real, non-scaffold, disposition in
   // the self-test allowlist) keeps the normal disposition-specific copy
@@ -461,7 +461,7 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     return unclassifiedSetupGuidance(entry);
   }
   if (browserBoundWithStoredCredentials(entry)) {
-    return "Enter this source's sign-in details when requested. Complete one-time codes, passkeys, and other human steps in the secure browser. Automatic reconnection is not guaranteed.";
+    return "Enter this source’s sign-in details when requested. Complete one-time codes, passkeys, and other human steps in the secure browser. Automatic reconnection is not guaranteed.";
   }
   switch (entry.disposition) {
     case "local_collector_enroll":
@@ -473,7 +473,7 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     case "manual_upload_connect":
       return "Upload an owner-exported file. Reuse an existing source for another export from the same identity; create a new source only for a different account, profile, device, or source identity.";
     case "provider_auth_connect":
-      return "Authorize this provider account in the provider's browser. The connection activates after authorization and account inventory succeed.";
+      return "Authorize this provider account in the provider’s browser. The connection activates after authorization and account inventory succeed.";
     case "manual_upload_pending":
       return "This source accepts an owner-provided file, but file import is not available in this dashboard yet.";
     case "provider_auth_deployment_blocked":
@@ -487,7 +487,7 @@ export function sourceSetupGuidance(entry: ConnectorCatalogEntry): string {
     case "local_collector_unproven":
       return "This source needs to be set up for syncing on your computer before it can start from this dashboard.";
     case "provider_auth_proof_gated":
-      return "Server setup is complete, but this provider's owner authorization flow has not yet completed live validation with a real provider account. Provider authorization is not available here yet.";
+      return "Server setup is complete, but this provider’s owner authorization flow has not yet completed live validation with a real provider account. Provider authorization is not available here yet.";
     case "api_network_unsupported":
       // A KNOWN reason, not an unclassified one: this provider exposes no
       // owner-reachable collection path, so name that rather than implying a

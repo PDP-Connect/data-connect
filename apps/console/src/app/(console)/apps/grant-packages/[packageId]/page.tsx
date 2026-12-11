@@ -24,6 +24,7 @@ import { relativeTime } from "@pdpp/display/relative-time";
 import { readPersonDateSettings } from "../../../history/server-day.ts";
 import { DataList, Section, StatusBadge } from "@pdpp/operator-ui/components/primitives";
 import { ThingPage } from "../../../components/page-kinds.tsx";
+import { DeveloperModeGate } from "../../developer-mode-gate.tsx";
 import { GRANT_LIFECYCLE_VOCABULARY } from "@pdpp/operator-ui/components/status-vocabularies";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -86,9 +87,11 @@ export default async function GrantPackageDetailPage({
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <ThingPage title="Apps">
-          <ServerUnreachable />
-          </ThingPage>
+          <DeveloperModeGate>
+            <ThingPage title="Apps">
+              <ServerUnreachable />
+            </ThingPage>
+          </DeveloperModeGate>
         </RecordroomShellWithPalette>
       );
     }
@@ -147,7 +150,8 @@ export default async function GrantPackageDetailPage({
 
   return (
     <RecordroomShellWithPalette>
-      <ThingPage title={appName} trail={navTrail("/apps", { label: appName })}>
+      <DeveloperModeGate>
+        <ThingPage title={appName} trail={navTrail("/apps", { label: appName })}>
 
       {connectorDetailsUnavailable ? <ConnectorDetailsNotice /> : null}
 
@@ -163,7 +167,7 @@ export default async function GrantPackageDetailPage({
         <dl className="rr-g-text-body grid grid-cols-[8rem_minmax(0,1fr)] gap-x-4 gap-y-2">
           <dt className="text-muted-foreground">Data</dt><dd>{sources.length ? sources.join(", ") : "Not available"}</dd>
           <dt className="text-muted-foreground">Since</dt><dd>{relative(pkg.approved_at ?? pkg.created_at)}</dd>
-          <dt className="text-muted-foreground">Last read</dt><dd>{childGrantRead.complete ? relative(lastRead) : "Couldn't be read right now"}</dd>
+          <dt className="text-muted-foreground">Last read</dt><dd>{childGrantRead.complete ? relative(lastRead) : "Couldn’t be read right now"}</dd>
           <dt className="text-muted-foreground">How often</dt><dd>Not shown</dd>
         </dl>
       </Section>
@@ -206,7 +210,7 @@ export default async function GrantPackageDetailPage({
               </dd>
             </>
           ) : null}
-          <dt title="The owner identity this package's access is granted on behalf of">Subject</dt>
+          <dt title="The owner identity this package’s access is granted on behalf of">Subject</dt>
           <dd className="break-all font-mono text-foreground">{pkg.subject_id}</dd>
           <dt>Created</dt>
           <dd>
@@ -296,14 +300,15 @@ export default async function GrantPackageDetailPage({
 
       {isRevocable ? (
         <Section
-          description="Revoking the package dispatches one revoke per active child grant and invalidates the package's MCP refresh token only after every child succeeds. If one child fails, the page reports which child did not revoke and leaves the package active."
+          description="Revoking the package dispatches one revoke per active child grant and invalidates the package’s MCP refresh token only after every child succeeds. If one child fails, the page reports which child did not revoke and leaves the package active."
           title="Revoke"
         >
           <TechnicalRemovePackage action={revokePackageAction} childCount={childCount} packageId={pkg.package_id} />
         </Section>
       ) : null}
       </details>
-      </ThingPage>
+        </ThingPage>
+      </DeveloperModeGate>
     </RecordroomShellWithPalette>
   );
 }

@@ -346,7 +346,7 @@ test("the Settings row and the data source page agree on whether an update waits
   }
 });
 
-test("Settings > Data source updates: held row has the sentence and Update; a self-installed one has only 'Updated <date>'", async () => {
+test("Settings > Data source updates: held row has the sentence and Update; a self-installed one has only 'Last updated <date>'", async () => {
   const { PackageTable } = await components;
   const held = rowsFor(view(true, {
     amazon: { held: { at: "2026-12-07T10:00:00Z", digest: NEW_DIGEST, kinds: [], reason: "sign_in", version: "1.3.0" }, updatedAt: "2026-12-01T09:00:00Z" },
@@ -355,12 +355,12 @@ test("Settings > Data source updates: held row has the sentence and Update; a se
   const heldHtml = renderToStaticMarkup(createElement(PackageTable, { rows: held.rows }));
   assert.match(heldHtml, /An update for Amazon needs you: it asks you to sign in again\./);
   assert.match(heldHtml, /aria-label="Update Amazon"[^>]*>Update<\/button>/);
-  assert.match(heldHtml, /Updated 1 Dec/);
+  assert.match(heldHtml, /Last updated 1 Dec/);
 
   const selfInstalled = rowsFor(view(true, { amazon: { updatedAt: "2026-12-07T09:00:00Z", updatedVersion: "1.2.3" } }));
   assert.equal(selfInstalled.count, 0, "an update that installs on its own is not counted as waiting for the person");
   const html = renderToStaticMarkup(createElement(PackageTable, { rows: selfInstalled.rows }));
-  assert.match(html, /Updated 7 Dec/);
+  assert.match(html, /Last updated 7 Dec/);
   assert.doesNotMatch(html, /needs you|Skipped an update|is ready/);
   assert.deepEqual(bannedCopyProblems(html, { allowWords: ["package", "version number"] }), []);
 });
@@ -424,10 +424,10 @@ const detailsInput = (auto: Partial<SourceAutoUpdateView> | null) => ({
 test("technical details: version and date after a self-installed update, and no sentence about the update", async () => {
   const { buildPackageDetails, PackageDetailsRows } = await components;
   const result = buildPackageDetails(detailsInput({ updatedAt: "2026-12-07T09:00:00Z", updatedVersion: "1.2.3" }));
-  assert.deepEqual(result, { sentence: null, updatedLine: "Updated 7 Dec", version: "1.2.3" });
+  assert.deepEqual(result, { sentence: null, updatedLine: "Last updated 7 Dec", version: "1.2.3" });
   const html = renderToStaticMarkup(createElement(PackageDetailsRows, { details: result }));
   assert.match(html, /1\.2\.3/);
-  assert.match(html, /Updated 7 Dec/);
+  assert.match(html, /Last updated 7 Dec/);
   assert.doesNotMatch(html, /update to|stopped its sync|may be the cause/i);
 });
 
@@ -503,5 +503,5 @@ test("the words module is the only place these sentences are written", async () 
   };
   await walk(root);
   assert.deepEqual(hits, []);
-  assert.equal(updatedOn("7 Dec"), "Updated 7 Dec");
+  assert.equal(updatedOn("7 Dec"), "Last updated 7 Dec");
 });

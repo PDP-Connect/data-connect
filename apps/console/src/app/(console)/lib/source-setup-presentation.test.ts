@@ -468,7 +468,7 @@ test("a source with unchecked settings has its own non-actionable setup message"
     disposition: "provider_auth_connect",
     deploymentReadiness: { blockers: [], guidance: null, state: "unchecked", reason: "settings_read_failed" },
   });
-  assert.equal(sourceSetupGuidance(entry), "Couldn't check this source's setup. Try again.");
-  assert.equal(sourceSetupStatus(entry).description, "Couldn't check this source's setup. Try again.");
+  assert.equal(sourceSetupGuidance(entry), "Couldn’t check this source’s setup. Try again.");
+  assert.equal(sourceSetupStatus(entry).description, "Couldn’t check this source’s setup. Try again.");
   assert.equal(sourceSetupAction(entry), null);
 });

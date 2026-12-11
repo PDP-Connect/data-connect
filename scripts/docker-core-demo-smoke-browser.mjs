@@ -82,6 +82,12 @@ try {
     origin,
     servicePaths: smokeServices.map((connector) => `/data-sources/add/${connector}`),
   });
+  // A menu link is a plain anchor until React hydrates it, so a press before
+  // then loads a new document whatever the app does. Wait for hydration.
+  await page.waitForFunction(() => {
+    const link = [...document.querySelectorAll("a")].find((anchor) => anchor.textContent?.trim() === "Data sources");
+    return link !== undefined && Object.keys(link).some((key) => key.startsWith("__reactProps$"));
+  });
   const documentId = await page.evaluate(() => {
     window.__coreSmokeDocumentId = crypto.randomUUID();
     return window.__coreSmokeDocumentId;

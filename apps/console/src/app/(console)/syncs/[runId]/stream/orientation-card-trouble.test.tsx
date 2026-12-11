@@ -22,7 +22,7 @@ test("a lost browser's card keeps no sign-in instruction, only what happened and
       troubleMessage: "cdp websocket error",
     })
   );
-  assert.match(html, /Couldn&#x27;t reach the browser\./);
+  assert.match(html, /Couldn’t reach the browser\./);
   assert.match(html, /Try again/);
   assert.doesNotMatch(html, /Sign in to Venmo in the browser/);
 });

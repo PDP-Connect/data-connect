@@ -51,10 +51,10 @@ function deriveOldHeadline(snapshot: ConnectionHealthSnapshot): string {
   // Mirrors the console's current pill mapping:
   // healthy → "Healthy", idle → "Healthy" (treated same in old UI),
   // degraded → "Needs you", needs_attention → "Needs you",
-  // cooling_off → "Healthy" (hidden, shows nothing), blocked → "Can't collect",
+  // cooling_off → "Healthy" (hidden, shows nothing), blocked → "Can’t collect",
   // unknown → "Checking"
   const stateMap: Record<string, string> = {
-    blocked: "Can't collect",
+    blocked: "Can’t collect",
     cooling_off: "Healthy",
     degraded: "Needs you",
     healthy: "Healthy",
@@ -329,8 +329,8 @@ const FIXTURES: Fixture[] = [
 
   // ── Synthetic terminal code_fix (maintainer-only) ─────────────────────────
   //
-  // Old headline: "Can't collect" (state:blocked → "Can't collect")
-  // New headline: "Can't collect" (terminal disposition → code_fix maintainer action)
+  // Old headline: "Can’t collect" (state:blocked → "Can’t collect")
+  // New headline: "Can’t collect" (terminal disposition → code_fix maintainer action)
   // Classification: deliberate_silence_correction — old had no channel concept;
   // new correctly routes to advisory (maintainer status, never owner attention).
   {

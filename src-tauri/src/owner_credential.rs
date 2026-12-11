@@ -1129,7 +1129,11 @@ pub(crate) fn spawn_owner_password_window_watcher(app: AppHandle) {
                     &state,
                     "owner-password window request",
                 );
-                open_owner_password_window(&app, state.other_sign_ins.as_deref());
+                open_owner_password_window(
+                    &app,
+                    state.purpose.as_deref(),
+                    state.other_sign_ins.as_deref(),
+                );
             }
             let recovery_path = match owner_password_recovery_window_request_path(&app) {
                 Ok(path) => path,
@@ -1161,7 +1165,7 @@ pub(crate) fn spawn_owner_password_window_watcher(app: AppHandle) {
                     &recovery_state,
                     "owner-password recovery request",
                 );
-                open_owner_password_window(&app, None);
+                open_owner_password_window(&app, Some("recovery"), None);
             }
         }
     });
@@ -1454,16 +1458,18 @@ async fn owner_os_reauthenticate(_deadline_unix_ms: u64) -> Result<&'static str,
     Err("OS re-auth is unavailable on this platform.".to_string())
 }
 
-/// The window's page. `others=0` tells it that nothing else is signed in, so it leaves out the sentence about
-/// signing other browsers and command-line tokens out; with no word on it, the sentence stays.
-fn owner_password_window_page(other_sign_ins: Option<&str>) -> &'static str {
-    match other_sign_ins {
-        Some("no") => "owner-password.html?others=0",
-        _ => "owner-password.html",
+/// The window's page. `others=0` tells it to leave out the sentence about signing other browsers and
+/// command-line tokens out. A first password never carries that sentence; a change carries it unless the
+/// console said nothing else is signed in. With no word on it, the sentence stays.
+fn owner_password_window_page(purpose: Option<&str>, other_sign_ins: Option<&str>) -> &'static str {
+    if purpose == Some("initial_setup") || other_sign_ins == Some("no") {
+        "owner-password.html?others=0"
+    } else {
+        "owner-password.html"
     }
 }
 
-fn open_owner_password_window(app: &AppHandle, other_sign_ins: Option<&str>) {
+fn open_owner_password_window(app: &AppHandle, purpose: Option<&str>, other_sign_ins: Option<&str>) {
     if let Some(window) = app.get_webview_window(OWNER_PASSWORD_WINDOW_LABEL) {
         let _ = window.show();
         let _ = window.set_focus();
@@ -1473,7 +1479,7 @@ fn open_owner_password_window(app: &AppHandle, other_sign_ins: Option<&str>) {
     let result = WebviewWindowBuilder::new(
         app,
         OWNER_PASSWORD_WINDOW_LABEL,
-        WebviewUrl::App(owner_password_window_page(other_sign_ins).into()),
+        WebviewUrl::App(owner_password_window_page(purpose, other_sign_ins).into()),
     )
     .title("DataConnect - Choose a password")
     .inner_size(520.0, 420.0)
@@ -2558,10 +2564,19 @@ mod tests {
     }
 
     #[test]
-    fn the_password_window_leaves_out_the_sign_out_sentence_only_when_nothing_else_is_signed_in() {
-        assert_eq!(owner_password_window_page(Some("no")), "owner-password.html?others=0");
+    fn the_password_window_says_the_sign_out_sentence_only_for_a_change_with_other_sign_ins() {
+        // A first password never says it, whatever else is signed in.
+        for said in [Some("yes"), Some("no"), Some("unknown"), None] {
+            assert_eq!(
+                owner_password_window_page(Some("initial_setup"), said),
+                "owner-password.html?others=0",
+                "{said:?}"
+            );
+        }
+        // A change leaves it out only when nothing else is signed in.
+        assert_eq!(owner_password_window_page(Some("change"), Some("no")), "owner-password.html?others=0");
         for said in [Some("yes"), Some("unknown"), Some("anything else"), None] {
-            assert_eq!(owner_password_window_page(said), "owner-password.html", "{said:?}");
+            assert_eq!(owner_password_window_page(Some("change"), said), "owner-password.html", "{said:?}");
         }
     }
 

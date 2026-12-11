@@ -296,11 +296,11 @@ test("the coverage chip and forward disposition reuse the connection-level vocab
   const facts = formatStreamCollectionFacts(
     entry({ coverage_condition: "terminal_gap", forward_disposition: "terminal" })
   );
-  // `terminal_gap` is rendered with the same owner-facing "won't backfill"
+  // `terminal_gap` is rendered with the same owner-facing "won’t backfill"
   // wording the connection coverage chip uses, and danger tone.
-  assert.equal(facts.coverage.value, "won't backfill");
+  assert.equal(facts.coverage.value, "won’t backfill");
   assert.equal(facts.coverage.tone, "danger");
-  assert.equal(facts.disposition?.label, "won't backfill");
+  assert.equal(facts.disposition?.label, "won’t backfill");
   assert.equal(facts.disposition?.tone, "danger");
 });
 

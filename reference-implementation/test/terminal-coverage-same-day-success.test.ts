@@ -116,6 +116,6 @@ test("a source without a same-day successful run remains blocked for a terminal 
   );
 
   assert.equal(verdict.pill.tone, "red");
-  assert.equal(verdict.pill.label, "Can't collect");
+  assert.equal(verdict.pill.label, "Can’t collect");
   assert.equal(verdict.forward_statement, "Some data from this source can't be collected.");
 });

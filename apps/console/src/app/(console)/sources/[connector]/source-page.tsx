@@ -1483,7 +1483,7 @@ function reauthActionPresentation({
       return {
         href: storedCredentialUpdateHref ?? fallbackHref,
         label: "Update credential",
-        title: `Replace this data source's sign-in details. ${recordsKept("en-US")} Your sync history and schedule are kept.`,
+        title: `Replace this data source’s sign-in details. ${recordsKept("en-US")} Your sync history and schedule are kept.`,
       };
     case "browser_session":
       return {
@@ -1655,7 +1655,7 @@ function RenderedVerdictHeaderAction({
       idleLabel={label ?? action.cta}
       initialRunning={running}
       runningLabel="Repair running"
-      title="Starts a sync for this data source to satisfy the server's required action."
+      title="Starts a sync for this data source to satisfy the server’s required action."
       variant={filled ? "default" : "outline"}
     />
   );

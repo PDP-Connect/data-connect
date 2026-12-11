@@ -59,7 +59,7 @@ test("the desktop app can set the missing password before remote access is avail
   try {
     const text = screen.container.textContent ?? ""
     assert.ok(text.includes("An app may ask for this password when you sign in. Once remote access is on, anyone with your address can reach the public sign-in page, so choose a password that is hard to guess."))
-    assert.ok(text.includes("Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you’ve allowed keep their access."), "it says what choosing a password does, before the button")
+    assert.doesNotMatch(text, /command-line tokens|need to sign in again/)
     assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
     assert.doesNotMatch(text, /DataConnect made a password|Choose your own password/)
     assert.doesNotMatch(text, /Turn on remote access/)
@@ -69,64 +69,27 @@ test("the desktop app can set the missing password before remote access is avail
   }
 })
 
-const SIGN_OUT_SENTENCE = "Your other browsers and command-line tokens signed in to DataConnect will need to sign in again. Apps you’ve allowed keep their access."
 
-/** The password step with the console route's answer about other sign-ins replaced by `answer`. */
-async function passwordStepSaying(answer: (() => Promise<Response>) | "never") {
+test("initial password setup does not fetch other sign-ins or show a change-password warning", async () => {
   const realFetch = globalThis.fetch
   const asked: string[] = []
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     asked.push(String(input))
-    return answer === "never" ? new Promise<Response>(() => undefined) : answer()
+    return Response.json({ otherSignIns: "yes" })
   }) as typeof fetch
   passwordWindowAvailable = true
-  const screen = await mount(false)
-  await act(async () => { await Promise.resolve(); await Promise.resolve() })
-  return { screen, asked, restore: () => { globalThis.fetch = realFetch } }
-}
-const said = (otherSignIns: unknown) => async () => Response.json({ otherSignIns })
-
-test("on a fresh install the password step says only what the password is for", async () => {
-  const { screen, asked, restore } = await passwordStepSaying(said("no"))
   try {
-    const text = screen.container.textContent ?? ""
-    assert.deepEqual(asked, ["/api/other-sign-ins"])
-    assert.ok(text.includes("An app may ask for this password when you sign in."))
-    assert.ok(!text.includes(SIGN_OUT_SENTENCE), text)
-    assert.ok(!/command-line tokens/.test(text), text)
-    assert.ok([...screen.container.querySelectorAll("button")].some((item) => item.textContent === "Choose a password"))
-  } finally {
-    restore()
-    await screen.stop()
-  }
-})
-
-test("the password step says other sign-ins end when another browser or token is signed in, or when that cannot be read", async () => {
-  for (const [name, answer] of [
-    ["yes", said("yes")],
-    ["a read the server refused", async () => new Response("no", { status: 500 })],
-    ["an answer of another shape", said("maybe")],
-    ["a read that fails", async () => { throw new Error("offline") }],
-  ] as const) {
-    const { screen, restore } = await passwordStepSaying(answer)
+    const screen = await mount(false)
     try {
-      assert.ok((screen.container.textContent ?? "").includes(SIGN_OUT_SENTENCE), name)
+      const text = screen.container.textContent ?? ""
+      assert.deepEqual(asked, [])
+      assert.match(text, /An app may ask for this password when you sign in/)
+      assert.doesNotMatch(text, /command-line tokens|need to sign in again/)
     } finally {
-      restore()
       await screen.stop()
     }
-  }
-})
-
-test("while the answer about other sign-ins is on its way the step shows no sentence about them", async () => {
-  const { screen, restore } = await passwordStepSaying("never")
-  try {
-    const text = screen.container.textContent ?? ""
-    assert.ok(text.includes("An app may ask for this password when you sign in."))
-    assert.ok(!text.includes(SIGN_OUT_SENTENCE))
   } finally {
-    restore()
-    await screen.stop()
+    globalThis.fetch = realFetch
   }
 })
 

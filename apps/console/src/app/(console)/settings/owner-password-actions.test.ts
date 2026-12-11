@@ -219,7 +219,34 @@ test("the first-password window needs the verified local proof", async () => {
   )
 })
 
-// The window is told whether another browser or token is signed in, so it says that choosing a password signs them out only then.
+const requestFile = (dir: string) => readFile(join(dir, "owner-password-window-request.json"), "utf8").then(JSON.parse)
+
+// A first password never carries the sentence about signing others out: the console reads nothing about other
+// sign-ins and says nothing about them, whoever else is signed in.
+for (const [label, inventory] of [
+  ["only this screen signed in", { enabled: true, sessions: [{ current: true }], bearers: [] }],
+  ["another browser signed in", { enabled: true, sessions: [{ current: true }, { current: false }], bearers: [] }],
+  ["a command-line token signed in", { enabled: true, sessions: [{ current: true }], bearers: [{ id: "token" }] }],
+  ["sign-ins that cannot be read", new Error("the server did not answer")],
+] as const) {
+  test(`the first-password window is asked for without any word on other sign-ins when ${label}`, async () => {
+    const { remote } = await loadActions()
+    signIns = inventory as typeof signIns
+    try {
+      const request = await onDesktop({ cookie: PROOF, platform: "darwin", proof: PROOF }, async () => {
+        const result = await remote.requestOwnerPasswordWindowAction()
+        return { result, written: await requestFile(process.env.PDPP_DATA_DIR!) }
+      })
+      assert.deepEqual(request.result.result, { ok: true })
+      assert.deepEqual(request.result.written, { purpose: "initial_setup", requestId: 1 })
+    } finally {
+      signIns = { enabled: true, sessions: [{ current: true }], bearers: [] }
+    }
+  })
+}
+
+// A password change is told whether another browser or token is signed in, so its window says that choosing a
+// password signs them out only then ("unknown" is said, as it may be true).
 for (const [label, inventory, told] of [
   ["only this screen signed in", { enabled: true, sessions: [{ current: true }], bearers: [] }, "no"],
   ["sign-in off", { enabled: false, sessions: [], bearers: [] }, "no"],
@@ -227,17 +254,17 @@ for (const [label, inventory, told] of [
   ["a command-line token signed in", { enabled: true, sessions: [{ current: true }], bearers: [{ id: "token" }] }, "yes"],
   ["sign-ins that cannot be read", new Error("the server did not answer"), "unknown"],
 ] as const) {
-  test(`the first-password window is asked for with "${told}" when ${label}`, async () => {
-    const { remote } = await loadActions()
+  test(`the change-password window is asked for with "${told}" when ${label}`, async () => {
+    const { owner } = await loadActions()
     signIns = inventory as typeof signIns
     try {
       const request = await onDesktop({ cookie: PROOF, platform: "darwin", proof: PROOF }, async () => {
-        const result = await remote.requestOwnerPasswordWindowAction()
-        const written = JSON.parse(await readFile(join(process.env.PDPP_DATA_DIR!, "owner-password-window-request.json"), "utf8"))
-        return { result, written }
+        const result = await owner.requestDesktopOwnerPasswordChangeAction()
+        return { result, written: await requestFile(process.env.PDPP_DATA_DIR!) }
       })
-      assert.deepEqual(request.result.result, { ok: true })
-      assert.deepEqual(request.result.written, { otherSignIns: told, purpose: "initial_setup", requestId: 1 })
+      assert.equal(request.result.result.ok, true)
+      assert.equal(request.result.written.purpose, "change")
+      assert.equal(request.result.written.otherSignIns, told)
     } finally {
       signIns = { enabled: true, sessions: [{ current: true }], bearers: [] }
     }

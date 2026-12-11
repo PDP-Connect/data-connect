@@ -175,13 +175,13 @@ after(() => dom.window.close());
 
 test("an empty thread says chats are not saved; sending removes it", async () => {
 	const ui = await mount([{ text: ["Hello."] }]);
-	assert.match(ui.text(), /Chats aren't saved\./);
+	assert.match(ui.text(), /Chats aren’t saved\./);
 	assert.match(ui.text(), /Experimental/);
 	assert.match(ui.text(), /Chat is new and can be wrong\./);
 	await ui.type("hi");
 	await ui.click("Send");
 	await ui.settle();
-	assert.doesNotMatch(ui.text(), /Chats aren't saved\./);
+	assert.doesNotMatch(ui.text(), /Chats aren’t saved\./);
 	assert.match(ui.text(), /Hello\./);
 	await ui.unmount();
 });
@@ -314,7 +314,7 @@ test("narration, a successful search, then an empty finish keeps the empty notic
 	await ui.settle(150);
 	assert.match(
 		ui.container.querySelector("[role=status]")?.textContent ?? "",
-		/came back empty\. Here's what I found:/i,
+		/came back empty\. Here’s what I found:/i,
 	);
 	assert.match(ui.text(), /Melitta filters/);
 	assert.ok(
@@ -517,7 +517,7 @@ test("steps that run out show one line, the records found, and Try again sends t
 	assert.equal(ui.harness.exchanges[0]?.status, "step-cap");
 	assert.match(
 		ui.text(),
-		/I ran out of steps before I could answer\. Here's what I found:/,
+		/I ran out of steps before I could answer\. Here’s what I found:/,
 	);
 	assert.equal(ui.container.querySelectorAll("[data-ask-steps]").length, 1);
 	assert.match(
@@ -559,7 +559,7 @@ test("an answer cut twice shows the text so far with a Continue button, which as
 	await ui.unmount();
 });
 
-test("when the oldest questions leave the model's memory the thread says so once, quietly, where it happened", async () => {
+test("when the oldest questions leave the model’s memory the thread says so once, quietly, where it happened", async () => {
 	const ui = await mountWith((m) => {
 		const scripted = m.createScriptedModel((_input, index) =>
 			index % 2 === 0
@@ -580,13 +580,13 @@ test("when the oldest questions leave the model's memory the thread says so once
 	}
 	const notes = ui.container.querySelectorAll("[data-ask-memory-note]");
 	assert.equal(notes.length, 1, "the note appears once");
-	assert.equal(notes[0]?.textContent, "Earlier messages are no longer in the model's memory.");
+	assert.equal(notes[0]?.textContent, "Earlier messages are no longer in the model’s memory.");
 	assert.equal(ui.container.querySelectorAll("[data-ask-question]").length, 8, "every question stays on screen");
 	assert.doesNotMatch(ui.text(), /[Cc]lear the thread/);
 	await ui.unmount();
 });
 
-test("a step cap with nothing found says so without 'Here's what I found'", async () => {
+test("a step cap with nothing found says so without 'Here’s what I found'", async () => {
 	const plan = Array.from({ length: 12 }, () => ({
 		calls: [{ arguments: { q: "none" }, name: "search" }],
 	}));
@@ -606,7 +606,7 @@ test("a step cap with nothing found says so without 'Here's what I found'", asyn
 	await ui.click("Send");
 	await ui.settle(400);
 	assert.match(ui.text(), /I ran out of steps before I could answer\./);
-	assert.doesNotMatch(ui.text(), /Here's what I found/);
+	assert.doesNotMatch(ui.text(), /Here’s what I found/);
 	assert.ok(
 		[...ui.container.querySelectorAll("button")].some(
 			(b) => b.textContent === "Try again",
@@ -699,7 +699,7 @@ test("New chat clears the thread and the conversation", async () => {
 	await ui.click("New chat");
 	await ui.settle();
 	assert.doesNotMatch(ui.text(), /First answer\./);
-	assert.match(ui.text(), /Chats aren't saved\./);
+	assert.match(ui.text(), /Chats aren’t saved\./);
 	assert.equal(ui.harness.exchanges.length, 0);
 	await ui.unmount();
 });
@@ -929,13 +929,13 @@ test("a failed run keeps its trace open, shows the failed call and what the clie
 	const step = trace?.querySelector('[data-ask-step="search"]');
 	assert.equal(
 		step?.querySelector("[data-ask-step-outcome]")?.textContent,
-		"Couldn't read your records: DataConnect could not be reached.",
+		"Couldn’t read your records: DataConnect could not be reached.",
 	);
 	assert.match(step?.textContent ?? "", /search call: the connection failed before any reply/);
 	assert.doesNotMatch(step?.textContent ?? "", /Running/);
 	assert.equal(
 		ui.container.querySelector("[role=status]")?.textContent,
-		"Couldn't read your records: DataConnect could not be reached.",
+		"Couldn’t read your records: DataConnect could not be reached.",
 	);
 	assert.doesNotMatch(ui.container.textContent ?? "", /did not answer the initialize/);
 	assert.ok(
@@ -965,14 +965,14 @@ test("a call that never ran is not shown as a failure", async () => {
 	assert.equal(steps.length, 2);
 	assert.equal(
 		steps[0]?.querySelector("[data-ask-step-outcome]")?.textContent,
-		"Couldn't read your records: DataConnect could not be reached.",
+		"Couldn’t read your records: DataConnect could not be reached.",
 	);
 	assert.equal(
 		steps[1]?.querySelector("[data-ask-step-outcome]")?.textContent,
 		"Not run: the question ended before this step.",
 	);
 	assert.match(steps[0]?.textContent ?? "", /connection failed before any reply/);
-	assert.doesNotMatch(steps[1]?.textContent ?? "", /Couldn't read your records/);
+	assert.doesNotMatch(steps[1]?.textContent ?? "", /Couldn’t read your records/);
 	assert.match(
 		steps[1]?.querySelector("summary span span")?.parentElement?.className ?? "",
 		/\bsm:flex\b/,
@@ -991,7 +991,7 @@ test("a 500 row stays plain and keeps the technical reply in its Detail", async 
 	const step = ui.trace()?.querySelector('[data-ask-step="search"]');
 	assert.equal(
 		step?.querySelector("summary [data-ask-step-outcome]")?.textContent,
-		"Couldn't read your records: the server had a problem.",
+		"Couldn’t read your records: the server had a problem.",
 	);
 	assert.doesNotMatch(step?.querySelector("summary")?.textContent ?? "", /search call|PRIVATE_BODY_SENTINEL/);
 	assert.match(step?.textContent ?? "", /search call.*PRIVATE_BODY_SENTINEL/);
@@ -1031,7 +1031,7 @@ test("an unknown model failure shows a plain sentence and keeps its detail in De
 	await ui.settle(80);
 	assert.equal(
 		ui.container.querySelector("[role=status]")?.textContent,
-		"Couldn't read your records: something went wrong.",
+		"Couldn’t read your records: something went wrong.",
 	);
 	assert.match(ui.container.querySelector("[data-ask-detail]")?.textContent ?? "", /Detail: provider-private failure text/);
 	assert.doesNotMatch(ui.container.querySelector("[role=status]")?.textContent ?? "", /provider-private/);
@@ -1068,7 +1068,7 @@ test("a tool result that is empty is shown as empty, a failed one as failed", as
 	assert.doesNotMatch(first?.textContent ?? "", /Failed/);
 	assert.match(
 		second?.querySelector("[data-ask-step-outcome]")?.textContent ?? "",
-		/Couldn't read your records: something went wrong\./,
+		/Couldn’t read your records: something went wrong\./,
 	);
 	assert.match(second?.textContent ?? "", /no such stream/);
 	await ui.unmount();

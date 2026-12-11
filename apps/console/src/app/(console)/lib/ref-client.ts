@@ -1081,7 +1081,7 @@ export interface RefVerdictPill {
   code?: string;
   label:
     | "Archived"
-    | "Can't collect"
+    | "Can’t collect"
     | "Checking"
     | "Collected, not independently checked"
     | "Expired while waiting for you"

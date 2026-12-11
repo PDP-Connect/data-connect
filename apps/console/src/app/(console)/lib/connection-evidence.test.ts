@@ -901,7 +901,7 @@ function renderedVerdict(overrides: Partial<RefRenderedVerdict> = {}): RefRender
     channel: "attention",
     detail: {},
     forward_statement: "The server has an owner-facing next step.",
-    pill: { label: "Can't collect", tone: "red" },
+    pill: { label: "Can’t collect", tone: "red" },
     progress: {
       gaps_drained_last_run: null,
       headline: "Collection needs review.",

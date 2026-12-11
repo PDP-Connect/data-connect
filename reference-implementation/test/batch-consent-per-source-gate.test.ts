@@ -334,6 +334,8 @@ async function approveForm(asUrl: string, fields: Record<string, unknown>): Prom
   if (!(params.has("approved_source_indexes") || params.has("source_narrowing") || params.has("confirm_approve_all"))) {
     params.set("confirm_approve_all", "1");
   }
+  // A form post is the page's Allow, so it carries the person's confirmation tick like the rendered form.
+  params.set("confirm_reviewed_decision", "1");
   const reviewResp = await fetch(`${asUrl}/consent/review`, {
     body: params.toString(),
     headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
@@ -352,14 +354,15 @@ async function approveForm(asUrl: string, fields: Record<string, unknown>): Prom
   };
   assert.ok(reviewedBody.approval_review && typeof reviewedBody.approval_review === "object");
   assert.equal(typeof reviewedBody.approval_review_revision, "string");
-  const finalParams = new URLSearchParams({
-    approval_review_revision: reviewedBody.approval_review_revision as string,
-    confirm_reviewed_decision: "1",
-    request_uri: String(fields.request_uri ?? ""),
-  });
+  // The form under test is the review post above. A form-encoded approve is answered with the page, so the
+  // final step asks for JSON to read the issued grant.
   const resp = await fetch(`${asUrl}/consent/approve`, {
-    body: finalParams.toString(),
-    headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+    body: JSON.stringify({
+      approval_review_revision: reviewedBody.approval_review_revision,
+      confirm_reviewed_decision: "1",
+      request_uri: String(fields.request_uri ?? ""),
+    }),
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
     method: "POST",
   });
   return { body: (await resp.json().catch(() => null)) as GateResponseBody | null, status: resp.status };
@@ -496,7 +499,7 @@ test("batch consent gate: page defaults to per-source confirmation and suppresse
       /class="hosted-ui-consent-source-row"[^>]*>[\s\S]*?Choose types of data/,
       "each source selection row has its record details folded below it"
     );
-    const actionStart = html.indexOf('<div class="hosted-ui-consent-pair">');
+    const actionStart = html.indexOf('<div class="hosted-ui-consent-pair"');
     const policyStart = html.indexOf('<p class="hosted-ui-client-policy-links"', actionStart);
     const actionPair = html.slice(actionStart, policyStart);
     assert.equal((actionPair.match(/<button\b/g) || []).length, 2, "only Allow and Don't allow are visible actions");
@@ -770,7 +773,7 @@ test("batch consent gate: low-risk approve-all requires re-asserting confirmatio
     const { html: firstPage } = await consentPage(asUrl, firstRequestUri);
     // The request page has two actions and no approve-all: choosing every source is Allow with every source ticked.
     assert.doesNotMatch(firstPage, /Allow every data source|I confirm allowing all/);
-    const pairStart = firstPage.indexOf('<div class="hosted-ui-consent-pair">');
+    const pairStart = firstPage.indexOf('<div class="hosted-ui-consent-pair"');
     const pair = firstPage.slice(pairStart, firstPage.indexOf('<p class="hosted-ui-client-policy-links"', pairStart));
     assert.equal((pair.match(/<button\b/g) || []).length, 2);
     assert.equal((firstPage.match(/data-variant="primary"/g) || []).length, 1);
@@ -818,7 +821,7 @@ test("batch consent gate: the request page has the person's tick, the held-data 
     assert.match(html, /is not allowed to pass your data to anyone else/);
     assert.match(html, /What happens to data it has read/);
     assert.doesNotMatch(html, /Allow every data source/);
-    const pairStart = html.indexOf('<div class="hosted-ui-consent-pair">');
+    const pairStart = html.indexOf('<div class="hosted-ui-consent-pair"');
     const pair = html.slice(pairStart, html.indexOf('<p class="hosted-ui-client-policy-links"', pairStart));
     assert.deepEqual(
       [...pair.matchAll(/<button\b[^>]*>([^<]*)<\/button>/g)].map(([, label]) => label),

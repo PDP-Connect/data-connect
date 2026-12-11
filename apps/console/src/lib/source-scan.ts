@@ -230,7 +230,7 @@ export function defineScanRule(rule: ScanRule, root = REPO_ROOT): void {
     assert.equal(lines.length, 0, `${rule.rule} is broken in:\n${lines.join("\n")}\nMove these to the home named in apps/console/GRAMMAR.md.`);
   });
 
-  test(`source: ${rule.rule}: listed files that exist, and exempt files, are each in their own area's list`, () => {
+  test(`source: ${rule.rule}: listed files that exist, and exempt files, are each in their own area’s list`, () => {
     const { misplaced, missingExempt } = result();
     assert.deepEqual([...misplaced, ...missingExempt.map((file) => `${file} (exempt, no such file)`)], []);
   });

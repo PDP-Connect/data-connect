@@ -69,8 +69,8 @@ export function connectorInstallActionLabel(displayName: string): string {
 export function connectorInstallFailureCopy(displayName: string, reason: string): string {
   const trimmed = reason.trim();
   return trimmed
-    ? `Couldn't install ${displayName}: ${trimmed.replace(/\.$/, "")}.`
-    : `Couldn't install ${displayName}. Try again, or check the server logs.`;
+    ? `Couldn’t install ${displayName}: ${trimmed.replace(/\.$/, "")}.`
+    : `Couldn’t install ${displayName}. Try again, or check the server logs.`;
 }
 
 /**

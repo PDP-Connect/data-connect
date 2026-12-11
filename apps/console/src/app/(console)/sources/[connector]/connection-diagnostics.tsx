@@ -639,7 +639,7 @@ function ProjectedStateDiagnostics({
           data-testid="diagnostics-dominant-condition"
           title={dominantCondition.title}
         >
-          What's happening: <span className="text-foreground">{dominantCondition.label}</span>
+          What’s happening: <span className="text-foreground">{dominantCondition.label}</span>
         </p>
       ) : null}
       {axisChips.length > 0 ? (
@@ -662,7 +662,7 @@ function ProjectedStateDiagnostics({
           data-testid="diagnostics-projection-unreliable"
           title={projection.detail}
         >
-          Can't fully verify current state: {projection.reasons.join(", ")}.
+          Can’t fully verify current state: {projection.reasons.join(", ")}.
         </p>
       ) : null}
       {outboxRemediation ? (

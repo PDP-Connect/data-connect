@@ -15,6 +15,7 @@
 //   test/security-consent-risk-disclosure.test.js
 //   test/security-consent-token-handoff.test.js
 
+import { escapeHtml } from "../hosted-ui.ts";
 import { isThisDeviceHost } from "../this-device-host.ts";
 import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
 import { APPROVAL_SOURCE_STAND_IN } from "../../vendor/brand-react/src/approval-marks.ts";
@@ -1438,12 +1439,12 @@ export function renderPendingConsentNotFoundHtml(providerName: string, ui: Conse
     body: [
       ui.renderPageIntro({
         eyebrow: "Data access request",
-        title: "This request is no longer available",
+        title: approvalLabels.requestUnavailable,
       }),
       ui.renderSurface({
         ariaLabel: "Consent request expired",
         children: ui.renderResultState({
-          body: "Go back to the app and start again.",
+          body: approvalLabels.reconnectFromApp,
           title: "Nothing was shared",
           tone: "neutral",
         }),
@@ -1622,7 +1623,27 @@ function renderApprovalFoot({ actions, formId, summary = "", technical }: { acti
     summary: summary ? `<p data-approval-foot="summary" data-approval-summary><bdi>${escapeSummary(summary)}</bdi></p>` : "",
     technical,
   });
-  return [...page, `<div class="hosted-ui-consent-pair">${bar.join("")}</div>`].join("\n");
+  return [...page, `<div class="hosted-ui-consent-pair" data-approval-bar="flow">${bar.join("")}</div>`, renderApprovalBarPinScript()].join("\n");
+}
+
+/**
+ * Pins the Allow bar above to the window only while it takes at most a third of the window (`approvalBarPinned`, the
+ * question the picker and the console page ask too); otherwise, and without scripts, it follows the end of the page.
+ */
+function renderApprovalBarPinScript(): string {
+  return `<script>
+(() => {
+  ${approvalBarPinned.toString()}
+  const bar = document.currentScript.previousElementSibling;
+  if (!bar || !bar.dataset) return;
+  const pin = () => {
+    bar.dataset.approvalBar = approvalBarPinned(bar.getBoundingClientRect().height, innerHeight) ? "pinned" : "flow";
+  };
+  requestAnimationFrame(pin);
+  addEventListener("resize", pin);
+  if (typeof ResizeObserver === "function") new ResizeObserver(pin).observe(bar);
+})();
+</script>`;
 }
 
 function escapeSummary(text: string): string {
@@ -1663,11 +1684,25 @@ function renderApprovalTick(formId: string): string {
     const allow = document.querySelector('button[type="submit"][form="' + formId + '"]') || document.querySelector("#" + formId + ' button[type="submit"]');
     const reason = document.querySelector("[data-approval-confirm-reason]");
     if (!box || !allow) return;
+    const batchForm = formId === "hosted-ui-batch-per-source-form" ? document.getElementById(formId) : null;
+    const confirmFirst = ${JSON.stringify(approvalConfirmFirst)};
+    const needsSource = ${JSON.stringify(approvalPickerNeedsSource)};
     const sync = () => {
-      allow.disabled = !box.checked;
-      if (reason) reason.hidden = box.checked;
+      const posted = batchForm && new FormData(batchForm);
+      const empty = posted && !posted.getAll("approved_source_indexes").some(index =>
+        !posted.has("narrow_choice_" + index) || posted.getAll("narrow_streams_" + index).length > 0
+      );
+      const message = empty ? needsSource : box.checked ? "" : confirmFirst;
+      allow.disabled = Boolean(message);
+      if (reason) {
+        reason.textContent = message;
+        reason.hidden = !message;
+      }
     };
     box.addEventListener("change", sync);
+    if (batchForm) document.addEventListener("change", event => {
+      if (event.target !== box && event.target.form === batchForm) sync();
+    });
     sync();
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire);
@@ -3589,6 +3624,23 @@ function buildHostedMcpRetentionSentence(clientName: string): string {
 }
 
 /**
+ * Selection is not known until the browser decides, so no instruction is drawn here; the page script writes the
+ * reason. Without scripts the line says only the length of the chosen choice, picked by CSS from the checked radio.
+ * It cannot know the person's time zone; the script replaces it with a local end date when it runs.
+ */
+export function renderHostedMcpPickerReason(): string {
+  const noScriptLength = `<noscript>Access lasts ${GRANT_DURATION_IDS.map(
+    (id) => `<span data-length-for="${escapeHtml(id)}" hidden>${escapeHtml(approvalDurationChoiceLength[id])}</span>`
+  ).join("")}.</noscript>`;
+  return `<p data-approval-foot="reason" data-hosted-mcp-picker-reason>${noScriptLength}</p>`;
+}
+
+/** While dates are invalid there is no stable length to summarize. */
+export function hostedMcpPickerSummaryShown(hasSelection: boolean, reason: string, chooseEndDate: string, checkDates: string): boolean {
+  return hasSelection && reason !== chooseEndDate && reason !== checkDates;
+}
+
+/**
  * Renders the hosted MCP multi-source picker page for GET /oauth/authorize
  * when no `authorization_details` or `connector_id` is specified.
  */
@@ -3837,11 +3889,7 @@ export async function renderHostedMcpSourceSelection(
   //
   // The visible refusal stays plain while its existing posted value remains
   // `decision=cancel`; formaction keeps it on the same form without nesting.
-  // The no-script fallback cannot know the owner's time zone. The page script
-  // replaces these lengths with prospective local end dates when it can.
-  const noScriptLength = `<noscript> Access lasts ${GRANT_DURATION_IDS.map(
-    (id) => `<span data-length-for="${ui.escapeHtml(id)}" hidden>${ui.escapeHtml(approvalDurationChoiceLength[id])}</span>`
-  ).join("")}.</noscript>`;
+  // A reason needs the current selection. Omit it without script rather than leaving stale instructions on screen.
   // The foot of the page, in the one order every approval page uses: Technical details end the scrolling part of the
   // page; the bar holds the summary line, the person's tick, the reason Allow is greyed and the two buttons. The tick
   // and the summary line are shown by the page script: without scripts the review page that follows asks for the tick.
@@ -3853,7 +3901,7 @@ export async function renderHostedMcpSourceSelection(
         actions: `<button type="submit" class="hosted-ui-button" data-variant="primary" name="decision" value="allow">${approvalLabels.allow}</button>
           <button type="submit" class="hosted-ui-button" data-variant="ghost" name="decision" value="cancel" formaction="/oauth/authorize/mcp-package/cancel" formnovalidate>${approvalLabels.deny}</button>`,
         confirmation: confirmTick,
-        reason: `<p data-approval-foot="reason" data-hosted-mcp-picker-reason>${approvalPickerNeedsSource}${noScriptLength}</p>`,
+        reason: renderHostedMcpPickerReason(),
         summary: `<p data-approval-foot="summary" data-approval-summary data-hosted-mcp-picker-summary hidden></p>`,
         technical: "",
       }).bar
@@ -4318,8 +4366,10 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     const value = endDate ? endDate.value.trim() : "";
     return /^\\d{4}-\\d{2}-\\d{2}$/.test(value) && value >= endDate.min && value <= endDate.max ? value : "";
   };
-  const words = ${JSON.stringify(approvalSummaryWords)};
-  const formatSourceCount = ${formatCount.toString()};
+  const summaryCounts = ${JSON.stringify(Array.from({ length: rows.length + 1 }, (_, count) => approvalSourceCount(count)))};
+  const summaryCopy = ${JSON.stringify({ separator: approvalSummaryWords.separator, pending: approvalDurationWords.pending, unknown: approvalDurationWords.unknown })};
+  const summaryLineFor = ${approvalSummaryLine.toString()};
+  const hostedMcpPickerSummaryShown = ${hostedMcpPickerSummaryShown.toString()};
   const countOfWords = ${countOfWords.toString()};
   const typeCountWords = ${JSON.stringify(approvalTypeCountWords)};
   const sourceMatchWords = ${JSON.stringify(approvalSourceMatchWords)};
@@ -4340,7 +4390,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   const clientId = form.querySelector('input[name="client_id"]')?.value || "";
   // What the person has chosen, and the one reason Allow is greyed ("" when it is not). The button, the line above
   // it and the submit check all read this one result; the server still decides what may be approved.
-  let currentSelection = { count: 0, reason: needsSource };
+  let currentSelection = { count: 0, reason: needsSource, showSummary: false };
 
 
   const durationSentenceFor = (chosen) => {
@@ -4371,9 +4421,8 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     // The summary line counts what is chosen; the reason is said only while Allow is greyed, in plain words directly
     // above the two buttons. Both follow the same selection that greys Allow.
     if (summary) {
-      const summarySentence = sentence.endsWith(".") ? sentence.slice(0, -1) : sentence;
-      summary.textContent = currentSelection.count > 0
-        ? formatSourceCount(currentSelection.count, "en-US") + " " + (currentSelection.count === 1 ? words.source.one : words.source.other) + (sentence ? words.separator + summarySentence.replace(/^./u, letter => letter.toLowerCase()) : "")
+      summary.textContent = currentSelection.showSummary
+        ? summaryLineFor(currentSelection.count, sentence, { ...summaryCopy, sources: summaryCounts[currentSelection.count] })
         : "";
       summary.hidden = !summary.textContent;
     }
@@ -4510,7 +4559,11 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
     const hasSelection = decision.sources.some(source => source.streams.length > 0);
     const reason = blockedReason(decision);
     if (allow) allow.disabled = Boolean(reason);
-    currentSelection = { count: decision.sources.length, reason };
+    currentSelection = {
+      count: decision.sources.length,
+      reason,
+      showSummary: hostedMcpPickerSummaryShown(hasSelection, reason, chooseEndDate, checkDates),
+    };
     if (decisionField) decisionField.value = "";
     refreshDurationPreview();
     if (reviewScope) {

@@ -31,7 +31,7 @@ type Classification = "no_change" | "fixed_lie" | "deliberate_silence_correction
 
 function oldHeadline(snapshot: ConnectionHealthSnapshot): string {
   const stateMap: Record<ConnectionHealthState, string> = {
-    blocked: "Can't collect",
+    blocked: "Can’t collect",
     cooling_off: "Healthy",
     degraded: "Needs you",
     healthy: "Healthy",
@@ -56,11 +56,11 @@ function classify(summary: ConnectorSummary): Classification {
     return "fixed_lie";
   }
 
-  if (newLabel === "Can't collect" && snapshot.axes.coverage === "terminal_gap") {
+  if (newLabel === "Can’t collect" && snapshot.axes.coverage === "terminal_gap") {
     return "fixed_lie";
   }
 
-  if (newLabel === "Can't collect" && snapshot.axes.outbox === "stalled") {
+  if (newLabel === "Can’t collect" && snapshot.axes.outbox === "stalled") {
     return "fixed_lie";
   }
 

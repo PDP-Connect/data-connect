@@ -41,3 +41,14 @@ test("removal is an action row in its own final group", () => {
   const source = read("./app-page.tsx");
   assert.match(source, /<RowGroup label="Remove">\s*<Row[\s\S]*?name=\{removeAllLabel\}/);
 });
+
+test("the approval controls name the app and still remove only the selected registration", () => {
+  const source = read("./app-page.tsx");
+  const start = source.indexOf('<RowGroup label="Approvals">');
+  assert.ok(start > 0);
+  const approvals = source.slice(start, source.indexOf("</RowGroup>", start));
+  assert.match(approvals, /const removeApprovalLabel = `Remove \$\{app\.name\}`/);
+  assert.match(approvals, /\{removeApprovalLabel\}<\/Menu\.Item>/);
+  assert.match(approvals, /removal\.remove\(key, undefined, \[connection\.clientId\]\)/);
+  assert.doesNotMatch(approvals, /Remove this connection/);
+});

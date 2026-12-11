@@ -72,7 +72,7 @@ test("workstation Claude Code: red pill renders the interdict glyph and carries 
       display_name: "workstation Claude Code",
       rendered_verdict: {
         annotations: [{ kind: "freshness", text: "freshness has not been measured yet" }],
-        pill: { label: "Can't collect", tone: "red" },
+        pill: { label: "Can’t collect", tone: "red" },
         streams: [
           { coverage: "unknown", stream_id: "messages" },
           { coverage: "inventory_only", stream_id: "cache_inventory" },
@@ -84,7 +84,7 @@ test("workstation Claude Code: red pill renders the interdict glyph and carries 
 
   assert.equal(row.status.dot, "⊘");
   assert.equal(row.status.kind, "blocked");
-  assert.equal(row.status.label, "Can't collect · freshness has not been measured yet");
+  assert.equal(row.status.label, "Can’t collect · freshness has not been measured yet");
   assert.deepEqual(
     row.streams.map((s) => s.coverageLabel),
     ["coverage not measured", "coverage complete (list only, by design)", "coverage retryable gap"]
@@ -109,7 +109,7 @@ test('gmail: terminal_gap renders "won\'t backfill", never the wire key', () => 
   );
 
   assert.equal(row.status.dot, "◐");
-  assert.equal(row.streams[2]?.coverageLabel, "coverage won't backfill");
+  assert.equal(row.streams[2]?.coverageLabel, "coverage won’t backfill");
   assert.equal(row.streams[2]?.coverageKey, "terminal_gap");
 });
 
@@ -503,7 +503,7 @@ test("structural divergence guard: console and CLI share exactly ONE definition 
       },
     })
   );
-  assert.equal(terminalRow.streams[0]?.coverageLabel, "coverage won't backfill");
+  assert.equal(terminalRow.streams[0]?.coverageLabel, "coverage won’t backfill");
 
   const deferredRow = projectSourceRow(
     summary({

@@ -21,7 +21,7 @@
 
 import { readFileSync } from "node:fs";
 import { NEW_PASSWORD_HINT, NEW_PASSWORD_MIN_LENGTH } from "@pdpp/display/new-password";
-import { HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
+import { HOSTED_UI_FONTS, HOSTED_UI_FONT_CSS } from "./hosted-ui-fonts.ts";
 
 import { DATACONNECT_PRODUCT_IDENTITY } from "../vendor/brand-react/src/product-identity.ts";
 import { NAV_BRAND_MARK } from "../vendor/brand-react/src/approval-marks.ts";
@@ -1321,6 +1321,25 @@ code, pre, kbd, samp { font-family: var(--font-mono); }
   line-height: 1.3;
 }
 .hosted-ui-console-page .hosted-ui-picker-scroll + .hosted-ui-consent-pair > .hosted-ui-source-toggle { min-height: 30px; }
+/* The foot of the server's request and review pages is the same bar, so it is as compact and, while it fits (the script
+   asks the same question the picker's does), it stays at the bottom of the window as the page scrolls. Until the script
+   has measured it, and without scripts, it follows the end of the page. */
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar] {
+  row-gap: 4px;
+  padding-block: 6px;
+}
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar] > :is([data-approval-foot="summary"], [data-approval-foot="reason"]) {
+  font-size: var(--approval-meta-size);
+  line-height: 1.3;
+}
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar] > .hosted-ui-source-toggle { min-height: 30px; }
+.hosted-ui-console-page > .hosted-ui-consent-pair[data-approval-bar="pinned"] {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  background: var(--background);
+  border-top: var(--hairline) solid var(--border);
+}
 /* A decision bar too tall to pin (the script's call: see approvalBarPinned) follows the end of the page, with the
    same summary beside the same buttons. Nothing is fixed, so nothing covers a sentence, and the page scrolls
    whole, so both buttons are reachable at any size or zoom. */
@@ -1458,6 +1477,7 @@ export function renderHostedDocument({
 }: HostedDocumentArgs): string {
   const safeTitle = escapeHtml(title);
   const safeThemeChoice = normalizeHostedThemeChoice(themeChoice);
+  const regularFont = HOSTED_UI_FONTS.find(font => font.style === "normal");
   // The mark is an inline SVG with hardcoded fills, not CSS-token-driven, so
   // it can't react to `system` at paint time the way the token sheet does.
   // Only an explicit `dark` choice gets the night palette; `system` and
@@ -1471,6 +1491,7 @@ export function renderHostedDocument({
 <meta name="robots" content="noindex" />
 <title>${safeTitle}</title>
 <link rel="stylesheet" href="${HOSTED_UI_CSS_PATH}" />
+${regularFont ? `<link rel="preload" href="${regularFont.url}" as="font" type="font/ttf" crossorigin="anonymous" />` : ""}
 </head>
 <body ${HOSTED_UI_BRAND_MARKER}>
 <main class="hosted-ui-page${consoleStyle ? " hosted-ui-console-page" : ""}" aria-labelledby="hosted-ui-page-title">

@@ -23,7 +23,7 @@ async function shrinkOnlyRules(): Promise<Set<string>> {
 }
 
 test("source: every scan allowlist is empty", { skip: ENFORCE ? false : "turned on once the area sweeps finish" }, async () => {
-  assert.deepEqual(allowlistEntries(undefined, await shrinkOnlyRules()), [], "A rule's debt is paid only when its scan-allowlists folder is empty.");
+  assert.deepEqual(allowlistEntries(undefined, await shrinkOnlyRules()), [], "A rule’s debt is paid only when its scan-allowlists folder is empty.");
 });
 
 test("source: the shrink-only rules are the page rules, and their lists are not counted as debt", async () => {

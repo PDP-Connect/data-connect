@@ -96,11 +96,11 @@ test("a summary that cannot be read says so, and a trace with no match does not"
   envelope = whole();
   summary = "throws";
   const unreadable = await render();
-  assert.match(unescape(unreadable), /This summary couldn't be read/);
+  assert.match(unescape(unreadable), /This summary couldn’t be read/);
 
   summary = "no-match";
   const noMatch = await render();
-  assert.doesNotMatch(unescape(noMatch), /This summary couldn't be read/);
+  assert.doesNotMatch(unescape(noMatch), /This summary couldn’t be read/);
 });
 
 test("a progress group's summary row hides a secret in the last message", async () => {
@@ -176,7 +176,7 @@ test("an id that cannot be a command argument gets no command", async () => {
   envelope = whole();
   const html = unescape(await render("-rf"));
   assert.doesNotMatch(html, /pdpp ref trace show/);
-  assert.match(html, /can't be used in a command/);
+  assert.match(html, /can’t be used in a command/);
 });
 
 test("an event under one minute old is shown as just now", async (t) => {

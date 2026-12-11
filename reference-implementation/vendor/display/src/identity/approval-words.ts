@@ -486,7 +486,7 @@ export const approvalDurationWords = {
   ongoing: "Until you remove it.",
   pending: "The end date will be shown when you review this request.",
   dated: "Until",
-  unknown: "Access duration is not known yet.",
+  unknown: "The end date is not known yet.",
 };
 
 export function approvalDuration(mode: unknown, expiresAt?: string | null): string {
@@ -651,13 +651,22 @@ export function approvalBarPinned(regionHeight: number, viewportHeight: number):
  * The Allow bar's one summary line: "2 data sources · until Feb 27, 2027".
  * `duration` is an approvalDuration or approvalEndSentence sentence ("Until Feb 27, 2027.").
  */
-export function approvalSummaryLine(count: number, duration: string): string {
-  const sources = countWords(count, approvalSummaryWords.source, APPROVAL_LANGUAGE);
+export function approvalSummaryLine(
+  count: number,
+  duration: string,
+  // The server can pass pre-rendered words to this same function in the hosted picker script.
+  copy = {
+    sources: countWords(count, approvalSummaryWords.source, APPROVAL_LANGUAGE),
+    separator: approvalSummaryWords.separator,
+    pending: approvalDurationWords.pending,
+    unknown: approvalDurationWords.unknown,
+  },
+): string {
   // An end that is not known yet is said under "For how long", not squeezed into this line.
-  if (duration === approvalDurationWords.pending || duration === approvalDurationWords.unknown) {
-    return sources;
+  if (!duration || duration === copy.pending || duration === copy.unknown) {
+    return copy.sources;
   }
-  return `${sources}${approvalSummaryWords.separator}${duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase())}`;
+  return `${copy.sources}${copy.separator}${duration.replace(/\.$/u, "").replace(/^./u, letter => letter.toLowerCase())}`;
 }
 
 export function approvalCopies(app: string): string {

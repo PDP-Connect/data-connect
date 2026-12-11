@@ -151,7 +151,7 @@ export function summarizeAxisChips(
         ...outbox,
         label: "Saved uploads · evidence unavailable",
         title:
-          "The saved uploads on that computer could not be read right now. This does not mean data was lost. Try again, or open this source's technical details to see the computer's state.",
+          "The saved uploads on that computer could not be read right now. This does not mean data was lost. Try again, or open this source’s technical details to see the computer’s state.",
         value: "evidence unavailable",
       });
     } else {
@@ -232,7 +232,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     label: "blocked on you",
     ownerActionNeeded: true,
     title:
-      "Some data cannot be copied until you act, for example by signing in again. Open this source's alert to fix it.",
+      "Some data cannot be copied until you act, for example by signing in again. Open this source’s alert to fix it.",
     tone: "warning",
     value: "awaiting_owner",
   },
@@ -269,7 +269,7 @@ const FORWARD_DISPOSITION_LABELS: Record<RefForwardDisposition, ForwardDispositi
     value: "resumable",
   },
   terminal: {
-    label: "won't backfill",
+    label: "won’t backfill",
     ownerActionNeeded: false,
     title:
       "Some data will not be copied on its own. The source or connector needs a change first. Records already copied stay valid. Open the latest sync to see which types of data are affected.",
@@ -848,7 +848,7 @@ export function syncActionIdleLabel(lastRunStatus: string | null | undefined): S
  */
 export function syncStartFailureLead(phase: "before_server" | "after_server"): string {
   if (phase === "before_server") {
-    return "Couldn't reach the reference server, so the sync did not start.";
+    return "Couldn’t reach the reference server, so the sync did not start.";
   }
   return "The reference server rejected the sync, so it did not start.";
 }
@@ -890,7 +890,7 @@ export interface FailureSummary {
   /** reason_code to show in the fact box, or null when absent. */
   reasonCode: string | null;
   /** Button label for the collapsed expander. */
-  triggerLabel: "What's missing?" | "What's wrong?";
+  triggerLabel: "What’s missing?" | "What’s wrong?";
 }
 
 function renderedActionIsOwnerSatisfiable(action: RefRequiredAction | null): boolean {
@@ -898,7 +898,7 @@ function renderedActionIsOwnerSatisfiable(action: RefRequiredAction | null): boo
 }
 
 function triggerLabelFromRenderedVerdict(verdict: RefRenderedVerdict): FailureSummary["triggerLabel"] {
-  return verdict.channel === "attention" || verdict.pill.tone === "red" ? "What's wrong?" : "What's missing?";
+  return verdict.channel === "attention" || verdict.pill.tone === "red" ? "What’s wrong?" : "What’s missing?";
 }
 
 function deriveRenderedFailureSummary(

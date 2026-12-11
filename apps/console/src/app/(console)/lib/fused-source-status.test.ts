@@ -155,7 +155,7 @@ function occurrences(haystack: string, needle: string): number {
 test("a state label that already carries its freshness note renders it exactly once", () => {
   // Owner-reported 2026-08-23 against live production data: the /sources row for
   // "workstation Claude Code" read
-  //   Can't collect · Freshness has not been measured yet. · Freshness has not been measured yet
+  //   Can’t collect · Freshness has not been measured yet. · Freshness has not been measured yet
   // — the same sentence twice, differing only by the trailing period that
   // `freshnessSlot` strips.
   //
@@ -170,7 +170,7 @@ test("a state label that already carries its freshness note renders it exactly o
     flag({
       freshnessNote: note,
       kind: "blocked",
-      label: `Can't collect · ${note}`,
+      label: `Can’t collect · ${note}`,
       tone: "destructive",
     }),
     { hasEverSucceeded: true, syncing: false }
@@ -181,8 +181,8 @@ test("a state label that already carries its freshness note renders it exactly o
     1,
     `the freshness sentence must appear exactly once, got: ${fused.line}`
   );
-  assert.equal(fused.line, "Can't collect · Freshness has not been measured yet");
-  assert.equal(fused.state, "Can't collect", "the state slot is the bare pill label");
+  assert.equal(fused.line, "Can’t collect · Freshness has not been measured yet");
+  assert.equal(fused.state, "Can’t collect", "the state slot is the bare pill label");
   assert.equal(fused.freshness, "Freshness has not been measured yet");
 });
 

@@ -47,7 +47,7 @@ function stream(overrides: Partial<StreamRollup> = {}): StreamRollup {
 
 const cases: readonly { code: string; label: string; snapshot: ConnectionHealthSnapshot; stream?: StreamRollup }[] = [
   { code: "healthy", label: "Healthy", snapshot: snapshot() },
-  { code: "cannot_collect", label: "Can't collect", snapshot: snapshot({ forward_disposition: "terminal", state: "degraded" }, { coverage: "terminal_gap", freshness: "stale" }), stream: stream({ coverage: "retryable_gap", gap_retryable: true }) },
+  { code: "cannot_collect", label: "Can’t collect", snapshot: snapshot({ forward_disposition: "terminal", state: "degraded" }, { coverage: "terminal_gap", freshness: "stale" }), stream: stream({ coverage: "retryable_gap", gap_retryable: true }) },
   { code: "not_measured", label: "Not measured", snapshot: snapshot({}, { freshness: "unknown" }) },
   { code: "checking", label: "Checking", snapshot: snapshot({ badges: { stale: false, syncing: true }, forward_disposition: "checking", state: "idle" }, { coverage: "unknown" }), stream: stream({ coverage: "unknown" }) },
   { code: "syncing", label: "Syncing", snapshot: snapshot({ state: "idle" }, { outbox: "active" }) },

@@ -291,7 +291,7 @@ test("a genuine blocked connection (no backlog, no next attempt) DOES prompt rec
         rendered_verdict: renderedVerdict({
           channel: "attention",
           forward_statement: "Reconnect this account and collection resumes.",
-          pill: { label: "Can't collect", tone: "red" },
+          pill: { label: "Can’t collect", tone: "red" },
           required_actions: [action()],
         }),
         source_work: "needs_owner",
@@ -793,7 +793,7 @@ test("a broken connector does not rewrite a successful last run into a failure",
         rendered_verdict: renderedVerdict({
           channel: "advisory",
           forward_statement: "This connector needs a code fix before it can collect again.",
-          pill: { label: "Can't collect", tone: "red" },
+          pill: { label: "Can’t collect", tone: "red" },
           required_actions: [
             action({
               audience: "maintainer",
@@ -838,7 +838,7 @@ test("failure cards bind terminal gaps to rendered verdict copy, never retryable
         rendered_verdict: renderedVerdict({
           channel: "advisory",
           forward_statement: "This connector needs a code fix before it can collect again.",
-          pill: { label: "Can't collect", tone: "red" },
+          pill: { label: "Can’t collect", tone: "red" },
           required_actions: [
             action({
               audience: "maintainer",
@@ -1040,7 +1040,7 @@ test("failure cards carry shared source-work groups for Runs presentation", () =
         rendered_verdict: renderedVerdict({
           channel: "attention",
           forward_statement: "Reconnect this account and collection resumes.",
-          pill: { label: "Can't collect", tone: "red" },
+          pill: { label: "Can’t collect", tone: "red" },
           required_actions: [
             action({
               cta: "Reconnect this account",
@@ -1111,7 +1111,7 @@ test("syncs ranking only treats attention plus primary owner action as need-your
     rendered_verdict: renderedVerdict({
       channel: "attention",
       forward_statement: "Some data from this source can't be collected.",
-      pill: { label: "Can't collect", tone: "red" },
+      pill: { label: "Can’t collect", tone: "red" },
       required_actions: [
         action({
           audience: "maintainer",
@@ -1137,7 +1137,7 @@ test("syncs ranking only treats attention plus primary owner action as need-your
     rendered_verdict: renderedVerdict({
       channel: "attention",
       forward_statement: "Reconnect this account and collection resumes.",
-      pill: { label: "Can't collect", tone: "red" },
+      pill: { label: "Can’t collect", tone: "red" },
       required_actions: [
         action({
           cta: "Reconnect this account",
@@ -1361,7 +1361,7 @@ test("syncs cross-surface: rendered review-card count equals the failure cards b
   const attentionVerdict = renderedVerdict({
     channel: "attention",
     forward_statement: "Reconnect this account and collection resumes.",
-    pill: { label: "Can't collect", tone: "red" },
+    pill: { label: "Can’t collect", tone: "red" },
     required_actions: [
       action({
         cta: "Reconnect this account",

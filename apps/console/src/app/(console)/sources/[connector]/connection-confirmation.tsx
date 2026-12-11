@@ -110,7 +110,7 @@ function HorizonForm({
       <input name="stream" type="hidden" value={stream} />
       <div>
         <h3 className="pdpp-body font-medium text-foreground">Confirm {stream} history boundary</h3>
-        <p className="pdpp-caption mt-1 text-muted-foreground">{coverageHorizonCandidateDisclosure(candidate).replace("the connection's health", "the data source's health")}</p>
+        <p className="pdpp-caption mt-1 text-muted-foreground">{coverageHorizonCandidateDisclosure(candidate).replace("the connection’s health", "the data source’s health")}</p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">
@@ -209,7 +209,7 @@ function LossForm({
       <input name="stream" type="hidden" value={stream} />
       <div>
         <h3 className="pdpp-body font-medium text-foreground">Acknowledge missing {stream} data</h3>
-        <p className="pdpp-caption mt-1 text-muted-foreground">{lossAcknowledgementCandidateDisclosure(candidate).replace("the connection's health", "the data source's health")}</p>
+        <p className="pdpp-caption mt-1 text-muted-foreground">{lossAcknowledgementCandidateDisclosure(candidate).replace("the connection’s health", "the data source’s health")}</p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="pdpp-caption flex flex-col gap-1 text-muted-foreground">

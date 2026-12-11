@@ -370,6 +370,7 @@ test("every focused proof names a real route and runs: a passed test for it, on 
     postgresUnproven: unprovenControls.postgres,
     testDir: new URL("./", import.meta.url),
     postgresConfigured: backend === "postgres",
+    progress: (message) => process.stderr.write(message),
   });
   assert.deepEqual(faults, []);
 });

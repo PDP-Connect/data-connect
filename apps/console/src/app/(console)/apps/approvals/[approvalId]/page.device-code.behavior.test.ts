@@ -10,10 +10,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
+// The lookups the page makes, in the order they started; and a gate that holds the pending list's answer.
+const started: string[] = [];
+let listGate: Promise<void> | null = null;
 mock.module(new URL("../../../history/server-day.ts", import.meta.url).href, {
   namedExports: {
     readPersonClock: async () => ({ offset: 0 }),
-    readPersonDateSettings: async () => ({ language: "en-US", zone: 0 }),
+    readPersonDateSettings: async () => { started.push("person"); return { language: "en-US", zone: 0 }; },
     readPersonLanguage: async () => "en-US",
     readPersonOffset: async () => 0,
     readPersonZone: async () => 0,
@@ -24,7 +27,7 @@ mock.module(new URL("../../../components/recordroom-shell-with-palette.tsx", imp
   namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) },
 });
 mock.module(new URL("../../load-grant-connector-manifests.ts", import.meta.url).href, {
-  namedExports: { loadGrantConnectorManifests: async () => ({ manifests: [], unavailable: false }) },
+  namedExports: { loadGrantConnectorManifests: async () => { started.push("manifests"); return { manifests: [], unavailable: false }; } },
 });
 const noop = async () => undefined;
 mock.module(new URL("../../pending-actions.ts", import.meta.url).href, {
@@ -46,8 +49,10 @@ mock.module(new URL("../../../lib/ref-client.ts", import.meta.url).href, {
   namedExports: {
     RefNotFoundError,
     findApprovalOutcome: async () => null,
-    getPendingApprovalReview: async () => review,
+    getPendingApprovalReview: async () => { started.push("review"); return review; },
     listPendingApprovals: async () => {
+      started.push("list");
+      if (listGate) await listGate;
       if (listed === "fails") throw new Error("list failed");
       return listed;
     },
@@ -206,5 +211,35 @@ test("a request from an app the server has no record of says so, offers only Rem
     assert.doesNotMatch(other, /no record of the app/);
   } finally {
     review = saved;
+  }
+});
+
+test("the page starts every lookup at once, so a slow pending list does not hold the others back", async () => {
+  listed = { data: [owner({ client: desk })] };
+  let release = () => {};
+  listGate = new Promise<void>((resolve) => { release = resolve; });
+  started.length = 0;
+  try {
+    const { default: Page } = await import("./page.tsx");
+    const rendering = Page({ params: Promise.resolve({ approvalId: "apr_dev" }), searchParams: Promise.resolve({}) });
+    // Let every lookup the page makes without waiting on the list begin, while the list is still unanswered.
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    assert.deepEqual([...started].sort(), ["list", "manifests", "person", "review"], "all four lookups began before the list answered");
+    release();
+    assert.match(renderToStaticMarkup(await rendering), /Desk Helper/);
+  } finally {
+    listGate = null;
+  }
+});
+
+test("a lookup the page does not need, and that fails, is not raised: a damaged request still shows only its dismissal", async () => {
+  listed = { data: [owner({ kind: "consent", damaged: true })] };
+  const before = review;
+  review = null as never;
+  try {
+    const html = await render();
+    assert.ok(!offersAllow(html));
+  } finally {
+    review = before;
   }
 });

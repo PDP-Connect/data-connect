@@ -57,8 +57,9 @@ interface RouteRequest {
   readonly query: Readonly<Record<string, unknown>>;
 }
 
-/** A client call, not a browser page: the body is JSON, or the caller asks for JSON. One rule for every route here. */
-function isClientCall(req: RouteRequest): boolean {
+/** The posted body's type takes precedence over the requested response representation. */
+export function isClientCall(req: Pick<RouteRequest, "is" | "accepts">): boolean {
+  if (req.is("application/x-www-form-urlencoded") || req.is("multipart/form-data")) return false;
   return Boolean(req.is("application/json")) || req.accepts(["html", "json"]) === "json";
 }
 
@@ -817,8 +818,8 @@ export function mountAsConsent(app: AppLike, ctx: MountAsConsentContext): void {
     async (req: RouteRequest, res: RouteResponse): Promise<void> => {
       try {
         // A browser form post here is the Allow on a page drawn before the review, so it carries the person's own tick
-        // like every other Allow. A client call (a JSON body, or a caller that asks for JSON: the console, a client
-        // library) only stages the review and approves nothing; its approval is refused at `/consent/approve`
+        // like every other Allow, even if the caller asks for a different response representation. A client call
+        // only stages the review and approves nothing; its approval is refused at `/consent/approve`
         // without the same tick.
         if (!isClientCall(req) && !isApprovalConfirmed(req.body)) {
           ctx.pdppError(res, approvalNotConfirmed.status, approvalNotConfirmed.code, approvalNotConfirmed.message);

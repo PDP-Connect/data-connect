@@ -217,11 +217,11 @@ test("toSourceInstanceView reads status from rendered_verdict when present", () 
   const view = toSourceInstanceView(
     summary({
       connection_health: health("healthy"),
-      rendered_verdict: renderedVerdict({ pill: { label: "Can't collect", tone: "red" } }),
+      rendered_verdict: renderedVerdict({ pill: { label: "Can’t collect", tone: "red" } }),
     })
   );
   assert.equal(view.status.kind, "blocked");
-  assert.equal(view.status.label, "Can't collect");
+  assert.equal(view.status.label, "Can’t collect");
 });
 
 test("toSourceInstanceView derives local-device modality from persisted source_kind, not heartbeat presence", () => {
@@ -345,7 +345,7 @@ test("toSourceInstanceView surfaces owner-runnable attention action cues for sou
     summary({
       rendered_verdict: renderedVerdict({
         channel: "attention",
-        pill: { label: "Can't collect", tone: "red" },
+        pill: { label: "Can’t collect", tone: "red" },
         required_actions: [
           {
             affects: [],
@@ -1246,7 +1246,7 @@ test("an archived source with a stale in-flight run keeps the archived line, not
       connector_id: "chase",
       display_name: "Chase",
       last_run: lastRun("running"),
-      rendered_verdict: renderedVerdict({ pill: { label: "Can't collect", tone: "red" } }),
+      rendered_verdict: renderedVerdict({ pill: { label: "Can’t collect", tone: "red" } }),
       source_visibility: "archived",
     }),
   ]);
@@ -1268,7 +1268,7 @@ test("an archived source offers no Reconnect action — the prompt that leads no
   // pass vacuously, so the fixture must carry one.
   const reconnectVerdict = renderedVerdict({
     channel: "attention",
-    pill: { label: "Can't collect", tone: "red" },
+    pill: { label: "Can’t collect", tone: "red" },
     required_actions: [
       {
         affects: [],
@@ -1385,7 +1385,7 @@ test("a setup-failed source never renders a healthy status, even with a green st
 test("a setup-failed source offers no action — no Reconnect, no Try-again CTA on the row, no list cue", () => {
   const reconnectVerdict = renderedVerdict({
     channel: "attention",
-    pill: { label: "Can't collect", tone: "red" },
+    pill: { label: "Can’t collect", tone: "red" },
     required_actions: [
       {
         affects: [],
