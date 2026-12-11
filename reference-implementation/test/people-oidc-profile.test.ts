@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { closeDb, getDb, initDb } from "../server/db.ts";
-import { type OidcIdentity, profileFromClaims } from "../server/people-oidc.ts";
+import { type OidcIdentity, profileFromClaims, startOidc } from "../server/people-oidc.ts";
 import { applyServiceProfile, useOwnServiceName } from "../server/stores/people-oidc-store.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
@@ -84,6 +84,44 @@ test("the name and contact come from the claims: name, then username, then email
 	assert.deepEqual(profileFromClaims({ preferred_username: "sam" }), { name: "sam", contact: "sam", email: null });
 	assert.deepEqual(profileFromClaims({ sub: "x" }), { name: null, contact: null, email: null });
 	assert.deepEqual(profileFromClaims({ name: 7, email: ["a"] }), { name: null, contact: null, email: null });
+});
+
+test("choosing a different account asks for select_account only where discovery supports it", async () => {
+	const start = async (prompts: string[] | undefined, signIn: "choose-account" | "reauthenticate") => {
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async () => new Response(JSON.stringify({
+			issuer,
+			authorization_endpoint: `${issuer}/authorize`,
+			token_endpoint: `${issuer}/token`,
+			jwks_uri: `${issuer}/jwks`,
+			id_token_signing_alg_values_supported: ["RS256"],
+			...(prompts === undefined ? {} : { prompt_values_supported: prompts }),
+		}), { headers: { "Content-Type": "application/json" } })) as typeof fetch;
+		try {
+			const oidc = await startOidc(
+				{ issuer, client_id: clientId, sealed_client_secret: null },
+				"https://app.example.test/owner/provider/callback",
+				"a-state",
+				signIn,
+			);
+			return new URL(oidc.authorization).searchParams;
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	};
+	const listed = await start(["none", "login", "consent", "select_account"], "choose-account");
+	assert.equal(listed.get("prompt"), "select_account");
+	assert.equal(listed.get("max_age"), null);
+	// Keycloak-style discovery: select_account would be ignored and its session reused.
+	const keycloak = await start(["none", "login", "consent"], "choose-account");
+	assert.equal(keycloak.get("prompt"), "login");
+	assert.equal(keycloak.get("max_age"), null);
+	const absent = await start(undefined, "choose-account");
+	assert.equal(absent.get("prompt"), "login");
+	assert.equal(absent.get("max_age"), null);
+	const reauthenticate = await start(["none", "login", "consent", "select_account"], "reauthenticate");
+	assert.equal(reauthenticate.get("prompt"), "login");
+	assert.equal(reauthenticate.get("max_age"), "0");
 });
 
 test("C1 control characters such as U+0085 are cleaned out of a name", () => {
