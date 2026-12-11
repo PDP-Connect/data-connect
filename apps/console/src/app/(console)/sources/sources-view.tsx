@@ -14,7 +14,7 @@ import { Row, RowGroup } from "../components/row.tsx";
 import { NO_DATA_SOURCES_YET } from "../components/source-empty-words.ts";
 import { Button, buttonClass } from "../components/button.tsx";
 import { Menu } from "@base-ui/react/menu";
-import { Text } from "@pdpp/brand-react";
+import { IcSelect, Text } from "@pdpp/brand-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Suspense, useActionState, useCallback, useState, useSyncExternalStore, useTransition } from "react";
@@ -159,9 +159,14 @@ export function SourcesView({
           {groups.manual.map((instance) => <SourceRow manual instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}
         {groups.scheduled.length > 0 ? <RowGroup label="Syncing on a schedule" action={
-          <label>Sort: <select aria-label="Sort scheduled sources" value={sort} onChange={(event) => changeSourceSort(event.target.value === "last-synced" ? "last-synced" : "name")}>
-            <option value="name">Name</option><option value="last-synced">Last synced</option>
-          </select></label>
+          <span>Sort: <IcSelect
+            aria-label="Sort scheduled sources"
+            value={sort}
+            onValueChange={(value) => {
+              if (value === "name" || value === "last-synced") changeSourceSort(value);
+            }}
+            options={[{ value: "name", label: "Name" }, { value: "last-synced", label: "Last synced" }]}
+          /></span>
         }><ul className="rr-s-list">
           {groups.scheduled.map((instance) => <SourceRow instance={instance} key={instance.id} {...rowProps} />)}
         </ul></RowGroup> : null}

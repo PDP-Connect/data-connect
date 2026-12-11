@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { personDateWithYear } from "@pdpp/display/date-words";
+
 /** No current size is known. This does not mean a measurement is running. */
 export const NOT_MEASURED_YET = "Not measured yet";
 
@@ -43,6 +45,6 @@ export function spaceUsedWords(bytes: number | null, measuredAt?: string): strin
   const date = measuredAt === undefined ? Number.NaN : Date.parse(measuredAt);
   const value = spaceWords(bytes);
   if (!Number.isFinite(date) || bytes === 0) return value;
-  const day = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", timeZone: "UTC" }).format(date);
+  const day = personDateWithYear(new Date(date).toISOString().slice(0, 10), "en", false);
   return `${value} · measured ${day}`;
 }
