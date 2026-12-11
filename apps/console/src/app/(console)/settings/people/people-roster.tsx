@@ -53,6 +53,28 @@ export function confirmationWords(change: Confirmation["change"], name: string):
 
 const nameParts = /\s+/;
 
+/** A person's picture from their sign-in service when one is stored, else their initials; a picture that fails to load falls back to the initials. */
+export function PersonAvatar({ person }: { person: Pick<RosterPerson, "hasPicture" | "id" | "name"> }) {
+  const [pictureFailed, setPictureFailed] = useState(false);
+  if (person.hasPicture && !pictureFailed) {
+    return (
+      // Served by this install from the stored bytes, never hotlinked from the service.
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        alt={person.name}
+        className={styles.avatarPicture}
+        onError={() => setPictureFailed(true)}
+        src={`/owner/people/${encodeURIComponent(person.id)}/picture`}
+      />
+    );
+  }
+  return (
+    <span aria-hidden="true" className={styles.avatar}>
+      {initials(person.name)}
+    </span>
+  );
+}
+
 function initials(name: string) {
   return name
     .split(nameParts)
@@ -274,15 +296,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
           {rosterOrder(roster.people).map((person) => (
             <li className={styles.person} data-state={person.state} key={person.id}>
               <div className={styles.identity}>
-                {person.hasPicture ? (
-                  // Served by this install from the stored bytes, never hotlinked from the service.
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img alt={person.name} className={styles.avatarPicture} src={`/owner/people/${encodeURIComponent(person.id)}/picture`} />
-                ) : (
-                  <span aria-hidden="true" className={styles.avatar}>
-                    {initials(person.name)}
-                  </span>
-                )}
+                <PersonAvatar person={person} />
                 <div className={styles.nameBlock}>
                   <p className={styles.name}>
                     {person.name}

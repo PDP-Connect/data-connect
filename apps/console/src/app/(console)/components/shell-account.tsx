@@ -69,6 +69,8 @@ function rememberedExploreScope(): string | null {
 
 function sameAccount(a: OwnerAccount, b: OwnerAccount): boolean {
   return a.name === b.name && a.csrfToken === b.csrfToken && a.preferencesScope === b.preferencesScope
+    && (a.csrfToken === null ? null : a.personId ?? null) === (b.csrfToken === null ? null : b.personId ?? null)
+    && (a.csrfToken === null ? false : a.hasPicture ?? false) === (b.csrfToken === null ? false : b.hasPicture ?? false)
     && (a.csrfToken === null ? null : a.sessionRef ?? null) === (b.csrfToken === null ? null : b.sessionRef ?? null);
 }
 
@@ -93,7 +95,10 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
   // it is not a session change: the payload is not an account this page can use.
   if (!preferencesScope) return null;
   const sessionRef = typeof account.sessionRef === "string" && /^[A-Za-z0-9_-]+$/u.test(account.sessionRef) ? account.sessionRef : null;
-  return { name, csrfToken: account.csrfToken, preferencesScope, sessionRef };
+  const rawPersonId = account.personId ?? account.id;
+  const personId = typeof rawPersonId === "string" && rawPersonId ? rawPersonId : null;
+  const hasPicture = account.hasPicture === true;
+  return { name, csrfToken: account.csrfToken, preferencesScope, sessionRef, personId, hasPicture };
 }
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
@@ -419,6 +424,28 @@ function FittedName({ name, className }: { name: string; className: string | und
   return <span aria-label={firstOnly ? name : undefined} className={className} ref={element}>{firstOnly ? first : name}</span>;
 }
 
+const nameParts = /\s+/;
+
+/** The signed-in person's picture when one is stored, else nothing; a picture that fails to load falls back to their initials. */
+function AccountAvatar({ account, name }: { account: SignedInOwnerAccount; name: string }) {
+  const [pictureFailed, setPictureFailed] = useState(false);
+  if (!account.hasPicture || !account.personId) return null;
+  if (pictureFailed) {
+    const letters = name.split(nameParts).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("");
+    return <span aria-hidden="true" className={styles.avatar}>{letters}</span>;
+  }
+  return (
+    // Served by this install from the stored bytes, never hotlinked from the service.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      alt={name}
+      className={styles.avatarPicture}
+      onError={() => setPictureFailed(true)}
+      src={`/owner/people/${encodeURIComponent(account.personId)}/picture`}
+    />
+  );
+}
+
 function AccountDetails({ account, header = false }: { account: OwnerAccount; header?: boolean }) {
   const name = account.name ?? UNNAMED_ACCOUNT_LABEL;
   if (account.csrfToken === null) {
@@ -427,6 +454,7 @@ function AccountDetails({ account, header = false }: { account: OwnerAccount; he
   // The scene checks allow this fold, and only this one, outside Technical details (e2e/scenes/checks.ts).
   return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account} data-account-menu="">
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
+      <AccountAvatar account={account} name={name} />
       <FittedName className={styles.name} key={name} name={name} />
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>
