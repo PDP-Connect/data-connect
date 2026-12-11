@@ -376,7 +376,7 @@ const KNOWN_ACTION_AUDIENCES = new Set(["maintainer", "none", "owner"]);
 const KNOWN_ACTION_URGENCIES = new Set(["now", "overdue", "soon", "verifying"]);
 const KNOWN_VERDICT_LABELS = new Set([
   "Archived",
-  "Can't collect",
+  "Can’t collect",
   "Checking",
   "Collected, not independently checked",
   "Expired while waiting for you",

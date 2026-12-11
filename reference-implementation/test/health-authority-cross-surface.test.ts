@@ -317,7 +317,7 @@ test("optional terminal stream downgrades the pill to Missing optional data with
 // when the connection's OWN coverage axis independently shows the gap
 // (`softensTerminalCoverageToDegraded`, rendered-verdict.ts); a per-stream
 // rollup carrying an independent required-stream loss is not that.
-test("required terminal stream stays Can't collect across every surface, even with a same-day success", () => {
+test("required terminal stream stays Can’t collect across every surface, even with a same-day success", () => {
   const projected = project(
     input({ coverage: { axis: "complete" }, refresh: MANUAL_REFRESH, schedule: null }),
     [stream({ coverage: "terminal_gap", priority: "required", stream_id: "required_stream" })],
@@ -327,7 +327,7 @@ test("required terminal stream stays Can't collect across every surface, even wi
 
   assert.equal(projected.snapshot.state, "healthy");
   assert.equal(projected.snapshot.axes.coverage, "complete");
-  assert.equal(projected.verdict.pill.label, "Can't collect");
+  assert.equal(projected.verdict.pill.label, "Can’t collect");
   assert.equal(projected.verdict.pill.tone, "red");
   assert.equal(projected.ownerState.resolver, "blocked_maintainer");
 

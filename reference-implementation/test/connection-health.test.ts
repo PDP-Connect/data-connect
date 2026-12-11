@@ -2258,7 +2258,7 @@ test("outbox axis: a small open backlog does NOT get the debris carve-out when t
 
 // Owner-reported 2026-08-27 on /sources: the Signal source (connection
 // cin_7c3e1d5a9b2f4086d1e0a3c7, local_device on host "workstation") rendered
-// "Can't collect · Freshness has not been measured yet." The connector was
+// "Can’t collect · Freshness has not been measured yet." The connector was
 // never broken — it had accepted 7,780 records across 18 ingest batches, every
 // one HTTP 201, last at 2026-08-22T01:00:17Z. What changed is that the
 // collector on that machine stopped checking in; five days later the device

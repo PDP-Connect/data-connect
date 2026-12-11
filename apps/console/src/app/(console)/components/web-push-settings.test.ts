@@ -312,7 +312,7 @@ test("the server list controls notification state and local cleanup stays in Det
   assert.doesNotMatch(src, OLD_SUBSCRIPTION_CONFLICT_COPY_PATTERN);
   const deviceStatus = src.slice(src.indexOf("function deviceStatus"), src.indexOf("function UnavailableNotice"));
   assert.doesNotMatch(deviceStatus, OUTSIDE_DETAILS_TITLE_SUBSCRIPTION_PATTERN);
-  assert.ok(src.indexOf("Remove this browser&apos;s old subscription") > src.indexOf("<details"));
+  assert.ok(src.indexOf("Remove this browser’s old subscription") > src.indexOf("<details"));
   assert.match(src, OLD_SUBSCRIPTION_REMOVE_ACTION_PATTERN);
   assert.match(src, LOCAL_SUBSCRIPTION_CLEANUP_HANDLER_PATTERN);
 });

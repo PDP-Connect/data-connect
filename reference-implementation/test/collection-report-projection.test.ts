@@ -277,7 +277,7 @@ test("a NON-required manifest stream with no fact is unchanged by the required-s
 test("a required stream reading unknown drags the connection coverage axis off complete", () => {
   // The end-to-end consequence: this is what stops the Healthy pill. The axis
   // becomes `unknown`, which withholds healthy WITHOUT manufacturing a
-  // degraded/"Can't collect" verdict.
+  // degraded/"Can’t collect" verdict.
   const manifestStreams: ManifestStreamFixture[] = [
     { coverage_strategy: "full_inventory", freshness_strategy: "scheduled_window", name: "address_books" },
     { coverage_strategy: "full_inventory", freshness_strategy: "scheduled_window", name: "contacts", required: true },
