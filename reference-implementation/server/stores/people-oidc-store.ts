@@ -38,7 +38,9 @@ type ServiceProfile = Pick<OidcIdentity, "contact" | "name">;
 type ProvenLink = { readonly issuer: string; readonly subject: string; readonly personId: string; readonly revision: string };
 
 /**
- * Keep the service's contact for the person, and let its name be theirs unless they chose their own.
+ * Keep the service's contact and latest name on the link, and let its name be theirs unless they chose their own.
+ * The name on the link is kept even under a typed name, so the person can go back to it; a sign-in with no
+ * name claim keeps the last one, as with contact.
  * A name from the service follows the service on every sign-in; a name the person typed never changes;
  * a person still on the default name, or on the name an admin typed on their invitation, takes the service's
  * at once. Each update is fenced, in its own statement, by the link the sign-in proved: it lands only while that
@@ -51,8 +53,8 @@ function profileUpdates(link: ProvenLink, profile: ServiceProfile): Array<[strin
 	)`;
 	const fence = [link.issuer, link.subject, link.personId, link.revision, link.issuer];
 	const updates: Array<[string, unknown[]]> = [[
-		`UPDATE people_oidc_identities SET contact = COALESCE(?, contact) WHERE ${current}`,
-		[profile.contact, ...fence],
+		`UPDATE people_oidc_identities SET contact = COALESCE(?, contact), name = COALESCE(?, name) WHERE ${current}`,
+		[profile.contact, profile.name, ...fence],
 	]];
 	if (profile.name !== null) {
 		updates.push([
@@ -123,6 +125,53 @@ export async function readServicePicture(
 	);
 	if (!row?.picture_base64 || !row.picture_content_type) return null;
 	return { bytes: Buffer.from(row.picture_base64, "base64"), contentType: row.picture_content_type };
+}
+
+/**
+ * The active service's latest name for this person and the service's configured label, from their link to it.
+ * Null when they have no link to the active service, or it has never given a name.
+ */
+export async function readLinkedServiceName(subjectId: string): Promise<{ name: string; label: string } | null> {
+	const [row] = await sqlAll<{ name: string; label: string }>(
+		`SELECT i.name, c.label FROM people p
+		JOIN people_oidc_identities i ON i.person_id = p.person_id
+		JOIN people_oidc_config c ON c.slot = 'active' AND c.issuer = i.issuer AND c.client_id = i.client_id
+		WHERE p.subject_id = ? AND i.name IS NOT NULL`,
+		[subjectId],
+	);
+	return row ?? null;
+}
+
+/**
+ * Go back to the service's name: the person's name becomes the latest one on their link to the active
+ * service and follows it again (`provider`), in one statement, so a link or service change since the page
+ * loaded cannot write a stale name. `no_service_name` when the active service has given them no name;
+ * `person_unavailable` when no live person has that subject (or, with `onlyWhileSoleActivePerson`, when
+ * they are no longer the install's only active person).
+ */
+export async function useOwnServiceName(
+	subjectId: string,
+	options: { readonly onlyWhileSoleActivePerson?: boolean } = {},
+): Promise<"ok" | "no_service_name" | "person_unavailable"> {
+	const soleActive = options.onlyWhileSoleActivePerson
+		? " AND (SELECT COUNT(*) FROM people WHERE removed_at IS NULL AND paused_at IS NULL) = 1"
+		: "";
+	const linkedName = `SELECT i.name FROM people_oidc_identities i
+		JOIN people_oidc_config c ON c.slot = 'active' AND c.issuer = i.issuer AND c.client_id = i.client_id
+		WHERE i.person_id = people.person_id AND i.name IS NOT NULL`;
+	const changed = await sqlAll(
+		`UPDATE people SET name = (${linkedName}), name_source = 'provider'
+		WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL${soleActive}
+			AND EXISTS (${linkedName}) RETURNING subject_id`,
+		[subjectId],
+	);
+	if (changed.length === 1) return "ok";
+	const [person] = await sqlAll(
+		`SELECT subject_id FROM people
+		WHERE subject_id = ? AND removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL${soleActive}`,
+		[subjectId],
+	);
+	return person ? "no_service_name" : "person_unavailable";
 }
 
 const activeAdmin = ACTIVE_ADMIN;
@@ -249,7 +298,7 @@ export async function listActiveOidcSubjects(revision: string, scope: StorageSco
 		WHERE c.slot = 'active' AND c.revision = ?${personOnly ? " AND p.subject_id = ?" : ""}`,
 		personOnly ? [revision, rosterScope.personId] : [revision],
 	);
-	return new Map(rows.map(({ subject_id, contact, proven }) => [subject_id, { contact, proven: Boolean(proven) }]));
+	return new Map(rows.map(({ subject_id, contact, proven, has_picture }) => [subject_id, { contact, proven: Boolean(proven), hasPicture: Boolean(has_picture) }]));
 }
 
 export async function hasActiveOidcLink(revision: string, subjectId: string): Promise<boolean> {

@@ -162,6 +162,9 @@ export interface FetchServicePictureOptions {
 	fetchImpl?: (input: Parameters<typeof undiciFetch>[0], init?: Parameters<typeof undiciFetch>[1]) => Promise<PictureResponse>;
 }
 
+// undici's Response and the DOM Response differ only in iterator typings that this code never touches.
+const defaultPictureFetch = undiciFetch as unknown as NonNullable<FetchServicePictureOptions["fetchImpl"]>;
+
 /** The image type the bytes themselves prove, or null when they are none of png, jpeg or webp. */
 function sniffPictureType(bytes: Buffer): ServicePicture["contentType"] | null {
 	if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
@@ -178,7 +181,7 @@ function sniffPictureType(bytes: Buffer): ServicePicture["contentType"] | null {
  */
 export async function fetchServicePicture(
 	picture: string,
-	{ dnsLookupImpl = async (hostname, options) => dnsLookup(hostname, options), fetchImpl = undiciFetch }: FetchServicePictureOptions = {},
+	{ dnsLookupImpl = async (hostname, options) => dnsLookup(hostname, options), fetchImpl = defaultPictureFetch }: FetchServicePictureOptions = {},
 ): Promise<ServicePicture | null> {
 	let dispatcher: ReturnType<typeof createPinnedDispatcher> | null = null;
 	try {
@@ -196,7 +199,7 @@ export async function fetchServicePicture(
 			await res.body?.cancel().catch(() => undefined);
 			return null;
 		}
-		const declared = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+		const declared = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
 		if (declared !== "image/png" && declared !== "image/jpeg" && declared !== "image/webp") {
 			await res.body.cancel().catch(() => undefined);
 			return null;
@@ -330,7 +333,11 @@ export async function startOidc(
 		params.set("prompt", "login");
 		params.set("max_age", "0");
 	} else if (signIn === "choose-account") {
-		params.set("prompt", "select_account");
+		// Some providers (Keycloak) do not support select_account and silently reuse
+		// their session, so the person can never switch. Ask for the account choice
+		// only where discovery says it is supported; otherwise show the sign-in form.
+		const prompts = metadata.prompt_values_supported;
+		params.set("prompt", Array.isArray(prompts) && prompts.includes("select_account") ? "select_account" : "login");
 	}
 	for (const [key, value] of params) authorization.searchParams.set(key, value);
 
@@ -387,7 +394,7 @@ export async function startOidc(
 			const profile = profileFromClaims(payload);
 			// A picture the ID token did not carry may ride the userinfo answer already fetched for groups; never fetch
 			// userinfo for the picture alone.
-			if (!profile.picture && fromUserinfo) profile.picture = profileFromClaims(fromUserinfo).picture;
+			if (!profile.picture && fromUserinfo) profile.picture = profileFromClaims(fromUserinfo).picture ?? null;
 			return { issuer: client.issuer, subject: payload.sub, ...profile, email, ...(groups ? { groups } : {}) };
 		},
 	};

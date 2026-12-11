@@ -19,7 +19,7 @@ import { appSecondLine } from "../apps/app-rows.tsx";
 import { appIdentityLine, knownAppPlace } from "../apps/app-access-words.ts";
 import { FailureNotice } from "../components/failure-notice.tsx";
 import { TRY_AGAIN_LABEL, TryAgainLink } from "../components/try-again.tsx";
-import { keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
+import { askSentence, keyStorageSetupGuide } from "../sources/add/connect-copy.ts";
 import type { AppAccess } from "../apps/app-access.ts";
 import { appSourceCount } from "../apps/unused-apps.ts";
 import { type ReactNode, useState } from "react";
@@ -348,13 +348,13 @@ export function ConnectView({
           {explainLoopback ? (
             <>
               <p className="rr-g-second">{assistant.name} runs on the internet. It cannot reach an address that works only on this computer.</p>
-              <p className="rr-g-second">To use {assistant.name}, give this server an address the internet can reach. The server setup guide shows how. If someone else runs this server, ask them.</p>
+              <p className="rr-g-second">To use {assistant.name}, give this server an address the internet can reach. The server setup guide shows how.{askSentence("admin") ? ` ${askSentence("admin")}` : ""}</p>
             </>
           ) : null}
           {unknownServer ? <p className="rr-g-second">{SERVER_ADDRESS_UNCHECKED}</p> : null}
           {remoteAccess}
           {!remoteAccess || explainLoopback ? (
-            <RowGroup note={explainLoopback || unknownServer ? undefined : "If someone else runs this server, ask them."}>
+            <RowGroup note={explainLoopback || unknownServer ? undefined : askSentence("admin") || undefined}>
               <Row external href={keyStorageSetupGuide} name="Server setup guide" />
             </RowGroup>
           ) : null}

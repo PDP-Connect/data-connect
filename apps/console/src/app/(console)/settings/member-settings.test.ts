@@ -100,6 +100,14 @@ test("a member’s Settings has no Updates group; the admin’s keeps it", async
   assert.match(adminHtml, /See the latest version/)
 })
 
+test("desktop pairing is in Settings only for the admin", async () => {
+  const member = await settings(false)
+  assert.doesNotMatch(member, /data-widget="desktop-pairing"/)
+  assert.match(member, /My sign-in/)
+  const adminHtml = await settings(true)
+  assert.match(adminHtml, /data-widget="desktop-pairing"/)
+})
+
 test("Remote access and the server’s own check pages are not there for a member", async () => {
   const { default: RemoteAccess } = await import("./remote-access/page.tsx")
   await assert.rejects(as(false, () => RemoteAccess({})), /NEXT_NOT_FOUND/)

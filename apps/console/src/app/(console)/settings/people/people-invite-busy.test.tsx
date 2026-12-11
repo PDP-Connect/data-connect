@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 
 const BUSY_BODY = {
-  error: { code: "people_busy", message: "Couldn't turn on invitations. Try again." },
+  error: { code: "people_busy", message: "Couldn’t turn on invitations. Try again." },
 };
 const requested: { path: string; body: unknown }[] = [];
 let answer: () => Response = () => new Response(null, { status: 500 });
@@ -66,6 +66,6 @@ test("a busy answer to the first-invite check comes back as its own words", asyn
   const { checkFirstInvite } = await import("./people-actions.ts");
   answer = busy;
   requested.length = 0;
-  assert.deepEqual(await checkFirstInvite("ada", "Ada Lovelace"), { ok: false, message: "Couldn't turn on invitations. Try again." });
+  assert.deepEqual(await checkFirstInvite("ada", "Ada Lovelace"), { ok: false, message: "Couldn’t turn on invitations. Try again." });
   assert.deepEqual(requested.at(-1), { path: "/owner/people/first-invite", body: { name: "Ada Lovelace", signInName: "ada" } });
 });

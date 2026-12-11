@@ -18,6 +18,7 @@ import { listOwnerIssuedClients } from "../lib/ref-client.ts";
 import { loadApps, loadRefusedApp } from "./load-apps.ts";
 import { RefusalStatus } from "./refusal-status.tsx";
 import { PendingApprovalRow } from "./pending-approval-row.tsx";
+import { personMayChangeInstall } from "../settings/owner-sessions-data.ts";
 import { TryAgain } from "@/app/(console)/components/try-again.tsx";
 export const dynamic = "force-dynamic";
 /** The time a page is drawn at; named so the clock is read in one place, outside the component. */
@@ -48,6 +49,9 @@ export default async function AppsPage({
   const now = currentTime();
   const zone = await readPersonZone();
   const language = await readPersonLanguage();
+  // The full-access rows link into the server checks, which only an admin can
+  // act on; a member keeps the rows (their own full-access apps) without the link.
+  const canSeeServerChecks = demo ? true : await personMayChangeInstall();
   const empty = !keysIncomplete && apps.length === 0 && approvals.length === 0 && keys.length === 0;
   // ?source=<connection id> narrows the page to that source's apps, from data already loaded; an unknown
   // source id or repeated source parameter leaves the normal page unfiltered.
@@ -63,7 +67,7 @@ export default async function AppsPage({
         id: client.client_id,
         title: sharesAppName ? `${name} (script or tool)` : name,
         second: `${sharesAppName ? "Separate access · " : ""}Can read everything · ${madeDate(client.created_at, zone, language, now)}`,
-        href: "/server-checks/access-for-scripts-and-tools",
+        href: canSeeServerChecks ? "/server-checks/access-for-scripts-and-tools" : undefined,
       };
     }),
   };

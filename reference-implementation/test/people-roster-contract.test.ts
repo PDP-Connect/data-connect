@@ -37,6 +37,7 @@ test("People roster contract", async (t) => {
       "canHelpSignIn",
       "canRestore",
       "current",
+      "hasPicture",
       "id",
       "joinedThroughService",
       "name",

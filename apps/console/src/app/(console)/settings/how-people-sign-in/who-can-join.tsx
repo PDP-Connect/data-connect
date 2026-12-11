@@ -3,6 +3,7 @@
 
 "use client";
 
+import Link from "next/link";
 import { Input } from "@pdpp/operator-ui/ui/input";
 import { previewWords, turnedAwayWords, WHO_CAN_JOIN } from "pdpp-reference-implementation/people-admission-words";
 import { Button } from "../../components/button.tsx";
@@ -48,7 +49,7 @@ export function WhoCanJoin() {
     join.choice === "groups" ? ({ kind: "groups", groups: typed } as const) : ({ kind: join.choice } as const);
   const lines = join.preview ? previewWords(rule, join.preview.preview, service) : [];
   const option = (value: Choice, label: string, disabled = false) => (
-    <label className="rr-g-check">
+    <label className={disabled ? "rr-g-check opacity-60" : "rr-g-check"}>
       <input
         checked={join.choice === value}
         disabled={disabled || join.busy}
@@ -73,11 +74,10 @@ export function WhoCanJoin() {
           join.save();
         }}
       >
-        {ready ? null : <p className="rr-g-prose">{WHO_CAN_JOIN.notReady}</p>}
-        <fieldset className="rr-g-stack">
+        <fieldset aria-describedby={ready ? undefined : "who-can-join-not-ready"} className="rr-g-stack">
           <legend className="sr-only">{WHO_CAN_JOIN.heading}</legend>
           {option("invite", WHO_CAN_JOIN.inviteOnly)}
-          {option("groups", WHO_CAN_JOIN.inGroup(service), (!ready || !groupsUsable) && join.choice !== "groups")}
+          {option("groups", WHO_CAN_JOIN.inGroup(service), !ready || (!groupsUsable && join.choice !== "groups"))}
           {groupsUsable || !ready ? null : <p className="rr-g-prose">{groupsWords}</p>}
           {join.choice === "groups" ? (
             <Field help={WHO_CAN_JOIN.groupNamesHelp} id="who-can-join-groups" label={WHO_CAN_JOIN.groupNames}>
@@ -110,9 +110,14 @@ export function WhoCanJoin() {
                 </p>
               ))
             : null}
-          {option("anyone", WHO_CAN_JOIN.anyone(service), !ready && join.choice !== "anyone")}
+          {option("anyone", WHO_CAN_JOIN.anyone(service), !ready)}
           {join.choice === "anyone" ? <p role="note">{WHO_CAN_JOIN.anyoneWarning(service)}</p> : null}
         </fieldset>
+        {ready ? null : (
+          <p className="rr-g-prose" id="who-can-join-not-ready">
+            You can choose these after you invite your first person. <Link href="/settings/people">Go to People</Link>
+          </p>
+        )}
         {lines.length ? (
           <div aria-live="polite" className="rr-g-prose">
             {lines.map((line) => (

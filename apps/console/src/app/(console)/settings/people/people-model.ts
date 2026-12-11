@@ -100,6 +100,8 @@ export type PeopleActionResult = { ok: true } | { ok: false; message: string };
 export const firstInviteState = z.object({
   /** The admin's name as people see it; null until they choose one. */
   displayName: z.string().nullable().default(null),
+  /** The sign-in service's name for the admin, to prefill while they have no name of their own. */
+  serviceName: z.string().nullable().default(null),
   invitingAllowed: z.boolean(),
   hasOutsideAddress: z.boolean(),
   signInName: z.string().nullable(),

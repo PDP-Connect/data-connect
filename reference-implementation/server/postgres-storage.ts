@@ -3223,6 +3223,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
         picture_url TEXT,
         picture_content_type TEXT,
         picture_base64 TEXT,
+        name TEXT,
         PRIMARY KEY (issuer, oidc_subject),
         UNIQUE (issuer, person_id)
       );
@@ -3230,6 +3231,7 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS picture_url TEXT;
       ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS picture_content_type TEXT;
       ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS picture_base64 TEXT;
+      ALTER TABLE people_oidc_identities ADD COLUMN IF NOT EXISTS name TEXT;
 
       -- Who can join through the sign-in service without an invitation (R26). One row; with none, only people invited join.
 -- Every time in these five tables is an ISO 8601 instant in UTC written from the server's clock.
