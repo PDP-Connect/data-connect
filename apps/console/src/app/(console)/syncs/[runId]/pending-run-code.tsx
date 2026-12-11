@@ -37,14 +37,15 @@ export async function PendingRunCode({ runId, connectionId, fallback }: {
   connectionId: string;
   fallback: ReactNode;
 }) {
+  let assistance: ReturnType<typeof pendingCodeAssistance>;
   try {
     const [status, timeline] = await Promise.all([getRunStatus(runId), getRunTimeline(runId, { cursor: null })]);
     if (!status || !timeline || timeline.terminal_status || !isRunHandleActive(status.status) ||
         status.connector_instance_id !== connectionId) return fallback;
-    const assistance = pendingCodeAssistance(getCurrentRunAssistance(timeline.events));
-    return assistance ? <RunCodeEntry runId={runId} assistance={assistance} /> : fallback;
+    assistance = pendingCodeAssistance(getCurrentRunAssistance(timeline.events));
   } catch (error) {
     rethrowControlFlow(error);
     return fallback;
   }
+  return assistance ? <RunCodeEntry runId={runId} assistance={assistance} /> : fallback;
 }
