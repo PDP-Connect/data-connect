@@ -4,6 +4,7 @@
 import { countWords, formatCount } from "../text/plain-words.ts";
 import { productNouns } from "../text/product-words.ts";
 import { isFallbackConnectionLabel } from "./connector-display.ts";
+import { shortestAccountLabel } from "./source-presentation-name.ts";
 import { humanizeFieldLabel } from "../record/field-label.ts";
 import { isThisDeviceHost } from "./this-device-host.ts";
 import { personDate, personInstant, TIME_NOT_AVAILABLE } from "../time/date-words.ts";
@@ -169,6 +170,31 @@ export function connectionAccountLabels(accounts: readonly ConnectionAccount[]):
     const matches = groups.get(key) ?? [];
     matches.push(account);
     groups.set(key, matches);
+  }
+  // A joined account label keeps both parts only when neither part alone tells
+  // two accounts of the service apart; a list with room then shows the shorter
+  // form on its second line, as the Data sources page does.
+  const statedLabels = new Map(result);
+  for (const account of accounts) {
+    if (account.archived) continue;
+    const label = statedLabels.get(account.id) ?? "";
+    if (!label) continue;
+    const siblings = accounts
+      .filter(other => other.id !== account.id && other.service === account.service && !other.archived)
+      .map(other => statedLabels.get(other.id) ?? "")
+      .filter(Boolean);
+    result.set(account.id, shortestAccountLabel(label, siblings));
+  }
+  // Shortening can make two labels read the same; regroup before numbering.
+  for (const [service, groups] of services) {
+    groups.clear();
+    for (const account of accounts) {
+      if (account.archived || account.service !== service) continue;
+      const key = labelKey(result.get(account.id) ?? "");
+      const matches = groups.get(key) ?? [];
+      matches.push(account);
+      groups.set(key, matches);
+    }
   }
   for (const groups of services.values()) {
     const used = new Set(groups.keys());

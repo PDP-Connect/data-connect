@@ -9,6 +9,7 @@
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { adminName } from "pdpp-reference-implementation/forgot-password-words";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
+import { declaresKey } from "../../lib/credential-setup-kind.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
 
 /** Who is reading a page that tells a person whom to ask. */
@@ -59,7 +60,6 @@ export const signInCopy = {
     `If ${name} asks you to sign in or enter a code, do it in the browser.`,
   storage: (name: string, home: DataHome) =>
     `DataConnect saves your password encrypted ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)} so it can sign in to ${name} again.`,
-  detailsStep: "Enter your sign-in details",
   signInStep: (name: string) => `Sign in to ${name}`,
   saveSignIn: "Save my sign-in so DataConnect can sign in again without me",
   button: connectHeading,
@@ -78,14 +78,20 @@ export const keyCopy = {
 } as const;
 
 export const savedSignInCopy = {
-  picker: signInCopy.detailsStep,
+  picker: "Enter your sign-in details",
   storage: (name: string, home: DataHome) =>
     `Your sign-in details are stored encrypted ${dataHomePhrase(home)}. They are sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in details yet.",
 } as const;
 
-/** The one name for how a data source is added: a declared key says so, even beside another value; any other way is sign-in details. */
-export const addWayWords = (declaresKey: boolean): string => declaresKey ? keyCopy.picker : savedSignInCopy.picker;
+/**
+ * The one name for how a data source is added, decided from the connector's own
+ * declared credential kind: a declared key or token says so, even beside another
+ * value; any other declared kind (or no declaration) is sign-in details. Every
+ * page that names the way in calls this; no page keeps its own copy of the rule.
+ */
+export const addWayWords = (credentialKind: string | null | undefined): string =>
+  credentialKind && declaresKey(credentialKind) ? keyCopy.picker : savedSignInCopy.picker;
 
 export const fileCopy = {
   lead: (name: string) => `DataConnect does not sign in to ${name}. You download an export from ${name} and give the file to DataConnect.`,

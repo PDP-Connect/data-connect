@@ -51,6 +51,8 @@ export interface ConnectorInstallCatalogEntry {
   readonly display_name?: string;
   readonly latest: boolean;
   readonly published_at?: string;
+  /** The connector's declared credential kind, when the catalog declares one. */
+  readonly credential_kind?: string;
   readonly setup_modality?: string;
   readonly tier?: ConnectorInstallTier;
   readonly version: string;
@@ -207,6 +209,7 @@ function readCatalogEntry(value: unknown, index: number): ConnectorInstallCatalo
   const catalogConnectorId = readOptionalString(record, "catalog_connector_id");
   const displayName = readOptionalString(record, "display_name");
   const publishedAt = readOptionalString(record, "published_at");
+  const credentialKind = readOptionalString(record, "credential_kind");
   const setupModality = readOptionalString(record, "setup_modality");
   const tier = readTier(record, "tier", context);
   return {
@@ -217,6 +220,7 @@ function readCatalogEntry(value: unknown, index: number): ConnectorInstallCatalo
     digest: readDigest(record, "digest", context),
     ...(displayName ? { display_name: displayName } : {}),
     latest: record.latest,
+    ...(credentialKind ? { credential_kind: credentialKind } : {}),
     ...(publishedAt ? { published_at: publishedAt } : {}),
     ...(setupModality ? { setup_modality: setupModality } : {}),
     ...(tier ? { tier } : {}),

@@ -601,7 +601,7 @@ test("a draft connection produces a PendingSetupCard, not a SyncGroup or Failure
   assert.ok(card);
   assert.equal(card.connectionId, "cin_draft");
   assert.equal(card.connectorId, "gmail");
-  assert.equal(card.name, "Gmail - owner@example.com");
+  assert.equal(card.name, "Gmail · owner@example.com");
   // Same durable target every other draft surface (Sources row, next-action,
   // source-detail redirect) resolves to.
   assert.equal(card.continueHref, "/connect/status/cin_draft");
