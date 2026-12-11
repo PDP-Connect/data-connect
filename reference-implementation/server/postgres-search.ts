@@ -1368,6 +1368,61 @@ export async function postgresSemanticRecordsPage({
   return result.rows;
 }
 
+export interface SemanticStartupProof {
+  version: string;
+  dirtyRevision: string;
+  metaRowVersion: string;
+  needsFullCheck: boolean;
+  verifiedVersion: string | null;
+  verifiedDirtyRevision: string | null;
+  fieldsFingerprint: string;
+  modelId: string;
+  dimensions: number;
+  distanceMetric: string;
+}
+
+export async function postgresReadSemanticStartupProof(
+  connectorInstanceId: string, stream: string
+): Promise<SemanticStartupProof | null> {
+  const result = await postgresQuery(
+    `SELECT v.max_version::text AS "version", COALESCE(d.revision, 0)::text AS "dirtyRevision",
+            m.xmin::text AS "metaRowVersion", COALESCE(d.needs_full_check, 0) <> 0 AS "needsFullCheck",
+            m.verified_through_version::text AS "verifiedVersion",
+            m.verified_dirty_revision::text AS "verifiedDirtyRevision",
+            m.fields_fingerprint AS "fieldsFingerprint", m.model_id AS "modelId",
+            m.dimensions, m.distance_metric AS "distanceMetric"
+       FROM semantic_search_meta m
+       JOIN version_counter v USING (connector_instance_id, stream)
+       LEFT JOIN search_index_dirty d USING (connector_instance_id, stream)
+      WHERE m.connector_instance_id = $1 AND m.stream = $2
+        AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress p
+                        WHERE p.connector_instance_id = $1 AND p.stream = $2)`,
+    [connectorInstanceId, stream]
+  );
+  return (result.rows[0] as SemanticStartupProof | undefined) ?? null;
+}
+
+/** The caller holds the instance writer fence. All derived mutations replace the meta row's MVCC version. */
+export async function postgresPublishSemanticStartupProof(
+  client: PostgresTransactionClient, connectorInstanceId: string, stream: string, proof: SemanticStartupProof
+): Promise<boolean> {
+  const result = await client.query(
+    `UPDATE semantic_search_meta m
+        SET verified_through_version = v.max_version, verified_dirty_revision = COALESCE(d.revision, 0)
+       FROM version_counter v
+       LEFT JOIN search_index_dirty d USING (connector_instance_id, stream)
+      WHERE m.connector_instance_id = $1 AND m.stream = $2
+        AND v.connector_instance_id = $1 AND v.stream = $2
+        AND v.max_version = $3::bigint AND COALESCE(d.revision, 0) = $4::bigint
+        AND m.xmin::text = $5
+        AND (COALESCE(d.needs_full_check, 0) <> 0) = $6
+        AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress p
+                        WHERE p.connector_instance_id = $1 AND p.stream = $2)`,
+    [connectorInstanceId, stream, proof.version, proof.dirtyRevision, proof.metaRowVersion, proof.needsFullCheck]
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
 export async function postgresGetSemanticMeta({
   connectorInstanceId,
   stream,
@@ -1399,6 +1454,8 @@ export async function postgresUpsertSemanticMeta({
            model_id = EXCLUDED.model_id,
            dimensions = EXCLUDED.dimensions,
            distance_metric = EXCLUDED.distance_metric,
+           verified_through_version = NULL,
+           verified_dirty_revision = NULL,
            updated_at = EXCLUDED.updated_at`,
     [
       connectorInstanceId,
@@ -1435,6 +1492,8 @@ export async function postgresUpsertSemanticMetaWithClient(
            model_id = EXCLUDED.model_id,
            dimensions = EXCLUDED.dimensions,
            distance_metric = EXCLUDED.distance_metric,
+           verified_through_version = NULL,
+           verified_dirty_revision = NULL,
            updated_at = EXCLUDED.updated_at`,
     [
       connectorInstanceId,
@@ -1487,7 +1546,11 @@ export async function postgresUpsertSemanticProgress({
   modelId: string;
 }) {
   await postgresQuery(
-    `INSERT INTO semantic_search_backfill_progress(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+    `WITH invalidated AS (
+       UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL
+        WHERE connector_instance_id = $1 AND stream = $3
+     )
+     INSERT INTO semantic_search_backfill_progress(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
