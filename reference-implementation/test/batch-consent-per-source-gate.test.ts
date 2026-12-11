@@ -334,6 +334,8 @@ async function approveForm(asUrl: string, fields: Record<string, unknown>): Prom
   if (!(params.has("approved_source_indexes") || params.has("source_narrowing") || params.has("confirm_approve_all"))) {
     params.set("confirm_approve_all", "1");
   }
+  // A form post is the page's Allow, so it carries the person's confirmation tick like the rendered form.
+  params.set("confirm_reviewed_decision", "1");
   const reviewResp = await fetch(`${asUrl}/consent/review`, {
     body: params.toString(),
     headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },

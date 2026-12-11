@@ -159,7 +159,7 @@ test("batch review: a source with its last type unticked is left out of the revi
     }
     const response = await fetch(`${page.asUrl}/consent/review`, {
       body: JSON.stringify(posted),
-      headers: { "Content-Type": "application/json" },
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
       method: "POST",
     });
     assert.equal(response.status, 200, await response.clone().text());
