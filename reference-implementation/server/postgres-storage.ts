@@ -7746,7 +7746,7 @@ interface PostgresIndexDefinition {
 }
 
 async function readPostgresIndexDefinition(
-  client: PoolClient,
+  client: Pick<PoolClient, "query">,
   indexName: string
 ): Promise<PostgresIndexDefinition | null> {
   const existing = await client.query<PostgresIndexDefinition>(
