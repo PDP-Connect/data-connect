@@ -17,7 +17,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { createScheduler } from "../runtime/scheduler.ts";
+import { createScheduler } from "./helpers/bundled-launch-admission.ts";
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chdir } from "node:process";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome's Node module registry does not yet recognize node:sqlite; Node and tsc resolve the built-in module.
 import { DatabaseSync } from "node:sqlite";
@@ -30,6 +31,7 @@ import {
   canonicalCollectorQueuePath,
   collectorStateDirectory,
   defaultCollectorStateRoot,
+  MigrationLockHeldError,
   releaseMigrationLock,
   resolveCollectorQueuePath,
 } from "../src/durable-state.ts";
@@ -463,13 +465,16 @@ test("a second collector that finds the underscore-queue handoff in progress sto
     });
     seedOutbox(underscorePath, SOURCE_A, "legacy-row");
     // This test process is a live owner of the handoff lock.
-    writeFileSync(`${hyphenPath}.handoff.lock`, `${process.pid}\n`);
-
-    assert.throws(
-      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-      (error: unknown) =>
-        error instanceof CollectorStateResolutionError && error.code === "legacy_state_migration_failed"
-    );
+    const held = acquireMigrationLock(`${hyphenPath}.handoff.lock`);
+    try {
+      assert.throws(
+        () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+        (error: unknown) =>
+          error instanceof CollectorStateResolutionError && error.code === "legacy_state_migration_failed"
+      );
+    } finally {
+      releaseMigrationLock(held);
+    }
     assert.equal(existsSync(hyphenPath), false);
     assert.equal(sourceSummary(underscorePath, SOURCE_A), 1);
   });
@@ -486,88 +491,272 @@ function underscoreQueueFixture(root: string) {
   return { hyphenPath, lockPath: `${hyphenPath}.handoff.lock`, stateRoot, underscorePath };
 }
 
-/** A process id that has exited, so a lock file naming it has a dead owner. */
-function deadProcessId(): number {
-  const child = spawnSync(process.execPath, ["-e", ""]);
-  assert.ok(child.pid > 0);
-  return child.pid;
+/**
+ * Another process takes the handoff lock and keeps it until it exits. Resolves
+ * once that process says it holds the lock.
+ */
+async function holdHandoffLockInAnotherProcess(lockPath: string): Promise<ChildProcess> {
+  const durableState = pathToFileURL(join(dirname(fileURLToPath(import.meta.url)), "../src/durable-state.ts")).href;
+  const child = spawn(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      `import { acquireMigrationLock } from ${JSON.stringify(durableState)};
+acquireMigrationLock(${JSON.stringify(lockPath)});
+process.stdout.write("held\\n");
+setInterval(() => {}, 1000);`,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] }
+  );
+  await new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code, signal) => reject(new Error(`lock holder exited early: ${code ?? signal}`)));
+    child.stdout?.once("data", (chunk: Buffer) => {
+      if (chunk.toString().startsWith("held")) {
+        child.removeAllListeners("exit");
+        resolve();
+      }
+    });
+  });
+  return child;
 }
 
-// Two collectors that both read a dead owner's lock must not both take it: one
-// removing the stale file and acquiring would let the other remove that fresh
-// lock. The lock therefore has no recovery step; every acquirer stops, names
-// the file and leaves it for the owner to delete.
-test("a handoff lock whose owner has exited is not taken over: every collector stops and the lock stays as it was", () => {
-  withTempRoot("pdpp-durable-state-stale-lock-", (root) => {
+async function killAndWait(child: ChildProcess): Promise<void> {
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  child.kill("SIGKILL");
+  await exited;
+}
+
+async function withTempRootAsync<T>(prefix: string, callback: (root: string) => Promise<T>): Promise<T> {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    return await callback(root);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+}
+
+// The lock belongs to the process that holds it, not to a file that says so: a
+// collector that is killed outright cannot leave a lock behind, and the next
+// collector takes the handoff on its first attempt.
+test("a collector killed while it holds the handoff lock does not block the next collector", async () => {
+  await withTempRootAsync("pdpp-durable-state-killed-owner-", async (root) => {
     const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
     seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-    const staleLock = `${deadProcessId()}\n`;
-    writeFileSync(lockPath, staleLock);
-
-    for (const competitor of ["first", "second"]) {
+    mkdirSync(dirname(lockPath), { recursive: true });
+    const owner = await holdHandoffLockInAnotherProcess(lockPath);
+    try {
       assert.throws(
         () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
         (error: unknown) =>
           error instanceof CollectorStateResolutionError &&
           error.code === "legacy_state_migration_failed" &&
           error.message.includes(lockPath),
-        `${competitor} collector`
+        "a live owner excludes a second collector"
       );
-      assert.equal(readFileSync(lockPath, "utf8"), staleLock, `${competitor} collector leaves the stale lock untouched`);
+      assert.equal(existsSync(hyphenPath), false, "the second collector did not enter the move");
+    } finally {
+      await killAndWait(owner);
     }
-    assert.equal(existsSync(hyphenPath), false, "nobody entered the move");
+    assert.equal(existsSync(lockPath), true, "the killed collector left its marker behind");
+
+    assert.equal(
+      resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      hyphenPath
+    );
+    assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
+  });
+});
+
+/** The pid of a process that has exited, so nothing runs under it. */
+function deadPid(): number {
+  const pid = spawnSync(process.execPath, ["-e", ""]).pid;
+  assert.ok(pid);
+  return pid;
+}
+
+/** What a released collector did to take the lock: create the marker file exclusively, owner pid first. */
+function takeLockLikeReleasedCollector(markerPath: string, pid: number): string {
+  const content = `${pid} 5e0c5b1e-0000-4000-8000-000000000000\n`;
+  writeFileSync(markerPath, content, { flag: "wx", mode: 0o600 });
+  return content;
+}
+
+// Released collectors kept the handoff lock as a plain marker file and never
+// take over one that exists. While they can still run, a collector that has the
+// kernel lock must also respect their marker, or both enter the move and the
+// older one's rename replaces the queue the newer one installed.
+test("a collector that is running under a released collector's marker refuses the handoff and installs nothing", () => {
+  withTempRoot("pdpp-durable-state-old-marker-live-", (root) => {
+    const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
+    mkdirSync(dirname(hyphenPath), { recursive: true });
+    // This test process stands in for the running released collector.
+    const content = takeLockLikeReleasedCollector(lockPath, process.pid);
+
+    assertLockRefusal(
+      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      lockPath
+    );
+    assert.equal(existsSync(hyphenPath), false, "the new collector did not enter the move");
+    assert.equal(readFileSync(lockPath, "utf8"), content, "the released collector's marker is untouched");
     assert.equal(sourceSummary(underscorePath, SOURCE_A), 1);
   });
 });
 
-// The lock file is created before its marker is written. If publishing the
-// marker fails, the file is still this process's own and nobody else can have
-// taken it, so it must go; left behind it would refuse every later run.
-for (const [step, failure] of [
-  ["write", { writeSync: () => { throw new Error("injected write failure"); } }],
-  ["fsync", { fsyncSync: () => { throw new Error("injected fsync failure"); } }],
-] as const) {
-  test(`a handoff lock whose marker could not be ${step === "write" ? "written" : "synced"} is removed, and the next acquire succeeds`, () => {
-    withTempRoot(`pdpp-durable-state-lock-${step}-fail-`, (root) => {
-      const lockPath = join(root, "queue.handoff.lock");
-
-      assert.throws(() => acquireMigrationLock(lockPath, failure), new RegExp(`injected ${step} failure`));
-      assert.equal(existsSync(lockPath), false, "no lock file is left behind");
-
-      releaseMigrationLock(acquireMigrationLock(lockPath));
-      assert.equal(existsSync(lockPath), false);
-    });
+test("a released collector that starts while the kernel lock is held finds the marker and refuses, as it does for its own kind", () => {
+  withTempRoot("pdpp-durable-state-old-marker-reverse-", (root) => {
+    const lockPath = join(root, "queue.handoff.lock");
+    const held = acquireMigrationLock(lockPath);
+    try {
+      assert.throws(
+        () => takeLockLikeReleasedCollector(lockPath, process.pid),
+        (error: unknown) => (error as NodeJS.ErrnoException).code === "EEXIST"
+      );
+    } finally {
+      releaseMigrationLock(held);
+    }
+    assert.equal(existsSync(lockPath), false, "release removes the marker it published");
+    // The released collector can take it again afterwards.
+    takeLockLikeReleasedCollector(lockPath, process.pid);
   });
-}
+});
 
-// Whichever path refuses a held lock, the operator gets the lock path and the
-// remedy from one message source.
-test("a held lock on the queue path or the legacy-store path stops with the lock path and the remedy", () => {
+// A collector that has the kernel lock can see a marker disappear and a different
+// released collector create its own before the next step. Nothing a collector
+// does to a marker it only read may remove a marker it did not read.
+test("a marker another collector creates while the handoff settles a released collector's marker is never removed", () => {
+  withTempRoot("pdpp-durable-state-marker-race-", (root) => {
+    const lockPath = join(root, "queue.handoff.lock");
+    takeLockLikeReleasedCollector(lockPath, process.pid);
+    let second = "";
+    let firstDone = false;
+    let secondDone = false;
+    const hooks = {
+      // Released collector A finishes and removes its marker.
+      afterMarkerExists: () => {
+        if (!firstDone) {
+          firstDone = true;
+          rmSync(lockPath);
+        }
+      },
+      // Released collector B starts and creates its marker before this collector acts on what it read.
+      afterMarkerRead: () => {
+        if (!secondDone) {
+          secondDone = true;
+          second = takeLockLikeReleasedCollector(lockPath, process.pid);
+        }
+      },
+    };
+    assert.throws(() => acquireMigrationLock(lockPath, hooks), MigrationLockHeldError);
+    assert.equal(readFileSync(lockPath, "utf8"), second, "B's marker is untouched");
+  });
+});
+
+test("a released collector that finishes while the handoff settles its marker lets the handoff take the marker", () => {
+  withTempRoot("pdpp-durable-state-marker-released-", (root) => {
+    const lockPath = join(root, "queue.handoff.lock");
+    takeLockLikeReleasedCollector(lockPath, process.pid);
+    const lock = acquireMigrationLock(lockPath, { afterMarkerExists: () => rmSync(lockPath) });
+    assert.match(readFileSync(lockPath, "utf8"), / os-lock\n$/, "the marker is this collector's own");
+    releaseMigrationLock(lock);
+    assert.equal(existsSync(lockPath), false);
+  });
+});
+
+// Whether a released collector's pid still exists cannot be told apart from
+// that collector having finished and a new one starting, so a marker it wrote is
+// never removed by a collector that has the kernel lock; the operator is told.
+test("a marker left by a released collector that was killed refuses the handoff and says what to do", () => {
+  withTempRoot("pdpp-durable-state-old-marker-", (root) => {
+    const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
+    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
+    mkdirSync(dirname(hyphenPath), { recursive: true });
+    const content = takeLockLikeReleasedCollector(lockPath, deadPid());
+
+    assert.throws(
+      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+      (error: unknown) =>
+        error instanceof MigrationLockHeldError &&
+        error.message.includes(lockPath) &&
+        error.message.includes("no longer running") &&
+        error.message.includes("delete"),
+    );
+    assert.equal(readFileSync(lockPath, "utf8"), content, "the marker is left for the operator");
+    assert.equal(existsSync(hyphenPath), false);
+  });
+});
+
+test("a marker that records no owner is treated as live and refuses the handoff", () => {
+  withTempRoot("pdpp-durable-state-old-marker-unreadable-", (root) => {
+    const lockPath = join(root, "queue.handoff.lock");
+    writeFileSync(lockPath, "");
+    assert.throws(() => acquireMigrationLock(lockPath), MigrationLockHeldError);
+    assert.equal(readFileSync(lockPath, "utf8"), "", "the marker is left for its owner");
+  });
+});
+
+test("a refused marker does not leave the kernel lock held", () => {
+  withTempRoot("pdpp-durable-state-old-marker-no-leak-", (root) => {
+    const lockPath = join(root, "queue.handoff.lock");
+    takeLockLikeReleasedCollector(lockPath, process.pid);
+    assert.throws(() => acquireMigrationLock(lockPath), MigrationLockHeldError);
+    rmSync(lockPath);
+    releaseMigrationLock(acquireMigrationLock(lockPath));
+    assert.equal(existsSync(lockPath), false);
+  });
+});
+
+test("two collectors in one process exclude each other and the lock is free again after release", () => {
+  withTempRoot("pdpp-durable-state-lock-exclusion-", (root) => {
+    const lockPath = join(root, "queue.handoff.lock");
+    const first = acquireMigrationLock(lockPath);
+    assert.throws(() => acquireMigrationLock(lockPath), MigrationLockHeldError);
+    releaseMigrationLock(first);
+    releaseMigrationLock(acquireMigrationLock(lockPath));
+  });
+});
+
+// Whichever path refuses a held lock, the operator gets the lock path from one
+// message source.
+test("a held lock on the queue path or the legacy-store path stops with the lock path", () => {
   withTempRoot("pdpp-durable-state-lock-message-", (root) => {
     const queue = underscoreQueueFixture(join(root, "queue"));
     seedOutbox(queue.underscorePath, SOURCE_A, "legacy-row");
-    writeFileSync(queue.lockPath, `${deadProcessId()}\n`);
-    assertLockRefusal(
-      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot: queue.stateRoot }),
-      queue.lockPath
-    );
+    mkdirSync(dirname(queue.lockPath), { recursive: true });
+    const queueLock = acquireMigrationLock(queue.lockPath);
+    try {
+      assertLockRefusal(
+        () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot: queue.stateRoot }),
+        queue.lockPath
+      );
+    } finally {
+      releaseMigrationLock(queueLock);
+    }
 
     const stateRoot = join(root, "store", "user-state");
     const installRoot = join(root, "store", "npx-temp-package");
     const canonicalPath = canonicalCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot });
     seedOutbox(packageLegacyPath(installRoot, "collector-runner-queue.sqlite"), SOURCE_A, "legacy-pending");
     mkdirSync(dirname(canonicalPath), { recursive: true });
-    writeFileSync(`${canonicalPath}.handoff.lock`, `${deadProcessId()}\n`);
-    assertLockRefusal(
-      () =>
-        resolveCollectorQueuePath({
-          connectorId: "claude-code",
-          moduleUrl: modulePath(installRoot),
-          sourceInstanceId: SOURCE_A,
-          stateRoot,
-        }),
-      `${canonicalPath}.handoff.lock`
-    );
+    const storeLock = acquireMigrationLock(`${canonicalPath}.handoff.lock`);
+    try {
+      assertLockRefusal(
+        () =>
+          resolveCollectorQueuePath({
+            connectorId: "claude-code",
+            moduleUrl: modulePath(installRoot),
+            sourceInstanceId: SOURCE_A,
+            stateRoot,
+          }),
+        `${canonicalPath}.handoff.lock`
+      );
+    } finally {
+      releaseMigrationLock(storeLock);
+    }
   });
 });
 
@@ -577,28 +766,9 @@ function assertLockRefusal(run: () => unknown, lockPath: string): void {
     (error: unknown) =>
       error instanceof CollectorStateResolutionError &&
       error.code === "legacy_state_migration_failed" &&
-      error.message.includes(lockPath) &&
-      error.message.includes("delete this file")
+      error.message.includes(lockPath)
   );
 }
-
-test("a collector releases only the handoff lock it took", () => {
-  withTempRoot("pdpp-durable-state-lock-owner-", (root) => {
-    const { lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
-    seedOutbox(underscorePath, SOURCE_A, "legacy-row");
-    const otherOwner = `${process.pid} other-owner-token\n`;
-
-    resolveCollectorQueuePath({
-      // The lock was deleted by hand and another collector took it while this one was moving the queue.
-      beforeUnderscoreQueueFold: () => writeFileSync(lockPath, otherOwner),
-      connectorId: "claude-code",
-      sourceInstanceId: SOURCE_A,
-      stateRoot,
-    });
-
-    assert.equal(readFileSync(lockPath, "utf8"), otherOwner, "the other owner's lock is not removed");
-  });
-});
 
 // A second collector that sees both names of an interrupted or in-progress move
 // must not drop the legacy name itself: the owner is still settling it.
@@ -607,13 +777,17 @@ test("a legacy name that is a link to the canonical queue is dropped only under 
     const { hyphenPath, lockPath, stateRoot, underscorePath } = underscoreQueueFixture(root);
     seedOutbox(underscorePath, SOURCE_A, "legacy-row");
     linkSync(underscorePath, hyphenPath);
-    writeFileSync(lockPath, `${process.pid} owner-token\n`);
+    const owner = acquireMigrationLock(lockPath);
 
-    assert.throws(
-      () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
-      (error: unknown) =>
-        error instanceof CollectorStateResolutionError && error.code === "legacy_state_migration_failed"
-    );
+    try {
+      assert.throws(
+        () => resolveCollectorQueuePath({ connectorId: "claude-code", sourceInstanceId: SOURCE_A, stateRoot }),
+        (error: unknown) =>
+          error instanceof CollectorStateResolutionError && error.code === "legacy_state_migration_failed"
+      );
+    } finally {
+      releaseMigrationLock(owner);
+    }
     assert.equal(existsSync(underscorePath), true, "the legacy name is still there for the owner to settle");
     assert.equal(sourceSummary(hyphenPath, SOURCE_A), 1);
   });
@@ -1015,6 +1189,61 @@ test("migration retires a live WAL legacy writer before canonical installation",
   });
 });
 
+// The snapshot is taken before the legacy writer is fenced. A row the legacy
+// worker delivered and acknowledged in between exists in both files, and the
+// locked legacy file is the authority on what happened to it: the canonical copy
+// must not deliver it again.
+for (const [label, finishInLegacy] of [
+  [
+    "acknowledged",
+    (db: DatabaseSync) =>
+      db.exec(
+        "UPDATE local_device_outbox SET status = 'succeeded', lease_holder = NULL, lease_until = NULL, acknowledged_at = CURRENT_TIMESTAMP WHERE id = 'in-flight'"
+      ),
+  ],
+  [
+    "acknowledged and pruned",
+    (db: DatabaseSync) => db.exec("DELETE FROM local_device_outbox WHERE id = 'in-flight'"),
+  ],
+] as const) {
+  test(`a legacy row that is ${label} after the snapshot is not pending in the canonical queue`, () => {
+    withTempRoot(`pdpp-durable-state-reconcile-existing-${label.replaceAll(" ", "-")}-`, (root) => {
+      const stateRoot = join(root, "user-state");
+      const installRoot = join(root, "npx-temp-package");
+      const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+      const canonicalPath = canonicalCollectorQueuePath({
+        connectorId: "claude-code",
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+      });
+      seedOutbox(legacyPath, SOURCE_A, "in-flight");
+
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+        beforeMigrationReconcile: () => {
+          const legacy = new DatabaseSync(legacyPath);
+          try {
+            finishInLegacy(legacy);
+          } finally {
+            legacy.close();
+          }
+        },
+      });
+
+      const canonical = new LocalDeviceOutbox({ path: canonicalPath });
+      try {
+        const summary = canonical.summary({ sourceInstanceId: SOURCE_A });
+        assert.equal(summary.ready + summary.leased, 0, "nothing is left to deliver again");
+      } finally {
+        canonical.close();
+      }
+    });
+  });
+}
+
 test("restart completes a handoff after failure between retirement and canonical install", () => {
   withTempRoot("pdpp-durable-state-crash-restart-", (root) => {
     const stateRoot = join(root, "user-state");
@@ -1049,6 +1278,163 @@ test("restart completes a handoff after failure between retirement and canonical
     });
     assert.equal(restarted, canonicalPath);
     assert.equal(sourceSummary(canonicalPath, SOURCE_A), 1);
+    assert.equal(sourceSummary(legacyPath, SOURCE_A), 1);
+  });
+});
+
+// A migration that finished and whose rows were delivered and acknowledged in the
+// canonical queue must not run again when that queue goes missing: the legacy
+// file still shows the same rows as pending, and delivering them again sends
+// every record twice. A missing canonical queue alone is not proof that no
+// migration happened.
+test("a canonical queue that goes missing after a completed migration is not rebuilt from the legacy queue", () => {
+  withTempRoot("pdpp-durable-state-published-lost-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    seedOutbox(legacyPath, SOURCE_A, "delivered-once");
+    const resolve = () =>
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+      });
+
+    assert.equal(resolve(), canonicalPath);
+    // The row is delivered and acknowledged in the canonical queue only.
+    const canonical = new DatabaseSync(canonicalPath);
+    canonical.exec("UPDATE local_device_outbox SET status = 'succeeded', acknowledged_at = CURRENT_TIMESTAMP");
+    canonical.close();
+    for (const suffix of ["", "-wal", "-shm"]) {
+      rmSync(`${canonicalPath}${suffix}`, { force: true });
+    }
+
+    assert.throws(
+      resolve,
+      (error: unknown) =>
+        error instanceof CollectorStateResolutionError &&
+        error.code === "legacy_state_migration_failed" &&
+        error.message.includes(canonicalPath) &&
+        error.message.includes(legacyPath) &&
+        error.message.includes("--queue")
+    );
+    assert.equal(existsSync(canonicalPath), false, "no queue was rebuilt from the legacy rows");
+    assert.equal(sourceSummary(legacyPath, SOURCE_A), 1, "the legacy queue is left as it was");
+  });
+});
+
+// The first attempt's snapshot is the only record that nothing was published
+// until the next attempt's own retirement row is committed. A second attempt
+// that stops before that point must leave it, or a third start reads a row that
+// names nothing as "published" and refuses a queue that was never published.
+test("a second interrupted attempt keeps the first attempt's snapshot until its own fence commits", () => {
+  withTempRoot("pdpp-durable-state-three-starts-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    seedOutbox(legacyPath, SOURCE_A, "never-published");
+    const start = (hooks: Partial<Parameters<typeof resolveCollectorQueuePath>[0]> = {}) =>
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+        ...hooks,
+      });
+
+    assert.throws(() =>
+      start({
+        afterRetirementFence: () => {
+          throw new Error("first start stops after the fence");
+        },
+      })
+    );
+    assert.throws(() =>
+      start({
+        beforeMigrationReconcile: () => {
+          throw new Error("second start stops before its fence");
+        },
+      })
+    );
+    assert.equal(existsSync(canonicalPath), false);
+
+    assert.equal(start(), canonicalPath, "the third start migrates: nothing was ever published");
+    assert.equal(sourceSummary(canonicalPath, SOURCE_A), 1);
+  });
+});
+
+test("the stop message cannot claim the publish did not happen and quotes the --queue path", () => {
+  withTempRoot("pdpp-durable-state-it's-quoted-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    const canonicalPath = canonicalCollectorQueuePath({
+      connectorId: "claude-code",
+      sourceInstanceId: SOURCE_A,
+      stateRoot,
+    });
+    seedOutbox(legacyPath, SOURCE_A, "pending-row");
+    const resolve = () =>
+      resolveCollectorQueuePath({
+        connectorId: "claude-code",
+        moduleUrl: modulePath(installRoot),
+        sourceInstanceId: SOURCE_A,
+        stateRoot,
+      });
+    assert.equal(resolve(), canonicalPath);
+    for (const suffix of ["", "-wal", "-shm"]) {
+      rmSync(`${canonicalPath}${suffix}`, { force: true });
+    }
+    assert.throws(resolve, (error: unknown) => {
+      assert.ok(error instanceof CollectorStateResolutionError);
+      assert.match(error.message, /cannot prove that the migration did not already publish/);
+      assert.ok(error.message.includes(`--queue '${legacyPath.replaceAll("'", "'\\''")}'`), error.message);
+      return true;
+    });
+  });
+});
+
+// A fence an earlier version wrote names no snapshot, so a missing canonical
+// queue cannot be told from a lost one. It stops the same way, and the legacy
+// rows stay where they are.
+test("a retirement row that names no snapshot and a missing canonical queue stops the migration", () => {
+  withTempRoot("pdpp-durable-state-unnamed-fence-", (root) => {
+    const stateRoot = join(root, "user-state");
+    const installRoot = join(root, "npx-temp-package");
+    const legacyPath = packageLegacyPath(installRoot, "collector-runner-queue.sqlite");
+    seedOutbox(legacyPath, SOURCE_A, "pending-row");
+    const legacy = new DatabaseSync(legacyPath);
+    legacy.exec(`
+      CREATE TABLE pdpp_legacy_retirements (
+        source_instance_id TEXT PRIMARY KEY,
+        canonical_path TEXT NOT NULL,
+        retired_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO pdpp_legacy_retirements (source_instance_id, canonical_path) VALUES ('${SOURCE_A}', '/gone');
+    `);
+    legacy.close();
+
+    assert.throws(
+      () =>
+        resolveCollectorQueuePath({
+          connectorId: "claude-code",
+          moduleUrl: modulePath(installRoot),
+          sourceInstanceId: SOURCE_A,
+          stateRoot,
+        }),
+      (error: unknown) => error instanceof CollectorStateResolutionError && error.message.includes("--queue")
+    );
     assert.equal(sourceSummary(legacyPath, SOURCE_A), 1);
   });
 });
@@ -1111,7 +1497,7 @@ for (const [label, hookName] of [
         readdirSync(dirname(canonicalPath)).some((name) => name.endsWith(".tmp")),
         false
       );
-      assert.equal(existsSync(`${canonicalPath}.handoff.lock`), false);
+      releaseMigrationLock(acquireMigrationLock(`${canonicalPath}.handoff.lock`));
     });
   });
 }

@@ -39,6 +39,7 @@ import {
 import type { ConnectorSchedule, RunRecord } from "../runtime/scheduler-domain-types.ts";
 import { RunConfigBlockedError } from "../server/connector-run-config.ts";
 import { closeDb, initDb } from "../server/db.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const CONNECTOR_ID = "https://registry.pdpp.org/connectors/failure-reason-populated";
 const CONNECTOR_INSTANCE_ID = "cin_failure_reason_populated";
@@ -78,7 +79,6 @@ function freshRuntime(): RunExecutorRuntimeState {
   return {
     announcedBackoffClass: new Map<string, string>(),
     announcedBlockedClass: new Map<string, string>(),
-    exhaustedGrants: new Set<string>(),
     history: [],
     running: true,
   };
@@ -88,15 +88,13 @@ function makeHarness(runtime: RunExecutorRuntimeState, runConnectorImpl?: RunExe
   launchRun: ReturnType<typeof createRunExecutor>["launchRun"];
 } {
   const deps: RunExecutorDeps = {
+    admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
       connectorId,
       connectorInstanceId: connectorInstanceId ?? CONNECTOR_INSTANCE_ID,
       ownerSubjectId: ownerSubjectId ?? "owner_test",
     }),
     getState: async () => null,
-    handleGrantFailureDisable: () => {
-      // Out of scope for this oracle.
-    },
     isManagedConnector: () => false,
     markNeedsHuman: () => {
       // Out of scope for this oracle.
@@ -172,6 +170,35 @@ for (const reason of ["store_unreadable", "invalid_active_config", "missing_inst
       assert.equal(record.status, "failed");
       assert.equal(record.failureReason, reason);
       assert.equal(record.connectorError, null);
+    })
+  );
+}
+
+// A refused grant is final. The scheduler no longer tracks grants, but a result that carries one of these reasons, with
+// no connector error and no HTTP status, must still not be retried until `maxRetries` is spent.
+for (const reason of ["grant_consumed", "grant_expired", "grant_invalid", "grant_revoked"]) {
+  test(
+    `direct scheduler does not retry a run that ends with ${reason} and no status`,
+    withTmpDir(async (tmpDir) => {
+      let attempts = 0;
+      const harness = makeHarness(freshRuntime(), async () => {
+        attempts += 1;
+        return {
+          connector_error: null,
+          known_gaps: [],
+          run_id: `run-${reason}-${attempts}`,
+          status: "failed",
+          terminal_reason: reason,
+          trace_id: "trace-grant-refusal",
+        } as never;
+      });
+      const record = await harness.launchRun(
+        { ...schedule(join(tmpDir, "never-spawned.mjs")), maxRetries: 2 },
+        false,
+        SCHEDULED_POLICY
+      );
+      assert.equal(attempts, 1);
+      assert.equal(record.status, "failed");
     })
   );
 }

@@ -10,7 +10,16 @@ const SAVE_LABEL = "Save password and continue";
  * Fields are masked by default. "Suggest a password" fills both the new password and
  * confirm fields and reveals them. Show/Hide toggles masking with aria-pressed.
  */
-export function mountOwnerPasswordDialog(document, { invoke, clipboard, generate = generatePassphrase }) {
+export function mountOwnerPasswordDialog(document, { invoke, clipboard, origin, generate = generatePassphrase }) {
+  const explanation = document.getElementById("password-explanation");
+  const remoteExplanation = explanation.textContent;
+  const showOrigin = (value) => {
+    explanation.textContent = value === "connect"
+      ? "Your assistant's sign-in page asks for this password. You also use it to sign in from a browser."
+      : remoteExplanation;
+  };
+  showOrigin(origin);
+  document.defaultView.addEventListener("dataconnect:password-origin", (event) => showOrigin(event.detail));
   const form = document.getElementById("password-form");
   const passwordInput = document.getElementById("password-input");
   const confirmInput = document.getElementById("confirm-input");

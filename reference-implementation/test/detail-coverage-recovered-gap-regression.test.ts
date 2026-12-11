@@ -33,7 +33,8 @@ import { join } from "node:path";
 // because a recovered gap means the detail was obtained rather than missing.
 import test from "node:test";
 import { listSpineEventsPage } from "../lib/spine.ts";
-import { type RuntimeRunConnectorResult, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";
 import { getDefaultConnectorDetailGapStore } from "../server/stores/connector-detail-gap-store.ts";

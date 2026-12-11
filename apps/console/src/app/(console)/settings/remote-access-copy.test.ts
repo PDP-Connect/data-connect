@@ -1025,3 +1025,42 @@ test("the password-store messages read as plain sentences", async () => {
 	assert.equal(ERROR_MESSAGES.secret_backend_unavailable, "DataConnect couldn't reach this computer’s password store. Try again.");
 	for (const message of Object.values(ERROR_MESSAGES)) { assert.ok(!/the this /i.test(message), message); }
 });
+
+test("an unknown value reads as the neutral sentence with its code labelled", async () => {
+  await withScreen(world(), async ({ container, settle }) => {
+    await settle();
+    const text = container.textContent ?? "";
+    assert.match(text, /Connection: DataConnect doesn't have a name for this value yet\. Code: https_tunnel/);
+    assert.match(text, /Reach: DataConnect doesn't have a name for this value yet\. Code: /);
+    assert.doesNotMatch(text, /Observed binding|Local confinement/);
+  }, true);
+});
+test("provider availability reasons render through the ValueReading component", () => {
+  const code = readFileSync(new URL("remote-access-setting.tsx", dir), "utf8");
+  const source = ts.createSourceFile(
+    "remote-access-setting.tsx",
+    code,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX
+  );
+  let found = false;
+  function visit(node: ts.Node) {
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === "ValueReading") {
+      for (const attribute of node.attributes.properties) {
+        if (!ts.isJsxAttribute(attribute) || attribute.name.getText(source) !== "value") continue;
+        const initializer = attribute.initializer;
+        if (
+          initializer &&
+          ts.isJsxExpression(initializer) &&
+          initializer.expression?.getText(source) === "available.reason"
+        ) {
+          found = true;
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  assert.ok(found, "the availability reason must be a real ValueReading JSX element");
+});

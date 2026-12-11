@@ -79,6 +79,7 @@ test("a child killed for idleness is a failed result with structured fields and 
     });
     assert.notEqual(outcome.exitCode, 0);
     assert.equal(outcome.killed, true);
+    assert.deepEqual(outcome.failureReason, { kind: "idle-timeout" });
     assert.match(outcome.output, /==> test\/hung\.test\.ts/);
     assert.match(outcome.output, /TIMED OUT \(idle\) after 400ms/);
     assert.match(outcome.output, /elapsed: \d+ms/);
@@ -103,6 +104,7 @@ test("a child killed at the hard deadline is a failed result labelled hard", asy
   });
   assert.notEqual(outcome.exitCode, 0);
   assert.equal(outcome.killed, true);
+  assert.deepEqual(outcome.failureReason, { kind: "hard-timeout", afterMs: 700 });
   assert.doesNotMatch(outcome.output, /tick/);
   assert.match(outcome.output, /TIMED OUT \((hard|idle)\) after 700ms/);
 });
@@ -116,6 +118,7 @@ test("a child that dies on a signal is a failed result, not a rejection", async 
   });
   assert.notEqual(outcome.exitCode, 0);
   assert.equal(outcome.killed, true);
+  assert.deepEqual(outcome.failureReason, { kind: "terminated", termination: "SIGTERM" });
   assert.match(outcome.output, /KILLED by signal SIGTERM/);
   assert.match(outcome.output, /signal: SIGTERM/);
   assert.doesNotMatch(outcome.output, /about-to-die/);

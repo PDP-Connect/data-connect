@@ -19,7 +19,7 @@ test("placement defaults use declared containment only, and explicit roles win",
   for (const role of ["row", "part", "facet", "account"]) {
     assert.equal(parseFeedRole(role), role);
   }
-  assert.throws(() => parseFeedRole("hidden"), /feed_role/);
+  assert.throws(() => parseFeedRole("hidden"), /feed_role/u);
 });
 
 test("self references and pure cycles remain rows, while a cycle with a parent is a part", () => {

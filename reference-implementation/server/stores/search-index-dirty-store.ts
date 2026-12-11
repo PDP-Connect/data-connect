@@ -39,6 +39,8 @@ export interface SearchIndexScopeKey {
 
 export interface DirtySearchIndexScope extends SearchIndexScopeKey {
   readonly connectorId: string;
+  /** A non-ingest mark requires exact verification before this revision clears. */
+  readonly needsFullCheck: boolean;
   /** Queue-ordering/diagnostics ONLY -- not a CAS token. See `revision`. */
   readonly markedAt: string;
   /**
@@ -57,32 +59,41 @@ export interface DirtySearchIndexScope extends SearchIndexScopeKey {
 /** Call from inside the SAME SQLite `writeTransaction` as the record mutation. */
 export function markSearchIndexDirtySqlite(
   key: SearchIndexScopeKey & { readonly connectorId: string },
-  nowIso: string
+  nowIso: string,
+  needsFullCheck = true
 ): void {
-  exec(referenceQueries.searchIndexDirtyMarkDirty, [key.connectorInstanceId, key.connectorId, key.stream, nowIso]);
+  exec(referenceQueries.searchIndexDirtyMarkDirty, [
+    key.connectorInstanceId,
+    key.connectorId,
+    key.stream,
+    nowIso,
+    Number(needsFullCheck),
+  ]);
 }
 
 /** Call from inside the SAME `withPostgresTransaction` client as the record mutation. */
 export async function markSearchIndexDirtyPostgres(
   client: SqlClient,
   key: SearchIndexScopeKey & { readonly connectorId: string },
-  nowIso: string
+  nowIso: string,
+  needsFullCheck = true
 ): Promise<void> {
   // revision increments ATOMICALLY in this same statement (fresh row: 1;
   // existing row: current + 1) — see mark-dirty.sql's identical SQLite
   // shape and this file's DirtySearchIndexScope doc comment for why this,
   // not marked_at, is the reconcile clear's CAS token.
   await client.query(
-    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked)
-     VALUES ($1, $2, $3, 1, $4, 1, 0)
+    `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
+     VALUES ($1, $2, $3, 1, $4, 1, 0, $5)
      ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
        connector_id = excluded.connector_id,
        dirty = 1,
+       needs_full_check = GREATEST(search_index_dirty.needs_full_check, excluded.needs_full_check),
        marked_at = excluded.marked_at,
        attempts = CASE WHEN search_index_dirty.operator_parked = 0 THEN 0 ELSE search_index_dirty.attempts END,
        next_attempt_at = CASE WHEN search_index_dirty.operator_parked = 0 THEN NULL ELSE search_index_dirty.next_attempt_at END,
        revision = search_index_dirty.revision + 1`,
-    [key.connectorInstanceId, key.connectorId, key.stream, nowIso]
+    [key.connectorInstanceId, key.connectorId, key.stream, nowIso, Number(needsFullCheck)]
   );
 }
 
@@ -108,7 +119,7 @@ export async function clearSearchIndexDirty(
     const query = client ? client.query.bind(client) : postgresQuery;
     const result = await query(
       `UPDATE search_index_dirty
-       SET dirty = 0, reconciled_at = $4, last_error = NULL, attempts = 0, next_attempt_at = NULL
+       SET dirty = 0, needs_full_check = 0, reconciled_at = $4, last_error = NULL, attempts = 0, next_attempt_at = NULL
        WHERE connector_instance_id = $1 AND stream = $2 AND revision = $3
          AND dirty <> 0 AND operator_parked = 0`,
       [key.connectorInstanceId, key.stream, expectedRevision, nowIso]
@@ -294,9 +305,10 @@ export async function listDirtySearchIndexScopes(
       connector_instance_id: string;
       marked_at: string;
       revision: string | number;
+      needs_full_check: number;
       stream: string;
     }>(
-      `SELECT connector_instance_id, connector_id, stream, marked_at, revision
+      `SELECT connector_instance_id, connector_id, stream, marked_at, revision, needs_full_check
        FROM search_index_dirty
        WHERE dirty <> 0
          AND operator_parked = 0
@@ -310,6 +322,7 @@ export async function listDirtySearchIndexScopes(
       connectorId: row.connector_id,
       connectorInstanceId: row.connector_instance_id,
       markedAt: row.marked_at,
+      needsFullCheck: Boolean(row.needs_full_check),
       revision: Number(row.revision),
       stream: row.stream,
     }));
@@ -320,6 +333,7 @@ export async function listDirtySearchIndexScopes(
     connector_instance_id: string;
     marked_at: string;
     revision: number;
+    needs_full_check: number;
     stream: string;
   }>(referenceQueries.searchIndexDirtyListDirty, [new Date().toISOString()])) {
     if (filter.connectorId !== undefined && row.connector_id !== filter.connectorId) {
@@ -329,6 +343,7 @@ export async function listDirtySearchIndexScopes(
       connectorId: row.connector_id,
       connectorInstanceId: row.connector_instance_id,
       markedAt: row.marked_at,
+      needsFullCheck: Boolean(row.needs_full_check),
       revision: Number(row.revision),
       stream: row.stream,
     });
@@ -483,8 +498,8 @@ export async function markStartupSearchIndexFailure({
             assertCurrentStorageGeneration(generation);
             // biome-ignore lint/performance/noAwaitInLoops: One connection's stream batch shares its deletion fence and transaction.
             await client.query(
-              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked)
-             SELECT $1, $2, $3, 1, $4, 1, 0
+              `INSERT INTO search_index_dirty(connector_instance_id, connector_id, stream, dirty, marked_at, revision, operator_parked, needs_full_check)
+             SELECT $1, $2, $3, 1, $4, 1, 0, 1
              WHERE NOT EXISTS (SELECT 1 FROM connector_instances WHERE connector_instance_id = $1 AND connector_id <> $2)
                AND NOT EXISTS (SELECT 1 FROM connector_instance_tombstones WHERE connector_instance_id = $1)
              ON CONFLICT(connector_instance_id, stream) DO UPDATE SET
@@ -492,7 +507,7 @@ export async function markStartupSearchIndexFailure({
                marked_at = CASE WHEN search_index_dirty.dirty <> 0 THEN search_index_dirty.marked_at ELSE excluded.marked_at END,
                attempts = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.attempts ELSE 0 END,
                next_attempt_at = CASE WHEN search_index_dirty.dirty <> 0 OR search_index_dirty.operator_parked <> 0 THEN search_index_dirty.next_attempt_at ELSE NULL END,
-               dirty = 1, revision = search_index_dirty.revision + 1`,
+               dirty = 1, needs_full_check = 1, revision = search_index_dirty.revision + 1`,
               [connectorInstanceId, connectorId, stream, now]
             );
           }

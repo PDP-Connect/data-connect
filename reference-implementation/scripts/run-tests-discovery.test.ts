@@ -89,3 +89,19 @@ test("an authority path attempting to escape the RI tree via .. is rejected fail
     await fixture.cleanup();
   }
 });
+
+// Every co-located test file in the real tree must be reachable by the default runner; a test in a directory the
+// list omits passes locally and runs in no CI job.
+test("standalone discovery reaches every tracked co-located test file outside the unit-test directory", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const repoRoot = join(import.meta.dirname, "..");
+  const tracked = execFileSync("git", ["ls-files", "--", "*.test.ts", "*.test.mjs", "*.test.js"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  })
+    .split("\n")
+    .filter((file) => file && !file.startsWith("vendor/") && !file.startsWith("test/") && !file.includes("node_modules"));
+  const discovered = new Set(await discoverTestFiles(repoRoot, join(repoRoot, "test")));
+  const unreached = tracked.filter((file) => !discovered.has(file));
+  assert.deepEqual(unreached, [], "co-located tests the runner would never run");
+});

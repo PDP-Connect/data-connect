@@ -12,6 +12,10 @@ import { type OperationRecord, ReachabilityOperations } from "../server/reachabi
 import { ReachabilityService, restartCandidates } from "../server/reachability/service.ts";
 
 const seed = fakeRouteScenarios().find((route) => route.handle.kind === "attached" && route.published)!;
+// This watchdog uses the original timer only to turn a broken async handshake
+// into a named failure; successful waits are resolved by their completion signal.
+const watchdogSetTimeout = globalThis.setTimeout.bind(globalThis);
+const watchdogClearTimeout = globalThis.clearTimeout.bind(globalThis);
 
 type Spec = { id: string; kind: Handle["kind"]; ownership: Route["ownership"]; generation?: number };
 type Intent = NonNullable<OperationRecord["intent"]>;
@@ -34,7 +38,7 @@ const intentFor = (ownership: Route["ownership"]): Intent => ({
 async function crashedProcess(
   specs: Spec[],
   closeRoute: (handle: Handle) => Promise<Route>,
-  prepare: (operations: ReachabilityOperations, records: Map<string, string>) => Promise<void> = async () => {}
+  prepare: (operations: ReachabilityOperations, records: Map<string, string>, root: string) => Promise<void> = async () => {}
 ) {
   const root = await mkdtemp(join(tmpdir(), "reachability-restart-"));
   const before = new ReachabilityOperations(root, true);
@@ -48,17 +52,22 @@ async function crashedProcess(
     );
     operationIds.set(spec.generation ? `${spec.id}@${spec.generation}` : spec.id, started.operationId);
   }
-  for (let attempt = 0; attempt < 200 && !(await before.list()).every((r) => r.stage === "settled"); attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  await prepare(before, operationIds);
+  await assertOperationsSettled(before, "initial start effects to settle");
+  await prepare(before, operationIds, root);
   const operations = new ReachabilityOperations(root, true);
   const closes: Handle[] = [];
+  const closeWaiters = new Map<number, () => void>();
   const service = new ReachabilityService(
     {
       closeRoute: async (input: { handle: Handle; mode: string }) => {
         assert.equal(input.mode, "remove");
         closes.push(input.handle);
+        for (const [count, resolve] of closeWaiters) {
+          if (closes.length >= count) {
+            closeWaiters.delete(count);
+            resolve();
+          }
+        }
         return closeRoute(input.handle);
       },
       expose: async () => {
@@ -98,7 +107,97 @@ async function crashedProcess(
     ]);
     return service.precheckApply("rev-1", { consentFactsDigest: "d", kind: "route" });
   };
-  return { closes, inner, operationIds, operations, root, service, turnOn, cleanup: () => rm(root, { force: true, maxRetries: 10, recursive: true, retryDelay: 25 }) };
+  const waitForCloseCount = (count: number): Promise<void> => {
+    if (closes.length >= count) return Promise.resolve();
+    return waitForSignal(
+      `provider close count ${count}`,
+      new Promise((resolve) => closeWaiters.set(count, resolve))
+    );
+  };
+  return {
+    closes,
+    inner,
+    operationIds,
+    operations,
+    root,
+    service,
+    turnOn,
+    waitForCloseCount,
+    cleanup: () => rm(root, { force: true, maxRetries: 10, recursive: true, retryDelay: 0 }),
+  };
+}
+
+async function waitForSignal<T>(label: string, signal: Promise<T>, timeoutMs = 10_000): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      signal,
+      new Promise<never>((_resolve, reject) => {
+        timer = watchdogSetTimeout(
+          () => reject(new Error(`Timed out waiting for ${label} after ${timeoutMs}ms`)),
+          timeoutMs
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) watchdogClearTimeout(timer);
+  }
+}
+
+async function assertOperationsSettled(operations: ReachabilityOperations, label: string): Promise<void> {
+  // start() runs its effect in a microtask. Let an already-resolved test effect
+  // queue its durable settlement before asking the journal for its idle signal.
+  await waitForSignal(`${label}: effect completion turn`, nextEventLoopTurn());
+  await waitForSignal(`${label}: journal settlement`, operations.idle());
+  const records = await operations.list();
+  if (!records.every((record) => record.stage === "settled")) {
+    throw new Error(`${label}: not every operation reached its settled journal state`);
+  }
+}
+
+async function assertAfterSignal(
+  label: string,
+  signal: Promise<unknown>,
+  condition: () => boolean | Promise<boolean>
+): Promise<void> {
+  await waitForSignal(label, signal);
+  assert.ok(await condition(), "condition not reached");
+}
+
+async function waitForOperationsIdle(
+  operations: ReachabilityOperations,
+  label = "reachability operations idle"
+): Promise<void> {
+  // Let a just-resolved effect enqueue its durable settlement before sampling idle().
+  await waitForSignal(`${label}: effect completion turn`, nextEventLoopTurn());
+  await waitForSignal(`${label}: journal settlement`, operations.idle());
+}
+
+const nextEventLoopTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+async function settleAfterAdvance<T>(promise: Promise<T>, advance: () => void | Promise<void>): Promise<T | "hung"> {
+  let settled = false;
+  let value: T | undefined;
+  let failure: unknown;
+  void promise.then(
+    (result) => {
+      value = result;
+      settled = true;
+    },
+    (error) => {
+      failure = error;
+      settled = true;
+    }
+  );
+  await nextEventLoopTurn();
+  await advance();
+  // A deadline can finish with asynchronous journal I/O after its timer fires.
+  // Give that actual work a bounded number of event-loop turns; fake time is
+  // advanced only by `advance`, so this does not add a wall-clock wait.
+  // biome-ignore lint/performance/noAwaitInLoops: bounded event-loop turns drain completion work after fake time advances.
+  for (let turn = 0; turn < 32 && !settled; turn += 1) await nextEventLoopTurn();
+  if (failure !== undefined) throw failure;
+  return settled ? value as T : "hung";
 }
 
 const confirm = (handle: Handle): Promise<Route> =>
@@ -185,19 +284,28 @@ test("a handle the library no longer knows settles as closed and a Turn on is ac
   }
 });
 
-test("a close that never settles ends at the deadline with the same remedy", async () => {
+test("a close that never settles ends at the deadline with the same remedy", async (t) => {
   const f = await crashedProcess([attachedOwned], () => new Promise<Route>(() => {}));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   try {
     const started = Date.now();
-    const outcome = await f.service.reconcileAfterRestart(80, f.operations);
+    const running = f.service.reconcileAfterRestart(80, f.operations);
+    await f.waitForCloseCount(1);
+    const outcome = await settleAfterAdvance(running, async () => {
+      await t.mock.timers.tick(80);
+      await waitForSignal("provider-close setup turn", nextEventLoopTurn());
+      await t.mock.timers.tick(250);
+    });
     assert.ok(Date.now() - started < 1500);
     assert.deepEqual(outcome, { confirmed: [], unconfirmed: ["route-1"] });
+    await waitForOperationsIdle(f.operations);
     const record = await f.operations.read(f.operationIds.get("route-1")!);
     assert.equal(record.stage, "unknown-possibly-live");
     assert.equal(record.stopTombstone, true);
     assert.equal(f.service.state().reconciling, false);
     await assert.rejects(f.turnOn(), { code: "cleanup_debt" });
   } finally {
+    t.mock.timers.reset();
     await f.cleanup();
   }
 });
@@ -214,9 +322,7 @@ test("a route whose cleanup the journal confirmed is not touched", async () => {
       // route-2: the owner turned it off and the stop settled.
       const two: Handle = { id: "route-2", generation: 1, kind: "attached" };
       await operations.start("stop", two, () => confirm(two));
-      for (let attempt = 0; attempt < 200 && !(await operations.list()).every((r) => r.stage === "settled"); attempt++) {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+      await assertOperationsSettled(operations, "prepared stop effects to settle");
     }
   );
   try {
@@ -232,9 +338,7 @@ test("an owner stop that settled without confirming cleanup leaves the route to 
   const f = await crashedProcess([attachedOwned], confirm, async (operations) => {
     const handle: Handle = { id: "route-1", generation: 1, kind: "attached" };
     await operations.start("stop", handle, () => unconfirmed(handle));
-    for (let attempt = 0; attempt < 200 && !(await operations.list()).every((r) => r.stage === "settled"); attempt++) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
+    await assertOperationsSettled(operations, "prepared stop effect to settle");
     const stop = (await operations.list()).find((record) => record.kind === "stop");
     assert.equal(stop?.stage, "settled", "the stop settles so the route keeps its retry action");
     assert.equal(stop?.cleanupConfirmed, false);
@@ -279,9 +383,9 @@ test("a Turn on while the pass is running is refused as operation_in_progress, t
     const running = f.service.reconcileAfterRestart(5000, f.operations);
     assert.equal(f.service.state().reconciling, true);
     await assert.rejects(f.turnOn(), { code: "operation_in_progress" });
-    for (let attempt = 0; attempt < 200 && !f.closes.length; attempt++) await new Promise((resolve) => setTimeout(resolve, 5));
+    await f.waitForCloseCount(1);
     release(await confirm({ id: "route-1", generation: 1, kind: "attached" }));
-    await running;
+    await waitForSignal("restart pass after provider close", running);
     assert.equal(f.service.state().reconciling, false);
     await f.turnOn();
   } finally {
@@ -289,10 +393,6 @@ test("a Turn on while the pass is running is refused as operation_in_progress, t
   }
 });
 
-const until = async (done: () => boolean | Promise<boolean>) => {
-  for (let attempt = 0; attempt < 400 && !(await done()); attempt++) await new Promise((resolve) => setTimeout(resolve, 5));
-  assert.ok(await done(), "condition not reached");
-};
 const route1: Handle = { id: "route-1", generation: 1, kind: "attached" };
 const gone = () => Object.assign(new Error("No such attached route"), { code: "route_not_found" });
 
@@ -351,7 +451,7 @@ test("a prior restart Stop intent without confirmation is retried", async () => 
   }
 });
 
-test("restart debt keeps an owner retry after unconfirmed reconcile", async () => {
+test("restart debt keeps an owner retry after unconfirmed reconcile", async (t) => {
   let calls = 0;
   let bootClose!: () => void;
   const f = await crashedProcess([attachedOwned], (handle) => {
@@ -359,13 +459,26 @@ test("restart debt keeps an owner retry after unconfirmed reconcile", async () =
     if (calls === 1) return new Promise<Route>((resolve) => (bootClose = () => resolve({ ...seed, cleanup: { nextAction: null, state: "unconfirmed" }, handle }))); // the boot close outlasts the deadline
     return calls === 2 ? unconfirmed(handle) : confirm(handle);
   });
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   try {
     const call = await ownerApi(f);
     const id = f.operationIds.get("route-1")!;
-    assert.deepEqual(await f.service.reconcileAfterRestart(60, f.operations), { confirmed: [], unconfirmed: ["route-1"] });
+    const reconcile = f.service.reconcileAfterRestart(60, f.operations);
+    await f.waitForCloseCount(1);
+    await t.mock.timers.tick(60);
+    assert.deepEqual(
+      await waitForSignal("restart pass after fake deadline", reconcile),
+      { confirmed: [], unconfirmed: ["route-1"] }
+    );
     // A retry joins the close still in flight; it starts its own only after that one settled.
     bootClose();
-    await until(() => (f.inner as unknown as { closing: Map<string, unknown> }).closing.size === 0);
+    const closing = (f.inner as unknown as { closing: Map<string, Promise<Route>> }).closing;
+    const inFlightClose = closing.values().next().value;
+    await assertAfterSignal(
+      "boot close to leave the in-flight map",
+      inFlightClose?.catch(() => undefined) ?? Promise.resolve(),
+      () => closing.size === 0
+    );
     const actionable = async () => (await call("GET", "/state")).data.operations.filter((op: { operationId: string }) => op.operationId === id);
     assert.equal((await actionable())[0]?.recovery?.available, true);
     await assert.rejects(f.turnOn(), { code: "cleanup_debt" });
@@ -383,6 +496,7 @@ test("restart debt keeps an owner retry after unconfirmed reconcile", async () =
     await f.turnOn();
     assert.deepEqual(restartCandidates(await f.operations.list()), []);
   } finally {
+    t.mock.timers.reset();
     await f.cleanup();
   }
 });
@@ -408,38 +522,59 @@ test("owner retry settles as closed when the library no longer knows the handle"
   }
 });
 
-test("late not-found wins over a delayed deadline record", async () => {
+test("late not-found wins over a delayed deadline record", async (t) => {
   let closeFails!: (error: Error) => void;
   const f = await crashedProcess([attachedOwned], () => new Promise<Route>((_resolve, reject) => (closeFails = reject)));
   try {
     const id = f.operationIds.get("route-1")!;
     let releaseTimeoutWrite!: () => void;
+    let markTimeoutWriteStarted!: () => void;
+    const timeoutWriteStartedPromise = new Promise<void>((resolve) => (markTimeoutWriteStarted = resolve));
     let timeoutWriteStarted = false;
+    let markAbsentWriteStarted!: () => void;
+    const absentWriteStarted = new Promise<void>((resolve) => (markAbsentWriteStarted = resolve));
     const real = f.operations;
     const journal = {
       list: () => real.list(),
       scan: () => real.scan(),
-      recordAbsent: (operationId: string) => real.recordAbsent(operationId),
+      recordAbsent: (operationId: string) => {
+        markAbsentWriteStarted();
+        return real.recordAbsent(operationId);
+      },
       recordRecovered: (operationId: string, route: Route) => real.recordRecovered(operationId, route),
       requestStop: (operationId: string) => real.requestStop(operationId),
       recordCleanupUnconfirmed: async (operationId: string, handle: Handle) => {
         timeoutWriteStarted = true;
+        markTimeoutWriteStarted();
         await new Promise<void>((resolve) => (releaseTimeoutWrite = resolve));
         return real.recordCleanupUnconfirmed(operationId, handle);
       },
     };
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     let returned: unknown = null;
     const running = f.service.reconcileAfterRestart(40, journal).then((outcome) => (returned = outcome));
-    await until(() => timeoutWriteStarted && f.closes.length === 1);
+    await f.waitForCloseCount(1);
+    await t.mock.timers.tick(40);
+    await waitForSignal("deadline journal callback turn", nextEventLoopTurn());
+    await assertAfterSignal(
+      "deadline cleanup journal write to start",
+      timeoutWriteStartedPromise,
+      () => timeoutWriteStarted && f.closes.length === 1
+    );
     closeFails(gone());
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitForSignal("late close rejection journal turn", nextEventLoopTurn());
     releaseTimeoutWrite();
-    await running;
+    await waitForSignal("late not-found journal write to start", absentWriteStarted);
+    await t.mock.timers.tick(250);
+    await waitForSignal("restart pass after late not-found", running);
     const report = JSON.stringify(returned);
     // The strongest outcome known when the pass returns: the library said the route is gone.
     assert.deepEqual(returned, { confirmed: ["route-1"], unconfirmed: [] });
-    await until(async () => (await real.read(id)).stage === "settled");
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await assertAfterSignal(
+      "real journal settlement after late not-found",
+      real.idle(),
+      async () => (await real.read(id)).stage === "settled"
+    );
     const record = await real.read(id);
     assert.equal(record.stage, "settled");
     assert.equal(record.cleanupConfirmed, true);
@@ -449,6 +584,7 @@ test("late not-found wins over a delayed deadline record", async () => {
     assert.equal(f.service.state().routes.length, 0);
     await f.turnOn();
   } finally {
+    t.mock.timers.reset();
     await f.cleanup();
   }
 });
@@ -490,12 +626,12 @@ test("a late confirmed close settles once and leaves the returned report alone",
     // a fact of this test, not a race against the host's speed.
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const running = f.service.reconcileAfterRestart(40, journal);
-    await started;
+    await waitForSignal("provider close callback to start", started);
     t.mock.timers.tick(40);
-    const outcome = await running;
+    const outcome = await waitForSignal("restart pass after late provider close", running);
     const report = JSON.stringify(outcome);
     release(await confirm(route1));
-    await settled;
+    await waitForSignal("late recovery journal write to finish", settled);
     t.mock.timers.reset();
     assert.equal(JSON.stringify(outcome), report);
     assert.deepEqual(outcome, { confirmed: [], unconfirmed: ["route-1"] });
@@ -534,9 +670,9 @@ test("owner recovery and boot share an in-flight close", async () => {
       return pending;
     };
     const boot = f.service.reconcileAfterRestart(5000, f.operations);
-    await entered;
+    await waitForSignal("boot close to enter shared-close path", entered);
     const owner = call("POST", `/operations/${id}/reconcile`, { acknowledgeDisconnect: true, action: "stop" }, { id });
-    await joined;
+    await waitForSignal("owner to join boot close", joined);
     release(await confirm(route1));
     const [outcome, answer] = await Promise.all([boot, owner]);
     assert.equal(f.closes.length, 1, "one close for the handle");
@@ -551,18 +687,26 @@ test("owner recovery and boot share an in-flight close", async () => {
   }
 });
 
-test("shutdown joins a boot-only close and journals it unconfirmed", async () => {
+test("shutdown joins a boot-only close and journals it unconfirmed", async (t) => {
   const f = await crashedProcess([attachedOwned], () => new Promise<Route>(() => {}));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const id = f.operationIds.get("route-1")!;
     void f.service.reconcileAfterRestart(5000, f.operations);
-    await until(() => f.closes.length === 1);
-    const outcome = await f.service.shutdown(60, f.operations);
+    await assertAfterSignal(
+      "provider close before shutdown deadline",
+      f.waitForCloseCount(1),
+      () => f.closes.length === 1
+    );
+    const shutdown = f.service.shutdown(60, f.operations);
+    await t.mock.timers.tick(60);
+    const outcome = await waitForSignal("shutdown after fake deadline", shutdown);
     assert.deepEqual(outcome, { confirmed: [], unconfirmed: ["route-1"] });
     const record = await f.operations.read(id);
     assert.equal(record.stage, "unknown-possibly-live");
     assert.equal(record.cleanupConfirmed, false);
   } finally {
+    t.mock.timers.reset();
     await f.cleanup();
   }
 });
@@ -573,8 +717,11 @@ test("shutdown during the journal read still journals the pending close", async 
     const id = f.operationIds.get("route-1")!;
     const real = f.operations;
     let releaseScan!: () => void;
+    let markScanStarted!: () => void;
+    const scanStarted = new Promise<void>((resolve) => (markScanStarted = resolve));
     const journal = {
       scan: async () => {
+        markScanStarted();
         await new Promise<void>((resolve) => (releaseScan = resolve));
         return real.scan();
       },
@@ -588,10 +735,11 @@ test("shutdown during the journal read still journals the pending close", async 
       requestStop: real.requestStop.bind(real),
     };
     const boot = f.service.reconcileAfterRestart(2000, journal);
-    void f.service.shutdown(500, real);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitForSignal("journal scan to start", scanStarted);
+    const shutdown = f.service.shutdown(500, real);
     releaseScan();
-    const outcome = await boot;
+    const outcome = await waitForSignal("restart pass after journal scan release", boot);
+    await waitForSignal("shutdown after journal scan release", shutdown);
     assert.deepEqual(outcome.unconfirmed, ["route-1"]);
     assert.equal((await real.read(id)).stage, "unknown-possibly-live");
     assert.deepEqual(f.closes, []);
@@ -616,10 +764,7 @@ test("one unreadable receipt does not discard a valid pending close", async () =
   }
 });
 
-const settleWithin = async <T>(promise: Promise<T>, ms: number): Promise<T | "hung"> =>
-  Promise.race([promise, new Promise<"hung">((resolve) => setTimeout(() => resolve("hung"), ms))]);
-
-test("a retry after the restart deadline joins the in-flight close and never overlaps it", async () => {
+test("a retry after the restart deadline joins the in-flight close and never overlaps it", async (t) => {
   let active = 0;
   let peak = 0;
   const releases: Array<(route: Route) => void> = [];
@@ -633,21 +778,33 @@ test("a retry after the restart deadline joins the in-flight close and never ove
       })
     );
   });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
-    assert.deepEqual(await f.service.reconcileAfterRestart(40, f.operations), { confirmed: [], unconfirmed: ["route-1"] });
+    const pass = f.service.reconcileAfterRestart(40, f.operations);
+    await f.waitForCloseCount(1);
+    await t.mock.timers.tick(40);
+    assert.deepEqual(
+      await waitForSignal("restart pass after fake deadline", pass),
+      { confirmed: [], unconfirmed: ["route-1"] }
+    );
     // The deadline has passed and the provider call is still open: a retry waits on it.
     const retry = f.service.reconcileKnownHandle(route1, true);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitForSignal("retry scheduling turn", nextEventLoopTurn());
     assert.equal(f.closes.length, 1, "no second provider close while the first is open");
     releases[0]!(await unconfirmed(route1));
-    await retry;
+    await waitForSignal("retry to join and finish the original close", retry);
     // Only now may another close start.
     const next = f.service.reconcileKnownHandle(route1, true);
-    await until(() => f.closes.length === 2);
+    await assertAfterSignal(
+      "second provider close after first settled",
+      f.waitForCloseCount(2),
+      () => f.closes.length === 2
+    );
     assert.equal(peak, 1, "provider closes never overlapped");
     releases[1]!(await confirm(route1));
-    await next;
+    await waitForSignal("second provider close to finish", next);
   } finally {
+    t.mock.timers.reset();
     await f.cleanup();
   }
 });
@@ -659,12 +816,12 @@ test("an owner stop of a confirmed route joins a close already in flight for the
     const routes = (f.inner as unknown as { routes: Map<string, Route> }).routes;
     routes.set("route-1", { ...seed, cleanup: { nextAction: null, state: "confirmed" }, handle: route1 });
     const close = f.service.reconcileKnownHandle(route1, true);
-    await until(() => f.closes.length === 1);
+    await assertAfterSignal("provider close before owner stop", f.waitForCloseCount(1), () => f.closes.length === 1);
     const stop = f.service.stop("route-1", 1, true);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await waitForSignal("owner-stop scheduling turn", nextEventLoopTurn());
     assert.equal(f.closes.length, 1, "the confirmed-route stop did not start a second provider close");
     release(await confirm(route1));
-    await Promise.all([close, stop]);
+    await waitForSignal("joined close and owner stop to settle", Promise.all([close, stop]));
   } finally {
     await f.cleanup();
   }
@@ -688,7 +845,7 @@ test("a confirmed or absent outcome stays recorded whatever order independent wr
       try {
         const ops = new ReachabilityOperations(root, true);
         const { operationId } = await ops.start("start", null, async () => seed, intentFor("gozar-owned"));
-        await until(async () => (await ops.read(operationId)).stage === "settled");
+        await assertOperationsSettled(ops, "independent start effect to settle");
         const weak = () => ops.recordCleanupUnconfirmed(operationId, route1);
         const strong = () => ops.recordRecovered(operationId, { ...seed, cleanup: { nextAction: null, state: "confirmed" }, handle: route1 });
         await Promise.all(order === "weak-first" ? [weak(), strong()] : [strong(), weak()]);
@@ -706,8 +863,9 @@ test("a confirmed or absent outcome stays recorded whatever order independent wr
   }
 });
 
-test("slow journal writes do not hold the restart outcome past the deadline, and the debt stays", async () => {
+test("slow journal writes do not hold the restart outcome past the deadline, and the debt stays", async (t) => {
   const f = await crashedProcess([attachedOwned], () => new Promise<Route>(() => {}));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   try {
     const real = f.operations;
     const journal = {
@@ -718,7 +876,13 @@ test("slow journal writes do not hold the restart outcome past the deadline, and
       recordCleanupUnconfirmed: () => new Promise<void>(() => {}),
     };
     const started = Date.now();
-    const outcome = await settleWithin(f.service.reconcileAfterRestart(40, journal), 2000);
+    const running = f.service.reconcileAfterRestart(40, journal);
+    await f.waitForCloseCount(1);
+    const outcome = await settleAfterAdvance(running, async () => {
+      await t.mock.timers.tick(40);
+      await waitForSignal("restart journal settlement turn", nextEventLoopTurn());
+      await t.mock.timers.tick(250);
+    });
     assert.notEqual(outcome, "hung", "the caller outcome is bounded");
     assert.ok(Date.now() - started < 1500);
     assert.deepEqual(outcome, { confirmed: [], unconfirmed: ["route-1"] });
@@ -726,11 +890,12 @@ test("slow journal writes do not hold the restart outcome past the deadline, and
     await assert.rejects(f.turnOn(), { code: "cleanup_debt" });
     assert.deepEqual(restartCandidates(await real.list()).map((c) => c.handle.id), ["route-1"], "the record is still a candidate next boot");
   } finally {
+    t.mock.timers.reset();
     await f.cleanup();
   }
 });
 
-test("a journal scan that fails, or misses the deadline, is reported apart from unreadable records", async () => {
+test("a journal scan that fails, or misses the deadline, is reported apart from unreadable records", async (t) => {
   const f = await crashedProcess([attachedOwned], confirm);
   try {
     assert.equal(f.service.state().journalScan, "ok");
@@ -744,14 +909,17 @@ test("a journal scan that fails, or misses the deadline, is reported apart from 
     await f.cleanup();
   }
   const slow = await crashedProcess([attachedOwned], confirm);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const real = slow.operations;
     const journal = { scan: () => new Promise<never>(() => {}), recordAbsent: real.recordAbsent.bind(real), recordCleanupUnconfirmed: real.recordCleanupUnconfirmed.bind(real), recordRecovered: real.recordRecovered.bind(real), requestStop: real.requestStop.bind(real) };
-    const outcome = await settleWithin(slow.service.reconcileAfterRestart(40, journal), 2000);
+    const running = slow.service.reconcileAfterRestart(40, journal);
+    const outcome = await settleAfterAdvance(running, () => t.mock.timers.tick(40));
     assert.deepEqual(outcome, { confirmed: [], unconfirmed: [] });
     assert.equal(slow.service.state().journalScan, "unavailable");
     assert.equal(slow.service.state().reconciling, false);
   } finally {
+    t.mock.timers.reset();
     await slow.cleanup();
   }
 });
@@ -883,10 +1051,13 @@ test("two generations of one id close concurrently and settle independently when
   );
   try {
     const pass = f.service.reconcileAfterRestart(5000, f.operations);
-    await until(() => f.closes.length === 2);
+    await assertAfterSignal("both generation closes to start", f.waitForCloseCount(2), () => f.closes.length === 2);
     releases.get(2)!(await confirm(gen(2)));
     releases.get(1)!(await unconfirmed(gen(1)));
-    assert.deepEqual(await pass, { confirmed: ["route-1"], unconfirmed: ["route-1"] });
+    assert.deepEqual(
+      await waitForSignal("restart pass after both closes finish", pass),
+      { confirmed: ["route-1"], unconfirmed: ["route-1"] }
+    );
     assert.equal((await f.operations.read(f.operationIds.get("route-1@2")!)).cleanupConfirmed, true);
     assert.equal((await f.operations.read(f.operationIds.get("route-1@1")!)).cleanupConfirmed, false);
     await assert.rejects(f.turnOn(), { code: "cleanup_debt" });
@@ -895,8 +1066,9 @@ test("two generations of one id close concurrently and settle independently when
   }
 });
 
-test("shutdown still answers, unconfirmed, when the journal hangs under a boot-pending close", async () => {
+test("shutdown still answers, unconfirmed, when the journal hangs under a boot-pending close", async (t) => {
   const f = await crashedProcess([attachedOwned], () => new Promise<Route>(() => {}));
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   try {
     const real = f.operations;
     const journal = {
@@ -907,15 +1079,25 @@ test("shutdown still answers, unconfirmed, when the journal hangs under a boot-p
       requestStop: real.requestStop.bind(real),
     };
     void f.service.reconcileAfterRestart(5000, journal);
-    await until(() => f.closes.length === 1);
+    await assertAfterSignal(
+      "provider close before shutdown deadline",
+      f.waitForCloseCount(1),
+      () => f.closes.length === 1
+    );
     const started = Date.now();
-    const outcome = await settleWithin(f.service.shutdown(60, journal), 2000);
+    const shutdown = f.service.shutdown(60, journal);
+    const outcome = await settleAfterAdvance(shutdown, async () => {
+      await t.mock.timers.tick(60);
+      await waitForSignal("bounded deadline settlement turn", nextEventLoopTurn());
+      await t.mock.timers.tick(250);
+    });
     assert.notEqual(outcome, "hung", "shutdown is bounded by its budget, not by the stalled journal");
     assert.ok(Date.now() - started < 1000);
     assert.deepEqual(outcome, { confirmed: [], unconfirmed: ["route-1"] });
     assert.deepEqual(f.closes, [route1]);
     assert.deepEqual(restartCandidates(await real.list()).map((c) => c.handle.id), ["route-1"], "the record is still a candidate next boot");
   } finally {
+    t.mock.timers.reset();
     await f.cleanup();
   }
 });
@@ -939,14 +1121,18 @@ for (const strong of ["recovered", "absent"] as const) {
         // The operation effect only now returns, behind a settlement the journal already holds.
         end(finish === "success" ? { route } : { error: Object.assign(new Error("late"), { route }) });
         const running = (operations as unknown as { running: Set<string> }).running;
-        await until(() => !running.has(operationId));
+        await assertAfterSignal(
+          "completed start effect to leave running set",
+          waitForOperationsIdle(operations),
+          () => !running.has(operationId)
+        );
         const record = await operations.read(operationId);
         assert.equal(record.cleanupConfirmed, true);
         assert.equal(record.stage, "settled");
         assert.equal(record.recovery, null);
         assert.deepEqual(restartCandidates([record]), []);
       } finally {
-        await rm(root, { force: true, maxRetries: 10, recursive: true, retryDelay: 25 });
+        await rm(root, { force: true, maxRetries: 10, recursive: true, retryDelay: 0 });
       }
     });
   }
@@ -961,13 +1147,17 @@ test("a start effect that finishes after an explicit unconfirmed record leaves i
     await operations.recordCleanupUnconfirmed(operationId, route1);
     end({ ...seed, handle: route1 });
     const running = (operations as unknown as { running: Set<string> }).running;
-    await until(() => !running.has(operationId));
+    await assertAfterSignal(
+      "completed start effect to leave running set",
+      waitForOperationsIdle(operations),
+      () => !running.has(operationId)
+    );
     const record = await operations.read(operationId);
     assert.equal(record.cleanupConfirmed, false);
     assert.equal(record.stage, "unknown-possibly-live");
     assert.equal(record.recovery?.available, true);
   } finally {
-    await rm(root, { force: true, maxRetries: 10, recursive: true, retryDelay: 25 });
+    await rm(root, { force: true, maxRetries: 10, recursive: true, retryDelay: 0 });
   }
 });
 
@@ -1011,7 +1201,7 @@ for (const strong of ["recovered", "absent"] as const) {
       assert.equal(record.recovery, null);
       if (strong === "recovered") assert.deepEqual(record.handle, route1);
     } finally {
-      await rm(root, { force: true, maxRetries: 10, recursive: true, retryDelay: 25 });
+      await rm(root, { force: true, maxRetries: 10, recursive: true, retryDelay: 0 });
     }
   });
 }
@@ -1028,8 +1218,9 @@ test("/state distinguishes an empty address history from an unreadable journal",
   }
 });
 
-test("/state answers degraded, never all-clear, when the journal listing fails or never answers", async () => {
+test("/state answers degraded, never all-clear, when the journal listing fails or never answers", async (t) => {
   const f = await crashedProcess([attachedOwned], confirm);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const call = await ownerApi(f, { stateJournalTimeoutMs: 50 });
     const healthy = (await call("GET", "/state")).data;
@@ -1039,12 +1230,12 @@ test("/state answers degraded, never all-clear, when the journal listing fails o
     f.operations.scan = async () => {
       throw new Error("disk");
     };
-    const rejected = await settleWithin(call("GET", "/state"), 2000);
+    const rejected = await call("GET", "/state");
     assert.notEqual(rejected, "hung");
     assert.equal((rejected as { data?: { journalScan: string } }).data?.journalScan, "unavailable", JSON.stringify(rejected));
     assert.equal((rejected as { data: { operationsAvailable: boolean } }).data.operationsAvailable, false);
     f.operations.scan = () => new Promise<never>(() => {});
-    const stalled = await settleWithin(call("GET", "/state"), 2000);
+    const stalled = await settleAfterAdvance(call("GET", "/state"), () => t.mock.timers.tick(50));
     assert.notEqual(stalled, "hung");
     assert.equal((stalled as { data?: { journalScan: string } }).data?.journalScan, "unavailable", JSON.stringify(stalled));
     assert.equal((stalled as { data: { operationsAvailable: boolean } }).data.operationsAvailable, false);
@@ -1058,7 +1249,7 @@ test("/state answers degraded, never all-clear, when the journal listing fails o
       { ...seed, handle: { id: "live-route", generation: 1, kind: "attached" }, operationId: "22222222-2222-2222-2222-222222222222" }
     );
     f.operations.read = () => new Promise<never>(() => {});
-    const degraded = await settleWithin(call("GET", "/state"), 2000);
+    const degraded = await settleAfterAdvance(call("GET", "/state"), () => t.mock.timers.tick(50));
     assert.notEqual(degraded, "hung", "the degraded answer does not wait on the per-route journal read");
     const data = (degraded as { data?: { journalScan: string; operationsAvailable: boolean; routes: Array<{ handle: { id: string }; providerId: string | null; stopRequested?: boolean }> } }).data!;
     assert.equal(data.journalScan, "unavailable");
@@ -1067,6 +1258,7 @@ test("/state answers degraded, never all-clear, when the journal listing fails o
     assert.equal(projected.providerId, null, "attribution stays unknown when the record is not in the bounded list");
     assert.equal("stopRequested" in projected, false, "stop intent stays unknown without the journal list");
   } finally {
+    t.mock.timers.reset();
     await f.cleanup();
   }
 });

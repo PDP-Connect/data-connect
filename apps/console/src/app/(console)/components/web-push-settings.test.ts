@@ -8,10 +8,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { JSDOM } from "jsdom";
 import test from "node:test";
-import { isCurrentBrowserSubscriptionRegistered, unavailableSentence, WebPushSettings } from "./web-push-settings.tsx";
+import { isCurrentBrowserSubscriptionRegistered, WebPushSettings } from "./web-push-settings.tsx";
+import { describeWebPushUnavailable } from "../lib/web-push-availability.ts";
 import type { WebPushSubscriptionSummary } from "../lib/ref-client.ts";
 
-const SERVER_NOTIFICATION_SETUP_PATTERN = /Notifications need to be set up on this server\. Contact the person who runs it\./;
 const HERE = new URL(".", import.meta.url).pathname;
 const APP_ROOT = join(HERE, "..", "..", "..", "..");
 const SERVICE_WORKER_KNOWN_TYPES_PATTERN = /PDPP_KNOWN_PUSH_TYPES\.has\(payload\.type\)/;
@@ -21,15 +21,15 @@ const SERVICE_WORKER_PENDING_TYPE_ALLOWED_PATTERN = /pdpp\.pending_interaction/;
 const SERVICE_WORKER_TEST_TYPE_ALLOWED_PATTERN = /pdpp\.test_notification/;
 const SERVICE_WORKER_SKIP_WAITING_PATTERN = /self\.skipWaiting\(\)/;
 const SERVICE_WORKER_CLIENTS_CLAIM_PATTERN = /self\.clients\.claim\(\)/;
-// The SW allows the overview root plus clean owner-section prefixes at segment
-// boundaries.
+// The SW rejects paths outside the overview root and clean owner-section
+// prefixes at segment boundaries.
 const SERVICE_WORKER_DASHBOARD_URL_ALLOWLIST_PATTERN =
-  /url === "\/"[\s\S]*PDPP_ALLOWED_URL_PREFIXES\.some\(\(prefix\) => url === prefix \|\| url\.startsWith\(`\$\{prefix\}\/`\)\)/;
-const SERVICE_WORKER_ALLOWLIST_HAS_SOURCES = /"\/sources"/;
-const SERVICE_WORKER_ALLOWLIST_HAS_SYNCS = /"\/syncs"/;
+  /path !== "\/"[\s\S]*!PDPP_ALLOWED_URL_PREFIXES\.some\(\(prefix\) => path === prefix \|\| path\.startsWith\(`\$\{prefix\}\/`\)\)/;
+const SERVICE_WORKER_ALLOWLIST_HAS_SOURCES = /"\/data-sources"/;
+const SERVICE_WORKER_ALLOWLIST_HAS_SYNCS = /"\/sync-history"/;
 const SERVICE_WORKER_ALLOWLIST_HAS_NOTIFICATIONS = /"\/notifications"/;
-const SERVICE_WORKER_DASHBOARD_URL_HELPER_USE_PATTERN = /pdppIsAllowedDashboardUrl\(rawUrl\)/;
-const SERVICE_WORKER_DASHBOARD_PREFIX_TRAVERSAL_PATTERN = /rawUrl\.startsWith\("\/"\)/;
+const SERVICE_WORKER_DASHBOARD_URL_HELPER_USE_PATTERN = /pdppAllowedDashboardUrl\(rawUrl\)/;
+const SERVICE_WORKER_DASHBOARD_PREFIX_TRAVERSAL_PATTERN = /path\.startsWith\(prefix\)/;
 const SERVICE_WORKER_UNIQUE_TEST_TAG_PATTERN = /pdpp-test-notification-\$\{suffix\}/;
 const SERVICE_WORKER_TEST_RENOTIFY_PATTERN = /renotify:\s*isTestNotification/;
 const SERVICE_WORKER_MATCH_CLIENTS_PATTERN = /clients\.matchAll/;
@@ -46,7 +46,7 @@ const FIRST_SAVED_ENDPOINT_PATTERN = /subscriptions\[0\]\?\.endpoint/;
 const DIAGNOSTICS_TOGGLE_SHOW_PATTERN = /Show diagnostics/;
 const DIAGNOSTICS_TOGGLE_HIDE_PATTERN = /Hide diagnostics/;
 const DIAGNOSTICS_ARIA_LABEL_PATTERN = /aria-label="Web Push diagnostics"/;
-const DIAGNOSTICS_PWA_INSTALL_PATTERN = /installing the PWA alone does not subscribe/;
+const DIAGNOSTICS_PWA_INSTALL_PATTERN = /Installing the app alone does not set it up/;
 const DIAGNOSTICS_PER_DEVICE_ENABLE_PATTERN = /Each phone, tablet, and browser profile must be enabled separately/;
 const DIAGNOSTICS_SETUP_STEP_DEVICE_PATTERN = /Open the right device/;
 const DIAGNOSTICS_SETUP_STEP_PERMISSION_PATTERN = /Allow notifications/;
@@ -54,8 +54,8 @@ const DIAGNOSTICS_SETUP_STEP_SUBSCRIBE_PATTERN = /Subscribe this device/;
 const DIAGNOSTICS_SETUP_STEP_TEST_PATTERN = /Send a test/;
 const DIAGNOSTICS_INSTALL_DISTINCT_FROM_SUBSCRIBE_PATTERN = /A PWA install is not enough/;
 const DIAGNOSTICS_DEVICE_SUBSCRIBED_PATTERN = /This device is subscribed/;
-const DIAGNOSTICS_SERVER_UNRECOGNIZED_PATTERN = /server does not list it/;
-const DIAGNOSTICS_DEVICE_DISPLAY_CONFIRMATION_PATTERN = /Only the device can confirm whether it displayed/;
+const DIAGNOSTICS_SERVER_UNRECOGNIZED_PATTERN = /server does not know it/;
+const DIAGNOSTICS_DEVICE_DISPLAY_CONFIRMATION_PATTERN = /Only the device can confirm that it showed/;
 // history-pages brief, decision 4: the one enable control reads "Turn on notifications".
 const DIAGNOSTICS_ENABLE_DEVICE_BUTTON_PATTERN = />\s*Turn on notifications\s*</;
 const DIAGNOSTICS_TURN_OFF_BUTTON_PATTERN = />Turn off</;
@@ -69,7 +69,7 @@ const DIAGNOSTICS_TEST_PUSH_PATTERN = /fetch\("\/_ref\/web-push\/test"/;
 const DIAGNOSTICS_TEST_PUSH_METHOD_PATTERN = /method:\s*"POST"/;
 const DIAGNOSTICS_SEND_TEST_BUTTON_PATTERN = />\s*Send test notification\s*</;
 const DIAGNOSTICS_SEND_DISABLED_PATTERN = /disabled=\{busy \|\| !endpoint \|\| Boolean\(unavailable\)\}/;
-const DIAGNOSTICS_NO_SUBSCRIPTIONS_PATTERN = /No active subscriptions for this owner/;
+const DIAGNOSTICS_NO_SUBSCRIPTIONS_PATTERN = /No devices are set up for notifications yet/;
 const WEB_PUSH_RESPONSE_ERROR_HELPER_PATTERN =
   /async function webPushResponseError\(response: Response, fallbackAction: string\)/;
 const WEB_PUSH_RESPONSE_ERROR_MESSAGE_PATTERN = /body\.error\?\.message \|\| body\.message \|\| body\.error\?\.code/;
@@ -113,8 +113,7 @@ test("WebPushSettings renders unsupported, denied-permission, insecure-context, 
     "serviceWorker",
     "PushManager",
     "Notification",
-    'Notification.permission === "denied"',
-    "Server VAPID keys are not configured",
+    'Notification.permission = denied',
     "Mobile browsers may require opening the installed DataConnect app before notifications can arrive",
     "Installing the PWA only adds the app icon",
   ]) {
@@ -122,24 +121,25 @@ test("WebPushSettings renders unsupported, denied-permission, insecure-context, 
   }
 });
 
-test("server-not-ready wording tells the owner what is missing and where to set it", async () => {
-  const src = await readFile(join(HERE, "web-push-settings.tsx"), "utf8");
+test("a server without an encryption key says so, names the fix, and shows the setting only under Details", () => {
   const config = {
     enabled: false,
     object: "web_push_config" as const,
     public_key: null,
-    unavailable_reason: "VAPID public/private keys are not configured",
+    unavailable_cause: "no_encryption_key" as const,
+    unavailable_reason: "No credential encryption key is set, so the server cannot store its web push keys",
   };
   const markup = renderToStaticMarkup(createElement(WebPushSettings, { config, subscriptions: [] }));
   const detailsStart = markup.indexOf("<details");
+  const copy = describeWebPushUnavailable("no_encryption_key");
 
-  // DIRECTION.md, “Few words”: a state is one plain sentence; round 4 item 6 names the server environment as its fix.
-  assert.equal(unavailableSentence(config.unavailable_reason, true), "Notifications need to be set up on this server. Contact the person who runs it.");
   assert.ok(detailsStart >= 0);
-  assert.doesNotMatch(src, /ask its administrator to set them up/);
-  assert.match(markup.slice(detailsStart), /PDPP_WEB_PUSH_VAPID_PUBLIC_KEY/);
-  assert.match(markup.slice(detailsStart), /PDPP_WEB_PUSH_VAPID_PRIVATE_KEY/);
-  assert.match(src, /unavailableSentence\(unavailable, !\(config\.enabled && config\.public_key\)\)/);
+  const summary = markup.slice(0, detailsStart);
+  assert.ok(summary.includes(copy.sentence));
+  assert.ok(summary.includes(copy.action));
+  assert.doesNotMatch(summary, /Turn on notifications|Checking this device|set in its environment/);
+  assert.match(markup.slice(detailsStart), /Server setting: <code>PDPP_CREDENTIAL_ENCRYPTION_KEY/);
+  assert.doesNotMatch(markup, /PDPP_WEB_PUSH_VAPID/);
 });
 
 test("notification server environment is hidden when the server is ready", () => {
@@ -147,10 +147,10 @@ test("notification server environment is hidden when the server is ready", () =>
     config: { enabled: true, object: "web_push_config", public_key: "public-key", unavailable_reason: null },
     subscriptions: [],
   }));
-  assert.doesNotMatch(markup, /Server environment:|PDPP_WEB_PUSH_VAPID_(?:PUBLIC|PRIVATE)_KEY/);
+  assert.doesNotMatch(markup, /Server setting:|PDPP_WEB_PUSH_VAPID_(?:PUBLIC|PRIVATE)_KEY|PDPP_CREDENTIAL_ENCRYPTION_KEY/);
 });
 
-test("dashboard service worker fails closed and click-through targets clean owner URLs", async () => {
+test("source: dashboard service worker fails closed and click-through targets clean owner URLs", async () => {
   const src = await readFile(join(APP_ROOT, "public", "pdpp-dashboard-sw.js"), "utf8");
   assert.match(src, SERVICE_WORKER_KNOWN_TYPES_PATTERN);
   assert.match(src, SERVICE_WORKER_ASSISTANCE_TYPE_ALLOWED_PATTERN);
@@ -234,15 +234,10 @@ test("dashboard Web Push status changes are announced as live status regions", a
   assert.match(src, WEB_PUSH_DETAIL_LIVE_REGION_PATTERN);
 });
 
-test("notification availability uses plain words and explains the next step", async () => {
+test("browser support details are folded under Details", async () => {
   const src = await readFile(join(HERE, "web-push-settings.tsx"), "utf8");
-  assert.match(src, /export function unavailableSentence/);
-  assert.match(src, /This browser can’t receive notifications\. Use Chrome, Edge or Firefox/);
-  assert.match(src, /notifications are blocked in your browser or device settings; allow them there, then return here/i);
-  // Round 4 item 6: the server provides its keys through environment settings.
-  assert.match(src, SERVER_NOTIFICATION_SETUP_PATTERN);
   // DIRECTION.md, Notifications: browser support details are folded under Details.
-  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Notification devices and diagnostics<\/summary>/);
+  assert.match(src, /<summary className="rr-g-text-small min-h-11 cursor-pointer py-3 text-muted-foreground">Your notification devices and details for someone helping you<\/summary>/);
 });
 
 test("notification list states keep visible words plain and show only receiving devices", () => {
@@ -277,9 +272,8 @@ test("notification list states keep visible words plain and show only receiving 
   assert.doesNotMatch(rowsText, BANNED_VISIBLE_WORDS);
 
   // DIRECTION.md, Notifications: unavailable browsers get one plain explanation with a next step.
-  const failedText = unavailableSentence("This browser does not support service workers.");
-  assert.match(failedText, /This browser can’t receive notifications/);
-  assert.doesNotMatch(failedText, BANNED_VISIBLE_WORDS);
+  const failed = describeWebPushUnavailable("no_service_worker");
+  assert.doesNotMatch(`${failed.sentence} ${failed.action}`, BANNED_VISIBLE_WORDS);
 });
 
 test("the server list controls notification state and local cleanup stays in Details", async () => {
@@ -294,7 +288,7 @@ test("the server list controls notification state and local cleanup stays in Det
   assert.equal(isCurrentBrowserSubscriptionRegistered(endpoint, [listed]), true);
   assert.match(src, SERVER_LIST_GATES_ENABLE_PATTERN);
   assert.doesNotMatch(src, OLD_SUBSCRIPTION_CONFLICT_COPY_PATTERN);
-  const deviceStatus = src.slice(src.indexOf("function deviceStatus"), src.indexOf("export function unavailableSentence"));
+  const deviceStatus = src.slice(src.indexOf("function deviceStatus"), src.indexOf("function UnavailableNotice"));
   assert.doesNotMatch(deviceStatus, OUTSIDE_DETAILS_TITLE_SUBSCRIPTION_PATTERN);
   assert.ok(src.indexOf("Remove this browser&apos;s old subscription") > src.indexOf("<details"));
   assert.match(src, OLD_SUBSCRIPTION_REMOVE_ACTION_PATTERN);
@@ -337,7 +331,7 @@ test("dashboard exposes diagnostic checklist covering every web push preconditio
     "Service worker registered",
     "Notification permission granted",
     "Browser push subscription active",
-    "Server-tracked subscriptions for this owner",
+    "Notification devices the server has for you",
     "Last delivery health",
   ]) {
     assert.ok(src.includes(label), `diagnostics missing label: ${label}`);

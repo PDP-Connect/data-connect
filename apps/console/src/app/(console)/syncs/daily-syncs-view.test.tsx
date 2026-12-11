@@ -60,7 +60,7 @@ test("large counts in the fold use separators", () => {
 test("empty history offers adding a data source", async () => {
   const {DailySyncsView}=await import("./daily-syncs-view.tsx");
   const html=renderToStaticMarkup(createElement(DailySyncsView,{rows:[],sources:[],offset:0}));
-  assert.match(html,/Nothing has synced yet/); assert.match(html,/href="\/sources\/add"/);
+  assert.match(html,/Nothing has synced yet/); assert.match(html,/href="\/data-sources\/add"/);
 });
 
 test("history data source filter uses the console popover instead of a native select", async () => {
@@ -70,4 +70,17 @@ test("history data source filter uses the console popover instead of a native se
   assert.doesNotMatch(html, /<select/);
   assert.match(html, /aria-haspopup="dialog"/);
   assert.match(html, /name="connection_id"/);
+});
+
+test("history still shows when running syncs could not be read, with one line saying so", async () => {
+  const {DailySyncsView}=await import("./daily-syncs-view.tsx");
+  const {base, model}=fixture();
+  const html=renderToStaticMarkup(createElement(DailySyncsView,{rows:[base],sources:model.sources,offset:0,nowUnread:true}));
+  assert.match(html,/Couldn’t check for running syncs\./);
+  assert.match(html,/href="\/sync-history"[^>]*>Reload</);
+  assert.doesNotMatch(html,/Couldn’t load sync history/);
+  const empty=renderToStaticMarkup(createElement(DailySyncsView,{rows:[],sources:[],offset:0,nowUnread:true}));
+  assert.doesNotMatch(empty,/Nothing has synced yet/,"an unread running list cannot claim nothing has synced");
+  const read=renderToStaticMarkup(createElement(DailySyncsView,{rows:[base],sources:model.sources,offset:0}));
+  assert.doesNotMatch(read,/Couldn’t check for running syncs/);
 });

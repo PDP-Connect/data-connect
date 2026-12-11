@@ -8,8 +8,43 @@ import { DEFAULT_MODEL_ID } from "./models.ts";
 
 export type { ToolDescriptionMode };
 
+/** How much of the conversation the model holds at once. Longer keeps more but is slower to start answering. */
+export type ConversationMemory = "standard" | "long" | "longest";
+
+export const CONVERSATION_MEMORY_TOKENS: Record<ConversationMemory, number> = {
+	longest: 65_536,
+	long: 32_768,
+	standard: 16_384,
+};
+
+const SMALL_SCREEN_PX = 600;
+
+/**
+ * The memory a device starts with: Standard on a phone-size touch screen and
+ * wherever the device is not known, Long elsewhere. Only facts the browser
+ * states plainly are used, since longer memory has not been measured on phones.
+ */
+export function defaultConversationMemory(device: {
+	mobile?: boolean;
+	screenShortSidePx?: number;
+	touch?: boolean;
+}): ConversationMemory {
+	if (
+		device.mobile !== false ||
+		device.touch === undefined ||
+		device.screenShortSidePx === undefined
+	) {
+		return "standard";
+	}
+	return device.touch && device.screenShortSidePx < SMALL_SCREEN_PX
+		? "standard"
+		: "long";
+}
+
 /** What the person can change per model. `ModelSettings` is what the harness reads; the mode is applied when the tool list is built. */
 export interface EngineSettings extends ModelSettings {
+	/** Left out until the person chooses: the device decides (see defaultConversationMemory). */
+	conversationMemory?: ConversationMemory;
 	maxTokens: number;
 	repeatPenalty: number;
 	temperature: number;
@@ -61,6 +96,13 @@ function sanitize(raw: unknown): Partial<EngineSettings> {
 	>;
 	const out: Partial<EngineSettings> = {};
 	if (typeof r.thinking === "boolean") out.thinking = r.thinking;
+	if (
+		r.conversationMemory === "standard" ||
+		r.conversationMemory === "long" ||
+		r.conversationMemory === "longest"
+	) {
+		out.conversationMemory = r.conversationMemory;
+	}
 	if (r.toolDescriptionMode === "full" || r.toolDescriptionMode === "short") {
 		out.toolDescriptionMode = r.toolDescriptionMode;
 	}

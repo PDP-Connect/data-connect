@@ -66,7 +66,7 @@ export function signInBlocked(entry: ConnectorCatalogEntry, packageNeedsInstall 
 }
 
 export function addSourceHref(connectorKey: string): string {
-  return `/sources/add/${encodeURIComponent(connectorKey)}`;
+  return `/data-sources/add/${encodeURIComponent(connectorKey)}`;
 }
 
 /**
@@ -201,7 +201,7 @@ function compareByGroupThenName(a: AddSourceRow, b: AddSourceRow): number {
 
 /** The page of a data source the person already has (also where "You already have ..." links). */
 export function existingSourceHref(connectorKey: string, connectionId: string): string {
-  return `/sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
+  return `/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
 }
 
 function compareByName(a: { displayName: string }, b: { displayName: string }): number {
@@ -249,7 +249,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const method = setupMethod(entry);
     const action = block
       ? firstAccount && {
-        href: accountCount > 1 ? "/sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
+        href: accountCount > 1 ? "/data-sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
         label: ADD_SOURCE_COPY.viewAccounts,
       }
       : { href: addSourceHref(entry.connectorKey), label: firstAccount ? ADD_SOURCE_COPY.addAnother : (method ?? ADD_SOURCE_COPY.openSetup) };
@@ -275,7 +275,7 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const accountCount = serviceAccounts.size;
     rows.push({
       accountCount,
-      action: { href: accountCount > 1 ? "/sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
+      action: { href: accountCount > 1 ? "/data-sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
       block: null,
       connectorKey,
       displayName: formatConnectorNameForDisplay({ displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey, connectorId: connectorKey }),
@@ -305,7 +305,10 @@ export type AddSourceSearchResult =
 export function searchAddSourceList(model: AddSourceListModel, query: string, developerMode = false): AddSourceSearchResult {
   const needle = query.trim().toLowerCase();
   const rank = (row: AddSourceRow) => row.displayName.toLowerCase() === needle ? 2 : row.displayName.toLowerCase().includes(needle) ? 1 : 0;
-  const matchingRows = (rows: readonly AddSourceRow[]) => rows.filter((row) => row.accountCount > 0 || ((developerMode || row.publicTier !== "development") && (rank(row) > 0 || row.method?.toLowerCase().includes(needle))))
+  const methodMatches = (row: AddSourceRow) => row.group === "file"
+    ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
+    : row.method?.toLowerCase().includes(needle);
+  const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => (row.accountCount > 0 || developerMode || row.publicTier !== "development") && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);
   const blocked = needle || developerMode || rows.length === 0 ? matchingRows(model.blocked) : [];
@@ -315,14 +318,14 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
 
 export const ADD_SOURCE_COPY = {
   accountsUnavailable: "Couldn't check your existing accounts.",
-  backToSources: { href: "/sources", label: "Back to Data sources" },
+  backToSources: { href: "/data-sources", label: "Back to Data sources" },
   addAnother: "Add another account",
   clearSearch: "Clear search",
   empty: "No services are installed on this server yet.",
   heading: "Add a data source",
   lead: "Choose where to copy data from.",
   loadFailed: "Couldn't load the list of services.",
-  catalogUnreachable: "Couldn't reach the DataConnect service list over the internet.",
+  catalogUnreachable: "DataConnect needs the internet to add a data source. Check your connection, then try again.",
   catalogBusy: "DataConnect is already checking the list of services.",
   catalogLoading: "Checking what can be installed…",
   computerSetup: "On your computer",
@@ -330,7 +333,7 @@ export const ADD_SOURCE_COPY = {
   openSetup: "Open setup",
   retry: "Try again",
   searchPlaceholder: "Search for a service",
-  dataSourceUpdates: { href: "/settings/packages", label: "Open data source updates" },
+  dataSourceUpdates: { href: "/settings/data-source-updates", label: "Open data source updates" },
   stale: "Showing the last available list.",
   unavailable: "Unavailable here",
   unavailableNote: "Check why each service is unavailable and follow the setup steps where shown.",
@@ -338,5 +341,5 @@ export const ADD_SOURCE_COPY = {
 } as const;
 
 export function noMatchCopy(query: string): string {
-  return `No services match ‘${query}’.`;
+  return `No services match ‘${query}’. Importing a file? Search for the service the file came from.`;
 }

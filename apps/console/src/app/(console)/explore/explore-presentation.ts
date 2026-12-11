@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { rowPrimary, formatCalendarDate, formatRelative, humanizeFieldLabel } from "@pdpp/display";
+import { formatCalendarDate, formatRelative, humanRecordTitle, humanizeFieldLabel } from "@pdpp/display";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
@@ -12,18 +12,89 @@ export const EXPLORE_LOADING_MESSAGE = "Loading records.";
 export const EXPLORE_EMPTY_MESSAGE = "No records match this view.";
 export const EXPLORE_FAILED_MESSAGE = "Couldn’t load records.";
 
-/** A declared readable title, then the authored singular or human kind. */
-export function exploreRecordTitle({ preview, stream, recordLabel }: Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & { snippet?: string | undefined }): string {
-  const fallback = recordLabel ?? humanizeFieldLabel(stream);
-  const title = rowPrimary(preview ?? null, fallback);
-  if (title !== fallback || !["messages", "threads"].includes(stream)) return title;
-  const line = preview?.body?.split(/\r?\n/).map(value => value.trim()).find(Boolean);
-  return line ? line.slice(0, 120) : fallback;
+const TITLE_FIELD_ORDER = ["title", "subject", "name", "description"] as const;
+const TITLE_MAX_CHARS = 120;
+/** One long token with no space (a tracking token, a URL, a hash) is not something a person reads as a name. */
+const UNBROKEN_TOKEN_MIN_CHARS = 32;
+const OPAQUE_TOKEN_MIN_CHARS = 16;
+const HEX_MIN_CHARS = 8;
+const BASE64_WORD_MIN_CHARS = 12;
+const BASE64_CASE_CHANGES = 3;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+$/;
+const URL_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.)\S+$/i;
+/** The same two shapes anywhere in a longer text: after a bracket, quote, colon, space or the start. */
+const EMBEDDED_EMAIL_RE = /[^\s@]+@[^\s@]+\.[^\s@]+/;
+const EMBEDDED_URL_RE = /(?:[a-z][a-z0-9+.-]*:\/\/|(?<![\p{L}\p{N}])www\.)\S+/iu;
+/** Long ids: only id characters, and a digit or one of + / = _ in them (so a long plain word is not one). */
+const OPAQUE_ID_RE = /^[A-Za-z0-9+/_=-]+$/;
+const ID_MARK_RE = /[0-9+/=_]/;
+const HEX_RE = /^[0-9a-f]+$/i;
+const LETTERS_ONLY_RE = /^\p{L}+$/u;
+const CASE_CHANGE_RE = /\p{Ll}\p{Lu}/gu;
+/** Markup, braces, a statement end, an arrow, a call with no arguments, or a declaration or import up front. */
+const CODE_LIKE_RE = /[{}]|;\s*$|=>|<\/?[a-z][^>]*>|<!|\w\(\)|^\s*(?:const|let|var)\s+[\w$]+\s*=|^\s*function\s*[\w$]*\s*\(|^\s*def\s+\w+\s*\(|^\s*import\s+.+\s+from\s+["']/i;
+/** A single plain word: letters, with a hyphen or apostrophe inside ("Hello", "McDonald", "Zoë", "well-known"). */
+const PLAIN_WORD_RE = /^\p{L}[\p{L}'’-]*$/u;
+
+/** A letters-only token that changes case again and again reads as base64, not as a word ("McDonald" has one change). */
+function looksBase64(text: string): boolean {
+  return text.length >= BASE64_WORD_MIN_CHARS && LETTERS_ONLY_RE.test(text) && (text.match(CASE_CHANGE_RE)?.length ?? 0) >= BASE64_CASE_CHANGES;
 }
 
-/** A record whose title is only its kind's name ("User", "Balances") says nothing about the record. */
-export function isBareKindTitle(entry: Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel">): boolean {
-  return exploreRecordTitle(entry) === (entry.recordLabel ?? humanizeFieldLabel(entry.stream));
+/**
+ * Text a person reads as a name. A declared title is the author's word, so it is screened only for
+ * shapes no one would call a name (placeholders, ids, a whole address or link, hashes); it is shown as
+ * text, so markup in it is harmless. Text the record only happens to carry (`strict`) must also be
+ * words: no code, no address or link anywhere in it (it is refused whole, never trimmed to a
+ * fragment), and a lone token has to be one plain word.
+ */
+function humanTitleText(value: string | undefined, strict = false): string | undefined {
+  const text = humanRecordTitle(value);
+  if (!text || EMAIL_RE.test(text) || URL_RE.test(text)) return undefined;
+  if (strict && (CODE_LIKE_RE.test(text) || EMBEDDED_EMAIL_RE.test(text) || EMBEDDED_URL_RE.test(text))) return undefined;
+  if (!/\s/.test(text)) {
+    if (text.length >= UNBROKEN_TOKEN_MIN_CHARS) return undefined;
+    if (text.length >= OPAQUE_TOKEN_MIN_CHARS && OPAQUE_ID_RE.test(text) && ID_MARK_RE.test(text)) return undefined;
+    if (text.length >= HEX_MIN_CHARS && HEX_RE.test(text) && (/\d/.test(text) || text.length >= OPAQUE_TOKEN_MIN_CHARS)) return undefined;
+    if (looksBase64(text) || (strict && !PLAIN_WORD_RE.test(text))) return undefined;
+  }
+  return text.length > TITLE_MAX_CHARS ? `${text.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…` : text;
+}
+
+/** The first human text the record carries: a title, subject, name or description field, else the body's first line, and no later line. */
+function firstHumanText(preview: ExplorerFeedEntry["preview"]): string | undefined {
+  for (const name of TITLE_FIELD_ORDER) {
+    const field = preview?.fields?.find(candidate => candidate.name.toLowerCase() === name);
+    const text = humanTitleText(field?.value, true);
+    if (text) return text;
+  }
+  return humanTitleText(preview?.body?.split(/\r?\n/, 1)[0], true);
+}
+
+/** "Threads" to "Thread", "Message bodies" to "Message body": the one record, not the kind. */
+function singularKind(label: string): string {
+  if (/ies$/i.test(label)) return `${label.slice(0, -3)}y`;
+  return /[^s]s$/i.test(label) ? label.slice(0, -1) : label;
+}
+
+type TitleInput = Pick<ExplorerFeedEntry, "preview" | "stream" | "recordLabel"> & Partial<Pick<ExplorerFeedEntry, "displayAt" | "connectionDisplayName">> & { snippet?: string | undefined };
+
+/** The record's name, and whether it was built from the record's kind (the last resort). */
+function resolveRecordTitle({ preview, stream, recordLabel, displayAt, connectionDisplayName }: TitleInput): { fromKind: boolean; title: string } {
+  const named = humanTitleText(preview?.title) ?? firstHumanText(preview);
+  if (named) return { fromKind: false, title: named };
+  const from = (displayAt ? exploreRecordCalendarDate(displayAt) : "") || connectionDisplayName?.trim();
+  if (!from) return { fromKind: true, title: "Untitled record" };
+  return { fromKind: true, title: `${recordLabel ?? singularKind(humanizeFieldLabel(stream))} from ${from}` };
+}
+
+/**
+ * A record is never titled by its kind. In order: the declared title; the first human
+ * text it carries (title, subject, name or description, then its declared body); the date
+ * it is from ("Thread from Dec 4, 2026"), else the source ("Thread from Gmail").
+ */
+export function exploreRecordTitle(entry: TitleInput): string {
+  return resolveRecordTitle(entry).title;
 }
 
 export function exploreKindLabel(stream: string): string {
@@ -148,11 +219,11 @@ export function exploreRecordSecond(
   options: { account?: string | undefined; hideKind?: boolean } = {}
 ): string | undefined {
   const kind = entry.recordLabel ?? exploreKindLabel(entry.stream);
-  const named = exploreRecordTitle(entry) !== kind;
   const secondary = entry.preview?.body?.replace(/\s+/g, " ").trim() || (!entry.preview ? entry.snippet?.replace(/\s+/g, " ").trim() : undefined);
-  const own = secondary ?? (named ? undefined : entry.preview?.author?.replace(/\s+/g, " ").trim());
+  const { fromKind, title } = resolveRecordTitle(entry);
+  const own = (secondary && secondary !== title ? secondary : undefined) ?? (fromKind ? entry.preview?.author?.replace(/\s+/g, " ").trim() : undefined);
   const joined = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ") || undefined;
-  if (options.hideKind) return joined([options.account, own]);
-  if (named) return own ? joined([options.account, own]) : joined([kind, options.account]);
-  return joined([options.account, own]);
+  // A title built from the kind already says it; a title from the record's own text leaves the kind for here.
+  if (options.hideKind || fromKind || own) return joined([options.account, own]);
+  return joined([kind, options.account]);
 }

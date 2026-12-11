@@ -344,13 +344,22 @@ function projectRow(row: SubscriptionRow): ProjectedSubscription {
   };
 }
 
+function ownsSubscription(row: SubscriptionRow, actor: BearerActor): boolean {
+  return (
+    Boolean(actor.subjectId) &&
+    row.subject_id === actor.subjectId &&
+    row.client_id === actor.clientId &&
+    row.grant_id === actor.grantId
+  );
+}
+
 async function loadOwnedSubscription(
   deps: ClientEventSubscriptionDependencies,
   actor: BearerActor,
   subscriptionId: string
 ): Promise<SubscriptionRow> {
   const row = await deps.store.getSubscriptionById(subscriptionId);
-  if (!row || row.client_id !== actor.clientId || row.grant_id !== actor.grantId) {
+  if (!(row && ownsSubscription(row, actor))) {
     throw new ClientEventSubscriptionError("not_found", "subscription not found", 404);
   }
   if (row.status === "deleted") {
@@ -372,7 +381,7 @@ export async function executeListSubscriptions(
   deps: ClientEventSubscriptionDependencies
 ): Promise<{ readonly data: readonly ProjectedSubscription[] }> {
   const rows = (await deps.store.listSubscriptionsByClient(actor.clientId)).filter(
-    (row) => row.grant_id === actor.grantId && row.status !== "deleted"
+    (row) => ownsSubscription(row, actor) && row.status !== "deleted"
   );
   return { data: rows.map(projectRow) };
 }

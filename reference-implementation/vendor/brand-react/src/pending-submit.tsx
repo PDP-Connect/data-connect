@@ -55,12 +55,16 @@ export function PendingSubmit({ children, disabled, pendingLabel = "Working…",
       // React and native POST both collect named submitter values before this task.
       deferLock(event);
     };
+    // Browsers also fire pageshow on first load; only a history restore unlocks.
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) reset();
+    };
     form.addEventListener("submit", submit);
     const view = form.ownerDocument.defaultView;
-    view?.addEventListener("pageshow", reset);
+    view?.addEventListener("pageshow", restored);
     return () => {
       form.removeEventListener("submit", submit);
-      view?.removeEventListener("pageshow", reset);
+      view?.removeEventListener("pageshow", restored);
       for (const timer of timers) clearTimeout(timer);
       submitting.delete(form);
     };

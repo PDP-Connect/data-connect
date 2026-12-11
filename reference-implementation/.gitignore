@@ -3,3 +3,7 @@ node_modules/
 .pdpp-data/
 .cache/
 report.*.json
+
+# Connector install and catalog refresh hold a lock file in the data directory
+# (server/connector-install/directory-lock.ts); a run from this directory creates it.
+data/.connector-*.lock*

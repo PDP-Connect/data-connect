@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ConnectorProtocolCapability } from "@pdpp/connector-protocol";
 import {
   CONNECTOR_PROTOCOL_VERSION,
-  type ConnectorProtocolCapability,
   isConnectorProtocolCapabilityArray,
   RUN_COVERAGE_V1_CAPABILITY,
   unsupportedRequiredProtocolCapabilities,
@@ -124,7 +124,7 @@ export const COLLECTOR_RUNTIME_CAPABILITIES: RuntimeCapabilityProfile = {
  * placed, because the matcher would otherwise ignore what the connector asked for.
  */
 const SUPPORTED_BINDING_INTERFACE_VERSION = 1;
-const BINDING_INTERFACE_PATTERN = /^([a-z_]+)@([1-9][0-9]*)$/;
+const BINDING_INTERFACE_PATTERN = /^(?<name>[a-z_]+)@(?<version>[1-9][0-9]*)$/u;
 
 interface BindingRequirement {
   readonly features?: readonly string[];

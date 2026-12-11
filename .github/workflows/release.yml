@@ -14,17 +14,71 @@ on:
     # oracle and review; full CI runs once on the batch PR into main.
     branches-ignore: [testeng/integration]
     # The installer matrix takes 20 to 50 minutes per platform, so a pull
-    # request builds it only when it changes an input of the packaging itself.
-    # Every merge to main still builds all four installers through the
-    # automatic desktop release, and workflow_dispatch builds any branch.
-    # All of scripts/ counts, tests included: build steps reach helpers
-    # through npm scripts and child processes as well as direct imports, and
-    # neither a per-file list nor a test-file exclusion can be checked
-    # against those edges.
-    # scripts/release-workflow.test.ts checks that every file the build job
-    # runs, with its local imports, falls under these paths.
+    # request builds it only when it changes a file the build itself uses. For
+    # scripts/ that is the exact set the build job runs: its commands, the npm
+    # scripts and install hooks they call, the files tsc type-checks, and
+    # whatever those files import or name. Every merge to main still builds all
+    # four installers through the automatic desktop release, and
+    # workflow_dispatch builds any branch.
+    # scripts/release-workflow.test.ts computes that set from this file and the
+    # package and tsconfig files, and fails if a scripts/ entry here is not in
+    # it or a file in it is missing here.
+    # A helper reached in a way that scan cannot see is caught after the merge:
+    # the push trigger below builds the full matrix on integration.
     paths:
       - .github/workflows/release.yml
+      - .github/actions/dependency-download-cache/action.yml
+      - .github/workflows/desktop-release.yml
+      - package.json
+      - package-lock.json
+      - index.html
+      - public/**
+      - tsconfig*.json
+      - vite.config.ts
+      - src/**
+      - src-tauri/**
+      - playwright-runner/**
+      - personal-server/**
+      - pdpp-runtime/**
+      - scripts/check-staged-console-connectors.mjs
+      - scripts/check-startup-asset.mjs
+      - scripts/console-stack-smoke.mjs
+      - scripts/console-stack-smoke.test.mjs
+      - scripts/create-macos-dmg.mjs
+      - scripts/desktop-release.mjs
+      - scripts/ensure-connectors.js
+      - scripts/ensure-console-stack.js
+      - scripts/ensure-pdpp-runtime.js
+      - scripts/ensure-reference-stack.js
+      - scripts/fetch-connectors.js
+      - scripts/finalize-linux-appimage.js
+      - scripts/generate-platform-registry.js
+      - scripts/is-main-module.d.ts
+      - scripts/is-main-module.js
+      - scripts/lockstep-packages.ts
+      - scripts/package-macos-node-helper.mjs
+      - scripts/parent-lifeline.mjs
+      - scripts/resolve-connectors.js
+      - scripts/reference-stack-smoke.test.mjs
+      - scripts/reference-stack-smoke.mjs
+      - scripts/resolve-node-binary.mjs
+      - scripts/stage-generations.js
+      - scripts/stage-pdpp-node.mjs
+      - scripts/sync-skills.js
+      - scripts/verify-bundled-personal-server.mjs
+      - scripts/verify-reference-stack.mjs
+      - scripts/verify-release-ref.mjs
+      # tsc -b in the frontend build type-checks all of these (tsconfig.node.json).
+      - scripts/mutation-falsification/**
+  # The merge candidate: the same four-platform build after a merge into
+  # integration, with all of scripts/ counted, since the pull-request list
+  # above cannot see a helper reached only through a child process. A failure
+  # here lands on integration, before anything reaches main.
+  push:
+    branches: [integration]
+    paths:
+      - .github/workflows/release.yml
+      - .github/actions/dependency-download-cache/action.yml
       - .github/workflows/desktop-release.yml
       - package.json
       - package-lock.json
@@ -56,6 +110,15 @@ on:
 permissions:
   contents: read
 
+# Builds on integration run one at a time and never cancel a running build:
+# GitHub keeps one pending run per group and replaces it with the newer head,
+# so the latest head is built at most once and a busy queue does not starve it.
+# Every other run gets its own group, so it queues behind nothing. A call from
+# the release path is such a run, because the caller's event is not "push".
+concurrency:
+  group: ${{ github.event_name == 'push' && 'installers-integration' || format('installers-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 env:
   CARGO_TERM_COLOR: always
   # onnxruntime-node's install script downloads the CUDA 12 provider binaries
@@ -68,7 +131,7 @@ env:
 jobs:
   build:
     # A dispatch with release_tag only runs clean-install against that release.
-    if: inputs.publish_tag != '' || github.event_name == 'pull_request' || (github.event_name == 'release' && startsWith(github.ref_name, 'v')) || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '')
+    if: inputs.publish_tag != '' || github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'release' && startsWith(github.ref_name, 'v')) || (github.event_name == 'workflow_dispatch' && inputs.release_tag == '')
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +147,8 @@ jobs:
             pkg_target: node22-macos-arm64
             binary_name: playwright-runner
             ps_binary_name: personal-server
+          # onnxruntime-node@1.30.0 ships only a Darwin arm64 binding. Keep
+          # this leg on its current x64 runner until the package provides x64.
           - platform: macos-15-intel
             os_family: macos
             target: x86_64-apple-darwin
@@ -163,11 +228,36 @@ jobs:
           fi
           node scripts/verify-release-ref.mjs --release-tag "$RELEASE_TAG"
 
+      - name: Setup Windows Dev Drive
+        if: matrix.os_family == 'windows'
+        uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 10GB
+          env-mapping: |
+            CARGO_HOME,{{ DEV_DRIVE }}\cargo
+            CARGO_TARGET_DIR,{{ DEV_DRIVE }}\target
+            CARGO_BUILD_BUILD_DIR,{{ DEV_DRIVE }}\t
+            NPM_CONFIG_CACHE,{{ DEV_DRIVE }}\npm-cache
+
+      - name: Link Windows Cargo target to Dev Drive
+        if: matrix.os_family == 'windows'
+        shell: pwsh
+        run: |
+          $targetLink = Join-Path $env:GITHUB_WORKSPACE 'src-tauri\target'
+          if (Test-Path $targetLink) {
+            throw "Cargo target path already exists: $targetLink"
+          }
+          New-Item -ItemType Directory -Force -Path $env:CARGO_TARGET_DIR | Out-Null
+          New-Item -ItemType Junction -Path $targetLink -Target $env:CARGO_TARGET_DIR | Out-Null
+
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.22.1"
-          cache: npm
+          architecture: ${{ matrix.node_arch }}
+
+      - name: Restore dependency download caches
+        uses: ./.github/actions/dependency-download-cache
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
@@ -175,19 +265,13 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
 
-      # Cargo 1.100's per-crate search paths exceed Windows' command-line limit
-      # for sigstore. Keep intermediate paths short without moving the bundles.
-      - name: Shorten Windows Rust build paths
-        if: matrix.os_family == 'windows'
-        shell: pwsh
-        run: '"CARGO_BUILD_BUILD_DIR=C:\t" >> $env:GITHUB_ENV'
-
       - name: Cache Rust dependencies and build output
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri -> target
           key: ${{ matrix.target }}
-          cache-directories: ${{ matrix.os_family == 'windows' && 'C:\t' || '' }}
+          cache-directories: ${{ matrix.os_family == 'windows' && env.CARGO_BUILD_BUILD_DIR || '' }}
+          save-if: ${{ github.event_name == 'push' }}
 
       - name: Stage Node.js runtime sidecar
         shell: bash
@@ -195,15 +279,31 @@ jobs:
 
       - name: Install Linux bundle dependencies
         if: matrix.platform == 'ubuntu-22.04'
+        timeout-minutes: 8
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          # The runner image points APT at azure.archive.ubuntu.com, which has stalled
+          # mid-download here. Use the official Ubuntu archive for this step only; the
+          # suite, the package list and APT's signature checks are unchanged.
+          # The image's lists use "mirror+file:/etc/apt/apt-mirrors.txt", so the mirror
+          # host lives in that file; rewrite it there as well as in any plain lists.
+          for list in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            [ -f "$list" ] || continue
+            sudo sed -i 's|http://azure\.archive\.ubuntu\.com/ubuntu|http://archive.ubuntu.com/ubuntu|g' "$list"
+          done
+          grep -rh '^deb \|^URIs:' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | sort -u || true
+          cat /etc/apt/apt-mirrors.txt 2>/dev/null || true
 
-      - name: Restore connector release archives
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .connector-release-cache
-          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+          packages=(libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf)
+          apt_options=(-o Acquire::Retries=2 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          sudo apt-get "${apt_options[@]}" update
+          # Download and install are timed apart, so a slow mirror and a slow unpack
+          # show up as different numbers in the log.
+          started=$SECONDS
+          sudo apt-get "${apt_options[@]}" install -y --download-only "${packages[@]}"
+          echo "apt download: $((SECONDS - started)) s"
+          started=$SECONDS
+          sudo apt-get install -y --no-download "${packages[@]}"
+          echo "apt install (no download): $((SECONDS - started)) s"
 
       - name: Install frontend dependencies
         run: npm ci
@@ -248,8 +348,37 @@ jobs:
             --profile release
           node scripts/ensure-console-stack.js --profile release
 
+      - name: Smoke staged reference and Console stacks
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_binary="${GITHUB_WORKSPACE}/src-tauri/binaries/pdpp-node-${{ matrix.target }}"
+          if [ "${{ matrix.os_family }}" = "windows" ]; then
+            node_binary="${node_binary}.exe"
+          fi
+          PDPP_NODE_BINARY="$node_binary" node scripts/reference-stack-smoke.mjs --profile release
+          node scripts/console-stack-smoke.mjs --profile release --node-binary "$node_binary"
+
+      - name: Test staged stack smoke helpers
+        run: |
+          node --test scripts/reference-stack-smoke.test.mjs
+          node --test scripts/console-stack-smoke.test.mjs
+
+      - name: Save dependency download caches
+        if: github.event_name == 'push'
+        uses: ./.github/actions/dependency-download-cache
+        with:
+          save: 'true'
+
       - name: Verify staged reference implementation
-        run: node scripts/verify-reference-stack.mjs --profile release
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_binary="src-tauri/binaries/pdpp-node-${{ matrix.target }}"
+          if [ "${{ matrix.os_family }}" = "windows" ]; then
+            node_binary="${node_binary}.exe"
+          fi
+          node scripts/verify-reference-stack.mjs --profile release --node-binary "$node_binary"
 
       - name: Clear cached AppImage staging output
         if: matrix.os_family == 'linux'
@@ -586,7 +715,7 @@ jobs:
           cache-from: |
             type=gha,scope=core
             type=gha,scope=reference
-          cache-to: type=gha,mode=max,scope=core
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope={0}', 'core') || '' }}
           context: .
           file: ./Dockerfile
           build-args: |

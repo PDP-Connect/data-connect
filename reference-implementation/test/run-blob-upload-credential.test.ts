@@ -21,6 +21,7 @@ import { startServer } from "../server/index.ts";
 import { createRunBlobUploadCredentialRegistry } from "../server/run-blob-upload-credentials.ts";
 import { createSqliteConnectorInstanceStore } from "../server/stores/connector-instance-store.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { bundledLaunchAdmission } from "./helpers/bundled-launch-admission.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const NOW = "2026-05-18T12:00:00.000Z";
@@ -301,11 +302,11 @@ async function schedulerCredentialFixture(
   const persisted: import("../server/stores/scheduler-store.ts").SchedulerRunHistoryRecord[] = [];
   const removed: string[] = [];
   const executor = createRunExecutor({
+    admitLaunch: bundledLaunchAdmission,
     admitRunConnection: async ({ connectorId, connectorInstanceId, ownerSubjectId }) => ({
       connectorId, connectorInstanceId: connectorInstanceId!, ownerSubjectId: ownerSubjectId!,
     }),
     getState: async () => null,
-    handleGrantFailureDisable: () => undefined,
     isManagedConnector: () => false,
     markNeedsHuman: () => undefined,
     maxRunWallClockMs: 0,
@@ -320,7 +321,7 @@ async function schedulerCredentialFixture(
     runManagedConnectorViaController: null,
     runtime: {
       announcedBackoffClass: new Map(), announcedBlockedClass: new Map(),
-      exhaustedGrants: new Set(), history, running: true,
+      history, running: true,
     },
     schedulerStore: {
       appendRunHistory: async (record) => { persisted.push(record); },

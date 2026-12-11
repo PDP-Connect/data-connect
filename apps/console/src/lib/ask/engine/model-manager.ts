@@ -10,7 +10,15 @@ import { createEngineModel } from "./engine-model.ts";
 import type { TurnStats } from "./engine-types.ts";
 import type { ModelEntry } from "./models.ts";
 import { customModelEntry, MODELS, modelById } from "./models.ts";
-import type { EngineSettings, SettingsStore } from "./settings.ts";
+import type {
+	ConversationMemory,
+	EngineSettings,
+	SettingsStore,
+} from "./settings.ts";
+import {
+	CONVERSATION_MEMORY_TOKENS,
+	defaultConversationMemory,
+} from "./settings.ts";
 import type { WeightResume } from "./resume-download.ts";
 import { type checkedWeightCredit, weightsDiskNames } from "./storage-names.ts";
 
@@ -49,6 +57,10 @@ export interface EngineModelProvider {
 	download(id: string): Promise<void>;
 	getModel(): AskModelState;
 	getSnapshot(): ManagerSnapshot;
+	/** Tokens the model holds at once for this model: the person's choice, else the device's default. */
+	contextTokens(id: string): number;
+	/** The person's choice, else what suits this device. */
+	conversationMemory(id: string): ConversationMemory;
 	getSettings(id: string): EngineSettings;
 	/** Loads the selected model if it is on this device and not yet loaded. */
 	load(): Promise<void>;
@@ -103,6 +115,27 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 	let discovery: Promise<void> | undefined;
 	let activeDownload: { id: string; promise: Promise<void> } | undefined;
 	let loaded: string | undefined;
+	/** The memory the loaded model was loaded with. */
+	let loadedContext = 0;
+
+	const memoryOf = (entry: ModelEntry): ConversationMemory =>
+		store.get(entry).conversationMemory ??
+		defaultConversationMemory(deviceFacts ?? {});
+	const contextTokensOf = (entry: ModelEntry) =>
+		CONVERSATION_MEMORY_TOKENS[memoryOf(entry)];
+
+	/** Loads the model again with a new memory length. The conversation in the engine is not kept. */
+	function reload(entry: ModelEntry) {
+		if (
+			busy ||
+			loaded !== entry.id ||
+			contextTokensOf(entry) === loadedContext
+		) {
+			return;
+		}
+		setStatus(entry.id, { kind: "on-device", verified: !!entry.sha256 });
+		void load();
+	}
 	let snapshot: ManagerSnapshot | undefined;
 
 	const entries = (): ModelEntry[] => [...MODELS, ...customEntries];
@@ -322,24 +355,34 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 				verified = !!entry.sha256;
 			}
 			setStatus(entry.id, { kind: "loading", progress: 0 });
-			if (loaded && loaded !== entry.id) {
+			if (loaded) {
 				await host.unload();
 				forgetLoaded();
 			}
 			run.signal.throwIfAborted();
-			await host.load(entry.engineModel, {
-				onProgress: (progress) => {
-					if (run.signal.aborted) {
-						return;
-					}
-					statuses.set(entry.id, { kind: "loading", progress });
-					if (progressMoved(`l:${entry.id}`, progress)) emit();
-				},
-				signal: run.signal,
-			});
-			run.signal.throwIfAborted();
-			loaded = entry.id;
-			setStatus(entry.id, { kind: "ready", verified: !!entry.sha256 });
+			while (true) {
+				const contextLength = contextTokensOf(entry);
+				await host.load(entry.engineModel, {
+					contextLength,
+					onProgress: (progress) => {
+						if (run.signal.aborted) return;
+						statuses.set(entry.id, { kind: "loading", progress });
+						if (progressMoved(`l:${entry.id}`, progress)) emit();
+					},
+					signal: run.signal,
+				});
+				run.signal.throwIfAborted();
+				if (contextLength === contextTokensOf(entry)) {
+					loaded = entry.id;
+					loadedContext = contextLength;
+					setStatus(entry.id, { kind: "ready", verified: !!entry.sha256 });
+					if (contextLength === contextTokensOf(entry)) break;
+				}
+				await host.unload();
+				run.signal.throwIfAborted();
+				loaded = undefined;
+				setStatus(entry.id, { kind: "loading", progress: 0 });
+			}
 		} catch (error) {
 			if (error instanceof DOMException && error.name === "NotFoundError") {
 				store.markVerified(entry.id, undefined);
@@ -416,6 +459,16 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 				settings,
 				status: "ready",
 			};
+		},
+		conversationMemory(id) {
+			const entry = entryById(id) ?? MODELS[0];
+			if (!entry) throw new Error("No models are listed.");
+			return memoryOf(entry);
+		},
+		contextTokens(id) {
+			const entry = entryById(id) ?? MODELS[0];
+			if (!entry) throw new Error("No models are listed.");
+			return loaded === entry.id ? loadedContext : contextTokensOf(entry);
 		},
 		getSettings(id) {
 			const entry = entryById(id) ?? MODELS[0];
@@ -496,6 +549,9 @@ export function createModelManager(deps: ManagerDeps): EngineModelProvider {
 			if (!entry) return;
 			store.set(entry, patch);
 			emit();
+			if ("conversationMemory" in patch) {
+				void reload(entry);
+			}
 		},
 		subscribe(listener) {
 			listeners.add(listener);

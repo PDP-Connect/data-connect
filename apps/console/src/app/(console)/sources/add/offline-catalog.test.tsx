@@ -123,5 +123,7 @@ test("the failed list explains when DataConnect cannot reach the service list", 
     existingConnectionIds: {}, lifecycleFor: () => null,
   });
   const html = render(<AddSourceList model={model} query="" />);
-  assert.match(html, /couldn&#x27;t reach the DataConnect service list over the internet.*Try again/i);
+  assert.ok(html.includes("DataConnect needs the internet to add a data source. Check your connection, then try again."));
+  assert.ok(html.includes("Try again"));
+  assert.ok(!html.includes("Couldn&#x27;t reach the DataConnect service list"));
 });

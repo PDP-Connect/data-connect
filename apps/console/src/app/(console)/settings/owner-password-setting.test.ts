@@ -77,4 +77,7 @@ test("environment passwords say where to change them without technical names or 
 test("setup passwords keep the current, new and confirmation form", async () => {
   const html = await render({ source: "app" })
   for (const label of ["Current password", "New password", "Confirm new password", "Change password"]) assert.ok(html.includes(label))
+  const words = html.replace(/\s+/g, " ")
+  assert.match(words, /This browser stays signed in\. Your other devices are signed out\./)
+  assert.doesNotMatch(words, /other sessions are ended/)
 })

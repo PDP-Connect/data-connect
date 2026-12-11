@@ -53,7 +53,7 @@ import type { CredentialStateChange } from "../stores/connector-instance-credent
 import {
   getDefaultConnectorDetailGapStore,
   type createPostgresConnectorDetailGapStore,
-  TERMINAL_REQUEUE_REASON_ALLOWLIST,
+  OWNER_RETRY_REQUEUE_REASONS,
 } from "../stores/connector-detail-gap-store.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 import { assertRemoteControlSupported } from "./_route-contract.ts";
@@ -956,7 +956,7 @@ async function executeRunNow(
   if (audit.retryOlderItems) {
     const store = getDefaultConnectorDetailGapStore() as ReturnType<typeof createPostgresConnectorDetailGapStore>;
     try {
-      for (const reason of TERMINAL_REQUEUE_REASON_ALLOWLIST) {
+      for (const reason of OWNER_RETRY_REQUEUE_REASONS) {
         // biome-ignore lint/performance/noAwaitInLoops: complete each scoped write before starting the next, including on partial failure.
         await store.requeueQuarantinedTerminalGapsForConnectorInstance(
           namespace.connectorId,

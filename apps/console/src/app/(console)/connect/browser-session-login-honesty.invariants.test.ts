@@ -58,5 +58,5 @@ test("a browser run in progress without sign-in evidence only says it is getting
   assert.equal(waiting.note, null);
   const pending = firstSyncOutcome(status, "Northwind", { ...facts, pendingSignIn: "browser" });
   assert.equal(pending.title, "Finish signing in to Northwind");
-  assert.deepEqual(pending.primary, { href: "/syncs/sample-copy/stream", label: "Continue sign-in" });
+  assert.deepEqual(pending.primary, { href: "/sync-history/sample-copy/stream", label: "Continue sign-in" });
 });

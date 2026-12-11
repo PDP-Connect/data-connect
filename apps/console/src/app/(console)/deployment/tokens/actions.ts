@@ -22,11 +22,11 @@ function asString(value: FormDataEntryValue | null): string {
 }
 
 function flowHref(flowId: string): string {
-  return `/deployment/tokens?flow=${encodeURIComponent(flowId)}`;
+  return `/server-checks/access-for-scripts-and-tools?flow=${encodeURIComponent(flowId)}`;
 }
 
 function errorHref(message: string): string {
-  return `/deployment/tokens?error=${encodeURIComponent(message)}`;
+  return `/server-checks/access-for-scripts-and-tools?error=${encodeURIComponent(message)}`;
 }
 
 function errorMessage(err: unknown): string {
@@ -39,7 +39,7 @@ function errorMessage(err: unknown): string {
  * once. The inspector shows the completed steps and the introspection result.
  */
 export async function issueOwnerTokenAction(formData: FormData) {
-  await requireDashboardAccess("/deployment/tokens");
+  await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
   // The form deliberately doesn't expose client_id — per-token DCR registers a
   // fresh public client for every credential. The Name is operator-supplied
   // dashboard metadata; subject is fixed by the operator's session.
@@ -73,16 +73,16 @@ export async function issueOwnerTokenAction(formData: FormData) {
  * new label on the next render. Scope and bearer material are untouched.
  */
 export async function renameOwnerTokenAction(formData: FormData) {
-  await requireDashboardAccess("/deployment/tokens");
+  await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
   const clientId = asString(formData.get("client_id"));
   const clientName = asString(formData.get("client_name"));
   if (!clientId) {
-    redirect("/deployment/tokens?error=client_id+required");
+    redirect("/server-checks/access-for-scripts-and-tools?error=client_id+required");
   }
   if (!clientName) {
     redirect(errorHref("A credential name is required"));
   }
-  let target = "/deployment/tokens?notice=renamed";
+  let target = "/server-checks/access-for-scripts-and-tools?notice=renamed";
   try {
     await updateOwnerClientName(clientId, clientName);
   } catch (err) {
@@ -97,13 +97,13 @@ export async function renameOwnerTokenAction(formData: FormData) {
  * by the per-client token drilldown when `active_token_count > 1`.
  */
 export async function revokeOwnerClientTokenAction(formData: FormData) {
-  await requireDashboardAccess("/deployment/tokens");
+  await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
   const clientId = asString(formData.get("client_id"));
   const tokenIdPublic = asString(formData.get("token_id_public"));
   if (!(clientId && tokenIdPublic)) {
-    redirect("/deployment/tokens?error=token+revoke+requires+client+and+token");
+    redirect("/server-checks/access-for-scripts-and-tools?error=token+revoke+requires+client+and+token");
   }
-  let target = "/deployment/tokens?notice=token_revoked";
+  let target = "/server-checks/access-for-scripts-and-tools?notice=token_revoked";
   try {
     await revokeOwnerClientToken(clientId, tokenIdPublic);
   } catch (err) {
@@ -118,12 +118,12 @@ export async function revokeOwnerClientTokenAction(formData: FormData) {
  * so the only thing to clean up here is the AS state.
  */
 export async function revokeOwnerTokenAction(formData: FormData) {
-  await requireDashboardAccess("/deployment/tokens");
+  await requireDashboardAccess("/server-checks/access-for-scripts-and-tools");
   const clientId = asString(formData.get("client_id"));
   if (!clientId) {
-    redirect("/deployment/tokens?error=client_id+required");
+    redirect("/server-checks/access-for-scripts-and-tools?error=client_id+required");
   }
-  let target = "/deployment/tokens?notice=revoked";
+  let target = "/server-checks/access-for-scripts-and-tools?notice=revoked";
   try {
     const url = `${getAsInternalUrl()}/oauth/register/${encodeURIComponent(clientId)}`;
     const res = await fetch(
@@ -134,10 +134,10 @@ export async function revokeOwnerTokenAction(formData: FormData) {
       })
     );
     if (res.status !== 204 && res.status !== 404) {
-      target = `/deployment/tokens?error=${encodeURIComponent(`revoke failed (${res.status})`)}`;
+      target = `/server-checks/access-for-scripts-and-tools?error=${encodeURIComponent(`revoke failed (${res.status})`)}`;
     }
   } catch (err) {
-    target = `/deployment/tokens?error=${encodeURIComponent(errorMessage(err))}`;
+    target = `/server-checks/access-for-scripts-and-tools?error=${encodeURIComponent(errorMessage(err))}`;
   }
   redirect(target);
 }

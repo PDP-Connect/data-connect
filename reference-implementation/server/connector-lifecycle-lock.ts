@@ -302,6 +302,25 @@ export async function withConnectorLifecycleLock<T>(
   }
 }
 
+/**
+ * Take the lock from a promise that was queued inside a locked operation. Such
+ * a promise outlives the lock but still inherits it in AsyncLocalStorage, so
+ * `withConnectorLifecycleLock` would treat it as a holder and run without
+ * excluding anyone. This call ignores that inherited claim. Never call it from
+ * code that really holds the lock: it would wait for itself.
+ */
+export function withConnectorLifecycleLockAfterRelease<T>(
+  dataDir: string,
+  id: string,
+  operation: () => Promise<T>,
+  options: { readonly signal?: AbortSignal } = {}
+): Promise<T> {
+  const connectorId = currentConnectorInstallId(id);
+  const inherited = new Set(heldLifecycleLocks.getStore() ?? []);
+  inherited.delete(connectorId);
+  return heldLifecycleLocks.run(inherited, () => withConnectorLifecycleLock(dataDir, id, operation, options));
+}
+
 export function connectorLifecycleDataDir(): string {
   return process.env.PDPP_CONNECTOR_PRELOAD_DIR || process.env.PDPP_DATA_DIR || resolve(process.cwd(), "data");
 }

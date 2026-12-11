@@ -13,8 +13,9 @@ Choose an installer from the [latest release](https://github.com/PDP-Connect/dat
 - On Windows (x64), run the `x64-setup.exe` installer.
 - On Linux (x86-64), install the `amd64.deb` on Debian or Ubuntu, or use the `amd64.AppImage`.
 
-The macOS downloads are unsigned. If macOS blocks the app after you move it to
-Applications, run this in Terminal and open the app again.
+If a signed macOS installer is available, choose the DMG ending in `_signed.dmg`.
+If macOS blocks an unsigned app after you move it to Applications, run this in
+Terminal and open the app again.
 
 ```bash
 xattr -cr /Applications/DataConnect.app
@@ -231,7 +232,8 @@ CI workflow checks that `tauri.conf.json` matches the release tag.
 
 The release workflow publishes macOS DMGs, Linux `.deb` and AppImage files,
 and Windows NSIS installers. It attests where the macOS builds came from so a
-downstream signer can verify them.
+downstream signer can verify them. Once signing is configured, a successful
+signing run adds signed and notarized DMGs after publication.
 
 The workflow can also run without uploading artifacts to validate all platform
 build legs.

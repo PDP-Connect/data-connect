@@ -24,7 +24,7 @@ export const worldStateScenes = [
   defineScene({
     id: "packages-batch",
     journey: "data-source-updates",
-    pages: [{ expect: "Update all", name: "packages", path: "/settings/packages" }],
+    pages: [{ expect: "Update all", name: "packages", path: "/settings/data-source-updates" }],
     steps: twoUpdates("0.1.30"),
     title: "Two services have updates and one serves two accounts",
   }),
@@ -32,7 +32,7 @@ export const worldStateScenes = [
     id: "packages-batch-partial",
     journey: "data-source-updates",
     dials: { catalogue: "one-install-fails" },
-    pages: [{ expect: "Updated Steam.", name: "packages", path: "/settings/packages", press: "Update all" }],
+    pages: [{ expect: "Updated Steam.", name: "packages", path: "/settings/data-source-updates", press: "Update all" }],
     steps: twoUpdates("0.1.30-offline"),
     title: "Steam updated and Oura can retry",
   }),
@@ -42,7 +42,7 @@ export const worldStateScenes = [
     pages: [{
       expect: "DataConnect couldn't verify the installed files for Steam.",
       name: "source",
-      path: "/sources/{conn:a}",
+      path: "/data-sources/{conn:a}",
       press: "Sync now for Steam",
     }],
     steps: [
@@ -55,7 +55,7 @@ export const worldStateScenes = [
   defineScene({
     id: "packages-mixed",
     journey: "data-source-updates",
-    pages: [{ expect: "Data source updates", name: "packages", path: "/settings/packages" }],
+    pages: [{ expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" }],
     steps: [
       { catalog: [{ available: "0.1.26", connector: "steam", installed: "0.1.25" }, { available: "0.1.29", connector: "oura", installed: "0.1.29" }, { available: "0.7.7", connector: "github", installed: "0.7.7" }] },
       steam("a", steamRun(2)),
@@ -67,7 +67,7 @@ export const worldStateScenes = [
     dials: { catalogue: "down" },
     id: "packages-catalogue-down",
     journey: "data-source-updates",
-    pages: [{ expect: "DataConnect couldn't reach the update catalog.", name: "packages", path: "/settings/packages" }],
+    pages: [{ expect: "DataConnect couldn't reach the update catalog.", name: "packages", path: "/settings/data-source-updates" }],
     steps: [
       { catalog: [{ available: "0.1.26", connector: "steam", installed: "0.1.25" }] },
       steam("a", steamRun(2)),
@@ -78,7 +78,7 @@ export const worldStateScenes = [
   }),
   defineScene({
     id: "deployment-search-stale",
-    pages: [{ expect: "Search is catching up on new records.", name: "server", path: "/deployment" }],
+    pages: [{ expect: "Search is catching up on new records.", name: "server", path: "/server-checks" }],
     // A GitHub bio leaves a record for the index to catch up on when the model is unavailable.
     steps: [
       { as: "g", connect: "github", first: { messages: [record("user", "u1", { bio: "Bakes bread on weekends and writes about it.", id: "u1", login: "sam-bakes" }), done(1)] } },
@@ -91,14 +91,14 @@ export const worldStateScenes = [
     id: "settings-password-desktop",
     pages: [
       { expect: "No password yet", expectedConsole: [missingBackgroundReachability], name: "settings", path: "/settings" },
-      { expect: "Change or show the password in the DataConnect app", name: "sign-in", path: "/settings/sign-in" },
+      { expect: "Change or show the password in the DataConnect app", name: "sign-in", path: "/settings/password-and-sign-in" },
     ],
     steps: [],
     title: "Settings: the desktop app keeps the password (opened from another device)",
   }),
   defineScene({
     id: "sign-in-apps-none-listed",
-    pages: [{ expect: "No data source needs shared sign-in details right now.", name: "sign-in-apps", path: "/deployment/provider-apps" }],
+    pages: [{ expect: "No data source needs shared sign-in details right now.", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" }],
     steps: [{ catalog: [{ available: "0.1.25", connector: "google_maps_data_portability", installed: "0.1.25" }] }, { as: "m", connect: "google_maps_data_portability", first: "auto" }],
     title: "Sign-in apps: a Google Maps source needs a shared sign-in app, yet the page lists none (F3)",
   }),
@@ -106,9 +106,9 @@ export const worldStateScenes = [
     id: "sign-in-apps-google",
     pages: [
       // F2: the server render still fails when a group exists. The page now shows the Server checks error.
-      { captureFault: "error", expect: "Server checks couldn't be loaded.", name: "sign-in-apps", path: "/deployment/provider-apps" },
+      { captureFault: "error", expect: "Server checks couldn't load.", name: "sign-in-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
       // F4: saved shared sign-in details do not unblock the provider's setup.
-      { expect: "Google Calendar", name: "add-google", path: "/sources/add/google-calendar" },
+      { expect: "Google Calendar", name: "add-google", path: "/data-sources/add/google-calendar" },
     ],
     steps: [
       { catalog: [{ available: "0.1.25", connector: "google_calendar", installed: "0.1.25" }] },

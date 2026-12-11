@@ -118,5 +118,15 @@ export const updateFailureDetails = {
   busy: { note: "Another data source update is already in progress.", retry: true, checks: false },
   verification: { note: "DataConnect couldn't verify the new version.", retry: false, checks: true },
   no_target: { note: `${packagesCopy.updateUnavailable} Reload this page to check again.`, retry: false, checks: false },
+  source_identity: {
+    note: "It was set up in an older way that this update can't replace yet. Nothing changed: your data and syncs are as they were.",
+    retry: false,
+    checks: true,
+  },
+  source_collision: {
+    note: "This update can't safely replace its current setup. Nothing changed: your data and syncs are as they were.",
+    retry: false,
+    checks: true,
+  },
   unknown: { note: "DataConnect couldn't determine what went wrong.", retry: true, checks: true },
 } satisfies Record<ConnectorUpdateFailure, { note: string; retry: boolean; checks: boolean }>;

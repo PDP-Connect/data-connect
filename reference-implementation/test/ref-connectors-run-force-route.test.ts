@@ -810,7 +810,7 @@ test("POST /_ref/connections/:id/run resumes a paused historical_archive row bef
 });
 
 
-test("an explicit older-item retry requeues only recoverable terminal gaps on the requested connection", async () => {
+test("an explicit older-item retry requeues only recoverable terminal gaps on the requested connection, never a set-aside item", async () => {
   initDb(":memory:");
   try {
     const store = createSqliteConnectorDetailGapStore();
@@ -837,7 +837,7 @@ test("an explicit older-item retry requeues only recoverable terminal gaps on th
     assert.equal((await harness.invoke({ params })).statusCode, 202);
     assert.equal((await store.getGapById(parked))?.status, "terminal");
     assert.equal((await harness.invoke({ params, body: { retry_older_items: true } })).statusCode, 202);
-    assert.equal((await store.getGapById(parked))?.status, "pending");
+    assert.equal((await store.getGapById(parked))?.status, "terminal", "a set-aside (quarantined) item made no progress over repeated tries; the owner's retry leaves it");
     assert.equal((await store.getGapById(exhausted))?.status, "pending");
     assert.equal((await store.getGapById(permanent))?.status, "terminal");
     assert.equal((await store.getGapById(other))?.status, "terminal");

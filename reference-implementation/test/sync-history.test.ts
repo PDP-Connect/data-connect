@@ -15,7 +15,7 @@ async function fixture(write: Write) {
     VALUES ('now','other_account','mail','{}','running','2026-11-25T03:00:00.000Z')`,[]);
   for (const [id, status, time, trigger, records] of [
     ["one", "succeeded", "2026-11-24T23:30:00.000Z", "manual", 14],
-    ["two", "failed", "2026-11-25T01:00:00.000Z", null, 2],
+    ["two", "failed", "2026-11-25T01:00:00.000Z", "scheduled", 2],
     ["three", "skipped", "2026-11-25T02:00:00.000Z", null, 0],
     ["four", "surface_failed", "2026-11-25T02:30:00.000Z", null, 0],
     ["five", "cancelled", "2026-11-23T23:00:00.000Z", null, 3],
@@ -40,7 +40,7 @@ async function check(backend: "sqlite" | "postgres") {
     evidence: undefined, missing: undefined,
     day: "2026-11-25", connection_id: "mail_account", connector_id: "mail", ran: 2,
     finished: 1, failed: 1, stopped: 0, interrupted: 0, could_not_start: 2, records: 16,
-    last_at: "2026-11-25T01:00:00.000Z", last_outcome: "failed", manual: 1, cause: "auth_failed",
+    last_at: "2026-11-25T01:00:00.000Z", last_outcome: "failed", last_run_id: "two", last_trigger: "scheduled", manual: 1, cause: "auth_failed",
   });
   assert.deepEqual(east.data[0]?.missing, [{stream:"messages",retryable:true}]);
   assert.equal((east.data[0]?.evidence?.connector_error as {code?:string} | undefined)?.code, "session_expired");
@@ -91,4 +91,56 @@ test("Postgres sync days and paging match the SQLite fixture", { skip: configure
     await fixture(async (sql, values) => { let n = 0; return postgresQuery(sql.replaceAll("?", () => `$${++n}`), values); });
     await check("postgres");
   });
+});
+test("a day's newest stopped or interrupted sync carries its recorded reason, so the day line can word it", async () => {
+  initDb();
+  try {
+    for (const [id, status, time, reason] of [
+      ["stop", "cancelled", "2026-11-25T01:00:00.000Z", "owner_cancelled"],
+      ["cut", "abandoned", "2026-11-25T02:00:00.000Z", "controller_terminated_before_run_finished"],
+    ]) {
+      const connection = id === "stop" ? "stopped_account" : "cut_account";
+      getDb()
+        .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at, terminal_reason) VALUES (?, ?, 'mail', '{}', ?, 0, ?, ?, ?)`)
+        .run(id, connection, status, time, time, reason);
+    }
+    const days = await readSyncHistory({ first: "2026-11-25", last: "2026-11-25", offset: 0 }, "sqlite");
+    if (days.mode !== "days") throw new Error("wrong response");
+    const byConnection = new Map(days.data.map((row) => [row.connection_id, row]));
+    assert.equal(byConnection.get("stopped_account")?.last_outcome, "stopped");
+    assert.equal(byConnection.get("stopped_account")?.cause, "owner_cancelled");
+    assert.equal(byConnection.get("stopped_account")?.evidence?.reason, "owner_cancelled");
+    assert.equal(byConnection.get("cut_account")?.last_outcome, "interrupted");
+    assert.equal(byConnection.get("cut_account")?.cause, "controller_terminated_before_run_finished");
+  } finally { closeDb(); }
+});
+
+test("a legacy row with only raw error text keeps it out of the typed reason, in the day and per-run views", async () => {
+  initDb();
+  try {
+    // No failure_reason or terminal_reason: only free text that happens to name typed codes.
+    for (const [id, connection, text] of [
+      ["legacy_auth", "legacy_a", "upstream said authentication_error"],
+      ["legacy_stop", "legacy_b", "owner_cancelled"],
+    ]) {
+      getDb()
+        .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at, error) VALUES (?, ?, 'mail', '{}', 'failed', 0, '2026-11-25T01:00:00.000Z', '2026-11-25T01:00:00.000Z', ?)`)
+        .run(id, connection, text);
+    }
+    getDb()
+      .prepare(`INSERT INTO run_history(run_id, connector_instance_id, connector_id, source_json, status, records_emitted, started_at, completed_at, failure_reason, error) VALUES ('structured', 'structured_a', 'mail', '{}', 'failed', 0, '2026-11-25T01:00:00.000Z', '2026-11-25T01:00:00.000Z', 'authentication_error', 'text')`)
+      .run();
+    const days = await readSyncHistory({ first: "2026-11-25", last: "2026-11-25", offset: 0 }, "sqlite");
+    if (days.mode !== "days") throw new Error("wrong response");
+    const day = new Map(days.data.map((row) => [row.connection_id, row]));
+    assert.equal(day.get("legacy_a")?.evidence?.reason ?? null, null, "raw text is not a typed reason");
+    assert.equal(day.get("legacy_a")?.evidence?.error, "upstream said authentication_error", "the text is kept as text");
+    assert.equal(day.get("legacy_b")?.evidence?.reason ?? null, null);
+    assert.equal(day.get("structured_a")?.evidence?.reason, "authentication_error", "a structured reason stays typed");
+    for (const [run, reason] of [["legacy_auth", null], ["legacy_stop", null], ["structured", "authentication_error"]] as const) {
+      const one = await readSyncHistory({ first: "2026-11-25", last: "2026-11-25", offset: 0, run_id: run, connection_id: run === "legacy_auth" ? "legacy_a" : run === "legacy_stop" ? "legacy_b" : "structured_a" }, "sqlite");
+      if (one.mode !== "syncs") throw new Error("wrong response");
+      assert.equal(one.data[0]?.evidence?.reason ?? null, reason, run);
+    }
+  } finally { closeDb(); }
 });

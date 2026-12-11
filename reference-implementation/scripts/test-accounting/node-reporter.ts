@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { accountingEventLine, MAX_STARTED_TEST_NAME_LENGTH, PROGRESS_EVENT_LINE } from "./receipt.ts";
+import { STARTUP_PROFILE_PHASE, STARTUP_TEST_PROFILE_NAMES } from "../../server/startup-profile.ts";
 
 interface ReporterEventData {
   details?: { error?: ReporterError; name?: string; skip?: boolean | string; todo?: boolean | string; type?: string };
@@ -22,6 +23,15 @@ interface ReporterEvent {
 }
 
 const MAX_FAILURE_FIELD_LENGTH = 2000;
+const STARTUP_TIMING_LINE_PATTERN =
+  /^(PDPP_TEST_SERVER_BOOT|PDPP_TEST_STARTUP_PHASES|PDPP_TEST_ROUTE_REGISTRATION) (\{.*\})$/;
+const MAX_STARTUP_TIMING_LINE_LENGTH = 4096;
+const MAX_STARTUP_TIMING_MS = 24 * 60 * 60 * 1000;
+const MAX_STARTUP_FILE_LENGTH = 512;
+const MAX_STARTUP_ROUTE_COUNT = 100_000;
+const TEST_RUN_ID_PATTERN = /^[a-f0-9]{16}$/;
+const STARTUP_PROFILES = new Set<string>(STARTUP_TEST_PROFILE_NAMES);
+const STARTUP_PHASE_NAMES = Object.values(STARTUP_PROFILE_PHASE);
 // At most one progress event per this many milliseconds of test output.
 const PROGRESS_INTERVAL_MS = 1000;
 const MAX_FAILURE_DIAGNOSTIC_LENGTH = 4000;
@@ -35,6 +45,7 @@ const MAX_DIAGNOSTIC_BUFFER_LENGTH = 16_000;
 // gets truncated-then-redacted (a credential could sit past the truncation
 // point and leak); it is replaced wholesale by a safe overflow marker.
 const MAX_RAW_SCAN_LENGTH = 20_000;
+const MAX_TIMING_OUTPUT_BUFFER_LENGTH = 4096;
 const OVERSIZED_INPUT_MARKER = "[REDACTED oversized diagnostic input]";
 // Fixed linear multiple of (bounded) input length used to size each field's
 // scan budget. The scanner's own character-inspection accounting (see
@@ -605,6 +616,107 @@ function failureDetails(error: ReporterError | undefined, diagnosticTail: string
   return Object.keys(present).length > 0 ? present : undefined;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function isStartupDuration(value: unknown): value is number {
+  return isFiniteNumber(value) && value >= 0 && value <= MAX_STARTUP_TIMING_MS;
+}
+
+function hasControlCharacters(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function isStartupFile(value: unknown): value is string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > MAX_STARTUP_FILE_LENGTH ||
+    hasControlCharacters(value) ||
+    value.startsWith("/") ||
+    value.startsWith("\\") ||
+    /^[A-Za-z]:[\\/]/.test(value)
+  ) {
+    return false;
+  }
+  const segments = value.split(/[\\/]/);
+  return (
+    segments.every((segment) => segment.length > 0 && segment !== "." && segment !== "..")
+  );
+}
+
+function isStartupPort(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= 65_535;
+}
+
+/** Only structured startup samples may cross the passing-test output boundary. */
+function isStartupTimingLine(line: string): boolean {
+  if (line.length > MAX_STARTUP_TIMING_LINE_LENGTH) return false;
+  const match = STARTUP_TIMING_LINE_PATTERN.exec(line);
+  if (!match) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(match[2] ?? "");
+  } catch {
+    return false;
+  }
+  if (!isRecord(parsed)) return false;
+  if (match[1] === "PDPP_TEST_SERVER_BOOT") {
+    return (
+      hasExactKeys(parsed, ["file", "ms", "bootstrapSkipped", "runId"]) &&
+      isStartupFile(parsed.file) &&
+      typeof parsed.runId === "string" && TEST_RUN_ID_PATTERN.test(parsed.runId) &&
+      typeof parsed.bootstrapSkipped === "boolean" &&
+      isStartupDuration(parsed.ms)
+    );
+  }
+  if (match[1] === "PDPP_TEST_ROUTE_REGISTRATION") {
+    return (
+      hasExactKeys(parsed, ["app", "fastifyRouteMs", "registrationMs", "routeCount", "setupMs"]) &&
+      (parsed.app === "as" || parsed.app === "rs") &&
+      isStartupDuration(parsed.fastifyRouteMs) &&
+      isStartupDuration(parsed.registrationMs) &&
+      Number.isSafeInteger(parsed.routeCount) &&
+      (parsed.routeCount as number) >= 0 &&
+      (parsed.routeCount as number) <= MAX_STARTUP_ROUTE_COUNT &&
+      isStartupDuration(parsed.setupMs)
+    );
+  }
+  if (!hasExactKeys(parsed, ["file", "phases", "ports", "profile", "totalMs"])) return false;
+  if (
+    !(parsed.file === null || isStartupFile(parsed.file)) ||
+    typeof parsed.profile !== "string" ||
+    !STARTUP_PROFILES.has(parsed.profile)
+  ) return false;
+  if (!isStartupDuration(parsed.totalMs) || !isRecord(parsed.ports) || !hasExactKeys(parsed.ports, ["as", "rs"])) {
+    return false;
+  }
+  if (
+    !isStartupPort(parsed.ports.as) ||
+    !isStartupPort(parsed.ports.rs) ||
+    !isRecord(parsed.phases) ||
+    !hasExactKeys(parsed.phases, STARTUP_PHASE_NAMES)
+  ) {
+    return false;
+  }
+  return Object.values(parsed.phases).every(isStartupDuration);
+}
+
 // Node's reporter stream is the runner's structured API. Terminal events are
 // accounting evidence; all lifecycle events are presentation noise. A failure
 // retains bounded, redacted runner diagnostics so a failing CI job explains
@@ -613,17 +725,45 @@ function failureDetails(error: ReporterError | undefined, diagnosticTail: string
 export default async function* accountingReporter(source: AsyncIterable<ReporterEvent>): AsyncGenerator<string> {
   const diagnostic = new DiagnosticBuffer();
   let lastProgressAt = Number.NEGATIVE_INFINITY;
+  let timingOutputBuffer = "";
   for await (const event of source) {
     const data = event.data ?? {};
     const details = data.details ?? {};
     if (event.type === "test:stdout" || event.type === "test:stderr" || event.type === "test:diagnostic") {
-      // The test's output is never emitted, but it proves the file is alive:
+      // Arbitrary test output stays hidden but proves the file is alive:
       // without a sign of it, the runner's idle watchdog would kill a healthy
-      // test that only logs. The sign carries no content.
+      // test that only logs. Only schema-checked timing records cross
+      // this boundary below.
       const now = Date.now();
       if (now - lastProgressAt >= PROGRESS_INTERVAL_MS) {
         lastProgressAt = now;
         yield `${PROGRESS_EVENT_LINE}\n`;
+      }
+      if (
+        event.type === "test:stdout" &&
+        process.env.PDPP_TEST_TIMING === "1" &&
+        typeof data.message === "string"
+      ) {
+        timingOutputBuffer += data.message;
+        if (timingOutputBuffer.length > MAX_TIMING_OUTPUT_BUFFER_LENGTH) {
+          timingOutputBuffer = timingOutputBuffer.slice(-MAX_TIMING_OUTPUT_BUFFER_LENGTH);
+        }
+        const lines = timingOutputBuffer.split(/\r?\n/);
+        timingOutputBuffer = lines.pop() ?? "";
+        for (const line of lines) {
+          if (isTestTimingLine(line)) {
+            yield `${line}\n`;
+            continue;
+          }
+          if (!isStartupTimingLine(line)) continue;
+          if (
+            (line.startsWith("PDPP_TEST_STARTUP_PHASES ") || line.startsWith("PDPP_TEST_ROUTE_REGISTRATION ")) &&
+            process.env.PDPP_TEST_STARTUP_PHASES !== "1"
+          ) {
+            continue;
+          }
+          yield `${line}\n`;
+        }
       }
     }
     if (event.type === "test:stderr" || event.type === "test:diagnostic") {
@@ -658,5 +798,22 @@ export default async function* accountingReporter(source: AsyncIterable<Reporter
     };
     yield `${accountingEventLine({ type: event.type, details: eventDetails })}\n`;
     diagnostic.take();
+  }
+}
+
+function isTestTimingLine(line: string): boolean {
+  const match = /^PDPP_TEST_(?:TEMP_DB|DB_DROP) (\{.*\})$/.exec(line);
+  if (!match) return false;
+  try {
+    const payload = JSON.parse(match[1] as string) as { file?: unknown; ms?: unknown; runId?: unknown };
+    return (
+      typeof payload.file === "string" &&
+      typeof payload.runId === "string" &&
+      typeof payload.ms === "number" &&
+      Number.isFinite(payload.ms) &&
+      payload.ms >= 0
+    );
+  } catch {
+    return false;
   }
 }

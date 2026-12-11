@@ -20,7 +20,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 
 import { validateResponse } from "@pdpp/reference-contract";
 
@@ -731,10 +732,10 @@ function gate(): { readonly open: () => void; readonly wait: Promise<void> } {
 }
 
 /** Register one test per backend. The Postgres one skips without a dedicated test database. */
-function laneTest(name: string, body: (lane: Lane) => Promise<void>): void {
+function laneTest(name: string, body: (lane: Lane, context: TestContext) => Promise<void>): void {
   for (const backend of BACKENDS) {
-    test(testName(backend, name), { skip: backend === "postgres" ? POSTGRES_SKIP : false }, () =>
-      withLane(backend, body)
+    test(testName(backend, name), { skip: backend === "postgres" ? POSTGRES_SKIP : false }, (context) =>
+      withLane(backend, (lane) => body(lane, context))
     );
   }
 }
@@ -1652,12 +1653,13 @@ laneTest(
   }
 );
 
-laneTest("run order: each stream's evidence_as_of dates the proof, not a late older run's terminal", async (lane) => {
+laneTest("run order: each stream's evidence_as_of dates the proof, not a late older run's terminal", async (lane, t) => {
   await issueRun(lane, "run-old");
   await issueRun(lane, "run-new");
   await commitIssuedProof(lane, "run-new");
   // The old terminal must postdate the proof by more than the clock's resolution.
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.tick(20);
   await commitIssuedProof(lane, "run-old");
   await reconcileDirtyConnectorSummaryEvidence(null);
   const summary = (await listConnectorSummaries()).find(
@@ -2606,6 +2608,7 @@ laneTest("contract: terminal commit, replay, unregistered run and legacy receipt
 
 // Bounded by the test timeout: a hang fails the test, and PostgreSQL reports a
 // deadlock between the two transactions as an error (40P01) to one of them.
+// Exception: this real PostgreSQL serialization check keeps a deadlock guard; it reads pg_locks during the wait.
 test("a record transaction and a terminal commit for one connection serialize without deadlock [real PostgreSQL]", {
   skip: POSTGRES_SKIP,
   timeout: 30_000,
@@ -2641,9 +2644,7 @@ test("a record transaction and a terminal commit for one connection serialize wi
           "SELECT COUNT(*)::integer AS n FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
         );
         waiting = Number(row?.n ?? 0);
-        if (waiting === 0) {
-          await new Promise((resolve) => setTimeout(resolve, 50));
-        }
+        if (waiting === 0) await yieldImmediate();
       }
       assert.ok(waiting > 0, "the terminal commit blocks on the lock the record transaction holds");
       release.open();

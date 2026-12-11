@@ -189,9 +189,9 @@ export function isDeploymentIndexing(report: DeploymentDiagnostics): boolean {
 
 const WARNING_TITLES: Record<DeploymentDiagnostics["warnings"][number]["code"], string> = {
   backend_unavailable: "Embedding backend unavailable",
-  browser_connectors_need_collector: "Browser-backed connectors need a local collector",
+  browser_connectors_need_collector: "Some sources need DataConnect on a computer you use",
   building_index: "Semantic index is rebuilding",
-  collector_protocol_outdated: "Local collector protocol is outdated",
+  collector_protocol_outdated: "DataConnect on your computer is out of date",
   download_disabled: "Model download disabled",
   lexical_building_index: "Lexical index is rebuilding",
   low_disk_headroom: "Disk headroom is low",
@@ -243,18 +243,18 @@ function RuntimeCapabilitiesSection({ capabilities }: { capabilities: Deployment
   const connectorVersions = pairing ? Object.entries(pairing.connector_versions) : [];
   return (
     <Section
-      description="Bindings the provider/control-plane runtime advertises. Connectors requiring a binding the runtime does not advertise must run in a paired local collector runtime."
+      description="Abilities this server can run itself. A source that needs an ability the server does not have must run on a computer you connect."
       title="Runtime capabilities"
     >
       <dl className="grid grid-cols-1 gap-x-6 gap-y-2 sm:grid-cols-2">
         <Field label="In container" value={yesNo(capabilities.in_container)} />
-        <Field label="Collector paired" value={yesNo(capabilities.collector_paired)} />
+        <Field label="A computer is connected" value={yesNo(capabilities.collector_paired)} />
         <Field label="Network binding" value={yesNo(capabilities.bindings.network)} />
         <Field label="Filesystem binding" value={yesNo(capabilities.bindings.filesystem)} />
         <Field label="Browser binding" value={yesNo(capabilities.bindings.browser)} />
         <Field label="Local-device binding" value={yesNo(capabilities.bindings.local_device)} />
-        <Field label="Accepted collector protocol versions" value={acceptedLabel} />
-        <Field label="Paired collector protocol version" value={observedProtocolLabel} />
+        <Field label="Protocol versions the server accepts from a computer" value={acceptedLabel} />
+        <Field label="Protocol version of the connected computer" value={observedProtocolLabel} />
         <Field label="Paired runner version" value={pairing?.runner_version ?? "—"} />
         <Field
           label="Bundled connector versions"
@@ -354,8 +354,8 @@ function IndexingWithoutProgress() {
     <div className="mb-4 rounded border border-amber-400/50 bg-amber-50/70 px-3 py-3 text-sm dark:bg-amber-950/30">
       <div className="font-medium">Backfill progress unavailable</div>
       <p className="mt-1 text-muted-foreground text-xs">
-        The semantic index is marked as building, but the active worker has not published a progress snapshot yet. This
-        page refreshes automatically while indexing is active.
+        The search index is being built, but no progress has been reported yet. This page refreshes on its own while the
+        index is built.
       </p>
     </div>
   );
@@ -844,7 +844,7 @@ function TopList({ title, rows }: { title: string; rows: ReturnType<typeof build
 function EnvironmentSection({ environment }: { environment: DeploymentDiagnostics["environment"] }) {
   return (
     <Section
-      description="Relevant environment variables shaping reference behavior. Secrets are redacted by the server and never reach this page."
+      description="Settings from this server's environment that change how it works. The server hides secrets. They never reach this page."
       title="Environment"
     >
       {/* The table scrolls inside its own box on a phone; the page never scrolls sideways. */}

@@ -45,6 +45,7 @@ import {
   getDefaultConnectorInstanceConfigStore,
 } from "../server/stores/connector-instance-config-store.ts";
 import { type ActiveRunRecord, createSqliteSchedulerStore, type SchedulerStore } from "../server/stores/scheduler-store.ts";
+import { seedEnabledSchedule } from "./helpers/seed-enabled-schedule.ts";
 
 const REGEXP_1 = /run_id=run_launch_crash/;
 const REGEXP_2 = /executable missing/;
@@ -142,10 +143,12 @@ function freshDb(t: TestContext) {
   });
 }
 
-function scheduleConfigLaunches(t: TestContext) {
+async function scheduleConfigLaunches(t: TestContext) {
   freshDb(t);
   const connectorInstanceId = "cin_config_launch";
   const schedulerStore = createSqliteSchedulerStore();
+  // An automatic launch is admitted only while its schedule is enabled in the store.
+  await seedEnabledSchedule(schedulerStore, CONNECTOR_ID, connectorInstanceId);
   const records: RunRecord[] = [];
   const launches: { at: number; runId: string }[] = [];
   const manifest = {
@@ -215,7 +218,7 @@ async function waitForScheduledConfig(check: () => boolean) {
 }
 
 test("an unreadable config store records a typed terminal and retries with scheduler backoff", async (t) => {
-  const { connectorInstanceId, launches, records, scheduler, schedulerStore } = scheduleConfigLaunches(t);
+  const { connectorInstanceId, launches, records, scheduler, schedulerStore } = await scheduleConfigLaunches(t);
   t.mock.method(getDefaultConnectorInstanceConfigStore(), "getActiveRevision", () =>
     Promise.reject(new Error("fixture storage unavailable"))
   );
@@ -238,7 +241,7 @@ test("an unreadable config store records a typed terminal and retries with sched
 });
 
 test("automatic runs skip an invalid revision once and resume when the active revision changes", async (t) => {
-  const { connectorInstanceId, launches, records, scheduler, schedulerStore } = scheduleConfigLaunches(t);
+  const { connectorInstanceId, launches, records, scheduler, schedulerStore } = await scheduleConfigLaunches(t);
   let active = { config: [], revision: 1 } as unknown as ConfigRevision;
   let reads = 0;
   t.mock.method(getDefaultConnectorInstanceConfigStore(), "getActiveRevision", () => {

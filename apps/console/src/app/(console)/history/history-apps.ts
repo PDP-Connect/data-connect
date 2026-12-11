@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import {CONSOLE_OWNER_CLIENT_ID} from "pdpp-reference-implementation/reference-local-defaults";
 import type { AppReadDay } from "../lib/ref-client.ts";
-import { groupGrantAccessByApp, type AppAccess } from "../grants/app-access.ts";
-import { buildAppPractice } from "../grants/app-practice.ts";
+import { groupGrantAccessByApp, type AppAccess } from "../apps/app-access.ts";
+import { buildAppPractice } from "../apps/app-practice.ts";
 import { APP_PRACTICE_SOURCES } from "../lib/app-practice-sources.ts";
 import { appPractice } from "./practice.ts";
 export function practiceHistoryApps(state: string): AppAccess[] {

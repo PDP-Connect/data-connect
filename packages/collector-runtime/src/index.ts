@@ -71,6 +71,7 @@ export {
   transformRecordsToCollectorEnvelopes,
 } from "./collector-runner.ts";
 export {
+  BlobCaptureError,
   type BlobUploadPayload,
   type CaptureBlobArtifactInput,
   type CaptureBlobArtifactResult,

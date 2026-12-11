@@ -265,9 +265,12 @@ export async function runSeed(argv: string[]): Promise<void> {
   await connectSeedStorageBackend();
 
   const runtimeModule = (await import(pathToFileURL(join(REF_ROOT, "runtime", "index.ts")).href)) as {
-    runConnector: RunConnectorFn;
+    launchBundledFixture: <T>(launch: () => T) => Promise<T>;
+    runConnector: (args: Parameters<RunConnectorFn>[0] & { withLaunchAuthority: unknown }) => Promise<RunConnectorResult>;
   };
-  const { runConnector } = runtimeModule;
+  // The seed fixtures ship in this repository and have no install record to go stale.
+  const runConnector: RunConnectorFn = (args) =>
+    runtimeModule.runConnector({ ...args, withLaunchAuthority: runtimeModule.launchBundledFixture });
 
   process.stdout.write(`Seeding ${connectors.length} connector(s) against ${asUrl}\n`);
 

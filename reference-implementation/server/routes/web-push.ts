@@ -19,6 +19,7 @@ import type { MiddlewareHandler, PdppErrorFn } from "./_route-contract.ts";
 interface WebPushConfig {
   readonly enabled: boolean;
   readonly publicKey?: string;
+  readonly unavailableCause?: string;
   readonly unavailableReason?: string;
 }
 
@@ -91,12 +92,14 @@ function bodyOf(req: RouteRequest): Record<string, unknown> | null {
 
 export function mountRefWebPushConfig(app: AppLike, ctx: MountRefWebPushContext): void {
   // Operator-visible VAPID-status surface. Returns the public key only
-  // when web push is configured; otherwise reports the static reason.
+  // when web push is configured; otherwise reports the cause code and its
+  // operator message.
   app.get("/_ref/web-push/config", ctx.requireOwnerSession, (_req: RouteRequest, res: RouteResponse) => {
     res.json({
       enabled: ctx.webPushConfig.enabled,
       object: "web_push_config",
       public_key: ctx.webPushConfig.enabled ? ctx.webPushConfig.publicKey : null,
+      unavailable_cause: ctx.webPushConfig.enabled ? null : ctx.webPushConfig.unavailableCause,
       unavailable_reason: ctx.webPushConfig.enabled ? null : ctx.webPushConfig.unavailableReason,
     });
   });

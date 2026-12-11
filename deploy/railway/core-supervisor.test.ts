@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { EventEmitter } from "node:events";
-import { mkdtempSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -32,12 +33,13 @@ vi.mock("node:child_process", () => ({
   }),
 }));
 
-// Keep the reference readiness probe off the network: every probe fails.
+// Keep the reference readiness probe off the network: every probe fails, unless a test opens the ports.
+const probe = vi.hoisted(() => ({ portsOpen: false }));
 vi.mock("node:net", () => ({
   default: {
     createConnection: () => {
       const socket = Object.assign(new EventEmitter(), { destroy: () => undefined });
-      setImmediate(() => socket.emit("error", new Error("ECONNREFUSED")));
+      setImmediate(() => (probe.portsOpen ? socket.emit("connect") : socket.emit("error", new Error("ECONNREFUSED"))));
       return socket;
     },
   },
@@ -50,13 +52,13 @@ let signalListeners: Record<"SIGTERM" | "SIGINT", ReturnType<typeof process.list
 
 beforeEach(() => {
   spawned.length = 0;
+  probe.portsOpen = false;
   vi.resetModules();
   vi.stubEnv("PDPP_BROWSER_HEADLESS", "1");
   vi.stubEnv("PDPP_CORE_RUNTIME_ORACLE", "");
-  vi.stubEnv(
-    "PDPP_REFERENCE_READY_FILE",
-    path.join(mkdtempSync(path.join(tmpdir(), "core-supervisor-")), "ready")
-  );
+  const directory = mkdtempSync(path.join(tmpdir(), "core-supervisor-"));
+  vi.stubEnv("PDPP_REFERENCE_READY_FILE", path.join(directory, "ready"));
+  vi.stubEnv("PDPP_REFERENCE_START_FILE", path.join(directory, "start"));
   vi.spyOn(console, "log").mockImplementation(() => undefined);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   exitSpy = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
@@ -133,4 +135,35 @@ test("an error on a running child does not end it; its exit does", async () => {
   reference.emit("exit", null, "SIGTERM");
 
   expect(exitSpy).toHaveBeenCalledTimes(1);
+});
+
+test("each start records an attempt for the console and clears a ready file left by an earlier one", async () => {
+  const readyFile = process.env.PDPP_REFERENCE_READY_FILE as string;
+  const startFile = process.env.PDPP_REFERENCE_START_FILE as string;
+  writeFileSync(readyFile, JSON.stringify({ attempt: "earlier-attempt" }));
+  const before = Date.now();
+
+  await startSupervisor();
+
+  expect(existsSync(readyFile)).toBe(false);
+  const recorded = JSON.parse(readFileSync(startFile, "utf8")) as { attempt: string; started_at: string };
+  expect(recorded.attempt).not.toBe("earlier-attempt");
+  expect(recorded.attempt).not.toBe("");
+  expect(Date.parse(recorded.started_at)).toBeGreaterThanOrEqual(before - 1000);
+  const consoleCall = vi.mocked(spawn).mock.calls.find(([, args]) => (args as string[]).some((arg) => arg.includes("console")));
+  const consoleEnv = (consoleCall?.[2] as { env?: Record<string, string> }).env;
+  expect(consoleEnv?.PDPP_REFERENCE_START_FILE).toBe(startFile);
+  expect(consoleEnv?.PDPP_REFERENCE_READY_FILE).toBe(readyFile);
+});
+
+test("once the reference server answers, the ready file carries this start's attempt id", async () => {
+  const readyFile = process.env.PDPP_REFERENCE_READY_FILE as string;
+  const startFile = process.env.PDPP_REFERENCE_START_FILE as string;
+  probe.portsOpen = true;
+
+  await startSupervisor();
+  await vi.waitFor(() => expect(existsSync(readyFile)).toBe(true));
+
+  const recorded = JSON.parse(readFileSync(startFile, "utf8")) as { attempt: string };
+  expect(JSON.parse(readFileSync(readyFile, "utf8"))).toEqual({ attempt: recorded.attempt });
 });

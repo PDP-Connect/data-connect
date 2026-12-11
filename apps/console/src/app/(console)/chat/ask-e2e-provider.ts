@@ -82,6 +82,8 @@ export function scriptedProvider(): EngineModelProvider {
 	return {
 		addCustom: async () => undefined,
 		cancel: () => undefined,
+		contextTokens: () => 16_384,
+		conversationMemory: () => "standard",
 		download: async () => undefined,
 		getModel: () => ready,
 		getSettings: () => settings,

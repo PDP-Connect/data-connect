@@ -34,7 +34,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import { getRunRecordOutcomes } from "../lib/spine.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 
 before(() => {
@@ -286,7 +286,10 @@ test("a retried ingest POST records one batch event and counts its rejections on
     .prepare("SELECT COUNT(*) AS n FROM spine_events WHERE run_id = ? AND event_type = 'run.batch_ingested'")
     .get(runId) as { n: number };
   assert.equal(batchEvents.n, 1, "one logical batch, one event");
-  const totals = await getRunRecordOutcomes(runId);
+  const started = getDb()
+    .prepare("SELECT connector_instance_id FROM spine_events WHERE run_id = ? AND event_type = 'run.started'")
+    .get(runId) as { connector_instance_id: string };
+  const totals = await getRunRecordOutcomes({ connectionId: started.connector_instance_id, runId });
   assert.equal(totals.rejected_in_batches, 1, "the one rejected record is counted once");
 });
 

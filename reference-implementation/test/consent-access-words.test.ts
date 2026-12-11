@@ -18,12 +18,12 @@ test("the console review, console picker and server pages use the shared approva
   const shared = await import("@pdpp/display");
   const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   // The two programs that draw an approval: the server's own page and the console's ConsentScreen.
-  // The console review (/grants/approvals/<id>) draws a single request through ConsentScreen.
+  // The console review (/apps/approvals/<id>) draws a single request through ConsentScreen.
   const renderers = [
     "../server/routes/as-consent-ui-helpers.ts",
     "../../apps/console/src/components/consent-screen/consent-screen-client.tsx",
   ];
-  const review = "../../apps/console/src/app/(console)/grants/approvals/[approvalId]/approval-review.tsx";
+  const review = "../../apps/console/src/app/(console)/apps/approvals/[approvalId]/approval-review.tsx";
   assert.match(read(review), /<ConsentScreen\b/, "the console review draws the shared consent screen");
   const sharedImports = [
     "approvalLabels",
@@ -32,6 +32,7 @@ test("the console review, console picker and server pages use the shared approva
     "approvalPickerNote",
     "approvalReviewNote",
     "approvalSummaryLine",
+    "approvalBarPinned",
     "unverifiedAppWarning",
   ];
   const sharedText = [
@@ -43,7 +44,6 @@ test("the console review, console picker and server pages use the shared approva
     shared.approvalLabels.allow,
     shared.approvalLabels.deny,
     shared.approvalLabels.technical,
-    shared.approvalHostedSingleUseDetail,
     shared.approvalDurationWords.ongoing,
     shared.approvalPickerNote,
     shared.approvalReviewNote,
@@ -66,7 +66,7 @@ test("the console review, console picker and server pages use the shared approva
     }
   }
   // The purpose sentence and the account line are worded in one place for both programs.
-  const reviewModel = read("../../apps/console/src/app/(console)/grants/approvals/[approvalId]/review-consent-model.ts");
+  const reviewModel = read("../../apps/console/src/app/(console)/apps/approvals/[approvalId]/review-consent-model.ts");
   for (const [renderer, source, names] of [
     [renderers[0]!, read(renderers[0]!), ["approvalPurpose", "connectionAccountLabels"]],
     [renderers[1]!, read(renderers[1]!), ["approvalPurpose"]],
@@ -87,12 +87,19 @@ test("the console review, console picker and server pages use the shared approva
 });
 
 test("the Allow bar's summary line is one shared sentence", async () => {
-  const { approvalDuration, approvalHostedSingleUseDetail, approvalSummaryLine } = await import("@pdpp/display");
+  const { approvalDuration, approvalEndSentence, approvalSummaryLine } = await import("@pdpp/display");
   assert.equal(approvalSummaryLine(2, approvalDuration("continuous", "2027-02-27T00:00:00Z")), "2 data sources · until 27 Feb 2027");
   assert.equal(approvalSummaryLine(1, approvalDuration("continuous", null)), "1 data source · until you remove it");
-  assert.equal(approvalSummaryLine(1, approvalHostedSingleUseDetail), "1 data source · up to 24 hours");
   // An end not known yet stays under "For how long"; the bar does not repeat it.
   assert.equal(approvalSummaryLine(3, approvalDuration("continuous")), "3 data sources");
+  // The end the person agrees to: one phrase for the bar, the sentence under the lengths and the app's page.
+  const now = Date.parse("2026-12-03T12:00:00Z");
+  const day = 24 * 60 * 60 * 1000;
+  const clock = { now, timeZone: "America/Chicago" };
+  assert.equal(approvalSummaryLine(1, approvalEndSentence(now + 90 * day, clock)), "1 data source · until 3 Mar 2027");
+  assert.equal(approvalSummaryLine(1, approvalEndSentence(null, clock)), "1 data source · until you remove it");
+  assert.equal(approvalSummaryLine(1, approvalEndSentence(now + day, clock)), "1 data source · until 4 Dec, 06:00");
+  assert.equal(approvalEndSentence("2027-03-03T23:59:59.999Z", { timeZone: "UTC", includeTime: true }), "Until 3 Mar 2027, 23:59.");
 });
 
 test("approval purpose displays known codes, prefers free text and omits unknown codes and addresses", async () => {

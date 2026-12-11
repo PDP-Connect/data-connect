@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { buildRecoveryDemoModel } from "./source-detail-demo-data.ts";
 Object.assign(globalThis, { React });
 mock.module("server-only", { namedExports: {} });
-mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () => ({ refresh() {} }), usePathname: () => "/sources" } });
+mock.module("next/navigation", { namedExports: { ...navigation, useRouter: () => ({ refresh() {} }), usePathname: () => "/data-sources" } });
 mock.module(new URL("../../components/recordroom-shell-with-palette.tsx", import.meta.url).href, { namedExports: { RecordroomShellWithPalette: ({ children }: { children: React.ReactNode }) => React.createElement("div", null, children) } });
 let unavailable = "revisions";
 const fixture = buildRecoveryDemoModel(19);

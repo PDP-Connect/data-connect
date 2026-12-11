@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 const HERE = fileURLToPath(new URL(".", import.meta.url))
 const SETTING_FILE = `${HERE}owner-credential-setting.tsx`
 const ACTIONS_FILE = `${HERE}owner-credential-actions.ts`
-const PAGE_FILE = `${HERE}sign-in/page.tsx`
+const PAGE_FILE = `${HERE}password-and-sign-in/page.tsx`
 
 test("the sign-in page places one Password row under Password and sign-in", async () => {
   const page = await readFile(PAGE_FILE, "utf8")

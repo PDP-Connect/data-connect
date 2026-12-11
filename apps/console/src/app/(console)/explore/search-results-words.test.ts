@@ -11,10 +11,10 @@ const canvas = () => readFile(fileURLToPath(new URL("./explore-canvas.tsx", impo
 
 test("round-6: a search hit keeps its kind name while matched text is secondary", () => {
   const hit = { connectionDisplayName: "Steam", displayAt: "2026-11-27T10:00:00Z", snippet: "Portal 2", stream: "owned_games" };
-  assert.equal(exploreRecordTitle(hit), "Owned games");
-  assert.equal(exploreRecordRow(hit).title, "Owned games");
+  assert.equal(exploreRecordTitle(hit), "Owned game from Nov 27, 2026");
+  assert.equal(exploreRecordRow(hit).title, "Owned game from Nov 27, 2026");
   assert.equal(exploreRecordRow(hit).kind, "Owned games");
-  assert.equal(exploreRecordTitle({ stream: "owned_games" }), "Owned games");
+  assert.equal(exploreRecordTitle({ stream: "owned_games", connectionDisplayName: "Steam" }), "Owned game from Steam");
 });
 
 test("the search page shows the query once in its words, with one quote style", async () => {

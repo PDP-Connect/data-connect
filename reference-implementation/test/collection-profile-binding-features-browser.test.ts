@@ -35,7 +35,8 @@ import test, { after, before } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { RUNTIME_BINDING_SUPPORT } from "../runtime/binding-declarations.ts";
-import { type RuntimeRunConnectorOptions, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { fakeAdmitRunConnection } from "./helpers/fake-admit-run-connection.ts";
 

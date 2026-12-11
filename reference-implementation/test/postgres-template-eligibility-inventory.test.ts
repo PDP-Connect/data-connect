@@ -18,8 +18,9 @@
  *     list.
  *
  * This test walks every top-level `test/*.test.ts` file, classifies each as
- * "Postgres-profile-relevant" (calls withTemporaryPostgresDatabase, or
- * drives initPostgresStorage directly off PDPP_TEST_POSTGRES_URL), and
+ * "Postgres-profile-relevant" (calls withTemporaryPostgresDatabase, drives
+ * initPostgresStorage directly, or observes a verified template during
+ * startServer), and
  * requires every relevant file to appear on EXACTLY ONE of
  * POSTGRES_TEMPLATE_ELIGIBLE_FILES / POSTGRES_TEMPLATE_COLD_REQUIRED_FILES.
  * A relevant file on neither list, or on both, fails this test -- so a new
@@ -52,13 +53,17 @@ const reportPath = join(testDir, "..", "..", "docs", "260906-pg-profile-51-repor
 /**
  * A file is Postgres-profile-relevant when it either clones/bootstraps its
  * own scratch database via the shared helper, or drives
- * `initPostgresStorage` directly against the per-file `PDPP_TEST_POSTGRES_URL`
- * database `run-tests.ts` allocates -- the two surfaces the reviewer HOLD
- * named ("all shared PostgreSQL helper callers" plus the per-file database
- * templating in `allocateTestDb`).
+ * `initPostgresStorage` directly against the per-file database `run-tests.ts`
+ * allocates, or starts the server with the runner's verified template schema
+ * marker. These are the shared helper, direct storage and startup surfaces
+ * that can observe the per-file database selected by `allocateTestDb`.
  */
 function isPostgresProfileRelevant(source: string): boolean {
-  return source.includes("withTemporaryPostgresDatabase") || source.includes("initPostgresStorage");
+  return (
+    source.includes("withTemporaryPostgresDatabase") ||
+    source.includes("initPostgresStorage") ||
+    (source.includes("startServer") && source.includes("PDPP_TEST_POSTGRES_PREBOOTSTRAPPED_SCHEMA_VERSION"))
+  );
 }
 
 async function discoverTopLevelTestFiles(): Promise<string[]> {
@@ -113,7 +118,7 @@ test("every listed file still exists and is still Postgres-profile-relevant (lis
   listedPaths.forEach((relativePath, index) => {
     assert.ok(
       isPostgresProfileRelevant(sources[index] ?? ""),
-      `${relativePath} is listed in the Postgres template eligibility registry but no longer calls withTemporaryPostgresDatabase or initPostgresStorage -- remove it from the registry`
+      `${relativePath} is listed in the Postgres template eligibility registry but no longer uses a PostgreSQL fixture or verified startup template -- remove it from the registry`
     );
   });
 });

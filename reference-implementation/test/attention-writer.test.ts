@@ -38,7 +38,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { AttentionLifecycle, AttentionRecord } from "../runtime/attention.ts";
 import { type AttentionWriterOptions, createAttentionWriter } from "../runtime/attention-writer.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { getConnectorAttentionProjection, projectConnectorSummaryConnectionHealth } from "../server/ref-control.ts";
 import {

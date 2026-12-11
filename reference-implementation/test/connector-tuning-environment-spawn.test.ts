@@ -14,7 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { type RuntimeRunConnectorOptions, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorOptions } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, initDb } from "../server/db.ts";
 
 function manifest(connectorId: string, runtimeRequirements?: Record<string, unknown>) {

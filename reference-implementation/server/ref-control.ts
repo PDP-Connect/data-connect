@@ -15,7 +15,7 @@
 import { labelsForConnectionBindings } from "./account-labels.ts";
 import { projectBindingForWire } from "./connection-identity.ts";
 import { isIP } from "node:net";
-import { resolveSyncCause } from "../lib/sync-cause.ts";
+import { recordCount, resolveSyncCause } from "../lib/sync-cause.ts";
 // biome-ignore lint/correctness/noUnresolvedImports: Biome cannot resolve this installed package export; Node and TypeScript resolve it.
 import type { BrowserSurface, BrowserSurfaceLease } from "@opendatalabs/remote-surface/leases";
 import type { RuntimeContinuationFact } from "@pdpp/connector-protocol/connector-runtime-protocol";
@@ -218,7 +218,12 @@ import {
 import { getDefaultConnectorAttentionStore } from "./stores/connector-attention-store.ts";
 import { getDefaultConnectorCoverageHorizonStore } from "./stores/connector-coverage-horizon-store.ts";
 import { getDefaultProviderInvalidationProofStore } from "./stores/provider-invalidation-proof-store.ts";
-import { getDefaultConnectorDetailGapStore, TERMINAL_REQUEUE_REASON_ALLOWLIST } from "./stores/connector-detail-gap-store.ts";
+import {
+  getDefaultConnectorDetailGapStore,
+  type LatestPendingGapReason,
+  QUARANTINED_GAP_REASON,
+  TERMINAL_REQUEUE_REASON_ALLOWLIST,
+} from "./stores/connector-detail-gap-store.ts";
 import {
   type CredentialStateChange,
   createPostgresConnectorInstanceCredentialStore,
@@ -633,6 +638,14 @@ export interface ConnectorRunSummary {
     readonly collectionScope: unknown;
     readonly streams: unknown;
   } | null;
+  /**
+   * Records the server saved (committed) before the run ended: the terminal
+   * event's `records_accepted`. Unlike `records_emitted`, which counts records
+   * the connector handed over (some may still sit unsent in the runtime when a
+   * run fails), this is a floor of what a person's data now holds. Absent for a
+   * run whose terminal event carried no such count.
+   */
+  readonly records_accepted?: number;
   readonly records_emitted?: number | null;
   /**
    * Whether this run was dispatched `recovery_only` (drains pending detail
@@ -667,6 +680,8 @@ export interface ConnectorRunSummary {
   readonly started_at: string;
   readonly status: string;
   readonly terminal_reason: string | null;
+  /** What started the run (`manual`, `scheduled`, `retry`, `webhook`), from the terminal event. Absent for runs recorded before it was kept. */
+  readonly trigger_kind?: string;
   readonly yield_counts_present?: boolean;
 }
 
@@ -707,10 +722,19 @@ export interface PendingDetailGapSummary {
 interface TerminalGapStreamEvidence {
   readonly unfillableAccounted: boolean;
   readonly retryExhausted: boolean;
+  /** Open (terminal, not recovered, not removed) items DataConnect set aside on this stream. */
+  readonly setAside: number;
 }
 
 interface DetailGapProjection {
   readonly gaps: readonly PendingDetailGapSummary[];
+  /**
+   * Per stream, the reason on its latest pending retryable gap, read straight
+   * from the store (not from `gaps`, which is the recovery list: it omits a gap
+   * that is cooling down and is in fair-serving order). Empty when unmeasured,
+   * so nothing is shown rather than a guess.
+   */
+  readonly latestGapReasons: readonly LatestPendingGapReason[];
   /**
    * The `limit` applied to the pending-gap read. When `gaps.length` reaches it
    * the listing is a bounded page, so any count derived from it (the
@@ -754,6 +778,10 @@ export interface ConnectorDetailGapStoreLike {
     connectorInstanceIds: readonly string[],
     options: { status: string; reasons?: readonly string[] | null }
   ) => Promise<Map<string, number>> | Map<string, number>;
+  latestPendingGapReasonsByStream?: (
+    connectorId: string,
+    options?: { connectorInstanceId?: string | null }
+  ) => Promise<readonly LatestPendingGapReason[]> | readonly LatestPendingGapReason[];
   listPendingGaps: (input: {
     connectorId: string;
     connectorInstanceId?: string;
@@ -965,6 +993,8 @@ export interface ConnectorSummary {
   readonly last_run: ConnectorRunSummary | null;
   readonly last_successful_run: ConnectorRunSummary | null;
   readonly scheduled_failure_streak?: number | null;
+  /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
+  readonly scheduled_failure_streak_since?: string | null;
   /**
    * Push-mode (local-device exporter) durable progress evidence. `null`
    * for scheduler-managed connections and for local-device connections
@@ -1617,7 +1647,7 @@ function projectConnectorRunError(value: Record<string, unknown> | null | undefi
  *                                  active lease)
  *   terminal row                -> stored status, unchanged
  */
-function productRunHistoryToConnectorRunSummary(
+export function productRunHistoryToConnectorRunSummary(
   history: ProductRunHistoryRecord | null,
   activeRun: ActiveRunRecord | null
 ): ConnectorRunSummary | null {
@@ -1652,6 +1682,7 @@ function productRunHistoryToConnectorRunSummary(
     first_at: history.startedAt,
     known_gaps: terminalKnownGaps.length > 0 ? terminalKnownGaps : [...history.knownGaps],
     last_at: isActiveRunSummaryStatus(status) ? history.startedAt : history.completedAt,
+    ...(recordCount(facts?.records_accepted) !== null ? { records_accepted: facts?.records_accepted as number } : {}),
     records_emitted: yieldCounts.recordsEmitted,
     recovery_only: facts?.recovery_only === true,
     reported_records_emitted: yieldCounts.reportedRecordsEmitted,
@@ -1660,6 +1691,7 @@ function productRunHistoryToConnectorRunSummary(
     started_at: history.startedAt,
     status,
     terminal_reason: orphaned ? "orphaned_started_run" : history.terminalReason ?? null,
+    ...(typeof facts?.trigger_kind === "string" ? { trigger_kind: facts.trigger_kind } : {}),
     yield_counts_present: yieldCounts.present,
   };
 }
@@ -2031,6 +2063,7 @@ async function getConnectorDetailGapProjection(
     }
     return {
       gaps,
+      latestGapReasons: await getLatestPendingGapReasons(store, connectorId, connectorInstanceId),
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
       recovered: await getRecoveredSourcePressureGapCount(store, connectorId, connectorInstanceId),
       terminal: await getTerminalGapCount(store, connectorId, connectorInstanceId),
@@ -2041,6 +2074,7 @@ async function getConnectorDetailGapProjection(
   } catch {
     return {
       gaps: [],
+      latestGapReasons: [],
       readLimit: DETAIL_GAP_PROJECTION_LIMIT,
       recovered: null,
       terminal: null,
@@ -2048,6 +2082,28 @@ async function getConnectorDetailGapProjection(
       terminalGapEvidence: null,
       unreliable: true,
     };
+  }
+}
+
+/**
+ * The reason on each stream's latest pending retryable gap, or `[]` when the
+ * store cannot say (no method, or the read failed): the owner then sees no
+ * reason rather than one that may belong to an older gap.
+ */
+async function getLatestPendingGapReasons(
+  store: ConnectorDetailGapStoreLike,
+  connectorId: string,
+  connectorInstanceId?: string
+): Promise<readonly LatestPendingGapReason[]> {
+  if (typeof store.latestPendingGapReasonsByStream !== "function") {
+    return [];
+  }
+  try {
+    return await Promise.resolve(
+      store.latestPendingGapReasonsByStream(connectorId, { connectorInstanceId: connectorInstanceId ?? null })
+    );
+  } catch {
+    return [];
   }
 }
 
@@ -2213,10 +2269,29 @@ function terminalGapEvidenceFromRows(rows: readonly PendingDetailGapSummary[]): 
   for (const [stream, group] of byStream) {
     result.set(stream, {
       unfillableAccounted: isStreamFullyUnfillableAccounted(group),
+      // Three states of an item that did not copy. This is the one place they
+      // are told apart:
+      //   - retryable: still queued, or its tries ran out (`retry_exhausted`,
+      //     `run_cap_deferred`, `temporary_unavailable`). Another try can
+      //     work, so the owner is offered one (`retryExhausted`).
+      //   - set aside (`reason = quarantined`): it made no progress over
+      //     repeated tries. Another try cannot help it, so it is never
+      //     offered a retry and the owner's "retry older items" leaves it.
+      //     An operator requeue after a connector fix still takes it. It is
+      //     read as set aside here, not written into `retryable`.
+      //   - lost for good (`retryable = false`): a proven permanent loss.
+      //     Nothing retries it, and no connector claim marks it recovered.
+      // Rows written before this rule hold NULL `retryable` and need no
+      // migration: the reason alone decides. A newly quarantined row keeps
+      // its `retryable` (true or NULL), so a later legitimate copy can still
+      // recover it; a row already stored with `retryable = false` stays lost
+      // for good.
       retryExhausted: group.some(row =>
         row.status === "terminal" && typeof row.reason === "string" &&
-        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false
+        TERMINAL_REQUEUE_REASON_ALLOWLIST.has(row.reason) && row.retryable !== false &&
+        row.reason !== QUARANTINED_GAP_REASON
       ),
+      setAside: group.filter(row => row.status === "terminal" && row.reason === QUARANTINED_GAP_REASON).length,
     });
   }
   return result;
@@ -3642,6 +3717,8 @@ export interface CollectionReportEntry {
   readonly freshness_strategy: FreshnessEvidenceStrategy | null;
   /** Current retry state from the durable gap store. Absent when no such state was observed. */
   readonly detail_gap_retry?: "pending" | "exhausted";
+  /** Open items DataConnect set aside on this stream (terminal `quarantined` rows). Absent when none or unmeasured. */
+  readonly set_aside_items?: number;
   /** Count of pending recoverable detail gaps for this stream (locators stay in the detail-gap backlog). */
   readonly pending_detail_gaps: number;
   readonly pending_detail_gaps_is_floor: boolean;
@@ -4346,10 +4423,13 @@ export function projectCollectionReport(input: {
       : input.unfillableAccountedByStream ?? null,
   });
   return report.map(entry => {
-    if (entry.coverage_condition === "terminal_gap" && input.terminalGapEvidence?.get(entry.stream)?.retryExhausted) {
-      return { ...entry, detail_gap_retry: "exhausted" };
-    }
-    return entry;
+    const evidence = input.terminalGapEvidence?.get(entry.stream);
+    const setAside = evidence?.setAside ?? 0;
+    const withRetry =
+      entry.coverage_condition === "terminal_gap" && evidence?.retryExhausted
+        ? { ...entry, detail_gap_retry: "exhausted" as const }
+        : entry;
+    return setAside > 0 ? { ...withRetry, set_aside_items: setAside } : withRetry;
   });
 }
 
@@ -4956,6 +5036,8 @@ async function loadPageProductEvidence(connectorInstanceIds: readonly string[]):
             id,
             {
               gaps: pending.get(id) ?? [],
+              // The page batch has no latest-gap read, so list rows show no gap reason.
+              latestGapReasons: [],
               readLimit: DETAIL_GAP_PROJECTION_LIMIT,
               recovered: recovered.get(id) ?? 0,
               terminal: terminal.get(id) ?? 0,
@@ -6324,7 +6406,7 @@ function refreshConnectorSummariesCache(
 // projection and the all-connection list on the exact same per-connection code
 // path, so the two cannot drift.
 interface ConnectorSummaryProjectionDeps {
-  readonly scheduledFailureStreaks: ReadonlyMap<string, number> | null;
+  readonly scheduledFailureStreaks: ReadonlyMap<string, { readonly failures: number; readonly since: string | null; readonly latestRunId: string | null }> | null;
   readonly activeRunsByInstanceId: ReadonlyMap<string, ActiveRunRecord>;
   /**
    * Which registered connectors the controller can run, read ONCE per
@@ -6554,6 +6636,7 @@ function buildRenderedVerdictForSummary(input: {
   readonly connectionHealth: ConnectionHealthSnapshot;
   readonly freshness: Freshness;
   readonly hasRecoveredDetailGaps: boolean;
+  readonly latestGapReasons: readonly LatestPendingGapReason[];
   readonly localDeviceBacked: boolean;
   /**
    * Durable last-successful-ingest evidence for a local-device connection
@@ -6631,6 +6714,7 @@ function buildRenderedVerdictForSummary(input: {
     acknowledgedLoss: input.acknowledgedLoss,
     attention: structuredAttention,
     manifestStreams: input.manifestStreams,
+    latestGapReasons: input.latestGapReasons,
     progress: progressEvidence,
     refresh,
     report: input.collectionReport,
@@ -6673,6 +6757,9 @@ function scheduleApiShape(schedule: unknown): { readonly enabled: boolean } | nu
 
 interface ConnectorSummarySynthesisInput {
   readonly scheduledFailureStreak: number | null;
+  /** When the current scheduled failure streak began, and the run it ends at; `null` when there is no streak. */
+  readonly scheduledFailureStreakSince: string | null;
+  readonly scheduledFailureStreakLatestRunId: string | null;
   readonly acquisitionCoverage: Awaited<ReturnType<typeof getAcquisitionCoverageSummary>>;
   readonly activeRun: ActiveRunRecord | null;
   readonly attention: Awaited<ReturnType<typeof getConnectorAttentionProjection>>;
@@ -7072,6 +7159,7 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     connectionHealth,
     freshness,
     hasRecoveredDetailGaps: recoveredCount !== null && recoveredCount > 0,
+    latestGapReasons: detailGaps.latestGapReasons,
     localDeviceBacked,
     localDeviceLastIngestAt: localDeviceProgress?.last_ingest_at ?? null,
     manifestStreams: (manifest.streams ?? []) as VerdictManifestStreamLike[],
@@ -7254,6 +7342,12 @@ function synthesizeConnectorSummary(input: ConnectorSummarySynthesisInput): Conn
     last_successful_run: authoritativeLastSuccessfulRun,
     ...(olderRecordKinds.length ? { older_record_kinds: olderRecordKinds } : {}),
     scheduled_failure_streak: input.scheduledFailureStreak,
+    // The streak dates the need only when it is the streak behind it: the newest settled run is the streak's own last
+    // failure. A later manual run (a success that ended the need, or a separate failure) is not part of the streak.
+    scheduled_failure_streak_since:
+      input.scheduledFailureStreakSince !== null && authoritativeLatestSettledRun?.run_id === input.scheduledFailureStreakLatestRunId
+        ? input.scheduledFailureStreakSince
+        : null,
     local_device_progress: localDeviceProgress,
     // The parse-layer result is authoritative when it says `unavailable`:
     // it is known at parse time, independent of whether the observation
@@ -7943,6 +8037,7 @@ async function projectConnectorSummaryForInstance(
       ? Promise.resolve(
           pageProductEvidence.detailGapsByInstanceId?.get(connectorInstanceId) ?? {
             gaps: [],
+            latestGapReasons: [],
             readLimit: DETAIL_GAP_PROJECTION_LIMIT,
             recovered: null,
             terminal: null,
@@ -8072,7 +8167,9 @@ async function projectConnectorSummaryForInstance(
     instance,
     lastRun,
     lastSuccessfulRun,
-    scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId) ?? (deps.scheduledFailureStreaks ? 0 : null),
+    scheduledFailureStreak: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.failures ?? (deps.scheduledFailureStreaks ? 0 : null),
+    scheduledFailureStreakSince: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.since ?? null,
+    scheduledFailureStreakLatestRunId: deps.scheduledFailureStreaks?.get(connectorInstanceId)?.latestRunId ?? null,
     latestSettledRun,
     latestStreamFacts: deps.latestStreamFactsByInstanceId.get(connectorInstanceId) ?? null,
     live,
@@ -8409,7 +8506,7 @@ async function loadConnectorSummaryProjectionDeps(
   ]);
   return {
     activeRunsByInstanceId,
-    scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, row.failures])) : null,
+    scheduledFailureStreaks: scheduledFailureRows ? new Map(scheduledFailureRows.map(row => [row.connectionId, { failures: row.failures, since: row.since, latestRunId: row.latestRunId }])) : null,
     connectorImplementationStates,
     controller,
     evidenceByInstanceId,

@@ -474,6 +474,7 @@ for (const manifestState of ["missing", "unparseable"] as const) {
         connectorId: brokenConnectorId,
         connectorInstanceId,
         markedAt,
+        needsFullCheck: true,
         revision: 1,
         stream: "items",
       });

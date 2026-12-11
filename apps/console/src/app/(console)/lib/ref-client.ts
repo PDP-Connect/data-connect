@@ -83,6 +83,8 @@ export type RunHandleStatus =
   | "leased"
   | "released"
   | "starting_surface"
+  /** The server could not tell whether the run finished (an older run whose end event names no connection). */
+  | "unknown"
   | "surface_failed"
   | "waiting_for_browser_surface";
 
@@ -182,6 +184,7 @@ const CONTROLLER_RUN_STATUSES = new Set([
   "released",
   "starting_surface",
   "surface_failed",
+  "unknown",
   "waiting_for_browser_surface",
 ]);
 
@@ -372,11 +375,15 @@ export interface RefConnectorRunSummary {
   first_at: string;
   known_gaps?: unknown[];
   last_at: string;
+  /** Records the server saved before the run ended; a floor for a run that stopped. */
+  records_accepted?: number;
   records_emitted?: number | null;
   reported_records_emitted?: number | null;
   run_id: string;
   started_at: string;
   status: string;
+  /** What started the run: manual, scheduled, retry or webhook. */
+  trigger_kind?: string;
   yield_counts_present?: boolean;
 }
 
@@ -606,6 +613,8 @@ export interface RefCollectionReportEntry {
     | null;
   /** Current durable retry state for older items, when measured. */
   detail_gap_retry?: "pending" | "exhausted";
+  /** Open items DataConnect set aside on this stream. Absent when none. Follows the open rows, not the latest run. */
+  set_aside_items?: number;
   /** Count of pending recoverable detail gaps for this stream. */
   pending_detail_gaps: number;
   /** True when the pending-gap count is a floor from a bounded read. */
@@ -740,6 +749,8 @@ export interface RefConnectorSummary {
   last_run: RefConnectorRunSummary | null;
   last_successful_run: RefConnectorRunSummary | null;
   scheduled_failure_streak?: number | null;
+  /** `started_at` of the first failed scheduled run after the last scheduled success, sent only when the newest settled run is that streak's own last failure. `null`: the streak is not behind the current state (a later manual run). Absent: a reference that does not report it. */
+  scheduled_failure_streak_since?: string | null;
   /**
    * Per-instance durable progress for local-device connectors. Absent on
    * scheduler-managed rows and on local-device rows with no trusted
@@ -1143,6 +1154,8 @@ export interface RefVerdictStreamRow {
   considered: number | null;
   coverage: RefCoverageAxis;
   disposition: RefForwardDisposition;
+  /** The reason code recorded on the stream's latest pending gap, only for a reason DataConnect retries itself. */
+  gap_reason?: string;
   statement: string;
   stream_id: string;
 }
@@ -1429,10 +1442,18 @@ export interface RefConnectionHealthSnapshot {
   unknown_reasons: readonly string[];
 }
 
+/** Why the server cannot send notifications (reference-implementation/server/web-push-notifications.ts). */
+export type WebPushServerUnavailableCause =
+  | "incomplete_override"
+  | "no_encryption_key"
+  | "not_configured"
+  | "stored_keys_unreadable";
+
 export interface WebPushConfig {
   enabled: boolean;
   object: "web_push_config";
   public_key: string | null;
+  unavailable_cause?: WebPushServerUnavailableCause | null;
   unavailable_reason: string | null;
 }
 

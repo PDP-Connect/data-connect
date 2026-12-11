@@ -12,6 +12,7 @@
 //
 // See: openspec/changes/add-run-timeline-terminal-status
 
+import { runStatusWithGaps } from "../../lib/run-gaps.ts";
 import type { RunHandleStatus, TimelineEnvelope } from "../../lib/ref-client.ts";
 
 export type TerminalRunStatus = "succeeded" | "succeeded_with_gaps" | "failed" | "cancelled" | "deferred" | null;
@@ -105,8 +106,5 @@ export function resolveDisplayTerminalStatus({
     return null;
   }
   const base = inPageTerminalStatus ?? mapEnvelopeTerminalToDisplay(envelopeTerminal);
-  if (base === "succeeded" && coverageGapCount > 0) {
-    return "succeeded_with_gaps";
-  }
-  return base;
+  return base === null ? base : (runStatusWithGaps(base, coverageGapCount > 0) as NonNullable<TerminalRunStatus>);
 }

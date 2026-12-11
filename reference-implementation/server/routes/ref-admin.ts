@@ -47,6 +47,7 @@ import {
 } from "../../operations/rs-explore-timeline/index.ts";
 import { isInternalConnectorId } from "../connector-key.ts";
 import { buildExploreRecordBucketsDeps, buildExploreTimelineDeps } from "../explore-timeline-substrate.ts";
+import type { PersonScope } from "../person-scope.ts";
 import type { MiddlewareHandler, PdppErrorFn, RouteArg } from "./_route-contract.ts";
 
 // Express-shaped surface, structurally typed to avoid pulling in the
@@ -101,6 +102,8 @@ export interface MountRefAdminContext {
   readonly getCimdDocument: (documentId: string) => Promise<RefCimdDocument | null>;
   // Subject resolution — mirrors `getOwnerSubjectId` closure in index.js.
   readonly getOwnerSubjectId: (req: RouteRequest) => string;
+  /** The signed-in owner as a storage scope (server/person-scope.ts). */
+  readonly ownerPersonScope: (req: RouteRequest) => PersonScope;
   readonly getPendingApprovalDetail: (approvalId: string) => Promise<RefApprovalDetail | null>;
   readonly getConsentRequestOutcome: (approvalId: string) => Promise<{ state: string; name: string | null; address: string | null; clientId: string | null; refusedByOwner?: true } | null>;
   readonly handleError: (res: unknown, err: unknown) => void;
@@ -627,7 +630,7 @@ export function mountRefExploreRecordBuckets(app: AppLike, ctx: MountRefAdminCon
     ctx.requireOwnerSession,
     async (req: RouteRequest, res: RouteResponse) => {
       try {
-        const deps = buildExploreRecordBucketsDeps();
+        const deps = buildExploreRecordBucketsDeps(ctx.ownerPersonScope(req));
         const connectionIds = readQueryStringList(req.query, "connection", "connection_id", "connections");
         const streams = readQueryStringList(req.query, "stream", "streams");
         const excludeConnectionIds = readQueryStringList(req.query, "xconnection", "xconnection_id", "xconnections");
@@ -702,7 +705,7 @@ export function mountRefExploreRecords(app: AppLike, ctx: MountRefAdminContext):
         // re-traversed) — count==reachability for "188 upcoming, all reachable".
         const upcomingCursor = parseQueryCursor(req.query, "upcoming_cursor");
 
-        const deps = buildExploreTimelineDeps();
+        const deps = buildExploreTimelineDeps(ctx.ownerPersonScope(req));
 
         if (upcomingCursor) {
           // Page the rest of the bounded future set with the upcoming limit so one

@@ -498,7 +498,7 @@ export function sourceDetailHrefFor(routeId: string, summary: RefConnectorSummar
   if (isSetupInProgressConnector(summary)) {
     return `/connect/status/${encodeURIComponent(routeId)}`;
   }
-  return `/sources/${encodeURIComponent(routeId)}`;
+  return `/data-sources/${encodeURIComponent(routeId)}`;
 }
 
 function manifestMatchesConnectorId(manifest: SourceManifestLike, connectorId: string): boolean {
@@ -803,7 +803,7 @@ export function toSourceInstanceView(
     passportFields,
     primaryVerdictAction,
     codeEntryHref: statusWordsNow.action?.label === ENTER_THE_CODE && actionability.primaryAction?.target?.kind === "sync"
-      ? `/syncs/${encodeURIComponent(actionability.primaryAction.target.run_id)}`
+      ? `/sync-history/${encodeURIComponent(actionability.primaryAction.target.run_id)}`
       : null,
     revoked,
     fusedStatus,
@@ -848,7 +848,7 @@ export function buildDuplicateSourceReview(instances: readonly SourceInstanceVie
     }
     reviews.push({
       connectorId,
-      firstUnnamedHref: unnamedItems[0]?.detailHref ?? items[0]?.detailHref ?? "/sources",
+      firstUnnamedHref: unnamedItems[0]?.detailHref ?? items[0]?.detailHref ?? "/data-sources",
       kind: items[0]?.kind ?? connectorId,
       total: items.length,
       unnamed: unnamedItems.length,

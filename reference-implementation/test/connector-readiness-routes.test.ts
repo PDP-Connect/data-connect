@@ -342,8 +342,15 @@ for (const outcome of ["verified", "failed"] as const) {
       }
       await warming;
       await h.handlers.get("/v1/owner/connector-install/readiness")?.({ query: { connector_id: "gmail" } }, h.res);
+      if (outcome === "failed") {
+        assert.equal((asRecord(h.result().body).data as Record<string, unknown>[])[0]?.reason, "catalog_unavailable");
+        assert.equal(reads, 1, "a plain read shares the held failure");
+        await h.handlers.get("/v1/owner/connector-install/catalog")?.({ query: { bounded: "1", retry: "explicit-retry" } }, h.res);
+        await h.handlers.get("/v1/owner/connector-install/readiness")?.({ query: { connector_id: "gmail" } }, h.res);
+        assert.equal(reads, 2, "an explicit retry starts a new catalog read");
+      }
       assert.equal((asRecord(h.result().body).data as Record<string, unknown>[])[0]?.reason, "not_published");
-      assert.equal(reads, outcome === "failed" ? 2 : 1, "a failed load does not poison later reads");
+      if (outcome === "verified") { assert.equal(reads, 1); }
     } finally {
       finishCatalog();
       await warming;
@@ -437,3 +444,33 @@ for (const mode of ["pending", "rejected", "success"] as const) {
     assert.equal(reads,1,"discovery and projection share one bounded catalog observation");
   });
 }
+
+test("a held catalog failure expires and a plain readiness read retries", async (t) => {
+  const h = mountedHarness();
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-expiry-"));
+  let reads = 0;
+  const service = createConnectorInstallService({
+    dataDir, store: createFileConnectorInstallStore(dataDir),
+    catalogLoader: () => { reads += 1; return reads === 1 ? Promise.reject(new Error("failed catalog verification")) : Promise.resolve([]); },
+    registerManifest: async () => undefined,
+  });
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  try {
+    mountOwnerConnectorInstall(h.app, { service, catalogReadTimeoutMs: 10,
+      readinessResolver: createBrowserEnrollmentReadinessResolver({ installService: service, catalogTimeoutMs: 10 }),
+      handleError: (_res: unknown, error: unknown) => { throw error; },
+      pdppError: () => { throw new Error("unexpected request rejection"); },
+      requireOwner: () => undefined, requireToken: () => undefined,
+    });
+    const held = service.catalogView?.({ retainUntilObserved: true });
+    assert.ok(held);
+    await assert.rejects(held, { message: "failed catalog verification" });
+    await h.handlers.get("/v1/owner/connector-install/readiness")?.({ query: { connector_id: "gmail" } }, h.res);
+    assert.equal((asRecord(h.result().body).data as Record<string, unknown>[])[0]?.reason, "catalog_unavailable");
+    assert.equal(reads, 1);
+    t.mock.timers.tick(30_000);
+    await h.handlers.get("/v1/owner/connector-install/readiness")?.({ query: { connector_id: "gmail" } }, h.res);
+    assert.equal((asRecord(h.result().body).data as Record<string, unknown>[])[0]?.reason, "not_published");
+    assert.equal(reads, 2);
+  } finally { rmSync(dataDir, { recursive: true, force: true }); }
+});

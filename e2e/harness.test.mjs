@@ -313,6 +313,33 @@ test("watcher stop surfaces the original asynchronous tick error without retryin
   assert.equal(attempts, 1)
 })
 
+for (const reason of [false, null, undefined]) {
+  test(`watcher preserves a rejected tick with reason ${String(reason)}`, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] })
+    let ticks = 0
+    let rejectTick
+    const pending = new Promise((_, reject) => { rejectTick = reject })
+    const stop = startWatcher(() => { ticks += 1; return pending }, 1)
+    try {
+      await Promise.resolve()
+      rejectTick(reason)
+      await new Promise(resolve => setImmediate(resolve))
+      t.mock.timers.tick(1)
+      await Promise.resolve()
+      assert.equal(ticks, 1)
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const result = await stop().then(
+          () => ({ rejected: false }),
+          error => ({ rejected: true, error }),
+        )
+        assert.deepEqual(result, { rejected: true, error: reason })
+      }
+    } finally {
+      await stop().catch(() => {})
+    }
+  })
+}
+
 test("watcher stop also preserves a synchronous tick failure", async () => {
   const stop = startWatcher(() => { throw new TypeError("fixture invalid state") }, 1)
   await assert.rejects(stop(), { name: "TypeError", message: "fixture invalid state" })

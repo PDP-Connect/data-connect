@@ -18,7 +18,7 @@ armCrashPoints();
 
 const { registerConnector } = await import("../../../server/auth.ts");
 const { getDb, initDb } = await import("../../../server/db.ts");
-const { GMAIL_INSTALL_DIGEST, gmailInstallService, installedGmail, shippedGmail } = await import(
+const { GMAIL_INSTALL_DIGEST, gmailInstallService, gmailUpdateChangingDerivedInput, shippedGmail } = await import(
   "../../helpers/connector-install-gmail-fixture.ts"
 );
 
@@ -48,7 +48,7 @@ if (mode === "install" || mode === "seed" || mode === "retry") {
 } else if (mode === "update") {
   await service({
     digest: UPDATE_DIGEST,
-    manifest: { ...installedGmail, version: "9.1.0" },
+    manifest: gmailUpdateChangingDerivedInput("9.1.0"),
   }).install("gmail", UPDATE_DIGEST);
 } else {
   throw new Error(`unknown mode ${mode}`);

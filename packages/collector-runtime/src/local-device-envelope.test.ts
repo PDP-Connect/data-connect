@@ -163,7 +163,7 @@ test("terminal fixture requires a source identity before canonicalization", () =
           ...input,
           source_instance_id: invalid as string,
         }),
-      /sourceInstanceId must be a non-blank string/
+      /sourceInstanceId must be a non-blank string/u
     );
   }
 });
@@ -185,10 +185,10 @@ const fixtureSource = "fixture-source";
 
 test("canonical hashing rejects a non-JSON numeric value before returning a digest", () => {
   assert.throws(() => hashCanonicalJson({ count: 1n }), {
-    message: /BigInt/,
+    message: /BigInt/u,
     name: "TypeError",
   });
-  assert.match(hashCanonicalJson({ count: "1" }), /^[a-f0-9]{64}$/);
+  assert.match(hashCanonicalJson({ count: "1" }), /^[a-f0-9]{64}$/u);
 });
 
 test("record normalization propagates a connector data read failure and accepts a corrected retry", () => {
@@ -221,14 +221,14 @@ test("local-device builders require a nonblank source instance identity", () => 
         buildLocalDeviceRecordEnvelope({ ...envelopeFixture, ...candidate } as Parameters<
           typeof buildLocalDeviceRecordEnvelope
         >[0]),
-      /sourceInstanceId must be a non-blank string/
+      /sourceInstanceId must be a non-blank string/u
     );
     assert.throws(
       () =>
         buildLocalDeviceIngestBatchRequest({ ...batchFixture, ...candidate } as Parameters<
           typeof buildLocalDeviceIngestBatchRequest
         >[0]),
-      /sourceInstanceId must be a non-blank string/
+      /sourceInstanceId must be a non-blank string/u
     );
   }
 });
@@ -242,11 +242,15 @@ test("local-device batch identity agrees with every envelope", () => {
   assert.equal(valid.batch_seq, envelopeFixture.batchSeq);
   assert.equal(valid.connector_id, envelopeFixture.connectorId);
   assert.equal(valid.device_id, envelopeFixture.deviceId);
-  for (const mismatch of [{ batchId: "different-batch" }, { batchSeq: 2 }]) {
-    assert.throws(
-      () => buildLocalDeviceIngestBatchRequest({ ...batch, ...mismatch }),
-      /batch (batchId|batchSeq) must match every record envelope/
-    );
+  for (const [mismatch, field] of [
+    [{ batchId: "different-batch" }, "batchId"],
+    [{ batchSeq: 2 }, "batchSeq"],
+    [{ connectorId: "different-connector" }, "connectorId"],
+    [{ deviceId: "different-device" }, "deviceId"],
+  ] as const) {
+    assert.throws(() => buildLocalDeviceIngestBatchRequest({ ...batch, ...mismatch }), {
+      message: `batch ${field} must match every record envelope`,
+    });
   }
   assert.equal(valid.body_hash, hashCanonicalJson([first]));
   assert.throws(
@@ -255,7 +259,7 @@ test("local-device batch identity agrees with every envelope", () => {
         ...batch,
         records: [first, { ...first, source_instance_id: "fixture-other-source" }],
       }),
-    /batch sourceInstanceId must match every record envelope/
+    /batch sourceInstanceId must match every record envelope/u
   );
 });
 

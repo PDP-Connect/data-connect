@@ -29,7 +29,7 @@
  *     unreachable", not "this stream is gone".
  *
  *   - Unknown errors (anything else) MUST still throw so the segment error
- *     boundary at `apps/console/src/app/(console)/sources/error.tsx` shows
+ *     boundary at `apps/console/src/app/(console)/data-sources/error.tsx` shows
  *     the generic "Couldn't load your connections" recovery surface.
  */
 
@@ -43,7 +43,7 @@ import type { CanonicalReadWarning } from "../../../lib/read-envelope.ts";
 import { emptyListNote, partialReadSentence, sourceDisplayName } from "./record-list-presentation.ts";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}page.tsx`;
+const PAGE_FILE = `${HERE}../../../data-sources/[connector]/[stream]/page.tsx`;
 const COLUMNS_MENU_FILE = `${HERE}columns-menu.tsx`;
 
 const IMPORTS_HTTP_ERROR =
@@ -152,7 +152,7 @@ test("rs-client.authedFetch throws the typed ResourceServerHttpError on non-OK r
   );
 });
 
-test("a kind row is titled by Explore's rule, so a record without a declared title shows its kind (round-6)", () => {
+test("a kind row is titled by Explore's rule, so a record without a declared title shows its name field (round-6)", () => {
   // Spotify declares no title role; the page builds the preview exactly as Explore does.
   const data = { followers: 98_000_000, id: "spotify:artist:0L8ExT028jH3ddEcZwqJJ5", name: "Taylor Swift", popularity: 100 };
   const { kind } = classifyRecordKind("top_artists", data, {}, undefined, {});
@@ -167,19 +167,19 @@ test("a kind row is titled by Explore's rule, so a record without a declared tit
   );
 
   // Data-repair brief, P1: the same calm row Explore shows (Explore titles this record "Taylor Swift").
-  assert.equal(row.title, "Top artists");
+  assert.equal(row.title, "Taylor Swift");
   // DIRECTION.md, "The look is for" 5: the row keeps its human kind, source and relative time.
   assert.equal(row.kind, "Top artists");
   assert.equal(row.source, "Spotify");
   assert.equal(row.time, "1 hour ago");
 });
 
-test("round-6: an empty title part uses the kind, with no stray bullet", () => {
+test("round-6: an empty title part uses the record's own text, with no stray bullet", () => {
   const preview: RecordPreview = { body: "Taylor Swift", kind: "generic", title: " " };
   const row = exploreRecordRow({ connectionDisplayName: "Spotify", displayAt: "", preview, stream: "top_artists" });
 
   // Data-repair brief, P2: an empty title part must not leave a stray bullet or hide the text.
-  assert.equal(row.title, "Top artists");
+  assert.equal(row.title, "Taylor Swift");
   assert.doesNotMatch(row.title, BULLET_RE);
 });
 

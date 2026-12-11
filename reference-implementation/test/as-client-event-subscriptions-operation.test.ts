@@ -213,6 +213,77 @@ test("list returns only matching client+grant", async () => {
   assert.equal(out.data.length, 1);
 });
 
+test("subscription access requires the same subject, client and grant", async () => {
+  const store = makeInMemoryStore();
+  const d = deps(store);
+  const created = await executeCreateSubscription({ actor: actor(), callbackUrl: "https://example.com/hook" }, d);
+  const other = await executeCreateSubscription(
+    { actor: actor({ subjectId: "other_subject" }), callbackUrl: "https://other.example/hook" },
+    d
+  );
+  assert.equal(
+    (await executeGetSubscription(actor(), created.subscriptionId, d)).subscription_id,
+    created.subscriptionId
+  );
+  const notFound = { code: "not_found", message: "subscription not found", status: 404 };
+  await Promise.all(
+    [
+      actor({ subjectId: "other_subject" }),
+      actor({ subjectId: "" }),
+      actor({ clientId: "other" }),
+      actor({ grantId: "other" }),
+    ].map((denied) => assert.rejects(executeGetSubscription(denied, created.subscriptionId, d), notFound))
+  );
+  await assert.rejects(executeGetSubscription(actor(), "missing", d), notFound);
+  assert.deepEqual(
+    (await executeListSubscriptions(actor(), d)).data.map((row) => row.subscription_id),
+    [created.subscriptionId]
+  );
+  const before = store.__dump();
+  await assert.rejects(
+    executeUpdateSubscription(
+      actor({ subjectId: "other_subject" }),
+      created.subscriptionId,
+      { enabled: false, rotateSecret: true },
+      d
+    ),
+    notFound
+  );
+  assert.deepEqual(store.__dump(), before);
+  await assert.rejects(executeDeleteSubscription(actor(), other.subscriptionId, d), notFound);
+  await assert.rejects(executeEnqueueTestEvent(actor(), other.subscriptionId, d), notFound);
+});
+
+test("get refuses an empty subject even when the stored subject is empty", async () => {
+  const store = makeInMemoryStore();
+  const d = deps(store);
+  const unknown = actor({ subjectId: "" });
+  const created = await executeCreateSubscription({ actor: unknown, callbackUrl: "https://example.com/hook" }, d);
+  await assert.rejects(executeGetSubscription(unknown, created.subscriptionId, d), { code: "not_found", status: 404 });
+});
+
+test("list omits an empty subject even when the stored subject is empty", async () => {
+  const store = makeInMemoryStore();
+  const d = deps(store);
+  const unknown = actor({ subjectId: "" });
+  await executeCreateSubscription({ actor: unknown, callbackUrl: "https://example.com/hook" }, d);
+  assert.deepEqual((await executeListSubscriptions(unknown, d)).data, []);
+});
+
+test("null-grant owner subscriptions remain subject isolated", async () => {
+  const store = makeInMemoryStore();
+  const d = deps(store);
+  const owner = actor({ authorityKind: "trusted_owner_agent", grantId: null });
+  const other = actor({ authorityKind: "trusted_owner_agent", grantId: null, subjectId: "other_subject" });
+  const created = await executeCreateSubscription({ actor: owner, callbackUrl: "https://example.com/hook" }, d);
+  await assert.rejects(executeGetSubscription(other, created.subscriptionId, d), { code: "not_found", status: 404 });
+  assert.deepEqual((await executeListSubscriptions(other, d)).data, []);
+  assert.equal(
+    (await executeGetSubscription(owner, created.subscriptionId, d)).subscription_id,
+    created.subscriptionId
+  );
+});
+
 test("verification handshake transitions pending_verification → active", async () => {
   const store = makeInMemoryStore();
   const created = await executeCreateSubscription(

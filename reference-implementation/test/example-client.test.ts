@@ -21,7 +21,7 @@ import {
   buildDefaultDraft as buildDefaultDraftUntyped,
   app as exampleApp,
 } from "../examples/third-party-app/server.ts";
-import { runConnector } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { startServer as startServerUntyped } from "../server/index.ts";
 import { DEFAULT_LOCAL_DCR_INITIAL_ACCESS_TOKEN } from "../server/reference-local-defaults.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";

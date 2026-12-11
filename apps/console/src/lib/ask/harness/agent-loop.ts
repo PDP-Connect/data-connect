@@ -16,6 +16,13 @@ import {
 	parseToolArguments,
 	selectReadOnlyTools,
 } from "./tool-set.ts";
+import {
+	estimateTokens,
+	fitToMemory,
+	lookupSummary,
+	MEMORY_FULL_MESSAGE,
+	messageTokens,
+} from "./memory.ts";
 import { prefixKeyOf, toolsForModel } from "./tool-prompt.ts";
 import type {
 	HarnessLimits,
@@ -36,7 +43,36 @@ const PROVIDER_ERROR_MESSAGE = "The model provider failed while generating an an
 export const FINAL_TURN_NUDGE =
 	"You have no steps left, and no tools. Answer now from what you found above. Say plainly what you could not find.";
 
+/** Said to the model when its answer was cut at the length limit; for that turn only. */
+export const CONTINUE_NUDGE = "Go on from exactly where you stopped.";
+
+/** What the model gets back instead of running the same call twice in one question. */
+export const REPEATED_CALL_REPLY =
+	"You already looked this up in this question; the result is above. Use it, or look for something different.";
+const REPEATED_FAILURE_REPLY = "This lookup failed twice; try something different.";
+
+/** JSON with object keys in order, so the same arguments written in a different order are the same. */
+function canonicalJson(value: unknown): string {
+	if (Array.isArray(value)) {
+		return `[${value.map(canonicalJson).join(",")}]`;
+	}
+	if (value && typeof value === "object") {
+		return `{${Object.entries(value)
+			.sort(([a], [b]) => (a < b ? -1 : 1))
+			.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`)
+			.join(",")}}`;
+	}
+	return JSON.stringify(value) ?? "null";
+}
+
+/** Tokens kept free for the chat template around the messages. */
+const TEMPLATE_TOKENS = 256;
+
 export interface AgentRun {
+	/** How many records a tool's own result holds, for the line that replaces a set-aside result; the caller knows the result shapes. */
+	countRecords?: (structured: unknown) => number;
+	/** The thread has already said that the oldest messages left the model's view; it says so once. */
+	droppedBefore: boolean;
 	exchangeId: string;
 	fallbackReadToolNames: readonly string[];
 	history: readonly ModelMessage[];
@@ -56,6 +92,7 @@ export interface AgentRun {
 
 interface TurnResult {
 	calls: ToolCall[];
+	cutOff?: boolean;
 	failure?: { code: string; message: string };
 	text: string;
 }
@@ -130,6 +167,19 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		return snapshot();
 	};
 
+	function finishFailure(failure: NonNullable<TurnResult["failure"]>): Snapshot {
+		if (failure.message === DOWNLOAD_DECLINED_MESSAGE) {
+			return finish("error", failure.message);
+		}
+		if (failure.code === "context-length-exceeded") {
+			return finish("error", "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
+		}
+		if (failure.code === PROVIDER_ERROR_CODE) {
+			return finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
+		}
+		return finish("error", failureSentence("unknown"), failure.message, "model_error");
+	}
+
 	yield snapshot();
 	let tools: ToolSpec[] = [];
 	let toolsShown: ToolSpec[] = [];
@@ -143,28 +193,38 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		}
 		toolsShown = toolsForModel(tools, run.settings.toolDescriptionMode);
 		run.onPrefix(prefixKeyOf(run.systemPrompt, toolsShown));
+		const fixedTokens =
+			estimateTokens(run.systemPrompt) +
+			estimateTokens(JSON.stringify(toolsShown)) +
+			TEMPLATE_TOKENS;
+		/** Makes room for the next turn: `extra` tokens more than the messages. False if this question alone does not fit. */
+		const makeRoom = (extra: number): boolean => {
+			const context = run.settings.contextTokens;
+			if (context === undefined) {
+				return true;
+			}
+			const room =
+				context - (run.settings.maxTokens ?? 0) - fixedTokens - extra;
+			const fit = fitToMemory(messages, room);
+			messages.splice(0, messages.length, ...fit.messages);
+			if (fit.dropped && !run.droppedBefore) {
+				exchange.droppedEarlier = true;
+			}
+			return fit.fits;
+		};
 
 		for (let step = 1; step <= limits.maxSteps; step++) {
 			exchange.details.steps = step;
+			if (!makeRoom(0)) {
+				yield finish("error", MEMORY_FULL_MESSAGE);
+				return;
+			}
 			const turn = yield* takeTurn(step);
 			if (!run.isCurrent()) {
 				return;
 			}
 			if (turn.failure) {
-				if (turn.failure.message === DOWNLOAD_DECLINED_MESSAGE) {
-					yield finish("error", turn.failure.message);
-				} else if (turn.failure.code === "context-length-exceeded") {
-					yield finish("error", "The conversation no longer fits in the model's memory. Clear the thread and ask again.");
-				} else if (turn.failure.code === PROVIDER_ERROR_CODE) {
-					yield finish("error", PROVIDER_ERROR_MESSAGE, undefined, "provider_error");
-				} else {
-					yield finish(
-						"error",
-						failureSentence("unknown"),
-						turn.failure.message,
-						"model_error",
-					);
-				}
+				yield finishFailure(turn.failure);
 				return;
 			}
 			if (signal.aborted) {
@@ -173,10 +233,60 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 				return;
 			}
 			if (turn.calls.length === 0) {
-				messages.push({ content: turn.text, role: "assistant" });
-				yield turn.text.trim().length > 0
-					? finish("answered")
-					: finish("error", EMPTY_ANSWER_MESSAGE);
+				let text = turn.text;
+				let cutOff = turn.cutOff === true;
+				if (
+					cutOff &&
+					text.trim().length > 0 &&
+					makeRoom(estimateTokens(text))
+				) {
+					// Cut at the length limit: go on once, in the same answer.
+					const continuationStart = exchange.parts.length;
+					const more = yield* takeTurn(step, { partial: text });
+					if (!run.isCurrent()) {
+						return;
+					}
+					if (signal.aborted) {
+						messages.push({ content: text + more.text, role: "assistant" });
+						yield finish("stopped");
+						return;
+					}
+					if (more.failure) {
+						exchange.parts.splice(continuationStart);
+						messages.push({ content: text, role: "assistant" });
+						yield finishFailure(more.failure);
+						return;
+					}
+					if (!more.failure && more.calls.length === 0) {
+						let overlap = Math.min(text.length, more.text.length);
+						while (overlap >= 20 && !more.text.startsWith(text.slice(-overlap))) {
+							overlap--;
+						}
+						let remove = overlap >= 20 ? overlap : 0;
+						for (const part of exchange.parts.slice(continuationStart)) {
+							if (part.type === "text" && remove > 0) {
+								const count = Math.min(remove, part.text.length);
+								part.text = part.text.slice(count);
+								remove -= count;
+							}
+						}
+						const continuation = more.text.slice(overlap >= 20 ? overlap : 0);
+						const previous = exchange.parts[continuationStart - 1];
+						const first = exchange.parts[continuationStart];
+						if (previous?.type === "text" && first?.type === "text") {
+							previous.text += first.text;
+							exchange.parts.splice(continuationStart, 1);
+						}
+						text += continuation;
+						cutOff = more.cutOff === true;
+					} else {
+						exchange.parts.splice(continuationStart);
+					}
+				}
+				messages.push({ content: text, role: "assistant" });
+				yield text.trim().length === 0
+					? finish("error", EMPTY_ANSWER_MESSAGE)
+					: finish(cutOff ? "cut-off" : "answered");
 				return;
 			}
 			messages.push({
@@ -202,7 +312,17 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		// The steps are spent. Rather than hand back a list, ask once more with
 		// the tools off, so what was found becomes an answer.
 		const finalStart = exchange.parts.length;
-		const last = yield* takeTurn(limits.maxSteps + 1, FINAL_TURN_NUDGE);
+		const nudgeTokens = messageTokens({
+			content: FINAL_TURN_NUDGE,
+			role: "user",
+		});
+		const last = makeRoom(nudgeTokens)
+			? yield* takeTurn(limits.maxSteps + 1, { nudge: FINAL_TURN_NUDGE })
+			: ({
+					calls: [],
+					failure: { code: "model_error", message: MEMORY_FULL_MESSAGE },
+					text: "",
+				} satisfies TurnResult);
 		if (!run.isCurrent()) {
 			return;
 		}
@@ -270,17 +390,23 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 	/** One model generation. Text and proposed calls appear in the exchange as they stream. */
 	async function* takeTurn(
 		step: number,
-		/** A last instruction the model sees for this turn only, with the tools off. */
-		nudge?: string,
+		/** For one turn with the tools off: a last instruction the model sees, or the answer it is going on with. */
+		special?: { nudge?: string; partial?: string },
 	): AsyncGenerator<Snapshot, TurnResult> {
+		const nudge =
+			special?.partial === undefined ? special?.nudge : CONTINUE_NUDGE;
 		const calls: ToolCall[] = [];
 		let text = "";
+		let cutOff = false;
 		/** The part now being written: a run of reasoning or of words, closed when the other kind or a tool call comes. */
 		let open: { text: string; type: "reasoning" | "text" } | null = null;
 		const usage: Usage = {};
 		const messagesForModel: ModelMessage[] = run.systemPrompt
 			? [{ content: run.systemPrompt, role: "system" }, ...messages]
 			: [...messages];
+		if (special?.partial !== undefined) {
+			messagesForModel.push({ content: special.partial, role: "assistant" });
+		}
 		if (nudge) {
 			messagesForModel.push({ content: nudge, role: "user" });
 		}
@@ -334,6 +460,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 					};
 				} else {
 					Object.assign(usage, event.usage);
+					cutOff = event.cutOff === true;
 				}
 			}
 		} catch (error) {
@@ -352,7 +479,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			prompt: usage.promptTokens ?? 0,
 		});
 		exchange.details.completionTokens += usage.completionTokens ?? 0;
-		return { calls, text };
+		return { calls, cutOff, text };
 	}
 
 	async function execute(
@@ -367,6 +494,7 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		const began = run.now();
 		const spec = offered.find((tool) => tool.name === call.name);
 		let outcome: { isError: boolean; structured?: unknown; text: string };
+		let suppressed = false;
 		if (!spec) {
 			outcome = {
 				isError: true,
@@ -374,7 +502,28 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 			};
 		} else {
 			const parsed = parseToolArguments(spec, call.arguments);
-			if (parsed.ok) {
+			const key = `${spec.name} ${canonicalJson(parsed.ok ? parsed.value : null)}`;
+			const currentMessages = messages.slice(
+				messages.findLastIndex((message) => message.role === "user"),
+			);
+			const matchingIds = currentMessages.flatMap((message) =>
+				message.role === "assistant"
+					? (message.toolCalls ?? [])
+							.filter((previous) => `${previous.name} ${canonicalJson(previous.arguments)}` === key)
+							.map((previous) => previous.id)
+					: [],
+			);
+			const retained = currentMessages.filter(
+				(result) => result.role === "tool" && matchingIds.includes(result.toolCallId) && result.content !== result.summary,
+			);
+			const failedTwice = retained.filter((result) => result.role === "tool" && result.isError).length >= 2;
+			const succeeded = retained.some((result) => result.role === "tool" && !result.isError);
+			if (parsed.ok && (failedTwice || succeeded)) {
+				suppressed = true;
+				outcome = failedTwice && !succeeded
+					? { isError: true, text: REPEATED_FAILURE_REPLY }
+					: { isError: false, text: REPEATED_CALL_REPLY };
+			} else if (parsed.ok) {
 				try {
 					outcome = await run.mcp.callTool(spec.name, parsed.value, signal);
 				} catch (error) {
@@ -398,11 +547,19 @@ export async function* runAgent(run: AgentRun): AsyncGenerator<Snapshot> {
 		}
 		const clipped = clipResult(outcome.text, limits.maxResultChars);
 		settle(part, began, { ...outcome, ...clipped });
+		const recordCount =
+			outcome.structured === undefined
+				? undefined
+				: run.countRecords?.(outcome.structured);
 		return {
 			content: clipped.text,
 			isError: outcome.isError,
 			name: call.name,
 			role: "tool",
+			summary: suppressed ? clipped.text : lookupSummary(call, {
+				isError: outcome.isError,
+				...(recordCount === undefined ? {} : { recordCount }),
+			}),
 			toolCallId: call.id,
 		};
 	}

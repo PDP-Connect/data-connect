@@ -47,6 +47,10 @@ COPY reference-implementation/vendor/read-core/package.json reference-implementa
 # npm resolves and unpacks these tarballs during install, so they must be
 # present before the manifest-only install below runs.
 COPY reference-implementation/vendor/*.tgz reference-implementation/vendor/
+# The root devDependency data-connectors-legacy-installer is a vendored
+# tarball (see vendor/data-connectors-legacy-installer.md); the full install
+# below resolves it, so it must be present too.
+COPY vendor/data-connectors-legacy-installer-*.tgz vendor/
 
 # --allow-git=all: this repo declares a git-sourced devDependency
 # (@opendatalabs/data-connectors-tools); the manifest-only tree above is

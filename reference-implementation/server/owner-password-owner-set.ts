@@ -36,6 +36,7 @@ export interface OwnerPasswordWindowRequestState {
   grantId?: string
   grantConsumedRequestId?: number
   purpose?: "initial_setup" | "change"
+  origin?: "connect"
   revokeSessions?: boolean
   revokeReason?: "password_change" | "recovery"
 }
@@ -275,6 +276,7 @@ export async function requestOwnerPasswordWindow(
         grantForRequestId?: number
         grantId?: string
         purpose?: "initial_setup" | "change"
+        origin?: "connect"
       }
     | number = {}
 ): Promise<{ requestId: number }> {
@@ -291,6 +293,9 @@ export async function requestOwnerPasswordWindow(
     if (typeof normalized.grantForRequestId === "number")
       state.grantForRequestId = normalized.grantForRequestId
     if (normalized.grantId) state.grantId = normalized.grantId
+    if (normalized.origin === "connect") {
+      state.origin = "connect"
+    }
     state.purpose =
       normalized.purpose ?? (normalized.grantId ? "change" : "initial_setup")
     await writeRequestState(

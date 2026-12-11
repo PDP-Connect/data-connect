@@ -136,6 +136,28 @@ test("resolves reference seed when active manifest is the reference GitHub fixtu
   );
 });
 
+test("a manifest with the fixture's id, version and stream names but other content does not select the seed", () => {
+  // A real catalog manifest can match the fixture on id, version and stream
+  // names and still differ in source, schema or auth. Only the fixture itself
+  // may run the seed, which writes synthetic records.
+  __resetControllerPathResolverCachesForTests();
+  const reference = readManifest(REFERENCE_MANIFESTS_DIR, "github.json");
+  const lookalikes: Record<string, ConnectorManifest> = {
+    "a stream schema differs": {
+      ...reference,
+      streams: reference.streams.map((stream, index) =>
+        index === 0 ? { ...stream, schema: { properties: { other: { type: "string" } }, type: "object" } } : stream
+      ),
+    },
+    "an auth declaration is added": { ...reference, auth: { kind: "oauth2", scopes: ["repo"] } },
+    "the source differs": { ...reference, source: { id: "https://example.com/not-the-fixture" } },
+  };
+  for (const [what, lookalike] of Object.entries(lookalikes)) {
+    assert.equal(resolveDefaultConnectorPath(reference.connector_id, lookalike), null, what);
+  }
+  assert.ok(resolveDefaultConnectorPath(reference.connector_id, reference), "the fixture itself still selects the seed");
+});
+
 test("a catalog GitHub manifest with no active install fails closed instead of running the seed", async () => {
   // The seed GitHub fixture shares this connector_id. Running it for the
   // catalog manifest would persist its synthetic records as owner data.

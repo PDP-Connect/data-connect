@@ -153,8 +153,8 @@ export function OwnerPasswordSetting({
   return (
     <form className="rr-g-form" onSubmit={event => void submit(event)}>
       <p className="rr-g-second">
-        Use at least 15 characters. Your current browser stays signed in; other
-        sessions are ended.
+        Use at least 15 characters. This browser stays signed in. Your other
+        devices are signed out.
       </p>
       {message ? (
         <p className="rr-g-second" role="status">

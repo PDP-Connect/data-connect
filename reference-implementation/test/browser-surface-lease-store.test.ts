@@ -13,6 +13,7 @@ import Database from "./helpers/sqlite-driver.ts";
 import { Pool, type PoolClient } from "pg";
 import { closeDb, getDb, initDb } from "../server/db.ts";
 import { closePostgresStorage, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { PRE_UPGRADE_SCHEDULE_GENERATION } from "../server/schedule-generation.ts";
 import {
   type BrowserSurfaceLeaseStore,
   type BrowserSurfaceWithPersistenceMetadata,
@@ -1649,6 +1650,15 @@ if (POSTGRES_URL) {
           '2026-05-12T12:00:01.000Z', '2026-05-12T12:05:01.000Z', 2
         );
 
+        INSERT INTO browser_surface_leases(
+          lease_id, connector_id, profile_key, run_id, status, priority_class,
+          requested_at, expires_at, fencing_token, wait_reason
+        ) VALUES (
+          'legacy_pg_waiting', 'chatgpt', 'chatgpt-waiting', 'run_pg_legacy_waiting',
+          'waiting_for_browser_surface', 'scheduled_refresh',
+          '2026-05-12T12:00:03.000Z', '2026-05-12T12:05:03.000Z', 4, 'capacity_full'
+        );
+
         ALTER TABLE browser_surface_leases
           ADD CONSTRAINT preserve_priority_status_invariant
           CHECK (priority_class IS NOT NULL AND status IS NOT NULL);
@@ -1767,6 +1777,21 @@ if (POSTGRES_URL) {
           )
         ).rows[0];
         assert.ok(generationColumn, "Postgres upgrade adds browser_generation_hash");
+
+        // A lease still queued at the upgrade has no recorded schedule generation and
+        // an unknown origin: it is stamped so promotion refuses it. A run already
+        // leased is left alone.
+        const stamped = (
+          await postgresQuery("SELECT lease_id, schedule_generation FROM browser_surface_leases ORDER BY lease_id")
+        ).rows;
+        assert.deepEqual(
+          stamped.filter((row) => row.lease_id.startsWith("legacy_pg_")),
+          [
+            { lease_id: "legacy_pg_background", schedule_generation: null },
+            { lease_id: "legacy_pg_subject", schedule_generation: null },
+            { lease_id: "legacy_pg_waiting", schedule_generation: PRE_UPGRADE_SCHEDULE_GENERATION },
+          ]
+        );
 
         await postgresQuery(`
           INSERT INTO browser_surface_leases(

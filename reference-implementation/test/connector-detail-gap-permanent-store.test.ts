@@ -77,6 +77,8 @@ const sqliteBackend: Backend = {
         closeDb();
         const raw = new Database(dbPath);
         try {
+          // SQLite refuses to drop a column an index names; the reopen rebuilds the index.
+          raw.exec("DROP INDEX IF EXISTS idx_connector_detail_gaps_latest_pending");
           raw.exec("ALTER TABLE connector_detail_gaps DROP COLUMN retryable");
         } finally {
           raw.close();

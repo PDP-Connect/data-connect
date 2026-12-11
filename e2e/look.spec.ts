@@ -205,9 +205,9 @@ test("look: every baseline route in both themes", async ({ page }) => {
   for (const label of Object.keys(viewports) as Label[])
     await shootOverlay(page, "overlay-jump", "/", label, () => openJump(page, label), album)
 
-  await page.goto(`${BASE_URL}/sources`, { waitUntil: "domcontentloaded" })
+  await page.goto(`${BASE_URL}/data-sources`, { waitUntil: "domcontentloaded" })
   const sourceHref = await page
-    .locator('a[href^="/sources/cin_"]')
+    .locator('a[href^="/data-sources/cin_"]')
     .filter({ hasText: /spotify/i })
     .first()
     .getAttribute("href")

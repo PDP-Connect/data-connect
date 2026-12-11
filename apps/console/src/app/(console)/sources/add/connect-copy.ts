@@ -174,7 +174,7 @@ export function keyStorageSettings(settings: readonly string[]): string {
 
 export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect/blob/main/deploy/docker/README.md";
 
-const chooseAnother = { href: "/sources/add", label: "Choose another service" } as const;
+const chooseAnother = { href: "/data-sources/add", label: "Choose another service" } as const;
 
 /** The catalog's parenthetical qualifier distinguishes rows and has no place in prose. */
 export function sentenceName(name: string): string {
@@ -187,7 +187,7 @@ export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, s
     case "provider-settings":
       return {
         checkAgain: true,
-        links: [{ href: "/deployment/provider-apps", label: "Open sign-in settings" }],
+        links: [{ href: "/server-checks/sign-in-apps-for-data-sources", label: "Open sign-in settings" }],
         message: `Sign-in for ${name} needs to be set up on this server.`,
       };
     case "key-storage":
@@ -213,7 +213,7 @@ export function addSourceBlockCopy(fullName: string, kind: AddSourceBlockKind, s
     case "verification":
       return {
         checkAgain: true,
-        links: [{ href: "/settings/packages", label: "Data source updates" }],
+        links: [{ href: "/settings/data-source-updates", label: "Data source updates" }],
         message: `DataConnect couldn't verify the installed files for ${name}.`,
       };
     case "unchecked":

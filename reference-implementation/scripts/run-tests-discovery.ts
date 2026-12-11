@@ -24,6 +24,11 @@ export const COLOCATED_TEST_DIRS = [
   { dir: join("server", "streaming"), extensions: NODE_TEST_EXTENSIONS },
   { dir: "scripts", extensions: NODE_TEST_EXTENSIONS },
   { dir: join("scripts", "test-accounting"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: join("scripts", "hermetic"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: join("scripts", "lib"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: join("scripts", "quality-ratchet"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: join("scripts", "stream-health-audit"), extensions: NODE_TEST_EXTENSIONS },
+  { dir: "server", extensions: NODE_TEST_EXTENSIONS },
 ];
 
 /** Independent directory-walk discovery used only for standalone (no-authority) runs. */

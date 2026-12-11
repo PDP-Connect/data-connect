@@ -145,12 +145,12 @@ function rsRequestOptions({ body, headers, query }: RequestOptions): {
 /**
  * Build one single-bearer RsClient. Thin factory so the hosted-MCP route
  * adapter can construct a single-grant (`client`-token) RsClient against a
- * chosen fetch base (e.g. the internal RS base for self-calls) without
+ * chosen fetch (e.g. the in-process dispatch) without
  * importing `@pdpp/mcp-server` internals directly. Mirrors how
  * `createPackageRsClient` builds each child client.
  *
  * @param {object} args
- * @param {string} args.providerUrl   — fetch base for HTTP self-calls.
+ * @param {string} args.providerUrl   — base URL of the requests it builds.
  * @param {string} args.accessToken   — the single grant bearer.
  * @param {Function} [args.fetch]
  * @param {string}  [args.userAgent]

@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { normalizeConnectorManifestForStorage, registerConnector } from "../server/auth.ts";
 import {
   assertConnectorManifestStreamRevisionSync,
@@ -204,7 +203,6 @@ test("PostgreSQL: a stale lexical page cannot overwrite the index after manifest
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -238,7 +236,6 @@ test("PostgreSQL: a stale lexical pass cannot overwrite manifest B published bet
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_between_pages_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -272,7 +269,6 @@ test("PostgreSQL: a stale lexical pass cannot republish metadata after manifest 
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_meta_publish_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -367,7 +363,6 @@ test("PostgreSQL: a stale semantic page cannot overwrite the index after manifes
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_semantic_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -448,7 +443,6 @@ test("PostgreSQL: stale record-column repair cannot overwrite manifest B", {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_record_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -507,7 +501,6 @@ test("PostgreSQL: a stale derived write cannot commit after manifest B publishes
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_derived_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -659,7 +652,6 @@ test("PostgreSQL: delayed live lexical and semantic maintenance cannot publish a
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_live_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -804,7 +796,6 @@ test("PostgreSQL: active installed connectors allow refresh-policy updates but r
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_f1_shape_revision_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -907,7 +898,6 @@ for (const removed of [false, true]) {
         closeConnections: closePostgresStorage,
         connectionString: url,
         databaseName: `pdpp_test_cleanup_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-        templateName: null,
       },
       async (databaseUrl) => {
         initDb(":memory:");
@@ -1010,7 +1000,6 @@ async function withFencePostgres(run: () => Promise<void>): Promise<void> {
       closeConnections: closePostgresStorage,
       connectionString: url,
       databaseName: `pdpp_test_live_fence_${Date.now().toString(36)}_${Math.random().toString(16).slice(2, 10)}_1`,
-      templateName: null,
     },
     async (databaseUrl) => {
       initDb(":memory:");
@@ -1025,6 +1014,7 @@ async function withFencePostgres(run: () => Promise<void>): Promise<void> {
   );
 }
 
+// Exception: this real PostgreSQL lock-order test keeps a deadlock guard; it observes pg_stat_activity.
 test("PostgreSQL: live publication overlaps lexical repair without a tuple/publication deadlock", {
   skip: !configuredPostgresTestUrl,
   timeout: 30_000,
@@ -1071,16 +1061,12 @@ test("PostgreSQL: live publication overlaps lexical repair without a tuple/publi
       // advisory locks. Old live code holds a lexical tuple while waiting on
       // publication; fixed live code waits on instance before touching tuples.
       let waitingQuery: string | undefined;
-      const deadline = Date.now() + 5000;
-      while (!waitingQuery && Date.now() < deadline) {
+      for (let attempt = 0; attempt < 500 && !waitingQuery; attempt += 1) {
         // biome-ignore lint/performance/noAwaitInLoops: observe the ordered lock handoff before releasing repair.
         const waiting = await postgresQuery<{ query: string }>(`SELECT query FROM pg_stat_activity
           WHERE datname=current_database() AND pid<>pg_backend_pid()
             AND wait_event_type='Lock' AND query LIKE '%pg_advisory_xact_lock%'`);
         waitingQuery = waiting.rows[0]?.query;
-        if (!waitingQuery) {
-          await delay(10);
-        }
       }
       assert.ok(waitingQuery, "live publication must overlap repair at an advisory lock");
       resume.release();

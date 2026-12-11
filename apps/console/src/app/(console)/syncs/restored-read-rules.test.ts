@@ -46,7 +46,7 @@ mock.module(new URL("../components/live-poller.tsx", import.meta.url).href, {
 mock.module(new URL("../history/day-cut-client.tsx", import.meta.url).href, { namedExports: { DayCut: () => null } });
 mock.module("next/navigation", {
   namedExports: {
-    usePathname: () => "/syncs",
+    usePathname: () => "/sync-history",
     useRouter: () => ({ refresh() {} }),
     useSearchParams: () => new URLSearchParams(),
     unstable_rethrow: () => {},
@@ -65,10 +65,10 @@ for (const reason of ["failed day read", "partial day read"])
   test(`${reason} shows unavailable with retry, never zero or signed-in reassurance`, async () => {
     readError = new Error(reason);
     try {
-      const { default: Page } = await import("./page.tsx");
+      const { default: Page } = await import("../sync-history/page.tsx");
       const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({ connection_id: "selected" }) }));
       assert.ok(html.includes("Couldn’t load sync history."));
-      assert.ok(html.includes('href="/syncs?connection_id=selected">Reload</a>'));
+      assert.ok(html.includes('href="/sync-history?connection_id=selected">Reload</a>'));
       assert.doesNotMatch(html, /Nothing has synced|no problems|0 sync|signed in/i);
     } finally {
       readError = null;

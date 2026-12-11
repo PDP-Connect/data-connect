@@ -5,16 +5,11 @@ import test from "node:test";
 import { assistantNeedsAddress, assistants, selectedAssistant } from "./assistants.ts";
 import { firstQuestions, questionsForKinds } from "./questions.ts";
 import { needsHomeSetup } from "../components/views/setup-state.ts";
-test("first-answer brief: Home selects setup for the four source/access states", () => {
-  for (const noSources of [true, false])
-    for (const everAllowed of [true, false]) {
-      assert.equal(
-        needsHomeSetup({ noSources, everAllowed, activeToken: false, known: true }),
-        noSources || !everAllowed
-      );
-    }
-  assert.equal(needsHomeSetup({ noSources: false, everAllowed: false, activeToken: true, known: true }), false);
-  assert.equal(needsHomeSetup({ noSources: false, everAllowed: false, activeToken: false, known: false }), false);
+test("Home selects setup only for a person with no data source, whatever their apps", () => {
+  assert.equal(needsHomeSetup({ noSources: true, known: true }), true);
+  assert.equal(needsHomeSetup({ noSources: false, known: true }), false);
+  assert.equal(needsHomeSetup({ noSources: true, known: false }), false);
+  assert.equal(needsHomeSetup({ noSources: false, known: false }), false);
 });
 test("questions never offer a kind the person does not hold", () => {
   assert.deepEqual(questionsForKinds([]), []);

@@ -38,7 +38,7 @@ test("toggleIdSelection accumulates rapid multi-select state without collapsing 
 
 test("buildCompleteStreamHref preserves source scope and exact filters for the full-set route", () => {
   const href = buildCompleteStreamHref(
-    "/sources",
+    "/data-sources",
     {
       connectionId: "conn_gmail_personal",
       connectorId: "gmail",
@@ -53,14 +53,14 @@ test("buildCompleteStreamHref preserves source scope and exact filters for the f
   );
 
   const url = new URL(href, "https://console.test");
-  assert.equal(url.pathname, "/sources/conn_gmail_personal/messages%2Fthreads");
+  assert.equal(url.pathname, "/data-sources/conn_gmail_personal/messages%2Fthreads");
   assert.equal(url.searchParams.get("filter[merchant]"), "Blue Bottle");
   assert.equal(url.searchParams.get("filter[account_id]"), "acct/42");
 });
 
 test("buildCompleteStreamHref falls back to connector id and does not invent unsupported filters", () => {
   const href = buildCompleteStreamHref(
-    "/sources",
+    "/data-sources",
     {
       connectionId: null,
       connectorId: "github",
@@ -74,7 +74,7 @@ test("buildCompleteStreamHref falls back to connector id and does not invent uns
     }
   );
 
-  assert.equal(href, "/sources/github/issues");
+  assert.equal(href, "/data-sources/github/issues");
 });
 
 test("buildCompleteStreamHref preserves server-supported sort order", () => {
@@ -85,23 +85,23 @@ test("buildCompleteStreamHref preserves server-supported sort order", () => {
   };
 
   assert.equal(
-    buildCompleteStreamHref("/sources", subject, { order: "oldest" }),
-    "/sources/conn_gmail_personal/messages?order=asc"
+    buildCompleteStreamHref("/data-sources", subject, { order: "oldest" }),
+    "/data-sources/conn_gmail_personal/messages?order=asc"
   );
   assert.equal(
-    buildCompleteStreamHref("/sources", subject, { order: "newest" }),
-    "/sources/conn_gmail_personal/messages?order=desc"
+    buildCompleteStreamHref("/data-sources", subject, { order: "newest" }),
+    "/data-sources/conn_gmail_personal/messages?order=desc"
   );
 });
 
 test("buildRecordDetailHref builds the record-detail route from clean path segments (no sort query)", () => {
-  const href = buildRecordDetailHref("/sources", {
+  const href = buildRecordDetailHref("/data-sources", {
     connectionId: "cin_bc1efca69a1c386d610f0924",
     connectorId: "usaa",
     recordId: "d495b98f5bfe6ce1ae10c465aeb607b5",
     stream: "transactions",
   });
-  assert.equal(href, "/sources/cin_bc1efca69a1c386d610f0924/transactions/d495b98f5bfe6ce1ae10c465aeb607b5");
+  assert.equal(href, "/data-sources/cin_bc1efca69a1c386d610f0924/transactions/d495b98f5bfe6ce1ae10c465aeb607b5");
 });
 
 test("buildRecordDetailHref reproduce-the-bug: no query string, record key is the FINAL path segment", () => {
@@ -111,7 +111,7 @@ test("buildRecordDetailHref reproduce-the-bug: no query string, record key is th
   // stream LIST instead of the record. The detail href must carry no `?` and end
   // with the encoded record key as its last segment.
   const recordId = "rec with/slash & spaces";
-  const href = buildRecordDetailHref("/sources", {
+  const href = buildRecordDetailHref("/data-sources", {
     connectionId: null,
     connectorId: "gmail",
     recordId,
@@ -121,17 +121,17 @@ test("buildRecordDetailHref reproduce-the-bug: no query string, record key is th
   assert.ok(!href.includes("order="), `record detail href must not carry a sort order: ${href}`);
   const segments = href.split("/");
   assert.equal(segments.at(-1), encodeURIComponent(recordId), "record key must be the final, encoded path segment");
-  assert.equal(href, `/sources/gmail/messages/${encodeURIComponent(recordId)}`);
+  assert.equal(href, `/data-sources/gmail/messages/${encodeURIComponent(recordId)}`);
 });
 
 test("buildRecordDetailHref falls back to connectorId when connection identity is unknown (search rows)", () => {
-  const href = buildRecordDetailHref("/sources", {
+  const href = buildRecordDetailHref("/data-sources", {
     connectionId: null,
     connectorId: "github",
     recordId: "42",
     stream: "issues",
   });
-  assert.equal(href, "/sources/github/issues/42");
+  assert.equal(href, "/data-sources/github/issues/42");
 });
 
 // ─── Slice 3: the keyboard row-action contract (design.md §6, feedback #12) ──

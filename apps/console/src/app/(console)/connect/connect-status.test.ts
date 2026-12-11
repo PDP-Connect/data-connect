@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { type ConnectStatus, connectionApps } from "./connect-status.ts";
+import { type ConnectStatus, connectionApps, approvedFromWait } from "./connect-status.ts";
 
 type Registration = ConnectStatus["access"][number];
 
@@ -50,4 +50,15 @@ test("when the source inventory was not loaded, app reads are still shown", () =
 test("when the inventory loaded empty after the person removed their last source, the removed read is not current", () => {
   const apps = connectionApps(status(), {});
   assert.deepEqual(apps.filter((app) => app.state === "reading"), []);
+});
+
+test("an approval completed between polls appears even when its name differs from the chosen assistant", () => {
+  const access = registration();
+  access.client_name = "Practice assistant";
+  const apps = connectionApps({ ...status(), appId: "other", access: [access] });
+  assert.equal(approvedFromWait(apps, [], [])[0]?.name, "Practice assistant");
+  assert.deepEqual(approvedFromWait(apps, [], ["grant-1"]), []);
+  const [reading] = apps;
+  assert.ok(reading);
+  assert.deepEqual(approvedFromWait([...apps, { ...reading, state: "waiting" }], [], []), []);
 });

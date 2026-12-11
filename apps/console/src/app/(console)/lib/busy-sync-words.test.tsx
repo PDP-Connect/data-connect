@@ -1,0 +1,285 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { RUNTIME_FAILURE_REASONS } from "../../../../../../reference-implementation/runtime/classify-runtime-failure.ts";
+import { syncDaySentence } from "../syncs/daily-syncs-view.tsx";
+import { SyncDayRows } from "../syncs/day/sync-day-view.tsx";
+import { HistoryRuns } from "../syncs/history-runs.tsx";
+import type { HistorySource } from "../history/source-names.ts";
+import { buildSourcesDemoSummaries } from "../sources/sources-demo-data.ts";
+import type { RefConnectorSummary, SyncDay, SyncEntry } from "./ref-client.ts";
+import { sourceStatusWords } from "./source-status-words.ts";
+import { keptSentence, recordCount, resolveSyncCause, retryPendingForRun } from "./sync-cause.ts";
+
+// The brand icon in a row needs React in scope, as in the other rendered history tests.
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
+
+const BUSY = "ingest_endpoint_saturated";
+const STOPPED = "This sync stopped because DataConnect was busy saving other data.";
+const PAUSED = "This sync paused because DataConnect was busy saving other data.";
+const ON_ITS_OWN = "DataConnect will try again on its own.";
+
+function busySource(trigger: string | undefined, accepted: number | undefined, armed = true): RefConnectorSummary {
+  const base = buildSourcesDemoSummaries("mixed")[0]!;
+  return {
+    ...base,
+    display_name: "Northwind",
+    connector_display_name: "Northwind",
+    last_run: {
+      ...base.last_run!,
+      failure_reason: BUSY,
+      status: "failed",
+      ...(accepted === undefined ? {} : { records_accepted: accepted }),
+      ...(trigger === undefined ? {} : { trigger_kind: trigger }),
+    },
+    owner_state: { ...base.owner_state!, resolver: "system_degraded" as const },
+    schedule: { ...base.schedule!, enabled: armed },
+  };
+}
+const words = (source: RefConnectorSummary) => sourceStatusWords(source, { now: new Date("2026-06-13T00:00:00Z") });
+
+test("a scheduled sync that stopped because DataConnect was busy says it paused and will try again", () => {
+  const some = words(busySource("scheduled", 1200));
+  assert.equal(some.words, `${PAUSED} Copied at least 1,200 records. ${ON_ITS_OWN}`);
+  assert.equal(some.action, null);
+  assert.equal(words(busySource("scheduled", 0)).words, `${PAUSED} ${ON_ITS_OWN}`);
+  assert.equal(words(busySource("retry", undefined)).words, `${PAUSED} ${ON_ITS_OWN}`);
+  assert.match(words(busySource("scheduled", 1)).words, /Copied at least 1 record\. /);
+});
+
+test("a sync the person started says it stopped and offers to sync again", () => {
+  const some = words(busySource("manual", 1200));
+  assert.equal(some.words, `${STOPPED} Copied at least 1,200 records.`);
+  assert.equal(some.action?.label, "Sync again to copy the rest.");
+  assert.equal(some.action?.kind, "sync_now");
+  const none = words(busySource("manual", 0));
+  assert.equal(none.words, STOPPED);
+  assert.equal(none.action?.label, "Sync again");
+  assert.equal(words(busySource("manual", undefined)).words, STOPPED);
+});
+
+test("a scheduled sync with no armed schedule stops and offers to sync again, as a person-started one does", () => {
+  const stopped = words(busySource("scheduled", 40, false));
+  assert.equal(stopped.words, `${STOPPED} Copied at least 40 records.`);
+  assert.equal(stopped.action?.label, "Sync again to copy the rest.");
+});
+
+test("a schedule with no next run ahead of it promises no retry and keeps the button", () => {
+  const source = busySource("scheduled", 40);
+  const withNext = (next_due_at: string | null | undefined) => ({
+    ...source,
+    schedule: { ...source.schedule!, next_due_at: next_due_at as string, scheduler_backoff: null },
+  });
+  assert.match(words(withNext("2026-06-14T08:00:00Z")).words, new RegExp(ON_ITS_OWN));
+  for (const next of [undefined, null, "2026-06-12T08:00:00Z", "not a time"]) {
+    const answer = words(withNext(next));
+    assert.equal(answer.words, `${STOPPED} Copied at least 40 records.`, String(next));
+    assert.equal(answer.action?.label, "Sync again to copy the rest.", String(next));
+  }
+});
+
+test("a scheduled sync that has backed off after three failures still reads as paused while a check is armed", () => {
+  const source = busySource("scheduled", 0);
+  const backedOff = {
+    ...source,
+    schedule: {
+      ...source.schedule!,
+      scheduler_backoff: {
+        backoff_applied: true,
+        consecutive_failures: 3,
+        effective_interval_ms: 86_400_000,
+        next_run_at: "2026-06-14T08:00:00Z",
+        reason_class: "failure:ingest_endpoint_saturated",
+        recommended_health_state: "cooling_off" as const,
+      },
+    },
+  };
+  assert.equal(words(backedOff).words, `${PAUSED} ${ON_ITS_OWN}`);
+});
+
+test("the busy words name no update, no code and no other person", () => {
+  for (const source of [
+    busySource("scheduled", 5),
+    busySource("manual", 5),
+    busySource("manual", 0),
+    busySource(undefined, undefined),
+  ]) {
+    const text = words(source).words;
+    assert.doesNotMatch(text, /update|ingest_endpoint_saturated|saturated|checking/i);
+  }
+  const cause = resolveSyncCause({ reason: BUSY }, "Northwind");
+  assert.equal(cause.sentence, STOPPED);
+  assert.equal(cause.known, true);
+  assert.ok(cause.stop, "the busy code has its own worded entry");
+});
+
+test("the recent-syncs list says Paused for a retry that is armed and Stopped otherwise, never the code", () => {
+  const entry = (trigger: string | null, id: string): SyncEntry => ({
+    at: "2026-06-12T08:00:00Z",
+    started_at: "2026-06-12T08:00:00Z",
+    completed_at: "2026-06-12T08:01:00Z",
+    connection_id: "cin_busy",
+    connector_id: "gmail",
+    cause: BUSY,
+    evidence: { connector_error: null, error: null, reason: BUSY },
+    history_id: id,
+    id,
+    outcome: "failed",
+    records: 12,
+    trigger,
+  });
+  // Every row below is the source's newest run unless a test says otherwise.
+  const armed: HistorySource = { connector: "gmail", id: "cin_busy", lastRunId: "run_a", name: "Northwind", retryArmed: true };
+  const html = (rows: SyncEntry[], sources: HistorySource[]) =>
+    renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows, sources }));
+  const scheduled = html([entry("scheduled", "run_a")], [armed]);
+  assert.match(scheduled, /Paused: DataConnect was busy\./);
+  const byPerson = html([entry("manual", "run_a")], [armed]);
+  assert.match(byPerson, /Stopped: DataConnect was busy\./);
+  assert.match(
+    html([entry("scheduled", "run_a")], [{ ...armed, retryArmed: false }]),
+    /Stopped: DataConnect was busy\./
+  );
+  // A run with no recorded trigger promises nothing, even on an armed source.
+  assert.match(html([entry(null, "run_a")], [armed]), /Stopped: DataConnect was busy\./);
+  // An older run never promises a retry because a schedule is armed today: only the source's newest run can.
+  assert.match(html([entry("scheduled", "run_old")], [armed]), /Stopped: DataConnect was busy\./);
+  for (const markup of [scheduled, byPerson])
+    assert.doesNotMatch(markup, /ingest_endpoint_saturated|storage/);
+  const busy = resolveSyncCause({ reason: BUSY }, "Northwind").stop!;
+  assert.equal(busy.list(true), "Paused: DataConnect was busy.");
+  assert.equal(busy.list(false), "Stopped: DataConnect was busy.");
+});
+
+test("an old failed row stays Stopped when a newer sync succeeded and a schedule is armed today", () => {
+  const row = (id: string, outcome: "failed" | "finished"): SyncEntry => ({
+    at: "2026-06-12T08:00:00Z",
+    started_at: "2026-06-12T08:00:00Z",
+    completed_at: "2026-06-12T08:01:00Z",
+    connection_id: "cin_busy",
+    connector_id: "gmail",
+    cause: outcome === "failed" ? BUSY : null,
+    evidence: outcome === "failed" ? { connector_error: null, error: null, reason: BUSY } : undefined,
+    history_id: id,
+    id,
+    outcome,
+    records: 12,
+    trigger: "scheduled",
+  });
+  // The source's newest run is the successful one; the schedule is armed now.
+  const source: HistorySource = { connector: "gmail", id: "cin_busy", lastRunId: "run_new", name: "Northwind", retryArmed: true };
+  const rows = [row("run_new", "finished"), row("run_old", "failed")];
+  const list = renderToStaticMarkup(createElement(HistoryRuns, { offset: 0, rows, sources: [source] }));
+  assert.match(list, /Stopped: DataConnect was busy\./);
+  assert.doesNotMatch(list, /Paused/);
+  const day = renderToStaticMarkup(
+    createElement(SyncDayRows, { day: "2026-06-12", name: "Northwind", offset: 0, rows, sources: [source] })
+  );
+  assert.match(day, /This sync stopped because DataConnect was busy/);
+  assert.doesNotMatch(day, /try again on its own|paused/i);
+});
+
+test("a day row says Paused or Stopped from the newest sync's trigger", () => {
+  const day = (trigger: string): SyncDay => ({
+    cause: BUSY,
+    connection_id: "cin_busy",
+    connector_id: "gmail",
+    could_not_start: 0,
+    day: "2026-06-12",
+    evidence: { connector_error: null, error: null, reason: BUSY },
+    failed: 1,
+    finished: 0,
+    interrupted: 0,
+    last_at: "2026-06-12T08:01:00Z",
+    last_outcome: "failed",
+    last_trigger: trigger,
+    manual: trigger === "manual" ? 1 : 0,
+    ran: 1,
+    records: 0,
+    stopped: 0,
+  });
+  // The caller says whether this day's newest run has a retry pending (`retryPendingForRun`).
+  assert.equal(syncDaySentence(day("scheduled"), "Northwind", [], true), "Paused: DataConnect was busy.");
+  assert.equal(syncDaySentence(day("scheduled"), "Northwind", [], false), "Stopped: DataConnect was busy.");
+});
+
+test("a row promises a retry only when it is the source's newest run, the schedule started it, and the schedule is armed", () => {
+  const source = { lastRunId: "run_new", retryArmed: true };
+  assert.equal(retryPendingForRun(source, "run_new", "scheduled"), true);
+  assert.equal(retryPendingForRun(source, "run_new", "retry"), true);
+  assert.equal(retryPendingForRun(source, "run_new", "manual"), false);
+  assert.equal(retryPendingForRun(source, "run_new", "webhook"), false);
+  assert.equal(retryPendingForRun(source, "run_new", null), false);
+  assert.equal(retryPendingForRun(source, "run_new", undefined), false);
+  assert.equal(retryPendingForRun(source, "run_old", "scheduled"), false);
+  assert.equal(retryPendingForRun(source, null, "scheduled"), false);
+  assert.equal(retryPendingForRun({ ...source, retryArmed: false }, "run_new", "scheduled"), false);
+  assert.equal(retryPendingForRun({ retryArmed: true }, "run_new", "scheduled"), false);
+  assert.equal(retryPendingForRun(undefined, "run_new", "scheduled"), false);
+});
+
+test("a stored record count is a non-negative safe integer or nothing", () => {
+  for (const good of [0, 1, 1200, Number.MAX_SAFE_INTEGER]) assert.equal(recordCount(good), good);
+  for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, "12", null, undefined, {}]) {
+    assert.equal(recordCount(bad), null, String(bad));
+  }
+  assert.equal(keptSentence(-5), null);
+  assert.equal(keptSentence(2.5), null);
+  assert.equal(keptSentence(3), "Copied at least 3 records.");
+});
+
+// Failure codes the runtime and the scheduler can write. Every one needs an entry in the sync-cause table, so a
+// failed sync gets words and not "DataConnect doesn't know why".
+//
+// Not a run failure at all: the code scan reads every code the runtime writes, and these never end a sync.
+const NOT_A_RUN_FAILURE = {
+  quarantined: "per-item event, never ends a sync",
+} as const satisfies Record<string, string>;
+
+const RUNTIME_DIR = join(import.meta.dirname, "../../../../../../reference-implementation/runtime");
+function sources(directory: string, found: string[] = []): string[] {
+  for (const name of readdirSync(directory)) {
+    const path = join(directory, name);
+    if (statSync(path).isDirectory()) sources(path, found);
+    else if (path.endsWith(".ts") && !path.endsWith(".test.ts")) found.push(path);
+  }
+  return found;
+}
+function writtenFailureCodes(): Set<string> {
+  const codes = new Set<string>();
+  for (const file of sources(RUNTIME_DIR)) {
+    const text = readFileSync(file, "utf8");
+    for (const match of text.matchAll(
+      /(?:failure_reason|failureReason|terminal_reason|terminalReason)\??\s*[:=]\s*"([a-z][a-z0-9_]+)"/g
+    ))
+      codes.add(match[1]!);
+    for (const match of text.matchAll(/_FAILURE_REASON\s*=\s*"([a-z][a-z0-9_]+)"/g)) codes.add(match[1]!);
+  }
+  // Codes the runtime's classifier can return, from the list it exports, not from patterns that can miss a form of write.
+  for (const code of RUNTIME_FAILURE_REASONS) codes.add(code);
+  const types = readFileSync(join(RUNTIME_DIR, "scheduler-domain-types.ts"), "utf8");
+  for (const union of types.matchAll(/type Terminal\w+Reason =([^;]+);/g))
+    for (const member of union[1]!.matchAll(/"([a-z_]+)"/g)) codes.add(member[1]!);
+  return codes;
+}
+
+test("every failure code the runtime writes has words in the sync-cause table, or waits on a named row", () => {
+  const codes = writtenFailureCodes();
+  assert.ok(codes.has(BUSY), "the scan finds the busy code, so it is reading the right files");
+  assert.ok(codes.size > 10);
+  const wordless = (code: string) => !resolveSyncCause({ reason: code }, "Northwind").known;
+  const unworded = [...codes].filter(
+    (code) => wordless(code) && !(code in NOT_A_RUN_FAILURE)
+  );
+  assert.deepEqual(unworded, [], "add an entry for each new failure code in lib/sync-cause.ts");
+  const stale = Object.keys(NOT_A_RUN_FAILURE).filter((code) => !codes.has(code));
+  assert.deepEqual(stale, [], "drop codes from the list once they stop being written");
+  // Words, or out of the scan with a reason, never both: a code in the scan list has no entry because it is not a failure.
+  for (const code of Object.keys(NOT_A_RUN_FAILURE)) assert.ok(wordless(code), `${code} is not a sync failure and must not render as one`);
+});

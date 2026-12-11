@@ -57,7 +57,7 @@ for (const demo of settingsPracticeNames) {
     if (demo === "off-unconfirmed") { assert.equal((text.match(/couldn.t confirm/g) ?? []).length, 1); assert.doesNotMatch(text, /Works from the internet/); }
     assert.doesNotMatch(text, /Password and sign-in|Where you.re signed in/);
   }));
-  test(`/settings/sign-in ${demo}: shows password, sign-ins and nothing else on its own page`, () => mount("/settings/sign-in", demo, async (container, text) => {
+  test(`/settings/sign-in ${demo}: shows password, sign-ins and nothing else on its own page`, () => mount("/settings/password-and-sign-in", demo, async (container, text) => {
     assert.equal(container.querySelectorAll("main").length, 1);
     assert.ok(container.querySelector('a[href="/settings"]'), "links back to Settings");
     assert.ok(container.querySelector("#owner-password"), "keeps the #owner-password anchor");

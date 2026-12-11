@@ -15,12 +15,8 @@
  *     through http status -> failure_reason -> terminal_reason -> connector_error
  *     presence (Section 5.11: a connector terminal error is never retried by the
  *     runtime); and the runtime-authored default-retry fall-through.
- *   - isTerminalGrantFailure: the four grant reasons vs non-members and
- *     null/undefined.
  *
- * These reason strings (grant_revoked, etc.) are compared only as opaque
- * classification labels; no grant/scope enforcement is exercised or changed —
- * this file only OBSERVES the classifier (per the RED test-only protocol).
+ * This file only OBSERVES the classifier (per the RED test-only protocol).
  */
 
 import assert from "node:assert/strict";
@@ -28,11 +24,9 @@ import test from "node:test";
 
 import {
   isRetryableHttpStatus,
-  isTerminalGrantFailure,
   NON_RETRYABLE_FAILURE_REASONS,
   NON_RETRYABLE_TERMINAL_REASONS,
   shouldRetryRunFailure,
-  TERMINAL_GRANT_FAILURE_REASONS,
 } from "../runtime/scheduler-retry-classifier.ts";
 
 // ─── isRetryableHttpStatus ───────────────────────────────────────────────
@@ -93,7 +87,7 @@ test("shouldRetryRunFailure is false for every non-retryable failure_reason", ()
 
 test("shouldRetryRunFailure is false for every non-retryable terminal_reason", () => {
   for (const reason of NON_RETRYABLE_TERMINAL_REASONS) {
-    assert.equal(shouldRetryRunFailure({ terminal_reason: reason }), false, reason);
+    assert.equal(shouldRetryRunFailure({ terminal_reason: reason as never }), false, reason);
   }
 });
 
@@ -115,7 +109,7 @@ test("shouldRetryRunFailure honors an explicit runtime retryability verdict", ()
   assert.equal(
     shouldRetryRunFailure({
       runtime_retryable: true,
-      terminal_reason: "authentication_error",
+      terminal_reason: "permission_error",
     }),
     false
   );
@@ -264,25 +258,4 @@ test("shouldRetryRunFailure still denies a real session_required/session_expired
     }),
     false
   );
-});
-
-// ─── isTerminalGrantFailure ──────────────────────────────────────────────
-
-test("isTerminalGrantFailure is true only for the four terminal grant reasons", () => {
-  for (const reason of TERMINAL_GRANT_FAILURE_REASONS) {
-    assert.equal(isTerminalGrantFailure(reason), true, reason);
-  }
-  assert.deepEqual([...TERMINAL_GRANT_FAILURE_REASONS].sort(), [
-    "grant_consumed",
-    "grant_expired",
-    "grant_invalid",
-    "grant_revoked",
-  ]);
-});
-
-test("isTerminalGrantFailure is false for non-members and nullish input", () => {
-  assert.equal(isTerminalGrantFailure("authentication_error"), false);
-  assert.equal(isTerminalGrantFailure("nope"), false);
-  assert.equal(isTerminalGrantFailure(null), false);
-  assert.equal(isTerminalGrantFailure(undefined), false);
 });

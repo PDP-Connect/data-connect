@@ -129,9 +129,11 @@ export interface ConnectorCatalogView {
  * Comparable clients fall back after one failed attempt of 5-60 s, 30 s typical
  * (Home Assistant, HACS, Homebrew, apt, dnf); divan/software-supply-chain/
  * when-a-remote-add-on-registry-is-unreachable-shipping-clients-keep-the-last-good-local-catalog-...
- * Used only when a kept catalog exists; installs keep the full retry ladder.
+ * Limits a refresh when a kept catalog exists; installs keep the full retry ladder.
  */
 export const CATALOG_FALLBACK_WAIT_MS = 12_000;
+const CATALOG_OFFER_WAIT_MS = 10_000;
+const CATALOG_FAILURE_HOLD_MS = 30_000;
 
 /**
  * After a refresh fails to reach the registry, serve the kept catalog at once
@@ -1040,7 +1042,8 @@ export class ConnectorAddInstallRefusal extends Error {
 export interface ConnectorInstallService {
   catalog: () => Promise<readonly ConnectorCatalogEntry[]>;
   /** Like `catalog`, plus whether the list is fresh and when it was fetched. */
-  catalogView?: () => Promise<ConnectorCatalogView>;
+  catalogView?: (options?: { retainUntilObserved?: boolean; retryToken?: string }) => Promise<ConnectorCatalogView>;
+  releaseCatalogView?: (read: Promise<ConnectorCatalogView>) => void;
   /** Last verified catalog for read-only projections. Does not refresh it. */
   peekVerifiedCatalog?: () => ConnectorCatalogView | null;
   /** Whether reconciliation has admitted an automatic restore for this connector. */
@@ -1070,7 +1073,7 @@ export function createConnectorInstallService(options: {
   readonly dataDir?: string;
   readonly store?: ConnectorInstallStore;
   readonly catalogLoader?: (context?: {
-    /** True when a kept catalog exists: make one attempt and give up fast. */
+    /** True for bounded catalog views: make one attempt and give up fast. */
     readonly bounded: boolean;
   }) => Promise<readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot>;
   /** Test seam for the in-memory catalog read window. */
@@ -1091,8 +1094,20 @@ export function createConnectorInstallService(options: {
    * O(records), so it runs after the install locks are released and the
    * install has returned. A failure is reported, not rolled back.
    */
-  readonly repairManifestDerivedState?: (manifest: Record<string, unknown>) => Promise<unknown>;
-  readonly onDerivedRepairError?: (connectorId: string, error: unknown) => void;
+  readonly repairManifestDerivedState?: (manifest: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+  /** May be sync or async; either way a throw or a rejection is logged and never escapes (see {@link callRepairReporter}). */
+  readonly onDerivedRepairError?: (connectorId: string, error: unknown) => unknown;
+  /**
+   * Wall-clock bound for one connector's repair. At the bound the repair is stopped (its signal aborts, so it
+   * issues no further write) and the next connector's repair starts; the repair's durable rows stay queued and
+   * the maintenance sweep retries them.
+   */
+  readonly derivedRepairTimeoutMs?: number;
+  /**
+   * After a repair is told to stop, how long to wait for it to settle before reporting it as an operator fault
+   * (`connector_derived_repair_stuck`). The next connector's repair keeps waiting until it really settles.
+   */
+  readonly derivedRepairSettleBoundMs?: number;
   /** Wall-clock bound for one install or update, lock waits included. */
   readonly installTimeoutMs?: number;
   readonly assertUninstallAllowed?: (connectorId: string) => Promise<void>;
@@ -1111,6 +1126,11 @@ export function createConnectorInstallService(options: {
   const localSourceStore = options.localSourceStore || createFileLocalConnectorSourceStore(options.dataDir);
   const pendingRestores = new Map<string, { signal: AbortSignal | undefined }>();
   let catalogRefresh: Promise<ConnectorCatalogView> | undefined;
+  let catalogViewRefresh: Promise<ConnectorCatalogView> | undefined;
+  let catalogViewRetained = false;
+  let catalogViewFailedAt: number | undefined;
+  let catalogViewRetryToken: string | undefined;
+  let catalogViewFallback: ConnectorCatalogView | undefined;
   let verifiedCatalog: { view: ConnectorCatalogView; refreshAt: number } | undefined;
   const catalogTtlMs = options.catalogTtlMs ?? connectorCatalogTtlMs();
   const snapshotPath = join(dataDir, CATALOG_SNAPSHOT_FILE);
@@ -1124,6 +1144,7 @@ export function createConnectorInstallService(options: {
     const release = acquireCatalogStateLock(dataDir);
     try {
       const previousHighWater = await store.getCatalogHighWater();
+      signal?.throwIfAborted();
       const keptSnapshot = readCatalogSnapshotFile(dataDir);
       // The snapshot can advance before its mark write succeeds. Once kept,
       // its verified timestamp must also prevent a subsequent registry rollback.
@@ -1136,18 +1157,29 @@ export function createConnectorInstallService(options: {
           ? keptSnapshot.generatedAt
           : previousHighWater;
       const kept = keptWithinHighWater(keptSnapshot, previousHighWater);
+      if (bounded && !requireFresh && kept) {
+        catalogViewFallback = { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
+      }
       if (!requireFresh && kept && Date.now() < quietUntil) {
         return { entries: kept.entries, fetchedAt: kept.fetchedAt, fresh: false };
       }
       let loaded: readonly ConnectorCatalogEntry[] | ConnectorCatalogSnapshot;
+      const waitMs = bounded || (kept && !requireFresh) ? fallbackWaitMs : null;
       try {
-        loaded = await withinCatalogWait(
-          (bounded) =>
-            options.catalogLoader
-              ? options.catalogLoader({ bounded })
-              : loadCatalogFromPinnedCore(rollbackFloor, bounded),
-          bounded || (kept && !requireFresh) ? fallbackWaitMs : null
-        );
+        const read = (isBounded: boolean, deadlineSignal?: AbortSignal) => options.catalogLoader
+          ? options.catalogLoader({ bounded: isBounded })
+          : loadCatalogFromPinnedCore(rollbackFloor, isBounded, bounded && !requireFresh ? CATALOG_OFFER_WAIT_MS : waitMs, deadlineSignal);
+        if (bounded && !requireFresh && signal) {
+          signal.throwIfAborted();
+          loaded = await Promise.race([
+            read(true, signal),
+            new Promise<never>((_, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            }),
+          ]);
+        } else {
+          loaded = await withinCatalogWait(read, waitMs);
+        }
       } catch (error) {
         // Only "could not reach the registry" falls back. A verification
         // failure (signature, rollback, shape) must still fail.
@@ -1208,6 +1240,11 @@ export function createConnectorInstallService(options: {
       (view) => {
         if (view.fresh) {
           verifiedCatalog = { view, refreshAt: Date.now() + catalogTtlMs };
+          if (catalogViewFailedAt !== undefined) {
+            catalogViewRefresh = undefined;
+            catalogViewRetained = false;
+            catalogViewFailedAt = undefined;
+          }
           quietUntil = 0;
           registryReachFailure = undefined;
         }
@@ -1233,12 +1270,47 @@ export function createConnectorInstallService(options: {
       }
     }
   };
-  const catalogView = async (): Promise<ConnectorCatalogView> => {
-    // Add a source reads on every render; a verified memory hit needs no lock or fetch.
-    if (verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
-      return verifiedCatalog.view;
+  const catalogView = ({ retainUntilObserved = false, retryToken }: { retainUntilObserved?: boolean; retryToken?: string } = {}): Promise<ConnectorCatalogView> => {
+    const newRetry = retryToken !== undefined && retryToken !== catalogViewRetryToken;
+    if (retryToken !== undefined) { catalogViewRetryToken = retryToken; }
+    if (catalogViewFailedAt !== undefined && (newRetry || Date.now() - catalogViewFailedAt >= CATALOG_FAILURE_HOLD_MS)) {
+      catalogViewRefresh = undefined;
+      catalogViewRetained = false;
+      catalogViewFailedAt = undefined;
     }
-    return await refreshCatalog();
+    // Add a source reads on every render; a verified memory hit needs no lock or fetch.
+    if (!catalogViewRefresh && verifiedCatalog && Date.now() < verifiedCatalog.refreshAt) {
+      return Promise.resolve(verifiedCatalog.view);
+    }
+    if (retainUntilObserved) { catalogViewRetained = true; }
+    if (!catalogViewRefresh) {
+      catalogViewFallback = undefined;
+      const read = withinCatalogWait(
+        (_bounded, signal) => refreshCatalog(false, true, signal),
+        Math.min(fallbackWaitMs, CATALOG_OFFER_WAIT_MS),
+        () => catalogViewFallback,
+      );
+      catalogViewRefresh = read;
+      const clearUnretained = () => {
+        if (!catalogViewRetained && catalogViewRefresh === read) { catalogViewRefresh = undefined; }
+      };
+      // biome-ignore lint/complexity/noVoid: cleanup handles both outcomes without creating an unhandled rejection.
+      void read.then(clearUnretained, () => {
+        if (catalogViewRetained && catalogViewRefresh === read) {
+          catalogViewFailedAt = Date.now();
+        } else {
+          clearUnretained();
+        }
+      });
+    }
+    return catalogViewRefresh;
+  };
+  const releaseCatalogView = (read: Promise<ConnectorCatalogView>): void => {
+    if (catalogViewRefresh === read) {
+      catalogViewRetained = false;
+      catalogViewRefresh = undefined;
+      catalogViewFailedAt = undefined;
+    }
   };
   const catalog = async (): Promise<readonly ConnectorCatalogEntry[]> => (await catalogView()).entries;
   const freshCatalog = async (lockedInstallSignal?: AbortSignal): Promise<readonly ConnectorCatalogEntry[]> => {
@@ -1302,25 +1374,6 @@ export function createConnectorInstallService(options: {
             store,
             signal
           );
-        } else if (!replaceOrphan) {
-          // A crash can leave the published directory between rename and the
-          // active-record commit. Do not delete a valid retained root only
-          // because its active record is missing.
-          try {
-            readVerifiedRecord(root, entry);
-            throw new Error("Connector digest root already exists without a matching active record.");
-          } catch (error) {
-            if (
-              error instanceof Error &&
-              error.message === "Connector digest root already exists without a matching active record."
-            ) {
-              throw error;
-            }
-          }
-          removePublishedRootSafely(root, dataDir, connectorId, entry.digest);
-          if (existsSync(root)) {
-            throw new Error("Connector digest root already exists without a matching active record.");
-          }
         }
       }
       assertNoSymlinkComponents(dataDir);
@@ -1345,26 +1398,33 @@ export function createConnectorInstallService(options: {
       });
   };
   const installTimeoutMs = options.installTimeoutMs ?? connectorInstallTimeoutMs();
-  const derivedRepairs = new Map<string, Promise<void>>();
+  // One repair at a time across all connectors, in the order installs finished
+  // (so a newer install of a connector also queues behind its older one). Each
+  // repair reads the connector's whole record set. "Update all" finishes its
+  // installs back to back; letting their repairs overlap would put up to one
+  // repair per connector on the shared write slots next to the owner's syncs.
+  const derivedRepairTimeoutMs = options.derivedRepairTimeoutMs ?? DERIVED_REPAIR_TIMEOUT_MS;
+  const derivedRepairSettleBoundMs = options.derivedRepairSettleBoundMs ?? DERIVED_REPAIR_SETTLE_BOUND_MS;
+  let derivedRepairTail: Promise<void> = Promise.resolve();
   const scheduleDerivedRepair = (record: ConnectorInstallRecord): void => {
     const repair = options.repairManifestDerivedState;
     if (!repair) {
       return;
     }
-    // One repair per connector at a time; a newer install queues behind the older one.
-    const previous = derivedRepairs.get(record.connectorId) ?? Promise.resolve();
-    const next = previous
-      .then(() => repair(record.manifest))
+    const report = options.onDerivedRepairError ?? reportDerivedRepairError;
+    derivedRepairTail = derivedRepairTail
+      .then(() =>
+        runBoundedRepair(record.connectorId, (signal) => repair(record.manifest, signal), derivedRepairTimeoutMs, {
+          onStuck: (error) => callRepairReporter(record.connectorId, report, error),
+          settleBoundMs: derivedRepairSettleBoundMs,
+        })
+      )
       .then(
         () => undefined,
         (error: unknown) => {
-          (options.onDerivedRepairError ?? reportDerivedRepairError)(record.connectorId, error);
+          callRepairReporter(record.connectorId, report, error);
         }
       );
-    derivedRepairs.set(record.connectorId, next);
-    void next.finally(() => {
-      if (derivedRepairs.get(record.connectorId) === next) derivedRepairs.delete(record.connectorId);
-    });
   };
   function installEntry(
     connectorId: string, target: ConnectorCatalogEntry | { addDigest: string }
@@ -1416,7 +1476,7 @@ export function createConnectorInstallService(options: {
               }
             }
             signal.throwIfAborted();
-            const record = await installEntryCore(connectorId, entry, existing, signal, onlyIfMissing);
+            const record = await installEntryCore(connectorId, entry, existing, signal, existing === null);
             clearConnectorLifecycleUninstalled(dataDir, connectorId);
             return { record, changed: true };
           },
@@ -1662,6 +1722,7 @@ export function createConnectorInstallService(options: {
     addLocalSource: (sourcePath) => localSourceStore.add(sourcePath),
     catalog,
     catalogView,
+    releaseCatalogView,
     peekVerifiedCatalog: () => (registryReachFailure ? null : (verifiedCatalog?.view ?? null)),
     install,
     isConnectorRestorePending: (connectorId) => {
@@ -1713,6 +1774,73 @@ export class ConnectorInstallTimeoutError extends Error {
   }
 }
 
+/** Default bound for one connector's post-install repair: after it the repair is told to stop. It resumes from its durable rows. */
+const DERIVED_REPAIR_TIMEOUT_MS = 15 * 60_000;
+
+/** How long a repair told to stop may take to settle before it is reported as an operator fault. */
+const DERIVED_REPAIR_SETTLE_BOUND_MS = 10 * 60_000;
+
+export class ConnectorDerivedRepairStuckError extends Error {
+  readonly code = "connector_derived_repair_stuck";
+  constructor(connectorId: string, settleBoundMs: number) {
+    super(
+      `The derived-state repair of ${connectorId} did not stop within ${String(settleBoundMs)} ms of being told to. It may still hold database locks, so later repairs keep waiting for it to end. Operator action: check the database for a blocked write.`
+    );
+    this.name = "ConnectorDerivedRepairStuckError";
+  }
+}
+
+export class ConnectorDerivedRepairTimeoutError extends Error {
+  readonly code = "connector_derived_repair_timeout";
+  constructor(connectorId: string, timeoutMs: number) {
+    super(
+      `The derived-state repair of ${connectorId} exceeded ${String(timeoutMs)} ms and was stopped; its queued rows stay and the maintenance sweep retries them.`
+    );
+    this.name = "ConnectorDerivedRepairTimeoutError";
+  }
+}
+
+/**
+ * Run one repair under a wall-clock bound and return when it has really finished. At the bound the signal aborts;
+ * the repair is stopped by checking it (before each page, and inside each page's transaction before the cursor
+ * moves), and a page already in a database statement is bounded by that statement's own timeout. The caller's
+ * chain (one repair at a time) waits for this function, so the next connector's repair never starts beside a
+ * repair that may still hold locks. A repair stopped at the bound is reported as the bound, whatever it threw
+ * while stopping.
+ */
+async function runBoundedRepair(
+  connectorId: string,
+  run: (signal: AbortSignal) => Promise<unknown>,
+  timeoutMs: number,
+  stuck: { onStuck: (error: Error) => void; settleBoundMs: number }
+): Promise<void> {
+  const controller = new AbortController();
+  let settleTimer: NodeJS.Timeout | undefined;
+  let reportedStuck = false;
+  const timer = setTimeout(() => {
+    controller.abort(new ConnectorDerivedRepairTimeoutError(connectorId, timeoutMs));
+    // A repair that does not acknowledge the abort is an operator fault, reported once at its own bound. The chain still
+    // waits for it to settle (storage may be held), but nothing user-facing waits on the chain.
+    settleTimer = setTimeout(() => {
+      reportedStuck = true;
+      // This runs in a timer, outside the promise chain; the callback is already guarded.
+      stuck.onStuck(new ConnectorDerivedRepairStuckError(connectorId, stuck.settleBoundMs));
+    }, stuck.settleBoundMs);
+  }, timeoutMs);
+  try {
+    await run(controller.signal);
+  } catch (error) {
+    // Once reported as stuck, a later "stopped" report would misname the fault.
+    if (reportedStuck) {
+      return;
+    }
+    throw controller.signal.aborted ? controller.signal.reason : error;
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(settleTimer);
+  }
+}
+
 /** Reject at the deadline; the work keeps running until it observes the abort. */
 async function settleBeforeDeadline<T>(work: Promise<T>, timeoutMs: number, onTimeout: () => Error): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -1734,6 +1862,31 @@ async function settleBeforeDeadline<T>(work: Promise<T>, timeoutMs: number, onTi
     throw error;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * Call a repair-error reporter so that nothing it does can escape: a synchronous throw, or a rejected promise from an
+ * async reporter (which still fits the `void` return type), is logged and swallowed. Callers sit in a timer and at the end
+ * of the repair chain, where an escaped error is an uncaught exception or a broken chain. The log call itself is guarded,
+ * so a failing logger is not the new boundary either.
+ */
+function callRepairReporter(
+  connectorId: string,
+  report: (connectorId: string, error: unknown) => unknown,
+  error: unknown
+): void {
+  const logFailure = (reporterError: unknown): void => {
+    try {
+      console.error(`[connector-install] Reporting the derived-state repair of ${connectorId} failed:`, reporterError);
+    } catch {
+      // Nothing more can be done about a logger that throws.
+    }
+  };
+  try {
+    Promise.resolve(report(connectorId, error)).catch(logFailure);
+  } catch (reporterError) {
+    logFailure(reporterError);
   }
 }
 
@@ -1816,13 +1969,22 @@ class CatalogWaitExpiredError extends Error {
   }
 }
 
-async function withinCatalogWait<T>(run: (bounded: boolean) => Promise<T>, waitMs: number | null): Promise<T> {
+async function withinCatalogWait<T>(run: (bounded: boolean, signal?: AbortSignal) => Promise<T>, waitMs: number | null, onTimeout?: () => T | undefined): Promise<T> {
   if (waitMs === null) return run(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new CatalogWaitExpiredError(waitMs)), waitMs);
+  const controller = new AbortController();
+  const expired = new Promise<T>((complete, reject) => {
+    timer = setTimeout(() => {
+      controller.abort(new CatalogWaitExpiredError(waitMs));
+      const fallback = onTimeout?.();
+      if (fallback === undefined) {
+        reject(new CatalogWaitExpiredError(waitMs));
+      } else {
+        complete(fallback);
+      }
+    }, waitMs);
   });
-  const work = run(true);
+  const work = run(true, controller.signal);
   work.catch(() => undefined);
   try {
     return await Promise.race([work, expired]);
@@ -1867,14 +2029,17 @@ export function isRegistryUnreachable(error: unknown): boolean {
 
 async function loadCatalogFromPinnedCore(
   lastAcceptedGeneratedAt: string | null,
-  bounded = false
+  bounded = false,
+  waitMs: number | null = null,
+  signal?: AbortSignal
 ): Promise<ConnectorCatalogSnapshot> {
   const core = await loadPinnedCore();
   const value = (await core.fetchCatalog({
     identity: core.DEFAULT_OCI_SIGSTORE_CERTIFICATE_IDENTITY,
     registry: "ghcr.io",
-    // One attempt, each request bounded, when a kept catalog can stand in.
-    ...(bounded ? { retryOptions: { attempts: 1 }, timeoutMs: CATALOG_FALLBACK_WAIT_MS } : {}),
+    // Catalog views use one attempt; fresh installs retain their retry policy.
+    ...(bounded ? { retryOptions: { attempts: 1 }, timeoutMs: waitMs ?? CATALOG_FALLBACK_WAIT_MS } : {}),
+    ...(signal ? { fetchImpl: (url: string | URL | Request, init?: RequestInit) => fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal }) } : {}),
     ...(lastAcceptedGeneratedAt ? { lastAcceptedGeneratedAt } : {}),
   })) as { catalog?: { generated_at?: string; connectors?: unknown[] } };
   const connectors = value.catalog?.connectors;

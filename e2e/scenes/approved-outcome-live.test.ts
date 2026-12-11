@@ -32,7 +32,7 @@ test("an approved request renders its outcome with no server error", {
         page.on("response", response => {
           if (response.status() >= 500) failed.push(`${response.request().method()} ${new URL(response.url()).pathname}: ${response.status()}`)
         })
-        const path = `/connect?app=chatgpt&request=${seeded.approvals.r}`
+        const path = `/connect-an-app?app=chatgpt&request=${seeded.approvals.r}`
         await page.goto(stack.baseUrl + path, { waitUntil: "networkidle" })
         await expect(page.getByRole("link", { name: "See what it wants to read" })).toBeVisible()
         await seeded.approveRequest("r")

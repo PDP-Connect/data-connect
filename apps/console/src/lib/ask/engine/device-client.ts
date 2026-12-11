@@ -21,7 +21,14 @@ export interface DeviceProbe {
 }
 
 async function browserFacts(): Promise<
-	Pick<DeviceFacts, "deviceMemoryGb" | "mobile" | "storageFreeBytes">
+	Pick<
+		DeviceFacts,
+		| "deviceMemoryGb"
+		| "mobile"
+		| "screenShortSidePx"
+		| "storageFreeBytes"
+		| "touch"
+	>
 > {
 	const nav = navigator as Navigator & {
 		deviceMemory?: number;
@@ -35,6 +42,13 @@ async function browserFacts(): Promise<
 		mobile:
 			nav.userAgentData?.mobile ??
 			/Android|iPhone|iPad|Mobile/i.test(nav.userAgent),
+		...(typeof screen === "undefined" ||
+		!(screen.width > 0 && screen.height > 0)
+			? {}
+			: { screenShortSidePx: Math.min(screen.width, screen.height) }),
+		...(nav.maxTouchPoints === undefined
+			? {}
+			: { touch: nav.maxTouchPoints > 0 }),
 		...(free === undefined ? {} : { storageFreeBytes: free }),
 	};
 }

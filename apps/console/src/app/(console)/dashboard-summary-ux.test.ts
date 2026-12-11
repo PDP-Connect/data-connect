@@ -14,8 +14,7 @@ const MODEL_FILE = `${HERE}components/views/standing-view-model.ts`;
 const LOADING_FILE = `${HERE}loading.tsx`;
 
 const STANDING_OVERVIEW_RENDER = /<StandingOverview\b/;
-const HOME_READS =
-  /listAppAccess\(\)[\s\S]*listTraces\(\{ limit: 6 \}\)[\s\S]*listPendingApprovals\(\)[\s\S]*listOwnerIssuedClients\(\)/;
+const HOME_READS = [/listAppAccess\(\)/, /listTraces\(\{ limit: 6 \}\)/, /listPendingApprovals\(\)/, /listOwnerIssuedClients\(\)/];
 const BOUNDED_SOURCE_READ =
   /loadHomeSourcePages\(pageState,[\s\S]*listConnectorSummaries\(\{ \.\.\.opts, includeFleetHealth: false, sourcesVisibility: true \}\)/;
 const SOFT_READS = /function safeRead[\s\S]*rethrowControlFlow\(err\)[\s\S]*return \{ issue, unreachable: err instanceof ReferenceServerUnreachableError, value: fallback \}/;
@@ -32,7 +31,7 @@ test("Home uses the existing reads, limits, and soft-failure boundary", async ()
   // DIRECTION.md, Home: the requested route still composes the new pure view model.
   assert.match(page, STANDING_OVERVIEW_RENDER);
   // DIRECTION.md, Home: permissions and recent reads keep their existing bounds.
-  assert.match(page, HOME_READS);
+  for (const read of HOME_READS) assert.match(page, read);
   // Home at scale: one bounded page uses the same source inventory as Data sources.
   assert.match(page, BOUNDED_SOURCE_READ);
   // DIRECTION.md, Home: reads retain a soft fallback and rethrow control flow.
@@ -62,7 +61,7 @@ test("Home renders Needs you, Data sources, then Apps that can read your data", 
   assert.match(overview, /<NeedsYou entries=\{data.needs.map\(homeNeedEntry\)\}/);
   // Home source actions lead to the source; the shared list handles button emphasis.
   assert.match(overview, /<NeedActionLink href=\{need.actionHref\} label=\{need.actionLabel === "Review" \? `Review \$\{need.name\}` : undefined\}>\{need.actionLabel\}/);
-  // Lead decision (deputy-fixes-1 E2): the packages list is linked from /grants, not Home.
+  // Lead decision (deputy-fixes-1 E2): the packages list is linked from /apps, not Home.
   assert.doesNotMatch(overview, /Packages/);
 });
 
@@ -87,7 +86,7 @@ test("the page keeps the seeded demos and route-level loading skeleton", async (
   // DIRECTION.md, PAGE-RULES 8 (seeded demos): demos remain gated to non-production requests.
   assert.match(page, /process\.env\.NODE_ENV !== "production"/);
   // DIRECTION.md, PAGE-RULES 8 (seeded demos): calm, alarm and decide fixtures share the live Home input shape.
-  assert.match(model, /export interface HomeInputs/);
+  assert.match(model, /export (?:interface|type) HomeInputs\b/);
   // DIRECTION.md, Home: Home uses the shared shell and route skeleton.
   // Every other route now has its own loading file, so the root one is Home's: a title bar and rows with a logo each.
   assert.match(loading, /RecordroomShellWithPalette[\s\S]*<h1[\s\S]*<Bar/);

@@ -44,6 +44,7 @@ import {
   resolveDatabaseEncryptionKey,
   type SqliteEncryptionOptions,
 } from "./sqlite-encryption.ts";
+import { PRE_UPGRADE_SCHEDULE_GENERATION, QUEUED_LEASE_STATUSES_SQL } from "./schedule-generation.ts";
 import { bumpStorageGeneration } from "./storage-generation.ts";
 
 const DEFAULT_SQLITE_BUSY_TIMEOUT_MS = 30_000;
@@ -705,6 +706,22 @@ CREATE INDEX IF NOT EXISTS idx_connector_instance_groups_owner
 CREATE INDEX IF NOT EXISTS idx_connector_instance_groups_canonical
   ON connector_instance_groups(canonical_connector_instance_id);
 
+-- A point-in-time fact about one client: the server re-ran the client-metadata
+-- validation (server/cimd.ts) for an https client ID and it passed. It exists
+-- for clients whose grants predate grants.trust_signal_json, which a grant
+-- cannot honestly carry: a grant's signal is what the server relied on when it
+-- issued that grant, and is shown to relying parties by token introspection.
+-- Rows are written only by scripts/repair/verify-client-domains.ts (no runtime
+-- path writes them, and none infers a row from the shape of a client ID).
+-- Deleting a row is the complete rollback.
+CREATE TABLE IF NOT EXISTS client_domain_verifications (
+  client_id   TEXT PRIMARY KEY,
+  status      TEXT NOT NULL CHECK (status = 'domain_control_verified'),
+  method      TEXT NOT NULL,
+  issuer      TEXT NOT NULL,
+  verified_at TEXT NOT NULL
+);
+
 -- Per-connection encrypted static-secret credential store. A peer of the
 -- instance-scoped storage / schedule state: a single connector-declared static
 -- provider secret sealed at rest under the owner/operator key and keyed to
@@ -1019,6 +1036,7 @@ CREATE TABLE IF NOT EXISTS tokens (
   grant_id      TEXT,
   package_id    TEXT,
   refresh_family_id TEXT,
+  owner_session_id_hash TEXT,
   subject_id    TEXT NOT NULL,
   client_id     TEXT,
   token_kind    TEXT NOT NULL,
@@ -1427,7 +1445,8 @@ CREATE TABLE IF NOT EXISTS connector_schedules (
   jitter_seconds    INTEGER NOT NULL DEFAULT 0,
   enabled           INTEGER NOT NULL DEFAULT 1,
   created_at        TEXT NOT NULL,
-  updated_at        TEXT NOT NULL
+  updated_at        TEXT NOT NULL,
+  generation        TEXT NOT NULL DEFAULT ''
 );
 
 -- The deployment's durable controller identity.
@@ -1533,6 +1552,7 @@ CREATE TABLE IF NOT EXISTS browser_surface_leases (
   expires_at      TEXT NOT NULL,
   fencing_token   INTEGER NOT NULL,
   wait_reason     TEXT,
+  schedule_generation TEXT,
   CHECK (status IN (
     'waiting_for_browser_surface',
     'starting_surface',
@@ -2289,6 +2309,12 @@ CREATE TABLE IF NOT EXISTS lexical_search_meta (
   stream              TEXT NOT NULL,
   fields_fingerprint  TEXT NOT NULL,
   updated_at          TEXT NOT NULL DEFAULT (datetime('now')),
+  -- The stream's records.version the lexical index is complete through
+  -- (records.version is the stream-wide change sequence; deletes are
+  -- tombstones). Saved in the same transaction as each page's index write so
+  -- an attempt resumes where it stopped. NULL: no position saved yet, the next
+  -- pass is one full pass.
+  indexed_through_version INTEGER,
   PRIMARY KEY(connector_instance_id, stream)
 );
 
@@ -2697,6 +2723,7 @@ CREATE TABLE IF NOT EXISTS search_index_dirty (
   connector_id          TEXT NOT NULL,
   stream                TEXT NOT NULL,
   dirty                 INTEGER NOT NULL DEFAULT 1,
+  needs_full_check      INTEGER NOT NULL DEFAULT 0,
   marked_at             TEXT NOT NULL,
   revision              INTEGER NOT NULL DEFAULT 0,
   reconciled_at         TEXT,
@@ -4834,6 +4861,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS uniq_connector_detail_gaps_identity
   ON connector_detail_gaps(connector_instance_id, ifnull(grant_id, ''), stream, ifnull(parent_stream, ''), CASE WHEN nullif(record_key, '') IS NOT NULL THEN 'key:' || record_key ELSE 'loc:' || ifnull(detail_locator_json, '') END);
 CREATE INDEX IF NOT EXISTS idx_connector_detail_gaps_pending
   ON connector_detail_gaps(connector_instance_id, grant_id, status, stream, next_attempt_after);
+-- Newest pending retryable gap per stream (latestPendingGapReasonsByStream):
+-- the order is the winner order, so each stream's read stops at its first row.
+CREATE INDEX IF NOT EXISTS idx_connector_detail_gaps_latest_pending
+  ON connector_detail_gaps(connector_id, connector_instance_id, stream, julianday(COALESCE(last_attempt_at, updated_at)) DESC, gap_id DESC)
+  WHERE status = 'pending' AND (retryable IS NULL OR retryable <> 0);
 `);
 }
 
@@ -4901,7 +4933,8 @@ CREATE TABLE connector_schedules (
   jitter_seconds    INTEGER NOT NULL DEFAULT 0,
   enabled           INTEGER NOT NULL DEFAULT 1,
   created_at        TEXT NOT NULL,
-  updated_at        TEXT NOT NULL
+  updated_at        TEXT NOT NULL,
+  generation        TEXT NOT NULL DEFAULT ''
 );
 
 DROP TABLE controller_active_runs;
@@ -6741,6 +6774,11 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "oauth_refresh_tokens", "parent_generation", "INTEGER");
   addColumnIfMissing(raw, "oauth_refresh_tokens", "superseded_at", "TEXT");
   addColumnIfMissing(raw, "tokens", "refresh_family_id", "TEXT");
+  // Preserve unbound Console bearers for local-open mode; authenticated
+  // introspection rejects this credential family without a session.
+  addColumnIfMissing(raw, "tokens", "owner_session_id_hash", "TEXT");
+  raw.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_tokens_live_owner_session
+    ON tokens(owner_session_id_hash) WHERE owner_session_id_hash IS NOT NULL AND revoked = 0`);
   raw.exec(
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_refresh_tokens_family_generation ON oauth_refresh_tokens(family_id, generation)"
   );
@@ -6830,6 +6868,12 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   addColumnIfMissing(raw, "connector_state", "manifest_generation", "INTEGER NOT NULL DEFAULT 0");
   addColumnIfMissing(raw, "grant_connector_state", "manifest_generation", "INTEGER NOT NULL DEFAULT 0");
   migrateDeviceIngestBatchOutcomes(raw);
+  addColumnIfMissing(raw, "connector_schedules", "generation", "TEXT NOT NULL DEFAULT ''");
+  if (addColumnIfMissing(raw, "browser_surface_leases", "schedule_generation", "TEXT")) {
+    raw
+      .prepare(`UPDATE browser_surface_leases SET schedule_generation = ? WHERE status IN (${QUEUED_LEASE_STATUSES_SQL})`)
+      .run(PRE_UPGRADE_SCHEDULE_GENERATION);
+  }
   addColumnIfMissing(raw, "browser_surfaces", "surface_mode", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_subject_id", "TEXT");
   addColumnIfMissing(raw, "browser_surfaces", "surface_source", "TEXT");
@@ -6868,6 +6912,11 @@ function buildSqliteSchemaInTransaction(raw: SqliteDatabase, opts: InitDbOptions
   // still correctly fails its clear CAS if a mark landed in between. It must
   // exist before the park-flag step below, which updates it.
   addColumnIfMissing(raw, "search_index_dirty", "revision", "INTEGER NOT NULL DEFAULT 0");
+  raw.transaction(() => {
+    if (addColumnIfMissing(raw, "search_index_dirty", "needs_full_check", "INTEGER NOT NULL DEFAULT 0")) {
+      raw.exec("UPDATE search_index_dirty SET needs_full_check = 1 WHERE dirty <> 0");
+    }
+  })();
   // Before this flag existed nothing could park a scope on purpose, so every
   // delayed row from before it is an automatic failure backoff. A first boot
   // leaves such rows NULL and the reclassification below turns them into
@@ -7084,6 +7133,7 @@ CREATE INDEX IF NOT EXISTS idx_blob_bindings_record ON blob_bindings(connector_i
   // Spec: openspec/changes/reconcile-active-summary-evidence/specs/
   //       reference-connector-instances/spec.md
   addColumnIfMissing(raw, "grants", "trust_signal_json", "TEXT");
+  addColumnIfMissing(raw, "lexical_search_meta", "indexed_through_version", "INTEGER");
   addColumnIfMissing(raw, "spine_events", "connector_instance_id", "TEXT");
   // Terminal provenance is source-bound, not projection-bound. This trigger
   // shares SQLite's single-writer ordering with registry mutation. It accepts

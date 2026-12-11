@@ -32,10 +32,10 @@ test("a time-ordered set keeps the sort pill", async () => {
 const rec = (recordId: string, connectionId = "c1") => ({ connectionId, connectorId: "x", recordId, stream: "s" });
 
 test("a pasted id matches one record anywhere in the result set, not just the visible rows", () => {
-  assert.equal(exactRecordMatchHref("/sources", "r2", [rec("r1"), rec("r2")]), "/sources/c1/s/r2");
+  assert.equal(exactRecordMatchHref("/data-sources", "r2", [rec("r1"), rec("r2")]), "/data-sources/c1/s/r2");
 });
 
 test("an id that is absent or ambiguous has no direct match (the id search takes over)", () => {
-  assert.equal(exactRecordMatchHref("/sources", "r9", [rec("r1")]), null);
-  assert.equal(exactRecordMatchHref("/sources", "r1", [rec("r1", "c1"), rec("r1", "c2")]), null);
+  assert.equal(exactRecordMatchHref("/data-sources", "r9", [rec("r1")]), null);
+  assert.equal(exactRecordMatchHref("/data-sources", "r1", [rec("r1", "c1"), rec("r1", "c2")]), null);
 });

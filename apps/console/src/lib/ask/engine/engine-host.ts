@@ -22,7 +22,12 @@ export interface EngineHost {
 	isDownloaded(ref: string): Promise<boolean>;
 	load(
 		ref: string,
-		options: { onProgress: (fraction: number) => void; signal: AbortSignal },
+		options: {
+			/** Tokens the model holds at once, reply included. */
+			contextLength: number;
+			onProgress: (fraction: number) => void;
+			signal: AbortSignal;
+		},
 	): Promise<void>;
 	/** Deletes the model's files and its saved prompt prefixes. */
 	remove(ref: string): Promise<void>;
@@ -30,9 +35,6 @@ export interface EngineHost {
 	resetConversation(): Promise<void>;
 	unload(): Promise<void>;
 }
-
-/** The context the engine holds: the system prompt, the tool list and a few turns. */
-const CONTEXT_LENGTH = 16_384;
 
 const startWorker = () => new Worker(
 	new URL("./engine-worker.ts", import.meta.url),
@@ -102,7 +104,7 @@ export function createWebgllmHost(): EngineHost {
 			const { llm } = await start();
 			return llm.models.downloaded(ref);
 		},
-		async load(ref, { onProgress, signal }) {
+		async load(ref, { contextLength, onProgress, signal }) {
 			const { llm } = await start();
 			// This storage-only lookup also restores the saved manifest in a fresh
 			// engine, so resolving the model for load does not look it up online.
@@ -111,7 +113,7 @@ export function createWebgllmHost(): EngineHost {
 			}
 			signal.throwIfAborted();
 			await llm.loadModel(ref, {
-				contextLength: CONTEXT_LENGTH,
+				contextLength,
 				onProgress: (p) => onProgress(p.progress),
 				signal,
 			});

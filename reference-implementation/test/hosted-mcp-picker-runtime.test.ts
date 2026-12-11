@@ -23,7 +23,7 @@
 
 import assert from "node:assert/strict";
 import "./helpers/configured-console-origin.ts";
-import { approvalCopies, approvalLabels, approvalPickerNeedsSource, unverifiedAppWarning } from "@pdpp/display";
+import { approvalCopies, approvalEnd, approvalLabels, approvalPickerNeedsSource, HOSTED_SINGLE_USE_TTL_MS, unverifiedAppWarning } from "@pdpp/display";
 import { createHash, randomBytes, webcrypto } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -40,8 +40,18 @@ import { createSqliteConnectorInstanceStore } from "../server/stores/connector-i
 interface JsdomModule {
   JSDOM: new (
     html: string,
-    options?: { beforeParse?: (window: Record<string, unknown>) => void; runScripts?: "dangerously" }
+    options?: {
+      beforeParse?: (window: Record<string, unknown>) => void;
+      pretendToBeVisual?: boolean;
+      runScripts?: "dangerously";
+    }
   ) => { readonly window: unknown };
+}
+
+interface PickerClockOverride {
+  now: () => number;
+  onInterval?: (callback: () => void) => void;
+  timeZone?: string | null;
 }
 
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as JsdomModule;
@@ -82,6 +92,7 @@ interface MinimalDocument {
 }
 
 interface MinimalWindow {
+  close: () => void;
   document: MinimalDocument;
   FormData: new (form: MinimalElement) => Iterable<[string, string]>;
   Event: {
@@ -173,8 +184,9 @@ function mustExist<T>(value: T | null | undefined, description: string): T {
 // verify GET /oauth/authorize hands off to the console, then open the server
 // picker for the same challenge. The unheld third catalog entry proves the
 // picker filters registered sources through owner holdings.
-async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, clientName?: string) {
+async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, clientName?: string, clock?: PickerClockOverride) {
   const server = await startOpenTestServer();
+  let dom: InstanceType<typeof JSDOM> | undefined;
   try {
     const asUrl = `http://localhost:${server.asPort}`;
     const spotify = await registerFixture(asUrl, "spotify");
@@ -205,13 +217,35 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
     const html = await pickerResp.text();
 
     // runScripts: 'dangerously' executes the inline picker <script>, wiring the
-    // real event listeners the browser would. The IIFE also runs its initial
-    // syncSource pass on load, exactly as in a browser.
-    const dom = new JSDOM(html, {
+    // real event listeners the browser would. pretendToBeVisual provides the
+    // requestAnimationFrame API the picker uses to finish its initial sync.
+    dom = new JSDOM(html, {
       beforeParse(window) {
         Object.defineProperty(window, "crypto", { configurable: true, value: webcrypto });
+        if (clock) {
+          Object.defineProperty(window, "Date", {
+            configurable: true,
+            value: class PickerDate extends Date { static override now() { return clock.now(); } },
+          });
+          if (clock.onInterval) {
+            Object.defineProperty(window, "setInterval", {
+              configurable: true,
+              value: (callback: () => void) => { clock.onInterval?.(callback); return 1; },
+            });
+          }
+          if (clock.timeZone === null) {
+            const browserIntl = (window as { Intl?: typeof Intl }).Intl;
+            if (browserIntl) {
+              const resolvedOptions = browserIntl.DateTimeFormat.prototype.resolvedOptions;
+              Object.defineProperty(browserIntl.DateTimeFormat.prototype, "resolvedOptions", {
+                configurable: true,
+                value(this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), timeZone: "" }; },
+              });
+            }
+          }
+        }
       },
-      ...(runPickerScript ? { runScripts: "dangerously" } : {}),
+      ...(runPickerScript ? { pretendToBeVisual: true, runScripts: "dangerously" } : {}),
     });
     const window = dom.window as MinimalWindow;
     const { document } = window;
@@ -258,6 +292,7 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
       click,
       decisionDigestField,
       async close() {
+        window.close();
         await closeServer(server);
       },
       document,
@@ -274,6 +309,7 @@ async function openPickerDom(spotifyAccounts = 1, runPickerScript = true, client
       submit,
     };
   } catch (error) {
+    (dom?.window as MinimalWindow | undefined)?.close();
     await closeServer(server);
     throw error;
   }
@@ -303,7 +339,8 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     const url = `${asUrl}/oauth/authorize/mcp-package`;
     const { form } = p;
     const window = p.dom.window as MinimalWindow;
-    assert.equal(form.querySelector("[data-hosted-approval-duration]"), null, "only the radio states the duration");
+    const sentence = mustExist(form.querySelector("[data-hosted-approval-duration]"), "a place for the selected length");
+    assert.equal(sentence.hidden && sentence.textContent === "", true, "without script the radio states the length; no server date");
     assert.equal(form.querySelector("[data-hosted-mcp-picker-error]")?.hidden, true);
     const formBody = (dom: MinimalWindow, element: MinimalElement) => new URLSearchParams(Array.from(new dom.FormData(element)));
     const post = (body: URLSearchParams, action = url) => fetch(action, { body, method: "POST", redirect: "manual" });
@@ -328,7 +365,7 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     assert.equal(review.status, 200, "first native submit presents the exact decision");
     const { window: confirmation } = new JSDOM(await review.text()) as { window: MinimalWindow };
     const confirm = mustExist(confirmation.document.querySelector('form[action="/oauth/authorize/mcp-package/confirm"]'), "confirm form");
-    assert.match(confirmation.document.querySelector("body")?.textContent ?? "", /1 year/);
+    const confirmationText = confirmation.document.querySelector("body")?.textContent ?? "";
     assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 0);
     const confirmed = formBody(confirmation, confirm);
     assert.ok(confirmed.get("confirmation_nonce"));
@@ -341,8 +378,13 @@ test("only the confirmed native decision can issue, once, with scripts disabled"
     assert.equal(approved.status, 302);
     const grants = getDb().prepare("SELECT expires_at FROM grants").all();
     assert.equal(grants.length, 1, "exactly the saved choices were granted, nothing unsaved");
-    const seconds = (Date.parse(String(grants[0]?.expires_at)) - Date.now()) / 1000;
-    assert.ok(Math.abs(seconds - 365 * 86_400) < 5, "the issued grant expires in one year, as shown");
+    const expiresAt = new Date(String(grants[0]?.expires_at));
+    const cutoff = new Intl.DateTimeFormat("en-GB", {
+      day: "numeric", hour: "2-digit", hourCycle: "h23", minute: "2-digit", month: "short", timeZone: "UTC", year: "numeric",
+    }).format(expiresAt);
+    assert.ok(confirmationText.includes(`Until ${cutoff} UTC.`), "the review names the exact issued cutoff");
+    const seconds = (expiresAt.getTime() - Date.now()) / 1000;
+    assert.ok(Math.abs(seconds - 365 * 86_400) < 5, "the issued grant expires in one year");
     assert.equal((await post(confirmed, `${url}/confirm`)).status, 404);
     assert.equal(getDb().prepare("SELECT count(*) AS count FROM grants").get()?.count, 1);
   } finally {
@@ -405,6 +447,62 @@ test("with scripts on, each of the four lengths is covered by the page's digest 
     }
   }
   assert.equal(digests.size, 4, "each length gives a different digest");
+});
+
+test("fixed choices show a local prospective cutoff and refresh while the owner waits", async () => {
+  let now = Date.parse("2026-12-03T12:34:00.000Z");
+  let refreshClock: (() => void) | undefined;
+  const p = await openPickerDom(1, true, undefined, { now: () => now, onInterval: (callback) => { refreshClock = callback; } });
+  try {
+    const source = mustExist(p.sources()[0], "source");
+    const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
+    sourceBox.checked = true;
+    p.fire(sourceBox, "change");
+    const summary = mustExist(p.form.querySelector("[data-hosted-mcp-picker-selection-note]"), "selection summary");
+    const sentence = mustExist(p.form.querySelector("[data-hosted-approval-duration]"), "duration sentence");
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    for (const [choice, durationMs, fallback] of [
+      ["24h", HOSTED_SINGLE_USE_TTL_MS, "For 24 hours."],
+      ["90d", 90 * 86_400_000, "For 90 days."],
+      ["1y", 365 * 86_400_000, "For 1 year."],
+      ["never", 0, "Until you remove it."],
+    ] as const) {
+      const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="' + choice + '"]'), choice + " radio");
+      radio.checked = true;
+      p.fire(radio, "change");
+      const expectedSentence = durationMs
+        ? `If you allow now, access ends ${approvalEnd(now + durationMs, { now, timeZone }).slice("until ".length)}.`
+        : fallback;
+      assert.equal(sentence.textContent, expectedSentence, choice + " duration sentence");
+      assert.ok(summary.textContent?.endsWith(expectedSentence.slice(0, -1).replace(/^./u, letter => letter.toLowerCase())), choice + " summary matches the duration sentence");
+    }
+    const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="24h"]'), "24-hour radio");
+    radio.checked = true;
+    p.fire(radio, "change");
+    const before = sentence.textContent;
+    now += 60_000;
+    refreshClock?.();
+    assert.notEqual(sentence.textContent, before, "the prospective deadline moves forward while the page stays open");
+  } finally {
+    await p.close();
+  }
+});
+
+test("the hosted picker falls back to the chosen length when the browser has no time zone", async () => {
+  const p = await openPickerDom(1, true, undefined, { now: () => Date.parse("2026-12-03T12:34:00.000Z"), timeZone: null });
+  try {
+    const source = mustExist(p.sources()[0], "source");
+    const sourceBox = mustExist(p.sourceBoxIn(source), "source checkbox");
+    sourceBox.checked = true;
+    p.fire(sourceBox, "change");
+    const radio = mustExist(p.form.querySelector('input[name="grant_duration"][value="90d"]'), "90-day radio");
+    radio.checked = true;
+    p.fire(radio, "change");
+    assert.equal(p.form.querySelector("[data-hosted-approval-duration]")?.textContent, "For 90 days.");
+    assert.ok(p.form.querySelector("[data-hosted-mcp-picker-selection-note]")?.textContent?.endsWith("for 90 days"));
+  } finally {
+    await p.close();
+  }
 });
 
 test("a challenge on the two-step path cannot be approved with a digest the client computed itself", async () => {

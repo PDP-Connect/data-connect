@@ -134,9 +134,6 @@ export default async function RecordsExplorerPage({
       </RecordroomShellWithPalette>
     );
   }
-  // Empty-query loads still need the DAL gate; verifying once up front keeps
-  // the empty shell consistent with the search route.
-  await verifyDashboardSession();
   // The default first paint uses only owner-session-gated `/_ref` reads. The
   // bearer is minted by the RS data-source methods that actually need it
   // (search, time-range, peek, and the deferred chart action), so default
@@ -145,6 +142,10 @@ export default async function RecordsExplorerPage({
   const requestedOrder = params.order === "oldest" ? "oldest" : "newest";
 
   try {
+    // Empty-query loads still need the DAL gate; verifying once up front keeps
+    // the empty shell consistent with the search route. It asks the owner
+    // sign-in service, so it sits inside the outage handling below.
+    await verifyDashboardSession();
     const data = await assembleExplorerData(params, liveDashboardDataSource, getRsInternalUrl());
     const manifests = await listConnectorManifests();
     const connectorIcons = await buildConnectorIconMap(manifests, []);

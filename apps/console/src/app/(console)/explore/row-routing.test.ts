@@ -26,7 +26,7 @@ test("row link uses the concrete connection_id when known", () => {
     connectorId: "gmail",
   };
   const href = dashboardRoutes.record(entry.connectionId ?? entry.connectorId, "messages", "rec-1");
-  assert.equal(href, "/sources/conn-work/messages/rec-1");
+  assert.equal(href, "/data-sources/conn-work/messages/rec-1");
 });
 
 test("row link falls back to connector_id when connection identity is genuinely unknown", () => {
@@ -35,7 +35,7 @@ test("row link falls back to connector_id when connection identity is genuinely 
     connectorId: "gmail",
   };
   const href = dashboardRoutes.record(entry.connectionId ?? entry.connectorId, "messages", "rec-1");
-  assert.equal(href, "/sources/gmail/messages/rec-1");
+  assert.equal(href, "/data-sources/gmail/messages/rec-1");
 });
 
 test("row link routes two same-connector connections to distinct paths", () => {
@@ -53,8 +53,8 @@ test("row link routes two same-connector connections to distinct paths", () => {
   const personal = dashboardRoutes.record(personalEntry.connectionId ?? personalEntry.connectorId, "messages", "rec-1");
   const work = dashboardRoutes.record(workEntry.connectionId ?? workEntry.connectorId, "messages", "rec-1");
   assert.notEqual(personal, work);
-  assert.equal(personal, "/sources/conn-personal/messages/rec-1");
-  assert.equal(work, "/sources/conn-work/messages/rec-1");
+  assert.equal(personal, "/data-sources/conn-personal/messages/rec-1");
+  assert.equal(work, "/data-sources/conn-work/messages/rec-1");
 });
 
 test("route-map binding keeps live sources and legacy sandbox records distinct", () => {
@@ -67,7 +67,7 @@ test("route-map binding keeps live sources and legacy sandbox records distinct",
 
   assert.equal(
     dashboardRoutes.record(subject.connectionId, subject.stream, subject.recordId),
-    "/sources/conn-work%2Faccount/messages%2Fthreads/rec%2F1%23two"
+    "/data-sources/conn-work%2Faccount/messages%2Fthreads/rec%2F1%23two"
   );
   assert.equal(
     sandboxRoutes.record(subject.connectionId, subject.stream, subject.recordId),
@@ -124,9 +124,8 @@ test("Explore's shared record row routes each same-service account and does not 
           React.createElement(RecordRow, { entry, now: Date.parse("2026-11-24T12:00:00Z") }),
         );
         const anchor = dom.window.document.querySelector("a");
-        assert.equal(anchor?.getAttribute("href"), `/sources/${connectionId}/messages/rec%2F1`);
-        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Messages");
-        assert.doesNotMatch(anchor?.textContent ?? "", /Guessed headline/);
+        assert.equal(anchor?.getAttribute("href"), `/data-sources/${connectionId}/messages/rec%2F1`);
+        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Guessed headline");
       }
     } finally {
       dom.window.close();

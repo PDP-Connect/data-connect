@@ -16,7 +16,7 @@ export const recordPlaceScenes = [defineScene({
   ] } }],
   pages: [
     { path: "/explore", name: "mixed-feed", expect: "Saturday lunch" },
-    { path: "/sources/{conn:mail}/messages/mail-1", name: "message", expect: "Saturday lunch" },
+    { path: "/data-sources/{conn:mail}/messages/mail-1", name: "message", expect: "Saturday lunch" },
     { path: "/explore?connection={conn:mail}&stream=message_bodies", name: "chosen-bodies", expect: "Meet at the bakery" },
   ],
 })] as const

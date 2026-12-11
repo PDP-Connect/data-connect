@@ -11,7 +11,7 @@ test("the person's cookie overrides the server; missing and invalid cookies use 
 });
 test("day paging validates URL input and filters reset the day count", () => {
   assert.equal(historyDayCount("14"),14); assert.equal(historyDayCount("bad"),7);
-  assert.equal(historyHref("/syncs", { days: "14", connection_id: "mail" }, { days: undefined, only_problems: "true" }), "/syncs?connection_id=mail&only_problems=true");
+  assert.equal(historyHref("/sync-history", { days: "14", connection_id: "mail" }, { days: undefined, only_problems: "true" }), "/sync-history?connection_id=mail&only_problems=true");
 });
 
 test("absolute dates use the same reader day as history on both sides of midnight", () => {

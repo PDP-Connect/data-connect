@@ -43,7 +43,8 @@ import { join } from "node:path";
 // one required key, two child streams both declaring that key as a gap, only one
 // carrying a durable DETAIL_GAP.
 import test from "node:test";
-import { type RuntimeRunConnectorResult, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";

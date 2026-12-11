@@ -4699,7 +4699,7 @@ where
 /// redirect, which an authenticated retry will naturally follow once a
 /// session exists) as proof of life rather than a failure. See
 /// `response_proves_the_server_is_alive`.
-const CONSOLE_HEALTH_CHECK_PATHS: [&str; 2] = ["", "connect"];
+const CONSOLE_HEALTH_CHECK_PATHS: [&str; 2] = ["", "connect-an-app"];
 const CONSOLE_DEEP_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Runs after the console window is already open and the owner already has
@@ -4983,7 +4983,8 @@ fn decide_console_navigation(url: &tauri::Url, console_origin: &tauri::Url) -> b
 enum NavigationPolicy {
     AllowInternal,
     RestartDesktop,
-    RefuseRestartAttached,
+    QuitDesktop,
+    RefuseDesktopActionAttached,
     OpenExternally,
     /// Attached to a remote server: the page comes from that server, and
     /// the webview gives no signal that the owner clicked, so the owner
@@ -4997,9 +4998,19 @@ fn console_navigation_policy(
     console_origin: &tauri::Url,
     attached: bool,
 ) -> NavigationPolicy {
-    if is_desktop_restart_url(url, console_origin) {
+    if is_console_origin(url, console_origin)
+        && url.path() == "/__desktop/quit"
+        && url.query().is_none()
+        && url.fragment().is_none()
+    {
         if attached {
-            NavigationPolicy::RefuseRestartAttached
+            NavigationPolicy::RefuseDesktopActionAttached
+        } else {
+            NavigationPolicy::QuitDesktop
+        }
+    } else if is_desktop_restart_url(url, console_origin) {
+        if attached {
+            NavigationPolicy::RefuseDesktopActionAttached
         } else {
             NavigationPolicy::RestartDesktop
         }
@@ -5037,11 +5048,18 @@ fn decide_console_navigation_with(
             log::info!("{}", console_navigation_notice(url, "allowed-internal"));
             return true;
         }
+        NavigationPolicy::QuitDesktop => {
+            if let Some(app) = NAVIGATION_DIALOG_APP.get() {
+                app.exit(0);
+            } else {
+                log::warn!("on_navigation: no app handle for quit; not quitting");
+            }
+        }
         NavigationPolicy::RestartDesktop => {
             log::info!("{}", console_navigation_notice(url, "restart-requested"));
             restart();
         }
-        NavigationPolicy::RefuseRestartAttached => {
+        NavigationPolicy::RefuseDesktopActionAttached => {
             log::warn!(
                 "{}",
                 console_navigation_notice(url, "refused (attached server)")
@@ -6308,7 +6326,7 @@ mod tests {
             ),
             ("/_next/static/chunks/root.js", ("200 OK", "console.log('root')")),
             (
-                "/connect",
+                "/connect-an-app",
                 (
                     "200 OK",
                     r#"<html><head><script src="/_next/static/chunks/connect.js"></script></head></html>"#,
@@ -6341,7 +6359,7 @@ mod tests {
             ),
             ("/_next/static/chunks/root.js", ("200 OK", "console.log('root')")),
             (
-                "/connect",
+                "/connect-an-app",
                 (
                     "200 OK",
                     r#"<html><head><script src="/_next/static/chunks/connect-stale.js"></script></head></html>"#,
@@ -6359,7 +6377,7 @@ mod tests {
         );
         let message = result.unwrap_err();
         assert!(
-            message.contains("/connect"),
+            message.contains("/connect-an-app"),
             "error should name which route failed, got: {message}"
         );
         assert!(
@@ -6377,17 +6395,17 @@ mod tests {
         // "unhealthy" made a perfectly working console fail its own health
         // check forever, tearing down the whole stack in a loop -- see
         // wait_for_console's doc comment for the full incident.
-        let server = FakeHttpServer::start(vec![("/connect", ("401 Unauthorized", "unauthorized"))]);
+        let server = FakeHttpServer::start(vec![("/connect-an-app", ("401 Unauthorized", "unauthorized"))]);
         let client = reqwest::Client::new();
-        let result = verify_console_serves_a_real_route(&client, &server.url("/connect")).await;
+        let result = verify_console_serves_a_real_route(&client, &server.url("/connect-an-app")).await;
         assert!(result.is_ok(), "a 401 must count as proof the server is alive, got {result:?}");
     }
 
     #[tokio::test]
     async fn verify_console_serves_a_real_route_treats_403_as_proof_of_life() {
-        let server = FakeHttpServer::start(vec![("/connect", ("403 Forbidden", "forbidden"))]);
+        let server = FakeHttpServer::start(vec![("/connect-an-app", ("403 Forbidden", "forbidden"))]);
         let client = reqwest::Client::new();
-        let result = verify_console_serves_a_real_route(&client, &server.url("/connect")).await;
+        let result = verify_console_serves_a_real_route(&client, &server.url("/connect-an-app")).await;
         assert!(result.is_ok(), "a 403 must count as proof the server is alive, got {result:?}");
     }
 
@@ -6564,7 +6582,7 @@ mod tests {
         // check exists to catch -- which always answers on the SAME url
         // with a broken asset reference, never redirects.
         let server = FakeHttpServer::start(vec![
-            ("/connect", ("307 Temporary Redirect", "REDIRECT_TO:/owner/login")),
+            ("/connect-an-app", ("307 Temporary Redirect", "REDIRECT_TO:/owner/login")),
             (
                 "/owner/login",
                 (
@@ -6574,7 +6592,7 @@ mod tests {
             ),
         ]);
         let client = reqwest::Client::new();
-        let result = verify_console_serves_a_real_route(&client, &server.url("/connect")).await;
+        let result = verify_console_serves_a_real_route(&client, &server.url("/connect-an-app")).await;
         assert!(
             result.is_ok(),
             "a redirect landing on a real, asset-free login page must count as healthy: {result:?}"
@@ -10114,7 +10132,7 @@ setInterval(() => {}, 1000);
     #[test]
     fn decide_console_navigation_allows_the_consoles_own_origin() {
         let console: tauri::Url = "http://127.0.0.1:4310/".parse().expect("console url");
-        for path in ["/", "/settings", "/connect"] {
+        for path in ["/", "/settings", "/connect-an-app"] {
             let url: tauri::Url = format!("http://127.0.0.1:4310{path}")
                 .parse()
                 .expect("console-origin url");
@@ -10202,6 +10220,22 @@ setInterval(() => {}, 1000);
         let asked = asked.lock().unwrap().clone();
         let opened = opened.lock().unwrap().clone();
         (allowed, asked, opened)
+    }
+
+    #[test]
+    fn quit_navigation_is_only_allowed_for_the_local_console() {
+        let console: tauri::Url = "http://127.0.0.1:4310/".parse().unwrap();
+        let quit: tauri::Url = "http://127.0.0.1:4310/__desktop/quit".parse().unwrap();
+        assert_eq!(
+            console_navigation_policy(&quit, &console, false),
+            NavigationPolicy::QuitDesktop
+        );
+        assert_eq!(
+            console_navigation_policy(&quit, &console, true),
+            NavigationPolicy::RefuseDesktopActionAttached
+        );
+        let other: tauri::Url = "http://127.0.0.1:4311/__desktop/quit".parse().unwrap();
+        assert_eq!(console_navigation_policy(&other, &console, false), NavigationPolicy::Refuse);
     }
 
     #[test]

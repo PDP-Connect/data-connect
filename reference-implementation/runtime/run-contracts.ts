@@ -53,6 +53,8 @@ export interface RunNowOptions {
   resources?: Readonly<Record<string, readonly string[]>>;
   rsUrl?: string;
   runId?: string;
+  /** The schedule generation an automatic run was admitted under; see the controller's `RunNowOptions`. */
+  scheduleGeneration?: string;
   scenarioId?: string;
   traceContext?: SpineTraceContext;
   triggerKind?: Extract<RunTriggerKind, "manual" | "webhook" | "scheduled">;

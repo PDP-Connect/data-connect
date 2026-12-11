@@ -37,6 +37,12 @@ export interface ModelEntry {
 	weightsFile: string;
 }
 
+/**
+ * Tokens one model turn may write, thinking included. Thinking is not capped
+ * apart from this, so the limit leaves room for a long think and the answer.
+ */
+const DEFAULT_MAX_TOKENS = 6144;
+
 export const MODELS: readonly ModelEntry[] = [
 	{
 		description:
@@ -44,7 +50,7 @@ export const MODELS: readonly ModelEntry[] = [
 		engineModel: "LiquidAI/LFM3-1.7B-GGUF",
 		id: "liquid-lfm3-1.7b-qad-q4_0",
 		label: "Liquid LFM3 1.7B (QAD Q4_0)",
-		maxTokens: 2048,
+		maxTokens: DEFAULT_MAX_TOKENS,
 		sampling: { repeatPenalty: 1.1, temperature: 0.1, topK: 50 },
 		sha256: "43a7d09a0e9cba91b63eb7052488b9564569bddfd65754d2e426465e572a7452",
 		sizeBytes: 1_049_615_680,
@@ -102,7 +108,7 @@ export function customModelEntry(
 		engineModel: url.toString(),
 		id: `${CUSTOM_ID_PREFIX}${url.toString()}`,
 		label: weightsFile,
-		maxTokens: 2048,
+		maxTokens: DEFAULT_MAX_TOKENS,
 		sampling: { repeatPenalty: 1.1, temperature: 0.1, topK: 50 },
 		...(hash ? { sha256: hash } : {}),
 		sizeBytes,

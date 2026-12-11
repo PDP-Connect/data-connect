@@ -300,6 +300,258 @@ test("T2c: scheduled managed connector retries a runtime-owned retryable verdict
   }
 });
 
+// The run's token was refused by DataConnect's own server (401). The schedule's token was minted once when the
+// schedule was built, so the managed route renews it before each retry, within the same `maxRetries` bound.
+async function runManagedWithRefusedToken(options: {
+  acceptedToken: string;
+  dispatchLivenessCeilingMs?: number;
+  maxRetries: number;
+  refreshOwnerToken: ((ownerSubjectId: string) => Promise<string>) | null;
+}): Promise<{ completedRuns: RunRecord[]; refreshedFor: string[]; tokensSent: string[] }> {
+  const tmpDir = mkdtempSync(join(tmpdir(), "sched-managed-auth-retry-"));
+  try {
+    const connectorPath = writeDummyConnector(tmpDir);
+    const completedRuns: RunRecord[] = [];
+    const tokensSent: string[] = [];
+    const refreshedFor: string[] = [];
+    const scheduler = createScheduler({
+      connectors: [
+        {
+          connectorId: "chatgpt",
+          connectorInstanceId: "chatgpt",
+          connectorPath,
+          intervalMs: 25,
+          manifest: BACKGROUND_SAFE_MANIFEST,
+          maxRetries: options.maxRetries,
+          ownerSubjectId: "owner-managed",
+          ownerToken: "stale-owner-token",
+        },
+      ],
+      ...(options.dispatchLivenessCeilingMs === undefined
+        ? {}
+        : { dispatchLivenessCeilingMs: options.dispatchLivenessCeilingMs }),
+      onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+      onRunComplete: (record) => completedRuns.push(record),
+      ...(options.refreshOwnerToken
+        ? {
+            refreshOwnerToken: (ownerSubjectId: string) => {
+              refreshedFor.push(ownerSubjectId);
+              return (options.refreshOwnerToken as (subject: string) => Promise<string>)(ownerSubjectId);
+            },
+          }
+        : {}),
+      rsUrl: "http://localhost.invalid",
+      runManagedConnectorViaController: (_connectorId, runOptions) => {
+        tokensSent.push(runOptions.ownerToken);
+        if (runOptions.ownerToken === options.acceptedToken) {
+          return { run_id: "run-auth-ok", status: "succeeded", trace_id: "trace-auth-ok" };
+        }
+        return {
+          connector_error: null,
+          failure_reason: "authentication_error",
+          known_gaps: [],
+          run_id: `run-auth-refused-${tokensSent.length}`,
+          status: "failed",
+          terminal_reason: "authentication_error" as const,
+          trace_id: "trace-auth-refused",
+        };
+      },
+    });
+    try {
+      scheduler.start();
+      await waitFor(() => completedRuns.length >= 1, 8000);
+      scheduler.stop();
+    } finally {
+      scheduler.stop();
+    }
+    return { completedRuns, refreshedFor, tokensSent };
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+  }
+}
+
+test("managed scheduled run: each run starts with a live owner token, not the one minted when the schedule was built", async () => {
+  const { completedRuns, refreshedFor, tokensSent } = await runManagedWithRefusedToken({
+    acceptedToken: "live-owner-token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => "live-owner-token",
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "a completed run record was captured");
+  assert.equal(record.status, "succeeded");
+  assert.equal(record.attempt, 1);
+  assert.deepEqual(tokensSent, ["live-owner-token"]);
+  assert.deepEqual(refreshedFor, ["owner-managed"]);
+});
+
+test("managed scheduled run: a refused run token is renewed and the retry succeeds", async () => {
+  const tokens = ["first-owner-token", "second-owner-token"];
+  const { completedRuns, refreshedFor, tokensSent } = await runManagedWithRefusedToken({
+    acceptedToken: "second-owner-token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => tokens.shift() ?? "second-owner-token",
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "a completed run record was captured");
+  assert.equal(record.status, "succeeded");
+  assert.equal(record.attempt, 2);
+  assert.deepEqual(tokensSent, ["first-owner-token", "second-owner-token"], "the retry sends the renewed token");
+  assert.deepEqual(refreshedFor, ["owner-managed", "owner-managed"]);
+});
+
+test("managed scheduled run: stops after the retry bound when the token stays refused", async () => {
+  let renewals = 0;
+  const { completedRuns, refreshedFor, tokensSent } = await runManagedWithRefusedToken({
+    acceptedToken: "no-token-is-accepted",
+    maxRetries: 1,
+    refreshOwnerToken: async () => `new-but-refused-token-${++renewals}`,
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "a completed run record was captured");
+  assert.equal(record.status, "failed");
+  assert.equal(record.terminalReason, "authentication_error");
+  assert.equal(record.attempt, 2);
+  assert.equal(tokensSent.length, 2, "one attempt and one retry, then stop");
+  assert.equal(refreshedFor.length, 2, "a token for the run and one for the single retry");
+});
+
+test("managed scheduled run: a refused run token with no way to renew it is not retried", async () => {
+  const { completedRuns, tokensSent } = await runManagedWithRefusedToken({
+    acceptedToken: "fresh-owner-token",
+    maxRetries: 2,
+    refreshOwnerToken: null,
+  });
+  const [record] = completedRuns;
+  assert.ok(record, "a completed run record was captured");
+  assert.equal(record.status, "failed");
+  assert.equal(record.terminalReason, "authentication_error");
+  assert.deepEqual(tokensSent, ["stale-owner-token"]);
+});
+
+test("managed scheduled run: stops at once when the run token cannot be renewed", async () => {
+  const { completedRuns, tokensSent } = await runManagedWithRefusedToken({
+    acceptedToken: "fresh-owner-token",
+    maxRetries: 2,
+    refreshOwnerToken: async () => {
+      throw new Error("owner device approval failed");
+    },
+  });
+  const [record] = completedRuns;
+  assert.ok(record);
+  assert.equal(record.status, "failed");
+  assert.deepEqual(tokensSent, ["stale-owner-token"], "with no live token to be had, the schedule's own is sent");
+});
+
+for (const [name, refreshOwnerToken, dispatchLivenessCeilingMs] of [
+  ["comes back empty", async () => "", undefined],
+  ["comes back as the token already in use", async () => "stale-owner-token", undefined],
+  ["never settles", () => new Promise<string>(() => undefined), 50],
+] as const) {
+  test(`managed scheduled run: ends in one attempt and records the failure when the token renewal ${name}`, async () => {
+    const { completedRuns, tokensSent } = await runManagedWithRefusedToken({
+      acceptedToken: "fresh-owner-token",
+      ...(dispatchLivenessCeilingMs === undefined ? {} : { dispatchLivenessCeilingMs }),
+      maxRetries: 2,
+      refreshOwnerToken,
+    });
+    const [record] = completedRuns;
+    assert.ok(record);
+    assert.equal(record.status, "failed");
+    assert.equal(record.terminalReason, "authentication_error");
+    assert.deepEqual(tokensSent, ["stale-owner-token"], "no retry without a new token");
+  });
+}
+
+test("a schedule stopped while its token is being minted starts no run", async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "sched-managed-mint-recheck-"));
+  try {
+    const calls: string[] = [];
+    let releaseMint: (token: string) => void = () => undefined;
+    let mintRequested = false;
+    const scheduler = createScheduler({
+      connectors: [
+        {
+          connectorId: "chatgpt",
+          connectorInstanceId: "chatgpt",
+          connectorPath: writeDummyConnector(tmpDir),
+          intervalMs: 60_000,
+          manifest: BACKGROUND_SAFE_MANIFEST,
+          maxRetries: 0,
+          ownerSubjectId: "owner-managed",
+          ownerToken: "stale-owner-token",
+        },
+      ],
+      onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+      refreshOwnerToken: () =>
+        new Promise<string>((resolve) => {
+          mintRequested = true;
+          releaseMint = resolve;
+        }),
+      rsUrl: "http://localhost.invalid",
+      runManagedConnectorViaController: (connectorId) => {
+        calls.push(connectorId);
+        return { run_id: "run-must-not-start", status: "succeeded", trace_id: "trace-must-not-start" };
+      },
+    });
+    try {
+      scheduler.start();
+      await waitFor(() => mintRequested, 5000);
+      scheduler.stop();
+      releaseMint("live-owner-token");
+      // Let the mint's continuation run to its end: the dispatch either starts a run now or has been dropped.
+      for (let turn = 0; turn < 50; turn += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: each turn yields to the event loop in order
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    } finally {
+      scheduler.stop();
+    }
+    assert.deepEqual(calls, [], "no run starts once the scheduler stopped during the mint");
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+  }
+});
+
+test("a managed connector with no routing seam mints no token for the tick it defers", async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "sched-managed-no-seam-mint-"));
+  try {
+    const records: RunRecord[] = [];
+    let mints = 0;
+    const scheduler = createScheduler({
+      connectors: [
+        {
+          connectorId: "chatgpt",
+          connectorInstanceId: "chatgpt",
+          connectorPath: writeDummyConnector(tmpDir),
+          intervalMs: 60_000,
+          manifest: BACKGROUND_SAFE_MANIFEST,
+          maxRetries: 0,
+          ownerSubjectId: "owner-managed",
+          ownerToken: "stale-owner-token",
+        },
+      ],
+      isManagedConnector: () => true,
+      onInteraction: async () => ({ accepted: true, status: "cancelled" }),
+      onRunComplete: (record) => records.push(record),
+      refreshOwnerToken: async () => {
+        mints += 1;
+        return "live-owner-token";
+      },
+      rsUrl: "http://localhost.invalid",
+    });
+    try {
+      scheduler.start();
+      await waitFor(() => records.length >= 1, 5000);
+    } finally {
+      scheduler.stop();
+    }
+    assert.equal(records[0]?.status, "skipped", "the tick is deferred");
+    assert.equal(mints, 0, "a deferred tick mints no token");
+  } finally {
+    rmSync(tmpDir, { force: true, recursive: true });
+  }
+});
+
 test("T2c-neg: a connector's own retry claim never starts a managed retry (no runtime verdict)", async () => {
   // Negative control. `connector_error.retryable: true` and a retry_by_runtime
   // known gap are connector claims. Section 5.11 says they never start a retry,

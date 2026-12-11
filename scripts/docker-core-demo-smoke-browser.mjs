@@ -81,9 +81,9 @@ try {
   });
 
   await page.getByRole("link", { name: "Data sources", exact: true }).click();
-  await page.waitForURL("**/sources");
+  await page.waitForURL("**/data-sources");
   await page.getByRole("link", { name: /Add a data source/ }).click();
-  await page.waitForURL("**/sources/add");
+  await page.waitForURL("**/data-sources/add");
   try {
     await page.getByTestId("add-source-list").first().waitFor({ state: "visible" });
   } catch (error) {
@@ -114,7 +114,7 @@ try {
       `${connector} must have no install before opening its service; status=${beforeOpening.status}; reason=${"reason" in beforeOpening ? beforeOpening.reason : "none"}`
     );
     await sourceRow.getByRole("link").click();
-    await page.waitForURL(`**/sources/add/${connector}`);
+    await page.waitForURL(`**/data-sources/add/${connector}`);
     await page.getByTestId("program-command").waitFor({ state: "visible", timeout: 60_000 });
     const installed = await inspectActiveConnector(createConnectorInstallStore(), connector);
     assert.equal(
@@ -123,7 +123,7 @@ try {
       `${connector} must have a verified active install; status=${installed.status}; reason=${"reason" in installed ? installed.reason : "none"}`
     );
     await page.getByRole("link", { name: "Add a data source", exact: true }).click();
-    await page.waitForURL("**/sources/add");
+    await page.waitForURL("**/data-sources/add");
     await page.getByTestId("add-source-list").waitFor({ state: "visible" });
   }
 

@@ -51,7 +51,7 @@ export function ErrorPage({
           Back to Home
         </a>
         {desktop ? null : (
-          <a className={buttonClass({ tone: "outlined" })} href="/deployment">
+          <a className={buttonClass({ tone: "outlined" })} href="/server-checks">
             Server checks
           </a>
         )}

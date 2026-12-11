@@ -39,7 +39,8 @@ import { join } from "node:path";
 // some runs (a later batch or a DONE flush), but the coverage claim lands
 // first, which is precisely the window in which a crash strands the lie.
 import test from "node:test";
-import { type RuntimeRunConnectorResult, runConnector } from "../runtime/index.ts";
+import type { RuntimeRunConnectorResult } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { createRequestConnectorInstanceStore } from "../server/request-store-factories.ts";

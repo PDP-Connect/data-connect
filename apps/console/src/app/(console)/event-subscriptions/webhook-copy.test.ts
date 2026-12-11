@@ -8,7 +8,7 @@ import { JSDOM } from "jsdom";
 import { buildWebhookPractice } from "./webhook-model.ts";
 mock.module(new URL("./disable-action.ts", import.meta.url).href, { namedExports: { disableSubscriptionAction: async () => {} } });
 test("support copy carries a fixed failure code and none of the delivery data", async () => {
-  const dom = new JSDOM("<!doctype html><body><div id='root'></div></body>", { url: "https://console.example/event-subscriptions/sub-1" });
+  const dom = new JSDOM("<!doctype html><body><div id='root'></div></body>", { url: "https://console.example/webhooks/sub-1" });
   let copied = "";
   Object.assign(globalThis, { React, window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true });
   Object.defineProperty(dom.window.navigator, "clipboard", { value: { writeText: async (text: string) => { copied = text; } } });

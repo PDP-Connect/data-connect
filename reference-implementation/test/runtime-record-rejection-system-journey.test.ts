@@ -7,7 +7,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { loadSyncState, runConnector } from "../runtime/index.ts";
+import { loadSyncState } from "../runtime/index.ts";
+import { runConnector } from "./helpers/run-bundled-connector.ts";
 import { closeDb, getDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
 import { closePostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
@@ -51,7 +52,6 @@ interface ClosableServer {
   abortStartupBackfill?: (reason: string) => void;
   asPort: number;
   asServer: { close: (cb: () => void) => void; closeAllConnections?: () => void };
-  controller?: { drainActiveRuns?: (timeoutMs: number) => Promise<unknown> };
   rsPort: number;
   rsServer: { close: (cb: () => void) => void; closeAllConnections?: () => void };
   schedulerManager?: { stop?: () => void };
@@ -62,19 +62,8 @@ async function closeServer(server: ClosableServer): Promise<void> {
   server.abortStartupBackfill?.("test shutdown");
   server.asServer.closeAllConnections?.();
   server.rsServer.closeAllConnections?.();
-  const closeOne = (srv: { close: (cb: () => void) => void }) =>
-    new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 2000);
-      srv.close(() => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-  await Promise.allSettled([
-    closeOne(server.asServer),
-    closeOne(server.rsServer),
-    server.controller?.drainActiveRuns?.(1000).catch(() => undefined),
-  ]);
+  const closeOne = (srv: { close: (cb: () => void) => void }) => new Promise<void>((resolve) => srv.close(resolve));
+  await Promise.all([closeOne(server.asServer), closeOne(server.rsServer)]);
   closeDb();
 }
 
@@ -196,12 +185,12 @@ function createIdlingTestConnector(messages: readonly Record<string, unknown>[])
 import { createInterface } from 'readline';
 
 const rl = createInterface({ input: process.stdin, terminal: false });
+process.once('SIGTERM', () => process.exit(0));
 rl.on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.type === 'START') {
     const messages = ${JSON.stringify(messages)};
     for (const m of messages) process.stdout.write(JSON.stringify(m) + '\\n');
-    setInterval(() => {}, 1000);
   }
 });
 `;
@@ -1215,7 +1204,10 @@ test("runtime/server SQLite response loss replays the same durable rejection rec
   }
 });
 
-test("runtime cancellation after a committed rejection response preserves the receipt but not the cursor", async () => {
+test("runtime cancellation after a committed rejection response preserves the receipt but not the cursor", {
+  timeout: 10_000,
+}, async (t) => {
+  // Exception: this deadline only bounds a leaked real connector child; escalation remains on fake time.
   const dir = mkdtempSync(join(tmpdir(), "pdpp-runtime-record-rejection-cancellation-"));
   const dbPath = join(dir, "store.sqlite");
   const connectorId = "runtime-record-rejection-cancellation";
@@ -1244,6 +1236,7 @@ test("runtime cancellation after a committed rejection response preserves the re
     signalResponseCommitted = resolve;
   });
   let server: ClosableServer | null = null;
+  let fakeTimersEnabled = false;
 
   try {
     server = await startServer({
@@ -1344,6 +1337,10 @@ test("runtime cancellation after a committed rejection response preserves the re
       assert.equal(receiptBeforeCancellation.receipt_id, responseBody.rejections[0]?.receipt_id);
       assert.equal(receiptBeforeCancellation.payload.toString("utf8"), rejectedPayloadLine);
 
+      // The child is a real OS process; fake the parent's SIGKILL escalation
+      // timer so CI load cannot relabel a promptly handled SIGTERM as forced.
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      fakeTimersEnabled = true;
       cancellation.abort();
       releaseResponse();
       const result = await runPromise;
@@ -1396,6 +1393,11 @@ test("runtime cancellation after a committed rejection response preserves the re
       globalThis.fetch = nativeFetch;
       cancellation.abort();
       releaseResponse();
+      if (fakeTimersEnabled) {
+        t.mock.timers.tick(250);
+        t.mock.timers.reset();
+        fakeTimersEnabled = false;
+      }
       cleanup();
     }
   } finally {

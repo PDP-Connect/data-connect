@@ -26,6 +26,7 @@ import { validateConnectorManifest } from "../server/connector-manifest-validati
 
 import {
   type ConnectorCatalogSnapshot,
+  type ConnectorCatalogView,
   type ConnectorCatalogEntry,
   ConnectorInstallTimeoutError,
   createConfigLimitedFetch,
@@ -2496,6 +2497,362 @@ test("derived-state repair runs after the install returns and its locks are rele
   }
 });
 
+test("repairs after installs of different connectors run one at a time, in install order", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion", "spotify"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const started: string[] = [];
+  const releases = new Map<string, () => void>();
+  let running = 0;
+  let mostRunning = 0;
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      installArtifact: (root, target) => {
+        const id = target.connector_id;
+        mkdirSync(join(root, "profile"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: id, version: "1.0.0" }));
+        writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+        writeFileSync(join(root, "provenance.json"), "{}\n");
+      },
+      repairManifestDerivedState: async (manifest) => {
+        const id = String(manifest.connector_id);
+        started.push(id);
+        running += 1;
+        mostRunning = Math.max(mostRunning, running);
+        const release = deferred();
+        releases.set(id, release.resolve);
+        await release.promise;
+        running -= 1;
+      },
+    });
+    // The installs return before their repairs, as in "Update all".
+    for (const id of ids) {
+      await service.install(id, digest);
+    }
+    await waitFor(() => started.length === 1);
+    await delay(50);
+    assert.deepEqual(started, ["github"], "the second repair waits for the first");
+
+    releases.get("github")?.();
+    await waitFor(() => started.length === 2);
+    await delay(50);
+    assert.deepEqual(started, ["github", "notion"]);
+
+    releases.get("notion")?.();
+    await waitFor(() => started.length === 3);
+    releases.get("spotify")?.();
+    await waitFor(() => running === 0);
+    assert.deepEqual(started, ids);
+    assert.equal(mostRunning, 1);
+  } finally {
+    for (const release of releases.values()) release();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a repair that fails does not stop the next connector's repair", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const ran: string[] = [];
+  const reported: string[] = [];
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      installArtifact: (root, target) => {
+        const id = target.connector_id;
+        mkdirSync(join(root, "profile"), { recursive: true });
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, "profile", "collection-profile.json"), JSON.stringify({ connector_id: id, version: "1.0.0" }));
+        writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+        writeFileSync(join(root, "provenance.json"), "{}\n");
+      },
+      onDerivedRepairError: (connectorId) => {
+        reported.push(connectorId);
+        throw new Error("the reporter itself failed");
+      },
+      repairManifestDerivedState: async (manifest) => {
+        ran.push(String(manifest.connector_id));
+        throw new Error("derived repair failed");
+      },
+    });
+    for (const id of ids) {
+      await service.install(id, digest);
+    }
+    await waitFor(() => ran.length === 2);
+    assert.deepEqual(ran, ids);
+    assert.deepEqual(reported, ids);
+  } finally {
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+function writeProfileInstaller(version: string) {
+  return (root: string, target: { connector_id: string; version?: string }) => {
+    mkdirSync(join(root, "profile"), { recursive: true });
+    mkdirSync(join(root, "dist"), { recursive: true });
+    writeFileSync(
+      join(root, "profile", "collection-profile.json"),
+      JSON.stringify({ connector_id: target.connector_id, version: target.version ?? version })
+    );
+    writeFileSync(join(root, "dist", "collection-profile.mjs"), "export {};\n");
+    writeFileSync(join(root, "provenance.json"), "{}\n");
+  };
+}
+
+// A repair at the bound is told to stop, but one already inside a database statement cannot be cancelled from here
+// and may hold locks until the statement ends. The next connector's repair waits for the real end, not the timer.
+test("a repair stopped at its bound is waited for: the next connector's repair starts only after it has finished", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const signals = new Map<string, AbortSignal>();
+  const startedAt = new Map<string, number>();
+  const aborted = new Map<string, boolean>();
+  const finished = new Map<string, boolean>();
+  const reported: { connectorId: string; error: unknown }[] = [];
+  const insideStatement = deferred();
+  const BOUND_MS = 150;
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      derivedRepairTimeoutMs: BOUND_MS,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: (connectorId, error) => reported.push({ connectorId, error }),
+      repairManifestDerivedState: async (manifest, signal) => {
+        const id = String(manifest.connector_id);
+        startedAt.set(id, Date.now());
+        if (signal) signals.set(id, signal);
+        aborted.set(id, signals.get("github")?.aborted === true);
+        finished.set(`${id}-before-next`, finished.get("github") === true);
+        if (id === "github") {
+          // Already inside a database statement: it ignores the abort until the statement returns.
+          await insideStatement.promise;
+          finished.set("github", true);
+          signal?.throwIfAborted();
+        }
+        return id;
+      },
+    });
+    for (const id of ids) {
+      await service.install(id, digest);
+    }
+    await waitFor(() => signals.get("github")?.aborted === true);
+    await delay(40);
+    assert.equal(startedAt.has("notion"), false, "the next repair does not start while the stopped one is still running");
+    insideStatement.resolve();
+    await waitFor(() => startedAt.has("notion"));
+    assert.equal(finished.get("notion-before-next"), true, "it starts after the stopped repair has finished");
+    assert.equal(aborted.get("notion"), true, "the stopped repair had been told to stop");
+    await waitFor(() => reported.length === 1);
+    assert.equal(reported[0]?.connectorId, "github");
+    assert.equal((reported[0]?.error as { code?: string } | undefined)?.code, "connector_derived_repair_timeout");
+  } finally {
+    insideStatement.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+// A repair callback that never acknowledges the abort is an operator fault, reported once at its own bound as such, not as
+// a stop. The chain still waits for it (storage may be held); nothing the caller does waits on the chain.
+test("a repair that never acknowledges its stop is reported as an operator fault, not as stopped, and the next repair keeps waiting", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const ids = ["github", "notion"];
+  const catalog = ids.map((id) => ({ ...entry, connector_id: id, connector_key: id }));
+  const started: string[] = [];
+  const reported: { connectorId: string; error: unknown }[] = [];
+  const hung = deferred();
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      derivedRepairSettleBoundMs: 60,
+      derivedRepairTimeoutMs: 60,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: (connectorId, error) => reported.push({ connectorId, error }),
+      repairManifestDerivedState: async (manifest) => {
+        const id = String(manifest.connector_id);
+        started.push(id);
+        if (id === "github") {
+          // Ignores the abort signal altogether.
+          await hung.promise;
+        }
+        return id;
+      },
+    });
+    for (const id of ids) {
+      // Installing and updating never wait on the blocked repair chain.
+      await service.install(id, digest);
+    }
+    await waitFor(() => reported.length === 1);
+    assert.equal(reported[0]?.connectorId, "github");
+    assert.equal((reported[0]?.error as { code?: string } | undefined)?.code, "connector_derived_repair_stuck");
+    assert.deepEqual(started, ["github"], "the next repair still waits: the hung one may hold storage");
+    hung.resolve();
+    await waitFor(() => started.length === 2);
+    await delay(40);
+    assert.equal(reported.length, 1, "once it ends it is not also reported as stopped");
+  } finally {
+    hung.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a reporter that throws while a repair is stuck does not crash the process or block installs", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => {
+    uncaught.push(error);
+  };
+  const reporterCalls: string[] = [];
+  const hung = deferred();
+  const loggedErrors: unknown[][] = [];
+  const realConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    loggedErrors.push(args);
+  };
+  process.on("uncaughtException", onUncaught);
+  try {
+    const service = fixtureService(dataDir, {
+      derivedRepairSettleBoundMs: 40,
+      derivedRepairTimeoutMs: 40,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: (connectorId) => {
+        reporterCalls.push(connectorId);
+        throw new Error("reporter is down");
+      },
+      repairManifestDerivedState: async () => {
+        // Ignores the abort signal altogether, so the stuck report fires from its timer.
+        await hung.promise;
+      },
+    });
+    await service.install("github", digest);
+    await waitFor(() => reporterCalls.length === 1);
+    await delay(30);
+    assert.deepEqual(uncaught, [], "a throwing reporter must not become an uncaught exception");
+    assert.ok(
+      loggedErrors.some((args) => String(args[0]).includes("Reporting the derived-state repair of github failed")),
+      "the reporter failure is logged"
+    );
+  } finally {
+    hung.resolve();
+    process.off("uncaughtException", onUncaught);
+    console.error = realConsoleError;
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a reporter that rejects while a repair is stuck does not crash the process or break the chain", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const uncaught: unknown[] = [];
+  const onUncaught = (error: unknown) => {
+    uncaught.push(error);
+  };
+  const reporterCalls: string[] = [];
+  const started: string[] = [];
+  const hung = deferred();
+  const loggedErrors: unknown[][] = [];
+  const realConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    loggedErrors.push(args);
+  };
+  process.on("uncaughtException", onUncaught);
+  process.on("unhandledRejection", onUncaught);
+  try {
+    const ids = ["github", "notion"];
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => ids.map((id) => ({ ...entry, connector_id: id, connector_key: id })),
+      derivedRepairSettleBoundMs: 40,
+      derivedRepairTimeoutMs: 40,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      // An async reporter fits the `void` type but rejects after the call returns.
+      onDerivedRepairError: async (connectorId) => {
+        reporterCalls.push(connectorId);
+        throw new Error("reporter is down");
+      },
+      repairManifestDerivedState: async (manifest) => {
+        const id = String(manifest.connector_id);
+        started.push(id);
+        if (id === "github") await hung.promise;
+      },
+    });
+    for (const id of ids) await service.install(id, digest);
+    await waitFor(() => reporterCalls.length === 1);
+    await delay(30);
+    assert.deepEqual(uncaught, [], "a rejecting reporter must not become an unhandled rejection or uncaught exception");
+    assert.ok(
+      loggedErrors.some((args) => String(args[0]).includes("Reporting the derived-state repair of github failed")),
+      "the reporter failure is logged"
+    );
+    // The stuck repair ends: a later repair still runs, and its own failure path also survives a rejecting reporter.
+    hung.resolve();
+    await waitFor(() => started.includes("notion"));
+  } finally {
+    hung.resolve();
+    process.off("uncaughtException", onUncaught);
+    process.off("unhandledRejection", onUncaught);
+    console.error = realConsoleError;
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("sequential updates of the same connector keep their repair order", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const first = `sha256:${"c".repeat(64)}`;
+  const second = `sha256:${"d".repeat(64)}`;
+  const catalog = [
+    { ...entry, digest: first, version: "1.0.0" },
+    { ...entry, digest: second, version: "1.1.0" },
+  ];
+  const order: string[] = [];
+  const release = deferred();
+  try {
+    const service = fixtureService(dataDir, {
+      catalogLoader: async () => catalog,
+      installArtifact: writeProfileInstaller("1.0.0"),
+      repairManifestDerivedState: async (manifest) => {
+        order.push(String(manifest.version));
+        if (order.length === 1) await release.promise;
+      },
+    });
+    await service.install("github", first);
+    await service.install("github", second);
+    await waitFor(() => order.length === 1);
+    await delay(50);
+    assert.deepEqual(order, ["1.0.0"], "the update's repair waits for the earlier version's");
+    release.resolve();
+    await waitFor(() => order.length === 2);
+    assert.deepEqual(order, ["1.0.0", "1.1.0"]);
+  } finally {
+    release.resolve();
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
+test("a reporter that throws is logged before it is swallowed", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-connector-install-"));
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+  try {
+    const service = fixtureService(dataDir, {
+      installArtifact: writeProfileInstaller("1.0.0"),
+      onDerivedRepairError: () => {
+        throw new Error("the reporter itself failed");
+      },
+      repairManifestDerivedState: async () => {
+        throw new Error("derived repair failed");
+      },
+    });
+    await service.install("github", digest);
+    await waitFor(() => logged.some((line) => line.includes("the reporter itself failed")));
+  } finally {
+    console.error = original;
+    rmSync(dataDir, { force: true, recursive: true });
+  }
+});
+
 test("owner connector-install routes register both guards and reject missing install fields", async () => {
   type RegisteredHandler = (
     req: { body?: Record<string, unknown> },
@@ -2977,7 +3334,7 @@ test("a kept catalog is served as not fresh when the registry cannot be reached"
     });
     const first = await service.catalogView?.();
     assert.equal(first?.fresh, true);
-    assert.equal(contexts[0]?.bounded, false);
+    assert.equal(contexts[0]?.bounded, true);
     online = false;
     const second = await service.catalogView?.();
     assert.equal(second?.fresh, false);
@@ -3044,7 +3401,7 @@ test("a pinned-core reach failure falls back, a pinned-core verification failure
   }
 });
 
-test("with no kept catalog an unreachable registry still fails, with the full retry ladder", async () => {
+test("with no kept catalog an unreachable registry fails after a bounded catalog read", async () => {
   const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-offline-"));
   try {
     const contexts: Array<{ bounded: boolean } | undefined> = [];
@@ -3053,7 +3410,7 @@ test("with no kept catalog an unreachable registry still fails, with the full re
       throw new TypeError("fetch failed");
     });
     await assert.rejects(() => service.catalogView?.() ?? Promise.resolve(), /fetch failed/);
-    assert.equal(contexts[0]?.bounded, false);
+    assert.equal(contexts[0]?.bounded, true);
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
   }
@@ -3310,7 +3667,7 @@ for (const concurrentRead of [false, true]) {
       const installed = await service.install(entry.connector_id, entry.digest);
       await read;
       assert.equal(installed.digest, entry.digest);
-      assert.deepEqual(contexts, concurrentRead ? [false, true, false] : [false, false]);
+      assert.deepEqual(contexts, concurrentRead ? [true, true, false] : [true, false]);
     } finally { rmSync(dataDir, { force: true, recursive: true }); }
   });
 }
@@ -3354,4 +3711,82 @@ test("restore transitions notify list readers while another restore remains pend
   } finally {
     rmSync(dataDir, { force: true, recursive: true });
   }
+});
+
+test("the catalog route retains an offline result after it is delivered", async (t) => {
+  type Handler = (req: { query?: Record<string, unknown> }, res: { status: (value: number) => unknown; json: (value: unknown) => unknown }) => Promise<void>;
+  const routes = new Map<string, Handler>();
+  const app = { get(path: string, ...args: unknown[]) { routes.set(path, args.at(-1) as Handler); return this; }, post() { return this; } };
+  let rejectRead!: (error: Error) => void;
+  const read = new Promise<ConnectorCatalogView>((_, reject) => { rejectRead = reject; });
+  let releases = 0;
+  let retained = false;
+  let status = 200;
+  mountOwnerConnectorInstall(app as never, {
+    readinessResolver: unusedReadinessResolver,
+    requireOwner: () => undefined,
+    requireToken: () => undefined,
+    handleError: () => assert.fail("unexpected error"),
+    pdppError: (_res: unknown, code: number) => { status = code; },
+    service: {
+      catalogView: (options: { retainUntilObserved?: boolean }) => { retained = options.retainUntilObserved === true; return read; },
+      releaseCatalogView: (released: Promise<ConnectorCatalogView>) => { assert.equal(released, read); releases += 1; },
+    },
+  } as never);
+  const res = { status(value: number) { status = value; return res; }, json() { return res; } };
+  const handler = routes.get("/v1/owner/connector-install/catalog");
+  assert.ok(handler);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const first = handler({ query: { bounded: "1" } }, res);
+  t.mock.timers.tick(5000);
+  await first;
+  assert.equal(status, 202);
+  assert.equal(retained, true);
+  assert.equal(releases, 0);
+  rejectRead(Object.assign(new Error("offline"), { name: "OciRegistryError", reason: "unverifiable" }));
+  await handler({ query: { bounded: "1" } }, res);
+  assert.equal(status, 503);
+  assert.equal(releases, 0);
+});
+
+test("a successful background catalog replaces a held offline result", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-held-"));
+  let finish!: (entries: readonly ConnectorCatalogEntry[]) => void;
+  const service = createConnectorInstallService({ dataDir, store: createFileConnectorInstallStore(dataDir), catalogTtlMs: 60_000, registerManifest: async () => undefined, catalogLoader: () => new Promise(done => { finish = done; }) });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    assert.ok(service.resolveManifestFromCatalog);
+    assert.ok(service.catalogView);
+    const background = service.resolveManifestFromCatalog("github");
+    await new Promise(done => setImmediate(done));
+    const held = service.catalogView({ retainUntilObserved: true });
+    const rejected = assert.rejects(held, isRegistryUnreachable);
+    t.mock.timers.tick(10_000);
+    await rejected;
+    finish([]);
+    await background;
+    assert.equal((await service.catalogView({ retainUntilObserved: true })).fresh, true);
+    assert.equal((await service.catalogView({ retainUntilObserved: true })).fresh, true);
+  } finally { rmSync(dataDir, { force: true, recursive: true }); }
+});
+
+test("an offline catalog result stays for thirty seconds or until an explicit retry", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "pdpp-catalog-hold-"));
+  let starts = 0;
+  const service = offlineCatalogService(dataDir, () => { starts += 1; return Promise.reject(new TypeError("fetch failed")); });
+  assert.ok(service.catalogView);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 0 });
+  try {
+    await assert.rejects(service.catalogView({ retainUntilObserved: true }), isRegistryUnreachable);
+    t.mock.timers.tick(29_999);
+    await assert.rejects(service.catalogView({ retainUntilObserved: true }), isRegistryUnreachable);
+    assert.equal(starts, 1);
+    t.mock.timers.tick(1);
+    await assert.rejects(service.catalogView({ retainUntilObserved: true }), isRegistryUnreachable);
+    assert.equal(starts, 2);
+    await assert.rejects(service.catalogView({ retainUntilObserved: true, retryToken: "retry-one" }), isRegistryUnreachable);
+    assert.equal(starts, 3);
+    await assert.rejects(service.catalogView({ retainUntilObserved: true, retryToken: "retry-one" }), isRegistryUnreachable);
+    assert.equal(starts, 3);
+  } finally { rmSync(dataDir, { force: true, recursive: true }); }
 });

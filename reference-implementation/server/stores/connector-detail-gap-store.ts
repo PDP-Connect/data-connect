@@ -237,6 +237,30 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+// The gap instants are text columns that the "latest reason" index orders by,
+// so a caller-supplied `now` must be a real instant. Every internal writer uses
+// nowIso(); this guards the `now` option. An ISO 8601 value with Z or an offset
+// is stored as UTC `...Z`; anything else is refused before it reaches a row.
+const GAP_INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+function gapInstantOrNow(value: string | null | undefined): string {
+  if (!value) {
+    return nowIso();
+  }
+  const match = GAP_INSTANT_PATTERN.exec(value);
+  const parsed = match ? new Date(value) : null;
+  if (!(match && parsed) || Number.isNaN(parsed.getTime()) || !gapDateFieldsExist(value)) {
+    throw new TypeError("gap now must be an ISO 8601 instant with Z or a UTC offset");
+  }
+  return parsed.toISOString();
+}
+
+// `new Date` rolls an impossible day (2026-02-30) into the next month; refuse it.
+function gapDateFieldsExist(value: string): boolean {
+  const [year, month, day, hour, minute, second] = value.split(/[-T:.Z+]/).map(Number) as [number, number, number, number, number, number];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day && hour < 24 && minute < 60 && second < 60;
+}
+
 function nonEmptyString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
@@ -439,7 +463,7 @@ function normalizeGapInput(input: UpsertGapInput): NormalizedGapInput {
   const parentStream = nonEmptyString(input.parentStream);
   const recordKey = input.recordKey === null || input.recordKey === undefined ? null : String(input.recordKey);
   const reason = nonEmptyString(input.reason) || null;
-  const now = input.now || nowIso();
+  const now = gapInstantOrNow(input.now);
   const gapId = deriveGapId(
     input,
     connectorInstanceId,
@@ -576,6 +600,112 @@ function optionalSqlPlaceholders(values: readonly unknown[] | null | undefined):
 // for eligibility, ordering, and the per-connection limit.
 const SQLITE_BATCH_INSTANCE_ID_CHUNK_SIZE = 900;
 const SQLITE_BATCH_REASON_CHUNK_SIZE = 98;
+
+// Newest pending retryable gap per stream, for the owner-facing "why is this
+// stream missing data" sentence. The page-time read must not grow with the
+// backlog, so each (connection, stream) pair is found by skipping from one
+// stream to the next, and only the newest row of each pair is read, from the
+// partial index `idx_*_connector_detail_gaps_latest_pending` whose order is
+// the winner order (instant, then gap id). Only that winner is compared across
+// connections, so a newer gap with no reason never exposes an older reason.
+// The `status`/`retryable` predicate repeats the index predicate on purpose:
+// both engines use the partial index only when the query implies it.
+const SQLITE_LATEST_PENDING_REASON_INSTANCES_ALL = `
+  instances(inst) AS (
+    SELECT (SELECT g.connector_instance_id FROM connector_detail_gaps g
+      WHERE g.connector_id = :C AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+      ORDER BY g.connector_instance_id LIMIT 1)
+    UNION ALL
+    SELECT (SELECT g.connector_instance_id FROM connector_detail_gaps g
+      WHERE g.connector_id = :C AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+        AND g.connector_instance_id > i.inst
+      ORDER BY g.connector_instance_id LIMIT 1)
+    FROM instances i WHERE i.inst IS NOT NULL
+  )`;
+const SQLITE_LATEST_PENDING_REASON_INSTANCES_ONE = "instances(inst) AS (SELECT :I)";
+const sqliteLatestPendingReasonSql = (instances: string) => `
+WITH RECURSIVE ${instances}, pairs(inst, stream) AS (
+  SELECT i.inst, (SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = :C AND g.connector_instance_id = i.inst
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1)
+  FROM instances i WHERE i.inst IS NOT NULL
+  UNION ALL
+  SELECT p.inst, (SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = :C AND g.connector_instance_id = p.inst AND g.stream > p.stream
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1)
+  FROM pairs p WHERE p.stream IS NOT NULL
+)
+SELECT stream, reason FROM (
+  SELECT g.stream, g.reason, ROW_NUMBER() OVER (
+    PARTITION BY g.stream
+    ORDER BY julianday(COALESCE(g.last_attempt_at, g.updated_at)) DESC, g.gap_id DESC
+  ) AS latest_rank
+  FROM (
+    SELECT (SELECT l.gap_id FROM connector_detail_gaps l
+      WHERE l.connector_id = :C AND l.connector_instance_id = p.inst AND l.stream = p.stream
+        AND l.status = 'pending' AND (l.retryable IS NULL OR l.retryable <> 0)
+      ORDER BY julianday(COALESCE(l.last_attempt_at, l.updated_at)) DESC, l.gap_id DESC LIMIT 1) AS gap_id
+    FROM pairs p WHERE p.stream IS NOT NULL
+  ) latest JOIN connector_detail_gaps g ON g.gap_id = latest.gap_id
+) WHERE latest_rank = 1`;
+// The driver binds each `?` on its own, so `:C` (connector id) and `:I`
+// (connection id) become `?` with the values repeated in order of appearance.
+function compileSqliteLatestPendingReason(instances: string) {
+  const template = sqliteLatestPendingReasonSql(instances);
+  const order = [...template.matchAll(/:([CI])\b/g)].map((match) => match[1]);
+  return {
+    bind: (connectorId: string, instanceId: string | null) =>
+      order.map((slot) => (slot === "C" ? connectorId : instanceId)),
+    sql: template.replace(/:[CI]\b/g, "?"),
+  };
+}
+const SQLITE_LATEST_PENDING_REASON = compileSqliteLatestPendingReason(SQLITE_LATEST_PENDING_REASON_INSTANCES_ALL);
+const SQLITE_LATEST_PENDING_REASON_SCOPED = compileSqliteLatestPendingReason(
+  SQLITE_LATEST_PENDING_REASON_INSTANCES_ONE
+);
+
+const POSTGRES_LATEST_PENDING_REASON_INSTANCES_ALL = `
+  instances(inst) AS (
+    (SELECT g.connector_instance_id FROM connector_detail_gaps g
+      WHERE g.connector_id = $1 AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+      ORDER BY g.connector_instance_id LIMIT 1)
+    UNION ALL
+    SELECT n.inst FROM instances i, LATERAL (
+      SELECT g.connector_instance_id AS inst FROM connector_detail_gaps g
+      WHERE g.connector_id = $1 AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+        AND g.connector_instance_id > i.inst
+      ORDER BY g.connector_instance_id LIMIT 1) n
+  )`;
+const POSTGRES_LATEST_PENDING_REASON_INSTANCES_ONE = "instances(inst) AS (SELECT $2::text)";
+const postgresLatestPendingReasonSql = (instances: string) => `
+WITH RECURSIVE ${instances}, pairs(inst, stream) AS (
+  SELECT i.inst, f.stream FROM instances i, LATERAL (
+    SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = $1 AND g.connector_instance_id = i.inst
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1) f
+  UNION ALL
+  SELECT p.inst, n.stream FROM pairs p, LATERAL (
+    SELECT g.stream FROM connector_detail_gaps g
+    WHERE g.connector_id = $1 AND g.connector_instance_id = p.inst AND g.stream > p.stream
+      AND g.status = 'pending' AND (g.retryable IS NULL OR g.retryable <> 0)
+    ORDER BY g.stream LIMIT 1) n
+)
+SELECT DISTINCT ON (p.stream) p.stream, latest.reason
+FROM pairs p, LATERAL (
+  SELECT l.reason, pdpp_gap_instant(COALESCE(l.last_attempt_at, l.updated_at)) AS at, l.gap_id
+  FROM connector_detail_gaps l
+  WHERE l.connector_id = $1 AND l.connector_instance_id = p.inst AND l.stream = p.stream
+    AND l.status = 'pending' AND (l.retryable IS NULL OR l.retryable <> 0)
+  ORDER BY pdpp_gap_instant(COALESCE(l.last_attempt_at, l.updated_at)) DESC NULLS LAST, l.gap_id DESC
+  LIMIT 1) latest
+ORDER BY p.stream, latest.at DESC NULLS LAST, latest.gap_id DESC`;
+const POSTGRES_LATEST_PENDING_REASON_SQL = postgresLatestPendingReasonSql(POSTGRES_LATEST_PENDING_REASON_INSTANCES_ALL);
+const POSTGRES_LATEST_PENDING_REASON_SCOPED_SQL = postgresLatestPendingReasonSql(
+  POSTGRES_LATEST_PENDING_REASON_INSTANCES_ONE
+);
 
 function exactConnectorInstanceIds(values: readonly (string | null | undefined)[]): string[] {
   return [...new Set(values.map(nonEmptyString).filter((value): value is string => value !== null))];
@@ -866,7 +996,7 @@ function normalizePendingGapScope(
 
 function normalizeGapStatusMutation(gapId: string, status: string, options: MarkGapStatusOptions): GapStatusMutation {
   assertValidGapStatus(status);
-  const now = options.now || nowIso();
+  const now = gapInstantOrNow(options.now);
   const attemptDelta = status === "in_progress" ? 1 : 0;
   const recoveredRunId = status === "recovered" ? nonEmptyString(options.runId) : null;
   const reason = nonEmptyString(options.reason);
@@ -947,6 +1077,19 @@ export const TERMINAL_REQUEUE_REASON_ALLOWLIST: ReadonlySet<string> = new Set([
   "run_cap_deferred",
   "temporary_unavailable",
 ]);
+
+/** The reason stamped on an item set aside after repeated no-progress attempts. */
+export const QUARANTINED_GAP_REASON = "quarantined";
+
+/**
+ * The reasons the owner's "retry older items" action requeues. An operator
+ * requeue (repair script) may still take a quarantined item after a connector
+ * fix; the owner's retry does not, because a quarantined item already made no
+ * progress over repeated tries.
+ */
+export const OWNER_RETRY_REQUEUE_REASONS: readonly string[] = [...TERMINAL_REQUEUE_REASON_ALLOWLIST].filter(
+  (reason) => reason !== QUARANTINED_GAP_REASON
+);
 
 /** Durable-impossibility reasons called out by name in refusal errors, so an operator sees WHY, not just a generic rejection. */
 const TERMINAL_REQUEUE_REASON_IMPOSSIBILITY_NOTE: ReadonlyMap<string, string> = new Map([
@@ -1039,7 +1182,7 @@ function normalizeQuarantinedRequeueScope(
     connectorId: cid,
     connectorInstanceId: nonEmptyString(connectorInstanceId) || defaultConnectorInstanceId(cid),
     limit: normalizeGapMutationLimit(options.limit),
-    now: nonEmptyString(options.now) || nowIso(),
+    now: gapInstantOrNow(nonEmptyString(options.now)),
     reason,
     streams: normalizeStreamScope(options.streams),
   };
@@ -1400,6 +1543,20 @@ function upsertSqlitePendingGap(input: UpsertGapInput): DetailGap | null {
   );
 }
 
+/**
+ * Per stream, the reason recorded on its latest pending retryable gap. Used by
+ * the owner-facing "why is this stream missing data" sentence. It reads ONLY
+ * this fact: no eligibility clock (a gap cooling down is still the latest one),
+ * no fairness ordering and no limit. "Latest" is the gap's last attempt, else
+ * its last update, compared as an instant (never as a string), with the gap id
+ * as the tie rule. A latest gap with no recorded reason yields `reason: null`,
+ * so an older gap's reason never stands in for it.
+ */
+export interface LatestPendingGapReason {
+  readonly reason: string | null;
+  readonly stream: string;
+}
+
 export function createSqliteConnectorDetailGapStore() {
   return {
     // Leasing is not an attempt. Every claimed gap moves pending → in_progress
@@ -1618,6 +1775,17 @@ export function createSqliteConnectorDetailGapStore() {
         ),
       ];
       return rows.map((row) => rowToGap(row) as DetailGap);
+    },
+
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async latestPendingGapReasonsByStream(
+      connectorId: string,
+      { connectorInstanceId = null }: { connectorInstanceId?: string | null } = {}
+    ): Promise<LatestPendingGapReason[]> {
+      const scopedInstance = nonEmptyString(connectorInstanceId);
+      const query = scopedInstance ? SQLITE_LATEST_PENDING_REASON_SCOPED : SQLITE_LATEST_PENDING_REASON;
+      // REVIEWED-DYNAMIC: one row per stream, selected over the store-owned table.
+      return [...iterateDynamicSqlAcknowledged<LatestPendingGapReason>(query.sql, query.bind(connectorId, scopedInstance))];
     },
 
     // Page-scoped summary evidence. Each map is keyed only by the durable
@@ -2365,6 +2533,18 @@ export function createPostgresConnectorDetailGapStore() {
         ]
       );
       return (result.rows as DetailGapRow[]).map((row) => rowToGap(row) as DetailGap);
+    },
+
+    async latestPendingGapReasonsByStream(
+      connectorId: string,
+      { connectorInstanceId = null }: { connectorInstanceId?: string | null } = {}
+    ): Promise<LatestPendingGapReason[]> {
+      const scopedInstance = nonEmptyString(connectorInstanceId);
+      const result = await postgresQuery<LatestPendingGapReason>(
+        scopedInstance ? POSTGRES_LATEST_PENDING_REASON_SCOPED_SQL : POSTGRES_LATEST_PENDING_REASON_SQL,
+        scopedInstance ? [connectorId, scopedInstance] : [connectorId]
+      );
+      return result.rows as LatestPendingGapReason[];
     },
 
     async listPendingGapsByConnectorInstanceIds(

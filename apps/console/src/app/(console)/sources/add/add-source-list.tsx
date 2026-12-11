@@ -24,7 +24,7 @@ import { useDeveloperMode } from "./use-developer-mode.ts";
 
 function ServiceRow({ row }: { row: AddSourceRow }) {
   const { action, block } = row;
-  const blockLinks = block?.links.filter((link) => link.href !== "/sources/add") ?? [];
+  const blockLinks = block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
   const isSimpleLink = action && !block && row.accountCount === 0;
   return (
     <li className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
@@ -77,15 +77,28 @@ export function AddSourceListSkeleton() {
   );
 }
 
+function useConsumeCatalogRetry(retryToken?: string) {
+  useEffect(() => {
+    if (!retryToken) { return; }
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("catalog_retry") !== retryToken) { return; }
+    url.searchParams.delete("catalog_retry");
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [retryToken]);
+}
+
 export function AddSourceList({
   model,
   notFresh = null,
   query,
+  retryToken,
 }: {
   model: AddSourceListModel;
   notFresh?: { readonly fetchedAt: string | null } | null;
   query: string;
+  retryToken?: string;
 }) {
+  useConsumeCatalogRetry(retryToken);
   const [searchText, update] = useAddSourceSearch(query);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
@@ -110,7 +123,7 @@ export function AddSourceList({
         </div>
       ) : model.catalogTransientlyUnavailable ? <AddSourceLoadFailed reason={model.catalogUnavailableReason} /> : null}
       {model.existingAccountsUnavailable ? <p role="status">{ADD_SOURCE_COPY.accountsUnavailable}</p> : null}
-      {model.accountsNotInCatalog && !model.catalogLoading ? <p role="status">Some connected sources aren't in this catalog. <Link href="/sources">View Sources</Link></p> : null}
+      {model.accountsNotInCatalog && !model.catalogLoading ? <p role="status">Some connected sources aren't in this catalog. <Link href="/data-sources">View Sources</Link></p> : null}
       {nothingToSearch ? null : (
         <>
           <label className="sr-only" htmlFor="source_q">
@@ -183,7 +196,8 @@ export function AddSourceList({
   );
 }
 
-export function AddSourceLoadFailed({ onRetry, reason }: { onRetry?: () => void; reason?: AddSourceListModel["catalogUnavailableReason"] } = {}) {
+export function AddSourceLoadFailed({ onRetry, reason, retryToken }: { onRetry?: () => void; reason?: AddSourceListModel["catalogUnavailableReason"]; retryToken?: string }) {
+  useConsumeCatalogRetry(retryToken);
   const words = reason === "registry_unreachable" ? ADD_SOURCE_COPY.catalogUnreachable
     : reason === "transient_busy" ? ADD_SOURCE_COPY.catalogBusy : ADD_SOURCE_COPY.loadFailed;
   return (
@@ -192,7 +206,7 @@ export function AddSourceLoadFailed({ onRetry, reason }: { onRetry?: () => void;
       <div className="rr-g-buttons">
         {onRetry ? (
           <Button onClick={onRetry} tone="outlined" type="button">{ADD_SOURCE_COPY.retry}</Button>
-        ) : <RetrySourceSetup label={ADD_SOURCE_COPY.retry} />}
+        ) : <RetrySourceSetup label={ADD_SOURCE_COPY.retry} retryCatalog={reason === "registry_unreachable"} />}
       </div>
     </div>
   );

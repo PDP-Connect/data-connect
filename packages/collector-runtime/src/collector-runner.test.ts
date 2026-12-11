@@ -3,16 +3,17 @@
 
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { after as afterTest, test } from "node:test";
 
 import { buildAgentVersion } from "./collector-build-info.ts";
+import type { CollectorConnectorSpec } from "./collector-runner.ts";
 import {
   buildCollectorStartMessage,
   COLLECTOR_STDERR_MAX_BYTES,
-  type CollectorConnectorSpec,
   CollectorStateReadError,
   DEFAULT_COLLECTOR_OUTBOX_POLICY,
   drainCollectorOutbox,
@@ -20,16 +21,16 @@ import {
   runCollectorConnector,
   transformRecordsToCollectorEnvelopes,
 } from "./collector-runner.ts";
-import {
-  type AckLocalCollectorGapRequest,
-  type AckLocalCollectorGapResponse,
-  type IngestBatchRequest,
-  type LocalDeviceClient,
-  LocalDeviceHttpError,
-  type PutSourceInstanceStateRequest,
-  type SourceInstanceStateResponse,
-  type TerminalRunCommitRequest,
+import type {
+  AckLocalCollectorGapRequest,
+  AckLocalCollectorGapResponse,
+  IngestBatchRequest,
+  LocalDeviceClient,
+  PutSourceInstanceStateRequest,
+  SourceInstanceStateResponse,
+  TerminalRunCommitRequest,
 } from "./local-device-client.ts";
+import { LocalDeviceHttpError } from "./local-device-client.ts";
 import { canonicalTerminalRunCommitEnvelope, hashCanonicalJson } from "./local-device-envelope.ts";
 import { buildLocalDeviceOutboxId, LocalDeviceOutbox } from "./local-device-outbox.ts";
 import {
@@ -96,7 +97,7 @@ async function assertCoverageFixtureRejected(input: {
         queuePath: await tempQueuePath(),
         sourceInstanceId: "src-invalid-done-coverage",
       }),
-      input.expectedError ?? /DONE coverage/
+      input.expectedError ?? /DONE coverage/u
     );
     assert.equal(harness.terminalCommits.length, 0, "invalid assertions must not reach terminal persistence");
   } finally {
@@ -156,7 +157,7 @@ test("buildCollectorStartMessage refuses a version 1 request without a collectio
   for (const collectionScope of [undefined, "", "  "]) {
     assert.throws(
       () => buildCollectorStartMessage(["messages"], [], null, {}, {}, [], collectionScope, 1),
-      /collection_scope/,
+      /collection_scope/u,
       JSON.stringify(collectionScope)
     );
   }
@@ -795,7 +796,7 @@ test("a connector that does not request coverage cannot submit a positive DONE v
         queuePath: await tempQueuePath(),
         sourceInstanceId: "src-unrequested-coverage",
       }),
-      /emitted unrequested DONE coverage/
+      /emitted unrequested DONE coverage/u
     );
     assert.equal(harness.terminalCommits.length, 0);
   } finally {
@@ -843,7 +844,7 @@ for (const [versionLabel, coverageVersion] of [
           queuePath: await tempQueuePath(),
           sourceInstanceId: "src-unknown-coverage-version",
         }),
-        /DONE coverage version or collection scope is invalid/
+        /DONE coverage version or collection scope is invalid/u
       );
       assert.equal(harness.terminalCommits.length, 0);
     } finally {
@@ -1036,7 +1037,7 @@ test("runCollectorConnector requests no coverage when START restricts a stream t
 test("runCollectorConnector rejects coverage sent for a START restricted to named resources", async () => {
   await assertCoverageFixtureRejected({
     coverage: { collection_scope: "unscoped", streams: [validCoverageStream], version: 1 },
-    expectedError: /emitted unrequested DONE coverage/,
+    expectedError: /emitted unrequested DONE coverage/u,
     resources: { messages: ["C07JYF0U8BY"] },
   });
 });
@@ -1148,7 +1149,7 @@ test("runCollectorConnector refuses coverage_stores without RUN_COVERAGE_V1 befo
         queuePath: await tempQueuePath(),
         sourceInstanceId: "src-coverage-stores-capability-refused",
       }),
-      /coverage_stores requires protocol_capabilities RUN_COVERAGE_V1/
+      /coverage_stores requires protocol_capabilities RUN_COVERAGE_V1/u
     );
     await assert.rejects(readFile(spawnedPath, "utf8"));
     assert.equal(harness.heartbeats.length, 0);
@@ -1181,7 +1182,7 @@ test("runCollectorConnector refuses Collection Profile 0.3.0 before spawn", asyn
         queuePath: await tempQueuePath(),
         sourceInstanceId: "src-profile-030-refused",
       }),
-      /protocol_version must be one of 0\.1\.0, 0\.2\.0/
+      /protocol_version must be one of 0\.1\.0, 0\.2\.0/u
     );
     await assert.rejects(readFile(spawnedPath, "utf8"));
     assert.equal(harness.heartbeats.length, 0);
@@ -1407,7 +1408,7 @@ for (const effectType of ["DETAIL_GAP", "DETAIL_COVERAGE"] as const) {
           queuePath: await tempQueuePath(),
           sourceInstanceId: "src-detail-no-admission",
         }),
-        new RegExp(`unsupported ${effectType}`)
+        new RegExp(`unsupported ${effectType}`, "u")
       );
       const start = JSON.parse(await readFile(startPath, "utf8")) as Record<string, unknown>;
       assert.equal(start.run_coverage_version, 1, "the extension was requested for this 0.2.0 run");
@@ -1472,7 +1473,7 @@ for (const effectType of ["DETAIL_GAP", "DETAIL_COVERAGE"] as const) {
           queuePath: await tempQueuePath(),
           sourceInstanceId: `src-concrete-${effectType.toLowerCase()}`,
         }),
-        new RegExp(`unsupported ${effectType}`)
+        new RegExp(`unsupported ${effectType}`, "u")
       );
       assert.equal(harness.terminalCommits.length, 0);
     } finally {
@@ -1525,7 +1526,7 @@ for (const debtOutcome of ["gapped", "unaccounted"] as const) {
           return true;
         }
       );
-      await assert.rejects(() => readFile(markerPath), /ENOENT/);
+      await assert.rejects(() => readFile(markerPath), /ENOENT/u);
       assert.equal(harness.terminalCommits.length, 0);
     } finally {
       await harness.close();
@@ -1565,7 +1566,7 @@ test("runCollectorConnector refuses a collected assertion with mismatched emitte
         queuePath: await tempQueuePath(),
         sourceInstanceId: "src-count-mismatch",
       }),
-      /contradicted emitted record count/
+      /contradicted emitted record count/u
     );
     assert.equal(harness.terminalCommits.length, 0);
   } finally {
@@ -1681,7 +1682,7 @@ test("runCollectorConnector rejects failed terminal DONE, preserves records, and
           queuePath,
           sourceInstanceId: "src-failed-done",
         }),
-      /terminal DONE reported failed/
+      /terminal DONE reported failed/u
     );
     assert.equal(
       harness.stateOps.filter((op) => op.method === "PUT").length,
@@ -1732,7 +1733,7 @@ test("runCollectorConnector rejects a zero-exit child without DONE and never che
           queuePath,
           sourceInstanceId: "src-missing-done",
         }),
-      /exited without terminal DONE/
+      /exited without terminal DONE/u
     );
     assert.equal(harness.stateOps.filter((operation) => operation.method === "PUT").length, 0);
     const outbox = new LocalDeviceOutbox({ path: queuePath });
@@ -1932,7 +1933,7 @@ test("runCollectorConnector reports the build-derived agent version on every hea
     assert.equal(result.done?.status, "succeeded");
 
     const expected = buildAgentVersion();
-    assert.match(expected, /^[^+]+\+source$/, "an unbuilt test run reports the source sentinel");
+    assert.match(expected, /^[^+]+\+source$/u, "an unbuilt test run reports the source sentinel");
     assert.ok(harness.heartbeats.length >= 2, "expected at least the starting and final heartbeats");
     for (const heartbeat of harness.heartbeats) {
       assert.equal(
@@ -2228,7 +2229,7 @@ test("runCollectorConnector fails closed when a connector emits STREAM_EVIDENCE 
           queuePath,
           sourceInstanceId: "src-undeclared-stream-evidence",
         }),
-      /emitted STREAM_EVIDENCE without declaring the STREAM_EVIDENCE protocol capability/
+      /emitted STREAM_EVIDENCE without declaring the STREAM_EVIDENCE protocol capability/u
     );
   } finally {
     await harness.close();
@@ -2265,7 +2266,7 @@ test("runCollectorConnector rejects an undeclared BLOB before accepting its RECO
           queuePath,
           sourceInstanceId: "src-undeclared-blob",
         }),
-      /emitted BLOB without declaring the BLOB protocol capability/
+      /emitted BLOB without declaring the BLOB protocol capability/u
     );
   } finally {
     await harness.close();
@@ -2454,7 +2455,7 @@ test("runCollectorConnector rejects promptly when the connector command is missi
           queuePath,
           sourceInstanceId: "src-1",
         }),
-      /fixture-missing-command connector failed to start or stream output:.*ENOENT/
+      /fixture-missing-command connector failed to start or stream output:.*ENOENT/u
     );
   } finally {
     await harness.close();
@@ -3466,7 +3467,7 @@ test("runCollectorConnector fails backlog-skip pass when terminal heartbeat is r
           queuePath,
           sourceInstanceId: "src-1",
         }),
-      /local device request failed: 503/
+      /local device request failed: 503/u
     );
     // The refused pass leaves its open failure gap, so the corrective heartbeat reports blocked, and the
     // gap counts beside the pending batch in records_pending.
@@ -3720,7 +3721,7 @@ test("runCollectorConnector accepts exactly one terminal DONE and checkpoints no
           queuePath,
           sourceInstanceId: "src-after-done",
         }),
-      /emitted STATE after terminal DONE/
+      /emitted STATE after terminal DONE/u
     );
     assert.equal(harness.stateOps.filter((operation) => operation.method === "PUT").length, 0);
   } finally {
@@ -4095,10 +4096,10 @@ test("runCollectorConnector bounds child stderr buffering so verbose connectors 
         assert.ok(err instanceof Error);
         const message = err instanceof Error ? err.message : String(err);
         // Tail of stderr (the final error marker) MUST survive truncation.
-        assert.ok(/FINAL_ERROR_MARKER/.test(message), `missing final marker: ${message}`);
+        assert.ok(/FINAL_ERROR_MARKER/u.test(message), `missing final marker: ${message}`);
         // The runner must report truncation so operators can tell that
         // earlier stderr was dropped.
-        assert.ok(/truncated \d+ stderr bytes/.test(message), `missing truncation note: ${message}`);
+        assert.ok(/truncated \d+ stderr bytes/u.test(message), `missing truncation note: ${message}`);
         // The retained slice plus the truncation note must stay near
         // the configured cap — never near the 2 MiB the child emitted.
         assert.ok(
@@ -4139,7 +4140,7 @@ test("runCollectorConnector honors AbortSignal at the pre-spawn gate", async () 
           queuePath,
           sourceInstanceId: "src-1",
         }),
-      /operator cancelled run/
+      /operator cancelled run/u
     );
     // No spawn happened, so no ingest occurred either.
     assert.equal(harness.ingestedBatches.length, 0);
@@ -4197,7 +4198,7 @@ test("a run aborted before start leaves a failure gap for its lane", async () =>
           runId: "run-aborted-before-start",
           sourceInstanceId: "src-1",
         }),
-      /operator cancelled run/
+      /operator cancelled run/u
     );
     assertPreflightRefusalOpensBarrier(queuePath, "run-aborted-before-start");
   } finally {
@@ -4230,7 +4231,7 @@ test("a run with invalid provenance leaves a failure gap for its lane", async ()
           runId: "run-invalid-provenance",
           sourceInstanceId: "src-1",
         }),
-      /optional store evidence requires a bound manifest fingerprint and artifact digest/
+      /optional store evidence requires a bound manifest fingerprint and artifact digest/u
     );
     assertPreflightRefusalOpensBarrier(queuePath, "run-invalid-provenance");
   } finally {
@@ -4464,7 +4465,7 @@ test("runCollectorConnector caps one first-backfill scan without losing queued w
       assert.equal((gaps[0]?.payload as { reason?: unknown } | undefined)?.reason, "policy_budget");
       assert.match(
         String((gaps[0]?.payload as { details?: unknown } | undefined)?.details ?? ""),
-        /^enqueued 2 batches >= /
+        /^enqueued 2 batches >= /u
       );
     } finally {
       verify.close();
@@ -4881,7 +4882,7 @@ test("runCollectorConnector leaves streamed batches durable when the child fails
           queuePath,
           sourceInstanceId: "src-1",
         }),
-      /fixture-streaming-mid-failure connector exited 9/
+      /fixture-streaming-mid-failure connector exited 9/u
     );
 
     // Reopen the outbox after the runner closed it — the two streamed
@@ -4966,7 +4967,7 @@ test("runCollectorConnector corrects the heartbeat off 'starting' to an outbox-d
           queuePath,
           sourceInstanceId: "src-1",
         }),
-      /fixture-mid-stream-heartbeat connector exited 9/
+      /fixture-mid-stream-heartbeat connector exited 9/u
     );
 
     const startingCount = harness.heartbeats.filter((h) => h.status === "starting").length;
@@ -5072,7 +5073,7 @@ test("runCollectorConnector leaves a failure gap when prior backlog drains but t
           queuePath,
           sourceInstanceId: "src-1",
         }),
-      /codex connector exited 7/
+      /codex connector exited 7/u
     );
 
     // The seeded backlog was delivered by the pre-scan drain.
@@ -5185,7 +5186,7 @@ test("runCollectorConnector leaves an open failure gap when the state read fails
             runId: "run-state-read-failed",
           })
         ),
-      /failed to read prior state/
+      /failed to read prior state/u
     );
   } finally {
     await failing.close();
@@ -5307,7 +5308,7 @@ test("runCollectorConnector reopens a delivered failure gap when the state read 
             runId: "run-child-failed",
           })
         ),
-      /connector exited 7/
+      /connector exited 7/u
     );
   } finally {
     await first.close();
@@ -5331,7 +5332,7 @@ test("runCollectorConnector reopens a delivered failure gap when the state read 
             runId: "run-state-read-failed",
           })
         ),
-      /failed to read prior state/
+      /failed to read prior state/u
     );
     assert.equal(second.gapAcks.length, 1, "the pre-scan drain delivered the earlier gap");
   } finally {
@@ -5382,7 +5383,7 @@ test("runCollectorConnector reopens a delivered failure gap when the second star
             runId: "run-child-failed",
           })
         ),
-      /connector exited 7/
+      /connector exited 7/u
     );
   } finally {
     await first.close();
@@ -5432,7 +5433,7 @@ test("runCollectorConnector reopens a delivered failure gap when the child fails
             runId: "run-child-failed-once",
           })
         ),
-      /connector exited 7/
+      /connector exited 7/u
     );
   } finally {
     await first.close();
@@ -5451,7 +5452,7 @@ test("runCollectorConnector reopens a delivered failure gap when the child fails
             runId: "run-child-failed-twice",
           })
         ),
-      /connector exited 7/
+      /connector exited 7/u
     );
     assert.equal(second.gapAcks.length, 1, "the pre-scan drain delivered the earlier gap");
   } finally {
@@ -5515,7 +5516,7 @@ test("runCollectorConnector flushes a partial trailing batch when the child fail
           queuePath,
           sourceInstanceId: "src-1",
         }),
-      /fixture-streaming-partial-batch-failure connector exited 9/
+      /fixture-streaming-partial-batch-failure connector exited 9/u
     );
 
     const outbox = new LocalDeviceOutbox({ path: queuePath });
@@ -5786,6 +5787,57 @@ test("runCollectorConnector preserves terminal local-device dead letters", async
       const terminal = after.get(seededId);
       assert.equal(terminal?.status, "dead_letter");
       assert.equal(terminal?.last_error, "local device request failed: 400 invalid_request");
+    } finally {
+      after.close();
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
+test("runCollectorConnector does not recover a Unicode lookalike of a transient error", async () => {
+  const harness = await startCollectorHarness({ priorState: {} });
+  try {
+    const queuePath = await tempQueuePath();
+    const seededId = seedDeadLetteredRecordBatch({
+      connectorId: "fixture-unicode-dead-letter",
+      error: "local device requeſt failed: 502",
+      queuePath,
+      sourceInstanceId: "src-unicode-dead-letter",
+    });
+    const fixture = await writeFixtureConnector({
+      script: `
+        throw new Error("terminal dead-letter test connector should not spawn");
+      `,
+    });
+
+    const result = await runCollectorConnector({
+      baseUrl: harness.url,
+      connector: {
+        args: [fixture],
+        command: "node",
+        connector_id: "fixture-unicode-dead-letter",
+        protocol_capabilities: [],
+        runtime_requirements: { bindings: {} },
+        streams: ["messages"],
+      },
+      deviceId: "device-1",
+      deviceToken: "device-token",
+      executionRoot: TEST_EXECUTION_ROOT,
+      queuePath,
+      sourceInstanceId: "src-unicode-dead-letter",
+    });
+
+    assert.equal(result.autoRecoveredTransientDeadLetters, 0);
+    assert.equal(result.skippedScanForBacklog, true);
+    assert.equal(result.done, null);
+    assert.equal(result.sentBatches, 0);
+    assert.equal(result.outboxSummary.deadLetter, 1);
+    const after = new LocalDeviceOutbox({ path: queuePath });
+    try {
+      const terminal = after.get(seededId);
+      assert.equal(terminal?.status, "dead_letter");
+      assert.equal(terminal?.last_error, "local device requeſt failed: 502");
     } finally {
       after.close();
     }
@@ -6567,7 +6619,7 @@ test("runCollectorConnector records a connector_child_failure gap when the child
           stream: "messages",
           cursor: "partial-cursor",
         }) + "\\n");
-        process.stderr.write("synthetic child crash token=super-secret-value otp=123456 opaque=abcdefghijklmnopqrstuvwxyz123456\\n");
+        process.stderr.write("synthetic child crash token=abc password=def Ktoken=xyz otp=123456 opaque=abcdefghijklmnopqrstuvwxyz123456\\n");
         process.exit(31);
       `,
     });
@@ -6593,8 +6645,8 @@ test("runCollectorConnector records a connector_child_failure gap when the child
           sourceInstanceId: "src-child-fail",
         }),
       (error: unknown) => {
-        assert.match(error instanceof Error ? error.message : String(error), /connector exited 31/);
-        assert.equal(JSON.stringify(error).includes("super-secret-value"), false);
+        assert.match(error instanceof Error ? error.message : String(error), /connector exited 31/u);
+        assert.equal(JSON.stringify(error).includes("token=abc"), false);
         assert.equal(JSON.stringify(error).includes("123456"), false);
         assert.equal(JSON.stringify(error).includes("abcdefghijklmnopqrstuvwxyz123456"), false);
         return true;
@@ -6614,10 +6666,10 @@ test("runCollectorConnector records a connector_child_failure gap when the child
       assert.equal(payload.reason, "connector_child_failure");
       assert.equal(payload.retryable, true);
       assert.equal(payload.firstSeenRunId, "run-child-fail-1");
-      assert.equal(JSON.stringify(payload).includes("super-secret-value"), false);
+      assert.equal(JSON.stringify(payload).includes("token=abc"), false);
       assert.equal(JSON.stringify(payload).includes("123456"), false);
       assert.equal(JSON.stringify(payload).includes("abcdefghijklmnopqrstuvwxyz123456"), false);
-      assert.match(String(payload.details), /\[REDACTED]/);
+      assert.match(String(payload.details), /token=\[REDACTED\] password=\[REDACTED\] Ktoken=\[REDACTED\]/u);
 
       // Checkpoint must NOT have been committed past the unacknowledged
       // records + gap row.
@@ -6693,9 +6745,9 @@ test("runCollectorConnector surfaces the connector's own terminal DONE error mes
         }),
       (error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
-        assert.match(message, /requested source path\(s\) are missing or unreadable/);
-        assert.match(message, /CODEX_RULES_DIR=/);
-        assert.doesNotMatch(message, /unknown error/);
+        assert.match(message, /requested source path\(s\) are missing or unreadable/u);
+        assert.match(message, /CODEX_RULES_DIR=/u);
+        assert.doesNotMatch(message, /unknown error/u);
         assert.equal(message.includes("super-secret-marker-value"), false);
         return true;
       }
@@ -6718,13 +6770,13 @@ test("runCollectorConnector surfaces the connector's own terminal DONE error mes
       const details = String(payload.details ?? "");
       // The connector's own structured diagnosis reached the durable gap —
       // not a generic "unknown error" / empty-stderr placeholder.
-      assert.match(details, /requested source path\(s\) are missing or unreadable/);
-      assert.match(details, /CODEX_RULES_DIR=/);
-      assert.doesNotMatch(details, /unknown error/);
+      assert.match(details, /requested source path\(s\) are missing or unreadable/u);
+      assert.match(details, /CODEX_RULES_DIR=/u);
+      assert.doesNotMatch(details, /unknown error/u);
       // Sanitized exactly like the pre-existing stderr-derived path: the
       // secret-shaped marker is redacted, never stored raw.
       assert.equal(details.includes("super-secret-marker-value"), false);
-      assert.match(details, /\[REDACTED]/);
+      assert.match(details, /\[REDACTED\]/u);
     } finally {
       verify.close();
     }
@@ -8566,7 +8618,7 @@ test("unreadable connector output stops a connector that ignores SIGTERM", async
     const settled = run.then(
       () => "resolved",
       (error: unknown) =>
-        /failed to start or stream output/.test(String(error)) ? "failed" : `rejected: ${String(error)}`
+        /failed to start or stream output/u.test(String(error)) ? "failed" : `rejected: ${String(error)}`
     );
     let timer: ReturnType<typeof setTimeout> | undefined;
     const outcome = await Promise.race([

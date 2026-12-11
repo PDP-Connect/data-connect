@@ -38,7 +38,7 @@ test("the sync page omits the internal server address and keeps one source bread
   assert.match(source, /\{ href: sourceHref, label: connectorName \}/);
   assert.doesNotMatch(source, /connectorLabel|font-mono text-foreground underline/);
   // DIRECTION.md, “What must stay true” #4: both source navigation and the timeline controls remain reachable.
-  assert.match(source, /navTrail\("\/syncs"/);
+  assert.match(source, /navTrail\("\/sync-history"/);
 });
 
 test("collection facts show cancelled and failed partial counts, while zero kinds stay out", () => {

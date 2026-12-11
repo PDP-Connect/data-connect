@@ -21,9 +21,12 @@ import { type StreamCollectionFacts, streamOwnerActionCueNeeded } from "../../li
  */
 export function StreamCollectionFactsLine({
   facts,
+  gapReason = null,
   ownerActionAvailable = true,
 }: {
   facts: StreamCollectionFacts | null;
+  /** Server copy for why this kind is missing data; shown as its own sentence after the pending-gap count. */
+  gapReason?: string | null;
   ownerActionAvailable?: boolean;
 }) {
   if (!facts) {
@@ -72,6 +75,11 @@ export function StreamCollectionFactsLine({
           }
         >
           {pendingDetailGapsLabel ?? "pending gaps"}
+          {gapReason ? (
+            <span className="block" data-testid="stream-gap-reason">
+              {gapReason}
+            </span>
+          ) : null}
         </span>
       ) : null}
 

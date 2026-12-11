@@ -15,7 +15,7 @@
  *
  * NAV_GROUPS keeps every destination in one place. Section children are shown
  * only while the pathname belongs to their parent section. The Apps destination
- * opens `/grants`; `/connect` remains its child.
+ * opens `/apps`; `/connect` remains its child.
  *
  * THEME: the toggle flips BOTH `data-theme` and the `dark` class on <html> so
  * the Ink Carbon tokens (light `:root`, dark `[data-theme="dark"]`) and
@@ -85,7 +85,7 @@ export function isNavItemActive(href: string, pathname: string): boolean {
     return pathname === "/";
   }
   if (isConnectSourceSetupRoute(pathname)) {
-    return href === "/sources";
+    return href === "/data-sources";
   }
   return pathname === href || pathname.startsWith(`${href}/`);
 }
@@ -94,24 +94,24 @@ export function isNavItemActive(href: string, pathname: string): boolean {
 export function navSectionForPathname(pathname: string): NavSection | null {
   const path = (pathname.split(/[?#]/, 1)[0] ?? "").replace(/\/+$/, "") || "/";
   if (
-    path === "/sources" ||
-    path.startsWith("/sources/") ||
-    path === "/syncs" ||
-    path.startsWith("/syncs/") ||
+    path === "/data-sources" ||
+    path.startsWith("/data-sources/") ||
+    path === "/sync-history" ||
+    path.startsWith("/sync-history/") ||
     path === "/schedules" ||
     path.startsWith("/schedules/") ||
     isConnectSourceSetupRoute(path)
   ) {
     return "data-sources";
   }
-  if (path === "/connect" || path === "/connect/technical") {
+  if (path === "/connect-an-app" || path === "/connect-an-app/technical") {
     return "apps";
   }
   if (
-    path === "/grants" ||
-    path.startsWith("/grants/") ||
-    path === "/audit" ||
-    path.startsWith("/audit/")
+    path === "/apps" ||
+    path.startsWith("/apps/") ||
+    path === "/activity" ||
+    path.startsWith("/activity/")
   ) {
     return "apps";
   }
