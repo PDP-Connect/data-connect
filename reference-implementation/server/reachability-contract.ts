@@ -70,6 +70,8 @@ export interface ReachabilityRequestContext {
    * arrived for it and no reference origin is configured. Null otherwise.
    */
   readonly publishedOrigin: string | null
+  /** Request origin from a peer already admitted by the forwarding contract. */
+  readonly trustedForwardedOrigin?: string
   /**
    * Whether the request is proven to come from this device (see
    * `isProvenLocalRequest`), judged on the headers as they arrived, before
@@ -494,6 +496,16 @@ function trustedForwardedHost(req: ReachabilityRequest, contract: ReachabilityCo
     : headerValue(req, "x-forwarded-host")
 }
 
+function trustedForwardedOrigin(req: ReachabilityRequest, contract: ReachabilityContract): string | null {
+  const proto = headerValue(req, "x-forwarded-proto")
+  if ((proto !== "https" && proto !== "http") || !headerValue(req, "x-forwarded-host")) return null
+  const host = trustedForwardedHost(req, contract, isTrustedProxyPeer(req, contract.trustedProxies))
+  if (!host || !parseRequestHost(host)) return null
+  const origin = URL.parse(`${proto}://${host}`)
+  if (!origin || origin.username || origin.password || origin.pathname !== "/" || origin.search || origin.hash) return null
+  return origin.origin
+}
+
 function hostMatches(
   pattern: TrustedHostPattern,
   request: ParsedHost
@@ -783,7 +795,9 @@ export function evaluateReachabilityRequest(
   const provenLocal = isProvenLocalRequest(req, outside)
   discardUntrustedForwardedHeaders(req, contract)
   const publishedOrigin = publishedOrigins ? publishedOriginForRequest(req, contract, publishedOrigins()) : null
+  const forwardedOrigin = trustedForwardedOrigin(req, contract)
   attachReachabilityRequestContext(req, {
+    ...(forwardedOrigin ? { trustedForwardedOrigin: forwardedOrigin } : {}),
     hosted,
     referenceOrigin: contract.referenceOrigin,
     provenLocal,

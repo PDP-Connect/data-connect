@@ -36,6 +36,7 @@ import {
   type RsProtectedResourceMetadataLexicalCapability,
   type RsProtectedResourceMetadataSemanticCapability,
 } from "../../operations/rs-protected-resource-metadata/index.ts";
+import { resolveGuardedRsDiscoveryIssuer, type ResolvePublicUrlRequest } from "../metadata.ts";
 import { RESOURCE_UNCONFIGURED_CODE, RESOURCE_UNCONFIGURED_MESSAGE, trustedMcpResource } from "../trusted-resource.ts";
 
 // PDPP exposes an Express-shaped wrapper from `server/transport.js`. The
@@ -49,6 +50,7 @@ interface RouteOptions {
 
 interface RouteRequest {
   readonly accepts?: (types: string[]) => string | false;
+  readonly get?: ResolvePublicUrlRequest["get"];
   readonly headers?: { accept?: unknown; cookie?: string | null };
   readonly hostname: string;
   readonly protocol: string;
@@ -179,6 +181,24 @@ function trustedResourceOrRespond(
   return base;
 }
 
+function trustedIssuerOrRespond(
+  ctx: Pick<MountRsRootContext, "asPort" | "pdppError" | "rejectUntrustedMetadataHost" | "resolveExplicitIssuer" | "shouldUseDirectRequestOrigin" | "trustedMetadataHosts">,
+  req: RouteRequest,
+  res: RouteResponse
+): string | null {
+  const explicit = ctx.resolveExplicitIssuer();
+  const usesDirectRequestOrigin = ctx.shouldUseDirectRequestOrigin(req, explicit);
+  if (ctx.rejectUntrustedMetadataHost(req, res, explicit, ctx.trustedMetadataHosts, {
+    forceHostDerived: usesDirectRequestOrigin || !explicit,
+  })) return null;
+
+  const issuer = resolveGuardedRsDiscoveryIssuer(req, explicit, ctx.asPort, usesDirectRequestOrigin);
+  if (!issuer) {
+    ctx.pdppError(res, 503, RESOURCE_UNCONFIGURED_CODE, "No trusted authorization server origin is configured.");
+  }
+  return issuer;
+}
+
 // ─── RS root (`GET /`) ──────────────────────────────────────────────────────
 
 export interface MountRsRootContext {
@@ -246,18 +266,8 @@ export function mountRsRoot(app: AppLike, ctx: MountRsRootContext): void {
       if (!resource || ctx.rejectUntrustedMetadataHost(req, res, resource, ctx.trustedMetadataHosts)) {
         return;
       }
-      const explicitIssuer = ctx.resolveExplicitIssuer();
-      const fallbackIssuer = `${(req as RouteRequest).protocol}://${(req as RouteRequest).hostname}:${ctx.asPort}`;
-      const issuerUsesDirectRequestOrigin = ctx.shouldUseDirectRequestOrigin(req, explicitIssuer);
-      const issuerSource = issuerUsesDirectRequestOrigin ? fallbackIssuer : explicitIssuer || fallbackIssuer;
-      if (
-        ctx.rejectUntrustedMetadataHost(req, res, issuerSource, ctx.trustedMetadataHosts, {
-          forceHostDerived: issuerUsesDirectRequestOrigin || !explicitIssuer,
-        })
-      ) {
-        return;
-      }
-      const issuer = ctx.resolvePublicUrl(req, issuerSource);
+      const issuer = trustedIssuerOrRespond(ctx, req, res);
+      if (!issuer) return;
       const ownerAgentOnboarding = ctx.buildOwnerAgentOnboardingMetadata({
         issuer,
         origin: ctx.resolveSiblingPublicUrl(req, ctx.agentDiscoveryOrigin),
@@ -327,18 +337,8 @@ export function mountRsProtectedResourceMetadata(app: AppLike, ctx: MountRsProte
     if (!resource || ctx.rejectUntrustedMetadataHost(req, res, resource, ctx.trustedMetadataHosts)) {
       return;
     }
-    const explicitIssuer = ctx.resolveExplicitIssuer();
-    const fallbackIssuer = `${req.protocol}://${req.hostname}:${ctx.asPort}`;
-    const issuerUsesDirectRequestOrigin = ctx.shouldUseDirectRequestOrigin(req, explicitIssuer);
-    const issuerSource = issuerUsesDirectRequestOrigin ? fallbackIssuer : explicitIssuer || fallbackIssuer;
-    if (
-      ctx.rejectUntrustedMetadataHost(req, res, issuerSource, ctx.trustedMetadataHosts, {
-        forceHostDerived: issuerUsesDirectRequestOrigin || !explicitIssuer,
-      })
-    ) {
-      return;
-    }
-    const issuer = ctx.resolvePublicUrl(req, issuerSource);
+    const issuer = trustedIssuerOrRespond(ctx, req, res);
+    if (!issuer) return;
 
     // Composition (which capabilities to publish, which discovery hints to
     // include) is owned by the canonical `rs.protected-resource-metadata`
@@ -420,18 +420,8 @@ export function mountRsMcpProtectedResourceMetadata(
       return;
     }
     const resource = trustedMcpResource(resourceBase);
-    const explicitIssuer = ctx.resolveExplicitIssuer();
-    const fallbackIssuer = `${req.protocol}://${req.hostname}:${ctx.asPort}`;
-    const issuerUsesDirectRequestOrigin = ctx.shouldUseDirectRequestOrigin(req, explicitIssuer);
-    const issuerSource = issuerUsesDirectRequestOrigin ? fallbackIssuer : explicitIssuer || fallbackIssuer;
-    if (
-      ctx.rejectUntrustedMetadataHost(req, res, issuerSource, ctx.trustedMetadataHosts, {
-        forceHostDerived: issuerUsesDirectRequestOrigin || !explicitIssuer,
-      })
-    ) {
-      return;
-    }
-    const issuer = ctx.resolvePublicUrl(req, issuerSource);
+    const issuer = trustedIssuerOrRespond(ctx, req, res);
+    if (!issuer) return;
 
     res.json(
       ctx.buildProtectedResourceMetadata({
