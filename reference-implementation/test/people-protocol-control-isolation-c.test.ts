@@ -167,7 +167,7 @@ test("AS POST /oauth/par", async (t) => {
 	const { A, B } = world.people;
 	const approvalIds = async (person: typeof a) => (await list(person)).map(({ approval_id }) => approval_id).sort();
 	const approvalsBefore = [await approvalIds(a), await approvalIds(b)];
-	const rowsBefore = [await rowsOf(A.subject), await rowsOf(B.subject)];
+	const rowsBefore = [await rowsOf(A.subject), await rowsOf(B.subject)] as const;
 
 	// B pushes a request naming A's connection, and so does someone with no
 	// account. Neither push ties the request to a person: it enters nobody's
@@ -203,7 +203,7 @@ test("AS POST /owner/desktop-pairings/identity", async (t) => {
 	const sessions = async () =>
 		Number((await db.all("SELECT COUNT(*) AS n FROM owner_sessions"))[0]?.n);
 	const sessionsBefore = await sessions();
-	const rowsBefore = [await rowsOf(A.subject), await rowsOf(B.subject)];
+	const rowsBefore = [await rowsOf(A.subject), await rowsOf(B.subject)] as const;
 
 	// The answer is the install's own public identity for the nonce: B and
 	// someone with no account get the same proof, and asking creates no
