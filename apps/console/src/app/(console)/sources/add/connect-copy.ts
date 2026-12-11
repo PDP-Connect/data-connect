@@ -11,6 +11,22 @@ import { adminName } from "pdpp-reference-implementation/forgot-password-words";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
 
+/** Who is reading a page that tells a person whom to ask. */
+export type AskReader = "member" | "admin" | "unknown";
+
+/**
+ * The one sentence that tells a person whom to ask, decided by who is reading:
+ * a member is told to ask an admin, an admin reads no such sentence, and only a
+ * page that cannot know who is reading says to ask whoever else runs the server.
+ */
+export function askSentence(reader: AskReader): string {
+  switch (reader) {
+    case "member": return `Ask ${adminName()}.`;
+    case "admin": return "";
+    case "unknown": return "If someone else runs this server, ask them.";
+  }
+}
+
 export const connectHeading = (name: string): string => `Connect ${name}`;
 
 export const installFailureCopy = {
@@ -55,7 +71,7 @@ export const keyCopy = {
   storage: (name: string, home: DataHome) =>
     `Your key is stored encrypted ${dataHomePhrase(home)}. It is sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in keys yet.",
-  storageNotReadyNext: "Whoever runs this server needs to turn it on.",
+  storageNotReadyNext: askSentence("unknown"),
   getKey: "Get your key",
   pasteKey: "Paste it here",
   button: connectHeading,
@@ -190,7 +206,7 @@ export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect
 const chooseAnother = { href: "/data-sources/add", label: "Choose another data source" } as const;
 
 /** Whoever is not an admin cannot change the server: they are told whom to ask, and shown no setup steps. */
-export const askAnAdmin = `Ask ${adminName()}.`;
+export const askAnAdmin = askSentence("member");
 
 /**
  * `youRunThisServer` is the server's own answer about the person asking; anything but a confirmed `true`
