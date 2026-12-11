@@ -87,7 +87,7 @@ test("Storage distinguishes an unmeasured size from a running measurement", () =
 
 test("Storage shows the recorded full measurement date beside the size", () => {
   const model = peopleStorage.parse({ serverStorageBytes: 6_400_000_000, serverMeasuredAt: "2026-12-11T21:00:00Z", people: [] });
-  assert.deepEqual(render(model).total, ["Server total6.4 GB · measured Dec 11"]);
+  assert.deepEqual(render(model).total, ["Server total6.4 GB · measured Dec\u00a011"]);
 });
 
 test("Storage with one person has no line about sizes adding up to more than the total", () => {
