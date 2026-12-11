@@ -1877,3 +1877,22 @@ test("Home offers Update for a stop only an update fixes to an admin, and to nob
     assert.doesNotMatch(JSON.stringify(model), /"actionLabel":"Update"/);
   }
 });
+
+// Risk: Home's empty state showed the server-checks headline and its link to a
+// member, who cannot act on either; an omitted permission must mean no.
+test("Home's empty state shows the server-checks headline only to an admin", () => {
+  const headline = "A server check needs attention";
+  const render = (permission: { viewerCanSeeServerChecks?: boolean }) => renderToStaticMarkup(React.createElement(StandingOverview, {
+    language: "en-US",
+    data: buildHomeViewModel({ ...(base({ serverChecksHeadline: headline })), language: "en-US", ...permission }),
+  }));
+  const admin = render({ viewerCanSeeServerChecks: true });
+  assert.match(admin, /A server check needs attention/);
+  assert.match(admin, /Check server status/);
+  for (const permission of [{ viewerCanSeeServerChecks: false }, {}]) {
+    const member = render(permission);
+    assert.doesNotMatch(member, /A server check needs attention/, JSON.stringify(permission));
+    assert.doesNotMatch(member, /Check server status/, JSON.stringify(permission));
+    assert.match(member, /No data sources yet/, JSON.stringify(permission));
+  }
+});

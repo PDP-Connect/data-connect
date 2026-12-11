@@ -219,8 +219,10 @@ export interface HomeData {
   /** A complete record count leaves a summary on screen even when an update fails. */
   summaryShown: boolean;
   serverUnreachable?: boolean;
-  /** See `HomeReads.serverChecksHeadline`: null is unknown, never ready. */
+  /** See `HomeReads.serverChecksHeadline`: null is unknown, never ready. Always null for a member. */
   serverChecksHeadline?: string | null;
+  /** Whether the person reading is the admin the server checks are for; false hides the headline and its link. */
+  viewerCanSeeServerChecks?: boolean;
   reloadHref: string;
   sourcesHref: string;
   showMoreSources: boolean;
@@ -245,6 +247,8 @@ export type HomeInputs = HomeReads & {
   updateReadyFor?: (connectorId: string) => boolean | undefined;
   /** Whether the person reading may update connectors for everyone; absent means no (see `SourceStatusOptions`). */
   viewerCanUpdateConnectors?: boolean;
+  /** Whether the person reading is the admin the server checks are for; absent means no, like `viewerCanUpdateConnectors`. */
+  viewerCanSeeServerChecks?: boolean;
   /** The person's own zone from the request (named zone, else offset), for every time Home words. Left out: the clock's zone, else the offset. */
   zone?: PersonZone;
 };
@@ -626,7 +630,10 @@ export function buildHomeViewModel(input: HomeInputs & { language: string }): Ho
     summaryError,
     summaryShown,
     serverUnreachable: input.serverUnreachable,
-    serverChecksHeadline: input.serverChecksHeadline ?? null,
+    // The server checks are the admin's to act on: a member's model carries
+    // neither the headline nor the permission that would draw its link.
+    serverChecksHeadline: input.viewerCanSeeServerChecks ? input.serverChecksHeadline ?? null : null,
+    viewerCanSeeServerChecks: input.viewerCanSeeServerChecks === true,
     olderNeeds: olderSourceCount + olderApprovalCount > 0
       ? [
           ...(olderSourceCount > 0 ? [{ href: input.hrefs.sources, line: homeWaitingLongLine(olderSourceCount, 0, language) }] : []),

@@ -290,7 +290,9 @@ export function StandingOverview({ data, notice, records = [], recordsSlot, apps
   // the server checks say everything is working. A check that needs attention,
   // a blocked check, or a headline Home could not read uses the Server checks
   // words for that state instead; adding a source is still offered either way.
-  const emptySummary = data.needsVisible
+  // A member cannot act on the server checks, so their empty state makes no
+  // readiness claim at all: just the plain no-sources line, with no gap.
+  const emptySummary = data.needsVisible || !data.viewerCanSeeServerChecks
     ? "No data sources yet"
     : data.serverChecksHeadline === EVERYTHING_WORKING
       ? `${needsYouOf("Nothing")} · No data sources yet`

@@ -206,6 +206,9 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
     serverUnreachable: summary.unreachable === true && approvals.unreachable === true && (sourcePage.unreachable === true || sourceResult.kind === "unreachable"),
   }));
 
+  // One admin read: updating connectors for everyone and acting on the
+  // server checks are both the admin's, so both gates take its answer.
+  const isAdmin = await personMayChangeInstall();
   return {
     apps,
     ...(deferSummary ? { summaryRead } : {}),
@@ -215,7 +218,8 @@ async function loadHomeInputs(params: Record<string, string | string[] | undefin
       now,
       reloadHref: reloadHref(params),
       updateReadyFor: await readUpdateReadyFor(sourceRead.sources, () => readAddSourceCatalog({ withAccounts: false, withAutoUpdate: true })),
-      viewerCanUpdateConnectors: await personMayChangeInstall(),
+      viewerCanUpdateConnectors: isAdmin,
+      viewerCanSeeServerChecks: isAdmin,
     },
   };
 }
@@ -386,8 +390,9 @@ async function HomeBody({ contextRead, timeline, day, timeZone, skipped }: {
   const invited = setup && await readIsInvitedPerson("/");
   // The empty state says nothing needs the person only when the server checks
   // pass, so read that headline before drawing it. Other Home states make no
-  // readiness claim and do not pay for the diagnostics read.
-  if (!setup && (data.firstRun || data.noSources) && !data.needsVisible) {
+  // readiness claim and do not pay for the diagnostics read. A member cannot
+  // act on the server checks, so Home neither reads nor shows them the headline.
+  if (!setup && (data.firstRun || data.noSources) && !data.needsVisible && inputs.viewerCanSeeServerChecks) {
     inputs = { ...inputs, serverChecksHeadline: await readServerChecksHeadline(language) };
     data = buildHomeViewModel({ ...inputs, language, zone, offset, clock });
   }
