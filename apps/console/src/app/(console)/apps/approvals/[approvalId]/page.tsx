@@ -76,7 +76,9 @@ export default async function ApprovalReviewPage({
     // in these sentences on the same terms as the headline: only when that address was verified.
     const vouchedName = approvalHeadlineName({ name: outcome.name ? pendingApprovalAppName(outcome.name, "") : null, verifiedHost: outcome.address });
     if (outcome.state === "expired") {
-      return <ConsentUnavailable kind="expired" expiredReview={{ appName: vouchedName ?? "the app" }} />;
+      // An expired request names the app it still knows; the generic words stay only when the name is gone.
+      const knownName = outcome.name ? pendingApprovalAppName(outcome.name, "") || null : null;
+      return <ConsentUnavailable kind="expired" expiredReview={{ appName: knownName }} />;
     }
     const allowed = outcome.state === "approved";
     const refusedByOwner = outcome.refusedByOwner === true;

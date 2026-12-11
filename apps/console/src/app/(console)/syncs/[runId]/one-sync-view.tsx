@@ -66,7 +66,10 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
   // A source's distinct next step can still add context to a cut-off run. Another running sync's progress cannot.
   const otherRunIsActive = !sameRun && sourceAnswer?.row === 11;
   const showCurrentLine = sameRun || (!runActive && !(otherRunIsActive && (m.outcome === "interrupted" || m.outcome === "finished")));
-  const nowLine = showCurrentLine ? current?.currentState?.replace(/^Now: /, "") : undefined;
+  // The data source's setup state is said on the data source's page, not on a page about one sync: neither its
+  // line nor its Continue setup step appears here.
+  const sourceSetup = sourceAnswer?.action?.kind === "continue_setup";
+  const nowLine = showCurrentLine && !sourceSetup ? current?.currentState?.replace(/^Now: /, "") : undefined;
   const nowBeyond = nowLine ? currentStateBeyond(m.outcome, said, nowLine, sameRun) : null;
   const copiedFact = runCountFact(m.outcome, m.total, language);
   // A failed sync's total is its own line unless the rows above already add up to it: the rows that copied and the rows that need the person.
@@ -83,7 +86,7 @@ export function OneSyncView({ model, offset, zone = offset, language, now = cloc
       {unexpectedSignIn && viewerIsRunOwner && m.updateSignInHref ? <p>Changed your {m.name} password? <Link href={m.updateSignInHref}>Update sign-in</Link></p> : null}
       {setAsideSentence && m.knownGaps === undefined && m.outcome === "finished" ? <p data-testid="set-aside-items">{setAsideSentence}</p> : null}
       {!unexpectedSignIn && nowBeyond && m.outcome !== "needs_you" && !(m.outcome === "finished" && (ownerGap || sections.incomplete || sections.stillToCome.length > 0 || sections.brought.some(row => row.gap === "automatic_retry"))) ? <p>{nowBeyond}</p> : null}
-      {!unexpectedSignIn && answer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{answer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={answer.action.label} retryOlderItems={answer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{answer.action.label}</Link>}</div> : null}
+      {!unexpectedSignIn && !sourceSetup && answer?.action && m.retryHref && m.outcome !== "needs_you" && m.outcome !== "finished" ? <div>{answer.action.kind === "sync_now" && m.connection ? <SyncNowButton connectionId={m.connection} connectorId={m.connector} displayName={m.name} idleLabel={answer.action.label} retryOlderItems={answer.action.retryOlderItems} initialRunning={false} variant="default" /> : <Link className={buttonClass({ tone: "filled" })} href={m.retryHref}>{answer.action.label}</Link>}</div> : null}
       {m.outcome === "syncing" ? <div><StopCopying name={m.name} runId={m.id} preview={practice} /></div> : null}
       {m.outcome === "needs_you" ? <div><Link className={buttonClass({ size: "large", tone: "filled" })} href={`/sync-history/${encodeURIComponent(m.id)}/stream`}>{answer?.action?.label ?? "Continue"}</Link></div> : null}
       {!unexpectedSignIn && m.assistance?.kind === "credentials" && m.assistance.responseContract === "response_required" && m.assistance.ownerAction === "provide_value" ? <RunInteractionForm fields={m.assistance.fields} interactionId={m.assistance.id} kind={m.assistance.kind} message={m.assistance.message} runId={m.id} serviceName={m.name} heading={false} preview={practice} /> : null}

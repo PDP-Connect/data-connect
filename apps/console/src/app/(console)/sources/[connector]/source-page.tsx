@@ -76,7 +76,7 @@ import {
   syncActionIdleLabel,
 } from "../../lib/connection-evidence.ts";
 import { isBrowserSessionBoundConnection } from "../../lib/connection-modality.ts";
-import { connectorInstallKey, isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
+import { CONNECTOR_INSTALL_INVALID_CODE, connectorInstallKey, isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
 import { connectorRunSummaryId, isActiveConnectorRunSummaryStatus } from "../../lib/connector-run-summary-status.ts";
 import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { isRevokedConnection } from "../../lib/records-list-classification.ts";
@@ -882,6 +882,9 @@ export function ConnectorPageView({
   // A revoked or never-set-up source has no sync to unblock, so the install
   // prompt only shows where installing lets the next run start.
   const installPromptShown = connectorNotInstalled && !revoked && !setupFailed;
+  // Installed files DataConnect could not check: the source's own page says so in its main body and offers the
+  // same reinstall action the Data sources list offers, not only a line under Technical details.
+  const installedFilesInvalid = source.manual_start?.admitted === false && source.manual_start.reason === CONNECTOR_INSTALL_INVALID_CODE && !revoked && !setupFailed;
   // Pause is offered only on a connection that is actually collecting. A
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
@@ -1020,6 +1023,7 @@ export function ConnectorPageView({
         title={header.title}
         trail={navTrail("/data-sources", { label: header.title })}
       >
+      {installedFilesInvalid ? <ConnectorInstallPrompt connectorKey={installKey} displayName={serviceName} installedFilesInvalid routeId={connectionId} variant="notice" /> : null}
       {originNote ? <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p> : null}
       {!neverConnected ? otherAccounts : null}
 
