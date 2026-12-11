@@ -179,7 +179,7 @@ jobs:
           echo "Producer checkout is at $(git rev-parse HEAD)."
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # 24.22.1 is the version the reference-implementation job runs its tests on, and the
           # install-path journey below is one of those tests. The producer's engines pin node 24 too.
