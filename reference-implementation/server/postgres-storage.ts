@@ -291,7 +291,8 @@ interface SemanticHnswIndexShape {
  * no row means no index of that name exists in the current schema.
  */
 const SEMANTIC_HNSW_INDEX_SHAPE_SELECT = `
-  SELECT ix.indisvalid AS valid,
+  SELECT idx.relname AS index_name,
+         ix.indisvalid AS valid,
          ix.indisready AS ready,
          am.amname AS access_method,
          tbl.relname AS table_name,
@@ -560,11 +561,7 @@ const RECORDS_BLOB_SEARCH_INDEX_LOCK_ID = "8022352479012001";
 const POSTGRES_DIRECT_PRIORITY_IN = /^CHECK \(\(?priority_class IN \([^)]*\)\)?\)$/i;
 const POSTGRES_DIRECT_PRIORITY_ANY = /^CHECK \(\(?priority_class = ANY \(ARRAY\[[^\]]*\]\)\)?\)$/i;
 const POSTGRES_WORK_MEM_LITERAL = /^\d+(kB|MB|GB)$/;
-const CONNECTOR_INSTANCE_PREFIX = /^cin_/;
-const CONNECTOR_INSTANCE_SAFE_CHARS = /[^a-zA-Z0-9]/g;
 const POSTGRES_INDEX_NAME = /^[a-z][a-z0-9_]*$/;
-const SEMANTIC_CONNECTOR_SAFE_CHARS = /[^a-z0-9]+/g;
-const SEMANTIC_CONNECTOR_TRIM = /^_+|_+$/g;
 
 export function resolvePostgresSemanticHnswBuildTimeoutMs({ env = process.env }: { env?: NodeJS.ProcessEnv } = {}) {
   const configured = Number(env[POSTGRES_SEMANTIC_HNSW_BUILD_TIMEOUT_ENV]);
@@ -622,18 +619,6 @@ function semanticHotHnswMinRows() {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : 10_000;
 }
 
-function semanticHotHnswMaxIndexes() {
-  const parsed = Number.parseInt(process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS || "", 10);
-  return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 32) : 8;
-}
-
-function semanticHotHnswMaxTableShare() {
-  const parsed = Number.parseFloat(process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_TABLE_SHARE || "");
-  if (Number.isFinite(parsed) && parsed > 0 && parsed <= 1) {
-    return parsed;
-  }
-  return 0.1;
-}
 
 export function isPostgresSemanticVectorEmbedding() {
   return activeBackend === "postgres" && semanticEmbeddingColumnMode === "vector";
@@ -5555,23 +5540,20 @@ function sqlLiteral(value: string): string {
   return `'${String(value).replaceAll("'", "''")}'`;
 }
 
-function semanticHotHnswIndexName(connectorId: string, connectorInstanceId: string): string {
-  const connector =
-    String(connectorId || "connector")
-      .toLowerCase()
-      .replace(SEMANTIC_CONNECTOR_SAFE_CHARS, "_")
-      .replace(SEMANTIC_CONNECTOR_TRIM, "")
-      .slice(0, 24) || "connector";
-  const instance =
-    String(connectorInstanceId || "")
-      .replace(CONNECTOR_INSTANCE_PREFIX, "")
-      .replace(CONNECTOR_INSTANCE_SAFE_CHARS, "")
-      .slice(0, 8) ||
-    createHash("sha256")
-      .update(String(connectorInstanceId || ""))
-      .digest("hex")
-      .slice(0, 8);
-  return `${SEMANTIC_HOT_HNSW_INDEX_PREFIX}${connector}_${instance}`.slice(0, 63);
+function semanticHotHnswIndexName(connectorInstanceId: string): string {
+  return `${SEMANTIC_HOT_HNSW_INDEX_PREFIX}${createHash("md5").update(connectorInstanceId).digest("hex").slice(0, 16)}`;
+}
+
+function semanticHotWorkMemKiB(rows: bigint): bigint {
+  const rawCeiling = process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM ?? "1GB";
+  const match = /^(\d+)(kB|MB|GB)$/.exec(rawCeiling);
+  const unit = match?.[2] === "GB" ? 1024n * 1024n : match?.[2] === "MB" ? 1024n : 1n;
+  const configured = match ? BigInt(match[1] ?? "0") * unit : 1024n * 1024n;
+  const ceiling = configured > 2_147_483_647n ? 2_147_483_647n : configured > 0n ? configured : 1024n * 1024n;
+  // Budget 1.7 kB per vector plus 20%, rounding to KiB. Aim for at least 256 MiB without exceeding the explicit ceiling.
+  const estimate = (rows * 2040n + 1023n) / 1024n;
+  const requested = estimate > 256n * 1024n ? estimate : 256n * 1024n;
+  return requested < ceiling ? requested : ceiling;
 }
 
 async function ensureSemanticHotHnswIndexes(
@@ -5581,71 +5563,106 @@ async function ensureSemanticHotHnswIndexes(
   deadline: number
 ): Promise<void> {
   requireSystemScope(scope);
-  if (!(await hasPgvectorExtension(client))) {
+  // An explicit zero is the off setting. A positive legacy count cap no longer limits coverage.
+  if (process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS?.trim() === "0" || !(await hasPgvectorExtension(client))) {
     return;
   }
-  const minRows = semanticHotHnswMinRows();
-  const maxIndexes = semanticHotHnswMaxIndexes();
-  if (maxIndexes <= 0) {
-    return;
-  }
-  const totalResult = await client.query(
-    `SELECT COUNT(*)::bigint AS n
-       FROM semantic_search_blob
-      WHERE vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}`
-  );
-  const totalRows = Number(totalResult.rows[0]?.n || 0);
-  if (totalRows <= 0) {
-    return;
-  }
-  const maxRows = Math.max(minRows, Math.floor(totalRows * semanticHotHnswMaxTableShare()));
-  const hot = await client.query(
-    `SELECT connector_id, connector_instance_id, SUM(record_count)::bigint AS indexed_rows
+  await setSemanticHnswStatementTimeout(client, deadline);
+  // Candidates come from the per-stream size table, not a count over
+  // semantic_search_blob: that count reads the whole vector table on every boot.
+  // Record counts bound the embedding rows, so they are a safe size estimate.
+  const hot = await client.query<{ connector_instance_id: string; indexed_rows: string }>(
+    `SELECT connector_instance_id, SUM(record_count)::text AS indexed_rows
        FROM retained_size_stream
-      WHERE dirty = 0
-      GROUP BY connector_id, connector_instance_id
-     HAVING SUM(record_count) >= $1
-        AND SUM(record_count) <= $2
-      ORDER BY SUM(record_count) DESC, connector_id ASC, connector_instance_id ASC
-      LIMIT $3`,
-    [minRows, maxRows, maxIndexes]
+      GROUP BY connector_instance_id
+     HAVING SUM(record_count) >= $1::bigint
+      ORDER BY SUM(record_count) DESC, connector_instance_id ASC`,
+    [semanticHotHnswMinRows()]
   );
-  if (hot.rowCount === 0) {
-    return;
+  const names = new Map<string, number>();
+  for (const row of hot.rows) {
+    const name = semanticHotHnswIndexName(row.connector_instance_id);
+    names.set(name, (names.get(name) ?? 0) + 1);
   }
+  const failures: unknown[] = [];
   await hot.rows.reduce(async (previous, row) => {
     await previous;
-    const indexName = semanticHotHnswIndexName(row.connector_id, row.connector_instance_id);
-    log(
-      `[PDPP] Semantic index migration: ensuring hot-source HNSW index ${indexName} (${row.connector_id}, ${row.indexed_rows} rows)`
-    );
-    const existing = await client.query(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [indexName]);
-    const shape = readSemanticHnswIndexShape(existing.rows[0]);
-    const expectedPredicate = semanticHotHnswPredicate(String(row.connector_instance_id));
-    if (isSemanticHnswIndexUsable(shape, expectedPredicate)) {
-      return;
-    }
-    if (shape !== null) {
-      log(
-        `[PDPP] Semantic index maintenance: dropping unusable hot-source index ${indexName} (${describeSemanticHnswIndexMismatch(shape, expectedPredicate)})`
-      );
-      await setSemanticHnswStatementTimeout(client, deadline);
-      await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(indexName)}`);
-    }
-    await client.query("SET max_parallel_maintenance_workers = 0");
+    const instance = row.connector_instance_id;
+    const indexName = semanticHotHnswIndexName(instance);
+    const predicate = semanticHotHnswPredicate(instance);
     try {
       await setSemanticHnswStatementTimeout(client, deadline);
-      await client.query(
-        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(indexName)}
-           ON semantic_search_blob
-           USING hnsw ((embedding::vector(${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})) vector_cosine_ops)
-           WHERE connector_instance_id = ${sqlLiteral(row.connector_instance_id)}
-             AND vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}`
-      );
-    } finally {
-      await client.query("RESET max_parallel_maintenance_workers");
+      const readMatching = () => client.query(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
+      const candidates = await readMatching();
+      if (candidates.rows.some((r) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(r), predicate))) {
+        return; // A verified old name is already enough.
+      }
+      if ((names.get(indexName) ?? 0) > 1) {
+        throw new Error(`hot index name collision at ${indexName}; existing indexes left unchanged`);
+      }
+      const expectedByName = await client.query(SEMANTIC_HNSW_INDEX_SHAPE_QUERY, [indexName]);
+      const existing = readSemanticHnswIndexShape(expectedByName.rows[0]);
+      if (existing && existing.tableName !== "semantic_search_blob") {
+        throw new Error(`index name ${indexName} is already used by another table; it was not dropped`);
+      }
+      const leftovers = new Set<string>();
+      if (existing) leftovers.add(indexName);
+      for (const item of candidates.rows) {
+        const shape = readSemanticHnswIndexShape(item);
+        const name = item.index_name;
+        if (shape?.tableName === "semantic_search_blob" && typeof name === "string" && name.startsWith(SEMANTIC_HOT_HNSW_INDEX_PREFIX)) {
+          leftovers.add(name);
+        }
+      }
+      if (leftovers.size) {
+        await [...leftovers].reduce(async (preceding, name) => {
+          await preceding;
+          await setSemanticHnswStatementTimeout(client, deadline);
+          log(`[PDPP] Semantic index maintenance: dropping unusable hot-source index ${name} (shape or predicate mismatch)`);
+          await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(name)}`);
+        }, Promise.resolve());
+      }
+      const workMem = semanticHotWorkMemKiB(BigInt(row.indexed_rows));
+      log(`[PDPP] Semantic index maintenance: building hot-source index ${indexName} (${row.indexed_rows} rows, maintenance_work_mem=${workMem}kB)`);
+      let buildError: unknown;
+      try {
+        await client.query(`SET maintenance_work_mem = '${workMem}kB'`);
+        await client.query("SET max_parallel_maintenance_workers = 0");
+        await setSemanticHnswStatementTimeout(client, deadline);
+        await client.query(
+          `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${sqlIdentifier(indexName)}
+             ON semantic_search_blob
+             USING hnsw ((embedding::vector(${SEMANTIC_VECTOR_INDEXED_DIMENSIONS})) vector_cosine_ops)
+             WHERE connector_instance_id = ${sqlLiteral(instance)}
+               AND vector_dims(embedding) = ${SEMANTIC_VECTOR_INDEXED_DIMENSIONS}`
+        );
+      } catch (error) {
+        buildError = error;
+      } finally {
+        try {
+          await client.query("RESET max_parallel_maintenance_workers");
+        } finally {
+          await client.query("RESET maintenance_work_mem");
+        }
+      }
+      await setSemanticHnswStatementTimeout(client, deadline);
+      const built = await readMatching();
+      if (!built.rows.some((r) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(r), predicate))) {
+        const unusable = built.rows.some((r) => r.index_name === indexName && r.table_name === "semantic_search_blob");
+        if (unusable) {
+          await setSemanticHnswStatementTimeout(client, deadline);
+          await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${sqlIdentifier(indexName)}`);
+        }
+        throw buildError ?? new Error(`hot-source index ${indexName} did not pass the read gate after build`);
+      }
+    } catch (error) {
+      failures.push(error);
+      log(`[PDPP] Semantic index maintenance: hot-source index ${indexName} pending retry: ${postgresMaintenanceErrorMessage(error)}`);
     }
   }, Promise.resolve());
+  if (failures.length > 0) {
+    throw new Error(`${failures.length} hot-source index checks failed; first: ${postgresMaintenanceErrorMessage(failures[0])}`);
+  }
 }
 
 interface PostgresSemanticHnswMaintenanceOptions {
