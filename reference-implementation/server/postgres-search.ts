@@ -1491,6 +1491,13 @@ export async function postgresUpsertSemanticMeta({
   );
 }
 
+export interface SemanticIngestProof {
+  verifiedVersion: string;
+  verifiedDirtyRevision: string;
+  scopeVersion: string;
+  scopeDirtyRevision: string;
+}
+
 /** Client-scoped variant — see `postgresLexicalIndexPublishWithClient`'s header. */
 export async function postgresUpsertSemanticMetaWithClient(
   client: PostgresTransactionClient,
@@ -1502,10 +1509,21 @@ export async function postgresUpsertSemanticMetaWithClient(
     modelId,
     dimensions,
     distanceMetric,
-  }: ConnectorStreamScope & { dimensions: number; distanceMetric: string; fieldsFingerprint: string; modelId: string }
+    startupProof,
+  }: ConnectorStreamScope & {
+    dimensions: number; distanceMetric: string; fieldsFingerprint: string; modelId: string;
+    startupProof?: SemanticIngestProof | undefined;
+  }
 ): Promise<void> {
   await client.query(
-    `INSERT INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+    `WITH carry AS (
+       SELECT $9::bigint AS proof_version, $10::bigint AS proof_dirty_revision
+         FROM version_counter v JOIN search_index_dirty d USING (connector_instance_id, stream)
+        WHERE v.connector_instance_id = $1 AND v.stream = $3
+          AND v.max_version = $11::bigint AND d.revision = $12::bigint AND d.needs_full_check = 0
+          AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress p WHERE p.connector_instance_id = $1 AND p.stream = $3)
+     )
+     INSERT INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
@@ -1513,8 +1531,14 @@ export async function postgresUpsertSemanticMetaWithClient(
            model_id = EXCLUDED.model_id,
            dimensions = EXCLUDED.dimensions,
            distance_metric = EXCLUDED.distance_metric,
-           verified_through_version = NULL,
-           verified_dirty_revision = NULL,
+           verified_through_version = CASE WHEN
+             (semantic_search_meta.fields_fingerprint, semantic_search_meta.model_id, semantic_search_meta.dimensions, semantic_search_meta.distance_metric) =
+             (EXCLUDED.fields_fingerprint, EXCLUDED.model_id, EXCLUDED.dimensions, EXCLUDED.distance_metric)
+             THEN (SELECT proof_version FROM carry) ELSE NULL END,
+           verified_dirty_revision = CASE WHEN
+             (semantic_search_meta.fields_fingerprint, semantic_search_meta.model_id, semantic_search_meta.dimensions, semantic_search_meta.distance_metric) =
+             (EXCLUDED.fields_fingerprint, EXCLUDED.model_id, EXCLUDED.dimensions, EXCLUDED.distance_metric)
+             THEN (SELECT proof_dirty_revision FROM carry) ELSE NULL END,
            updated_at = EXCLUDED.updated_at`,
     [
       connectorInstanceId,
@@ -1525,6 +1549,10 @@ export async function postgresUpsertSemanticMetaWithClient(
       dimensions,
       distanceMetric,
       new Date().toISOString(),
+      startupProof?.verifiedVersion ?? null,
+      startupProof?.verifiedDirtyRevision ?? null,
+      startupProof?.scopeVersion ?? null,
+      startupProof?.scopeDirtyRevision ?? null,
     ]
   );
 }

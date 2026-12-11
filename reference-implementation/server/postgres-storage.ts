@@ -4130,20 +4130,47 @@ async function bootstrapPostgresSchemaOnce(scope: SystemScope, {
       ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_through_version BIGINT;
       ALTER TABLE semantic_search_meta ADD COLUMN IF NOT EXISTS verified_dirty_revision BIGINT;
 
-      -- Invalidate every stream of an affected instance in the same transaction
-      -- as a derived-vector mutation, including noncanonical legacy scope keys.
+      -- Known canonical scope keys invalidate just their stream. Unknown or
+      -- malformed spellings invalidate the whole instance, as full proof does.
+      CREATE OR REPLACE FUNCTION pdpp_semantic_proof_scope_stream(raw_key text) RETURNS text AS $$
+      DECLARE
+        key_parts jsonb;
+        stream_name text;
+        field_name text;
+      BEGIN
+        key_parts := raw_key::jsonb;
+        IF jsonb_typeof(key_parts) <> 'array' THEN RETURN NULL; END IF;
+        IF jsonb_array_length(key_parts) <> 2 OR jsonb_typeof(key_parts->0) <> 'string'
+           OR jsonb_typeof(key_parts->1) <> 'string' THEN RETURN NULL; END IF;
+        stream_name := key_parts->>0;
+        field_name := key_parts->>1;
+        IF stream_name = '' OR field_name = '' OR raw_key COLLATE "C" <>
+           ('[' || to_json(stream_name)::text || ',' || to_json(field_name)::text || ']') COLLATE "C" THEN
+          RETURN NULL;
+        END IF;
+        RETURN stream_name;
+      EXCEPTION WHEN invalid_text_representation OR untranslatable_character THEN
+        RETURN NULL;
+      END;
+      $$ LANGUAGE plpgsql IMMUTABLE STRICT;
+
       CREATE OR REPLACE FUNCTION pdpp_invalidate_semantic_proof() RETURNS trigger AS $$
       BEGIN
         IF TG_OP = 'INSERT' THEN
-          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL
-           WHERE connector_instance_id IN (SELECT connector_instance_id FROM semantic_new_rows);
+          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
+           FROM (SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream
+                   FROM semantic_new_rows) changed
+           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
         ELSIF TG_OP = 'UPDATE' THEN
-          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL
-           WHERE connector_instance_id IN (SELECT connector_instance_id FROM semantic_new_rows
-                                          UNION SELECT connector_instance_id FROM semantic_old_rows);
+          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
+           FROM (SELECT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM semantic_new_rows
+                 UNION SELECT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream FROM semantic_old_rows) changed
+           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
         ELSIF TG_OP = 'DELETE' THEN
-          UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL
-           WHERE connector_instance_id IN (SELECT connector_instance_id FROM semantic_old_rows);
+          UPDATE semantic_search_meta m SET verified_through_version = NULL, verified_dirty_revision = NULL
+           FROM (SELECT DISTINCT connector_instance_id, pdpp_semantic_proof_scope_stream(scope_key) AS stream
+                   FROM semantic_old_rows) changed
+           WHERE m.connector_instance_id = changed.connector_instance_id AND (changed.stream IS NULL OR m.stream = changed.stream);
         ELSE
           UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL;
         END IF;

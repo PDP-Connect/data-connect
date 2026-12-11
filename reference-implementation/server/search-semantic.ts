@@ -108,6 +108,7 @@ import {
   postgresUpsertSemanticMetaWithClient,
   postgresUpsertSemanticProgress,
   type SemanticIndexCandidate,
+  type SemanticIngestProof,
 } from "./postgres-search.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
@@ -2336,12 +2337,14 @@ export async function applySemanticEntriesWithClient(
     stream,
     recordKey,
     computed,
+    startupProof,
   }: {
     connectorId: string;
     connectorInstanceId: string;
     stream: string;
     recordKey: string;
     computed: ComputedSemanticEntries;
+    startupProof?: SemanticIngestProof | undefined;
   }
 ): Promise<void> {
   assertSemanticRepairBackend(computed);
@@ -2398,6 +2401,7 @@ export async function applySemanticEntriesWithClient(
       fieldsFingerprint: fingerprintSearchFields(computed.declared),
       modelId: computed.frozenBackendIdentity,
       stream,
+      startupProof,
     });
   }
   assertSemanticRepairBackend(computed);

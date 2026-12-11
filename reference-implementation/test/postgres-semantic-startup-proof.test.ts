@@ -6,8 +6,8 @@ import test from "node:test";
 import { registerConnector } from "../server/auth.ts";
 import { closeDb, initDb } from "../server/db.ts";
 import { postgresReadSemanticStartupProof } from "../server/postgres-search.ts";
-import { closePostgresStorage, getPostgresBulkPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
-import { ingestRecord } from "../server/records.ts";
+import { closePostgresStorage, getPostgresBulkPool, getPostgresPool, initPostgresStorage, postgresQuery } from "../server/postgres-storage.ts";
+import { drainConnectorInstanceIndexWorkForTests, ingestRecord, maintainRecordIndexes } from "../server/records.ts";
 import {
   __setSemanticRepairPhaseHookForTest, configureSemanticBackend, makeStubBackend, semanticIndexBackfillForManifest,
 } from "../server/search-semantic.ts";
@@ -70,6 +70,8 @@ test("PostgreSQL startup skips only an unchanged complete semantic proof", {
         });
         const read = () => postgresReadSemanticStartupProof(instance, stream);
         await run(false);
+        const ordinaryVersion = (await read())?.version;
+        assert.ok(ordinaryVersion);
 
         await postgresQuery("UPDATE version_counter SET max_version = $3::bigint WHERE connector_instance_id = $1 AND stream = $2",
           [instance, stream, "9007199254740993"]);
@@ -108,14 +110,68 @@ test("PostgreSQL startup skips only an unchanged complete semantic proof", {
         observe = false;
         assert.deepEqual(calls, [], "unchanged startup issued no canonical or semantic proof pages");
 
+        // Restore the ordinary fixture's true counter after the deliberate BigInt exercise.
+        await postgresQuery("UPDATE version_counter SET max_version = $3::bigint WHERE connector_instance_id = $1 AND stream = $2",
+          [instance, stream, ordinaryVersion]);
+        await run(true);
+        const target = { connector_id: connector, connector_instance_id: instance };
+        const record = (key: string) => ({
+          data: { id: key, subject: `ordinary sync ${key}` },
+          emitted_at: "2026-07-16T00:00:00.000Z",
+          key,
+          stream,
+        });
+        assert.equal((await ingestRecord(target, record("k2"))).accepted, true);
+        assert.equal((await ingestRecord(target, record("k3"))).accepted, true);
+        await drainConnectorInstanceIndexWorkForTests();
+        const carried = await read();
+        assert.ok(carried && carried.version !== ordinaryVersion);
+        assert.equal(carried.verifiedVersion, carried.version);
+        assert.equal(carried.verifiedDirtyRevision, carried.dirtyRevision);
+
+        observe = true;
+        await run(true);
+        observe = false;
+        assert.deepEqual(calls, [], "startup after ordinary ingest issued no proof pages");
+
         // No ingest or canonical version change: delete only this fixture's derived vector.
         await postgresQuery("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1", [instance]);
         const invalidated = await read();
-        assert.equal(invalidated?.version, before?.version);
+        assert.equal(invalidated?.version, carried.version);
         assert.equal(invalidated?.verifiedVersion, null);
         await run(true);
         const repaired = await postgresQuery("SELECT record_key FROM semantic_search_blob WHERE connector_instance_id = $1", [instance]);
-        assert.deepEqual(repaired.rows.map((row) => row.record_key), ["k1"]);
+        assert.deepEqual(repaired.rows.map((row) => row.record_key).sort(), ["k1", "k2", "k3"]);
+        await run(true);
+
+        // A durable write alone makes the proof stale, and interrupted derived
+        // publication must not leave either a new proof or committed vector.
+        const fourth = record("k4");
+        const pending = await ingestRecord(target, fourth, { deferIndexes: true });
+        assert.ok(pending.accepted && typeof pending.version === "number");
+        const changed = await read();
+        assert.ok(changed && changed.verifiedVersion !== changed.version);
+        const primary = getPostgresPool();
+        const mainConnect = primary.connect.bind(primary);
+        t.mock.method(primary, "connect", (...args: unknown[]) => {
+          if (args.length) return Reflect.apply(mainConnect, undefined, args);
+          return mainConnect().then((client) => {
+            const query = client.query.bind(client);
+            t.mock.method(client, "query", (sql: string, ...params: unknown[]) => {
+              if (typeof sql === "string" && sql.includes("WITH carry AS (")) {
+                throw new Error("interrupt after vectors, before republishing proof");
+              }
+              return Reflect.apply(query, undefined, [sql, ...params]);
+            });
+            return client;
+          });
+        });
+        await assert.rejects(maintainRecordIndexes(target, fourth, pending.version), /interrupt after vectors/);
+        const interrupted = await read();
+        assert.ok(interrupted && interrupted.verifiedVersion !== interrupted.version);
+        const fourthVector = await postgresQuery("SELECT 1 FROM semantic_search_blob WHERE connector_instance_id = $1 AND record_key = $2",
+          [instance, fourth.key]);
+        assert.equal(fourthVector.rowCount, 0);
       } finally {
         t.mock.restoreAll();
         __setSemanticRepairPhaseHookForTest(null);
