@@ -71,6 +71,29 @@ This adds grant schema 0.2.0 and selection-request `grant_version`.
 The repacked package's `files` allowlist includes `dist`, `src`, `test`, and
 `README.md`, so npm retains compiled output even when `.gitignore` excludes it.
 
+**Update (2026-11-29): approval queue `client` block.** Added one optional property,
+`client`, to `ApprovalItemSchema` (`GET /_ref/approvals` items) in `src/reference/index.ts`,
+`dist/reference/index.js` and `dist/reference/index.d.ts`, and repacked from the previous
+snapshot. Nothing else changed. The same change is needed upstream in
+`PDP-Connect/pdpp` `packages/reference-contract/src/reference/index.ts`, or the next
+re-vendor drops it:
+
+```diff
+     approval_id: { type: "string" },
++    client: {
++      additionalProperties: false,
++      properties: {
++        display_name: { type: ["string", "null"] },
++        registered_at: { type: ["string", "null"] },
++        return_host: { type: ["string", "null"] },
++        verified_domain: { type: ["string", "null"] },
++      },
++      required: ["display_name", "registered_at", "return_host", "verified_domain"],
++      type: ["object", "null"],
++    },
+     client_id: { type: ["string", "null"] },
+```
+
 ## `@pdpp/polyfill-connectors` — pinned tarball, canonical `data-connectors` package (Move B seam closure)
 
 The tarball remains in this repository for host-side conformance tests

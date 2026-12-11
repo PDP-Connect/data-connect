@@ -26,7 +26,6 @@ interface ConfirmedEditableRectCacheEntry {
 interface MobileKeyboardFocusGesture {
   lastRemotePoint: RemotePoint;
   moved: boolean;
-  phase: "active" | "awaiting-confirmation";
   pointerId: number;
   startedAtMs: number;
   startRemotePoint: RemotePoint;
@@ -52,7 +51,7 @@ export type MobileKeyboardFocusEvent =
   | { atMs: number; type: "affordance-tap" }
   | { succeeded: boolean; type: "affordance-focus-result" };
 
-export type MobileKeyboardFocusEffect = "attempt-affordance-focus" | "focus-text-input" | "none" | "show-affordance";
+export type MobileKeyboardFocusEffect = "attempt-affordance-focus" | "focus-text-input" | "none";
 
 export interface MobileKeyboardFocusTransition {
   effect: MobileKeyboardFocusEffect;
@@ -139,7 +138,6 @@ function transitionPointerDown(
       gesture: {
         lastRemotePoint: event.remotePoint,
         moved: false,
-        phase: "active",
         pointerId: event.pointerId,
         startedAtMs: event.atMs,
         startRemotePoint: event.remotePoint,
@@ -154,7 +152,7 @@ function transitionPointerMove(
   event: Extract<MobileKeyboardFocusEvent, { type: "pointermove" }>
 ): MobileKeyboardFocusTransition {
   const { gesture } = state;
-  if (gesture?.phase !== "active" || gesture.pointerId !== event.pointerId) {
+  if (gesture?.pointerId !== event.pointerId) {
     return { effect: "none", state };
   }
   return {
@@ -193,47 +191,35 @@ function transitionPointerUp(
   event: Extract<MobileKeyboardFocusEvent, { type: "pointerup" }>
 ): MobileKeyboardFocusTransition {
   const { gesture } = state;
-  if (gesture?.phase !== "active" || gesture.pointerId !== event.pointerId || gesture.moved) {
-    return gesture?.pointerId === event.pointerId && gesture.moved ? clearGesture(state) : { effect: "none", state };
+  if (gesture?.pointerId !== event.pointerId) {
+    return { effect: "none", state };
   }
-  // biome-ignore lint/suspicious/noUnnecessaryConditions: the receiver here is a genuinely optional/nullable type per its declared interface; tsc rejects removing this guard.
-  if (isPointInsideRect(event.remotePoint, state.editableRectCache?.rect ?? null)) {
-    return { effect: "focus-text-input", state: { ...state, affordanceVisible: false, gesture: null } };
-  }
-  if (state.editableRectCache) {
+  if (gesture.moved) {
     return clearGesture(state);
   }
-  return {
-    effect: "none",
-    state: {
-      ...state,
-      affordanceVisible: false,
-      gesture: { ...gesture, lastRemotePoint: event.remotePoint, phase: "awaiting-confirmation" },
-    },
-  };
+  // A tap known to land outside the confirmed field never summons the keyboard. Any other tap raises it now, inside
+  // the user's gesture: the remote reports its field focus later, and by then the browser no longer allows it.
+  const outsideConfirmedField =
+    state.editableRectCache !== null && !isPointInsideRect(event.remotePoint, state.editableRectCache.rect);
+  return outsideConfirmedField
+    ? clearGesture(state)
+    : { effect: "focus-text-input", state: { ...state, affordanceVisible: false, gesture: null } };
 }
 
 function transitionRemoteFocus(
   state: MobileKeyboardFocusState,
   event: Extract<MobileKeyboardFocusEvent, { type: "remote-focus" }>
 ): MobileKeyboardFocusTransition {
-  const { gesture } = state;
-  const canMatchLateConfirmation =
-    gesture?.phase === "awaiting-confirmation" &&
-    !isGestureExpired(gesture, event.atMs) &&
-    isPointInsideRect(gesture.lastRemotePoint, event.rect);
-  const shouldShowInitialAffordance = !state.localGestureObserved && gesture === null;
-  const shouldShowAffordance = canMatchLateConfirmation || shouldShowInitialAffordance;
-  const matchedState = {
-    ...state,
-    affordanceVisible: shouldShowAffordance,
-    editableRectCache: event.rect ? { confirmedAtMs: event.atMs, rect: event.rect } : null,
-    remoteEditableFocused: true,
+  const shouldShowInitialAffordance = !state.localGestureObserved && state.gesture === null;
+  return {
+    effect: "none",
+    state: {
+      ...state,
+      affordanceVisible: shouldShowInitialAffordance,
+      editableRectCache: event.rect ? { confirmedAtMs: event.atMs, rect: event.rect } : null,
+      remoteEditableFocused: true,
+    },
   };
-  if (gesture?.phase === "awaiting-confirmation" && event.rect && !canMatchLateConfirmation) {
-    return { effect: "none", state: { ...matchedState, gesture: null } };
-  }
-  return { effect: canMatchLateConfirmation ? "show-affordance" : "none", state: matchedState };
 }
 
 export function transitionMobileKeyboardFocus(

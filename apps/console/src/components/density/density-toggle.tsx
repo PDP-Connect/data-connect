@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Rows3, Rows4 } from "lucide-react";
-import { Button } from "@/components/ui/button.tsx";
+import { Button } from "@/app/(console)/components/button.tsx";
 import { useDensity } from "./density-provider.tsx";
 import type { Density } from "./density-state.ts";
 
@@ -33,10 +33,9 @@ function DensityToggle({ className }: { className?: string }) {
       className={className}
       data-testid="density-toggle"
       onClick={() => setDensity(nextDensity)}
-      size="icon-sm"
       title={`${CURRENT_LABEL[density]}. ${NEXT_LABEL[density]}.`}
+      tone="quiet"
       type="button"
-      variant="ghost"
     >
       {density === "compact" ? (
         <Rows4 aria-hidden="true" size={14} strokeWidth={1.75} />

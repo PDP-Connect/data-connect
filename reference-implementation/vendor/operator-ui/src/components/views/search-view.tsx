@@ -12,11 +12,12 @@
  * data source itself.
  */
 
+import { PendingSubmit } from "@pdpp/brand-react/pending-submit";
 import { formatConnectorKeyForDisplay } from "@pdpp/display";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { GrantSummary, RunSummary, TraceSummary } from "../../lib/ref-client.ts";
-import { Button } from "../../ui/button.tsx";
+import { buttonVariants } from "../../ui/button.tsx";
 import { Input } from "../../ui/input.tsx";
 import { PageHeader } from "../primitives.tsx";
 import type { Routes } from "./routes.ts";
@@ -67,14 +68,9 @@ export function SearchView({
             placeholder="trace id, grant id, or run id…"
             type="search"
           />
-          <Button
-            className="-ml-px h-8 rounded-l-none px-3 text-sm focus-visible:z-10"
-            size="default"
-            type="submit"
-            variant="outline"
-          >
+          <PendingSubmit className={buttonVariants({size:"default",variant:"outline",className:"-ml-px h-8 rounded-l-none px-3 text-sm focus-visible:z-10"})} pendingLabel="Working…">
             Go
-          </Button>
+          </PendingSubmit>
         </div>
       </form>
 

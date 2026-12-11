@@ -52,8 +52,8 @@ test("client filter errors authorize all fields before typed validation", () => 
     () => compileClientRequestFilters(query("filter[num]=bad&filter[hidden]=x&filter[absent]=x").filter, grant),
     {
       code: "field_not_granted",
-      message: "Fields not in grant: hidden, absent",
-      param: "filter[hidden]",
+      message: "Fields are not in this grant.",
+      param: "filter",
     }
   );
 });

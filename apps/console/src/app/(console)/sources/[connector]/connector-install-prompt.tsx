@@ -3,21 +3,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton } from "@pdpp/brand-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useState, useTransition } from "react";
-import {
-  connectorInstallActionLabel,
-  connectorInstallExplainer,
-  connectorInstallFailureCopy,
-  connectorNotInstalledCopy,
-} from "../../lib/connector-implementation.ts";
+import { connectorNotInstalledWords } from "../../lib/source-status-words.ts";
 import { installConnectorForSourceAction } from "./install-connector-action.ts";
+import { ACTION_ERROR_COPY } from "./source-detail-copy.ts";
+import { Button } from "../../components/button.tsx";
 
 interface Props {
   /** Bare connector key the owner install route accepts (e.g. `chase`). */
   connectorKey: string;
   displayName: string;
+  actionLabel?: string;
+  showSentence?: boolean;
   /** Route id of this source page, so the action revalidates it. */
   routeId: string;
   /**
@@ -29,14 +27,14 @@ interface Props {
   onInstalled?: () => void;
 }
 
-type Feedback = { message: string; tone: "error" | "success" } | null;
+type Feedback = { message: string; rawDetails?: string; tone: "error" | "success" } | null;
 
 /**
  * Says that this source's connector is not installed and offers the one
  * action that fixes it. Installing is the owner's decision, so nothing runs
  * until the button is pressed; afterwards the page re-reads its state.
  */
-export function ConnectorInstallPrompt({ connectorKey, displayName, onInstalled, routeId, variant }: Props) {
+export function ConnectorInstallPrompt({ actionLabel, showSentence = false, connectorKey, displayName, onInstalled, routeId, variant }: Props) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [feedback, setFeedback] = useState<Feedback>(null);
@@ -46,55 +44,59 @@ export function ConnectorInstallPrompt({ connectorKey, displayName, onInstalled,
     startTransition(async () => {
       const result = await installConnectorForSourceAction(connectorKey, routeId);
       if (!result.ok) {
-        setFeedback({ message: connectorInstallFailureCopy(displayName, result.message), tone: "error" });
+        setFeedback({ message: ACTION_ERROR_COPY, rawDetails: result.message, tone: "error" });
         return;
       }
-      setFeedback({ message: "Installed. Refreshing…", tone: "success" });
+      setFeedback({ message: "Ready. Refreshing…", tone: "success" });
       onInstalled?.();
       router.refresh();
     });
-  }, [connectorKey, displayName, onInstalled, routeId, router]);
+  }, [connectorKey, onInstalled, routeId, router]);
 
   const notice = variant === "notice";
   return (
     <div
       className={
         notice
-          ? "grid min-w-0 gap-2 rounded-sm border border-status-warning-border bg-status-warning-bg p-3 text-status-warning-fg"
+          ? "grid min-w-0 gap-2 border-y border-border py-3 text-attention"
           : "grid min-w-0 gap-1.5"
       }
       data-connector-key={connectorKey}
       data-testid={notice ? "connector-not-installed-notice" : "connector-not-installed-inline"}
       role={notice ? "status" : undefined}
     >
-      <p className={`pdpp-caption min-w-0 break-words ${notice ? "font-medium" : "text-status-warning-fg"}`}>
-        {connectorNotInstalledCopy(displayName)}
-      </p>
+      {notice || showSentence ? <p className={`pdpp-caption min-w-0 break-words ${notice ? "font-medium" : "text-attention"}`}>
+        {connectorNotInstalledWords(displayName)}
+      </p> : null}
       {notice ? (
-        <p className="pdpp-caption min-w-0 break-words text-muted-foreground">{connectorInstallExplainer(displayName)}</p>
+        <p className="pdpp-caption min-w-0 break-words text-muted-foreground">Your records stay.</p>
       ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <IcButton
+        <Button tone="filled"
           data-testid="connector-install-action"
           disabled={isPending}
           onClick={install}
-          size="sm"
           type="button"
-          variant="default"
         >
-          {isPending ? "Installing…" : connectorInstallActionLabel(displayName)}
-        </IcButton>
+          {isPending ? "Installing…" : actionLabel ?? "Install again"}
+        </Button>
         {feedback ? (
-          <span
+          <div
             aria-live="polite"
             className={`pdpp-caption min-w-0 break-words ${
-              feedback.tone === "error" ? "text-destructive" : "text-status-success-fg"
+              feedback.tone === "error" ? "text-destructive" : "text-muted-foreground"
             }`}
             data-testid="connector-install-feedback"
             role={feedback.tone === "error" ? "alert" : "status"}
           >
-            {feedback.message}
-          </span>
+            <p>{feedback.message}</p>
+            {feedback.rawDetails ? (
+              <details className="mt-1 text-muted-foreground">
+                <summary className="cursor-pointer">What went wrong</summary>
+                <code className="mt-1 block break-words font-mono text-xs">{feedback.rawDetails}</code>
+              </details>
+            ) : null}
+          </div>
         ) : null}
       </div>
     </div>

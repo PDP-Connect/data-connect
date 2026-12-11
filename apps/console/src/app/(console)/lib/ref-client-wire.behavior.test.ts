@@ -214,3 +214,18 @@ test("listConnectorSummaries serializes scalar and large repeated connector scop
   assert.equal(requests[1]?.searchParams.get("limit"), "1");
   assert.equal(requests[1]?.searchParams.get("profile"), "retained_count_summary");
 });
+
+test("owner client inventory rejects unexpected pagination and malformed envelopes", async (t) => {
+  const client = await loadRefClient();
+  let body: unknown = { object: "list", data: [], has_more: true, next_cursor: "ignored-by-owner-route" };
+  t.mock.method(globalThis, "fetch", async () => Response.json(body));
+  await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  body = { object: "list", data: null };
+  await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  for (const invalid of [null, { data: [], has_more: false }, { object: "other", data: [], has_more: false }, { object: "list", data: [] }, { object: "list", data: [], has_more: "false" }]) {
+    body = invalid;
+    await assert.rejects(client.listOwnerIssuedClients(), /inventory/);
+  }
+  body = { object: "list", has_more: false, data: [{ client_id: "active", active_token_count: 1 }] };
+  assert.deepEqual((await client.listOwnerIssuedClients()).data, [{ client_id: "active", active_token_count: 1 }]);
+});

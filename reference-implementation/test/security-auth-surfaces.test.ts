@@ -411,12 +411,12 @@ test("security: harden reference auth surfaces", async (t) => {
       // owner-auth being on or off).
       const htmlResp = await fetch(`${asUrl}/owner/login`);
       assert.equal(htmlResp.headers.get("x-frame-options"), "DENY");
-      assert.equal(htmlResp.headers.get("content-security-policy"), "frame-ancestors 'none'");
+      assert.equal(htmlResp.headers.get("content-security-policy"), "frame-ancestors 'none'; font-src 'self'");
 
       // JSON endpoint also carries them (harmless, defense-in-depth).
       const jsonResp = await fetch(`${asUrl}/.well-known/oauth-authorization-server`);
       assert.equal(jsonResp.headers.get("x-frame-options"), "DENY");
-      assert.equal(jsonResp.headers.get("content-security-policy"), "frame-ancestors 'none'");
+      assert.equal(jsonResp.headers.get("content-security-policy"), "frame-ancestors 'none'; font-src 'self'");
     });
   });
 });

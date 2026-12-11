@@ -47,7 +47,7 @@ const NATIVE_TAP_OBSERVED_INTERACTION_SEQ_RE =
   /emitNekoDebug\(\s*"neko\.touch_scroll_bridge\.native_tap_observed",[\s\S]{0,400}interactionSeq/;
 const ALTERNATIVE_MAPPINGS_RE = /alternativeMappings/;
 const ADAPTER_SEND_TEXT_RE =
-  /sendText\(text:\s*string\):\s*boolean\s*\{[\s\S]{0,120}return pasteTextIntoNeko\(text,\s*\{\s*focusKeyboardAfterPaste:\s*false\s*\}\);/;
+  /sendText\(text:\s*string\):\s*boolean\s*\{[\s\S]{0,360}return pasteTextIntoNeko\(text,\s*\{\s*focusKeyboardAfterPaste:\s*false\s*\}\);/;
 const ADAPTER_PASTE_TEXT_RE =
   /pasteText\(text:\s*string\):\s*boolean\s*\{[\s\S]{0,80}return pasteTextIntoNeko\(text\);/;
 const PASTE_TEXT_NATIVE_RE =

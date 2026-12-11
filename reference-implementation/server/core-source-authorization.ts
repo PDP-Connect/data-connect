@@ -193,7 +193,7 @@ function resolveFields(
     return { fields: includeRequiredFields(view.fields, stream), view: request.view };
   }
   const properties = isObject(stream.schema.properties) ? stream.schema.properties : {};
-  if (!request.fields) {
+  if (!request.fields || (Array.isArray(request.fields) && request.fields.length === 1 && request.fields[0] === "*")) {
     // JSONB does not preserve object-key insertion order. Field sets must
     // resolve identically after a pending snapshot round-trips through either
     // persistence backend.
@@ -206,7 +206,7 @@ function resolveFields(
   if (!(stream.selection.fields && isNonEmptyStringArray(request.fields))) {
     fail(`Stream '${stream.name}' does not support the requested field selection`, [stream.name]);
   }
-  const unknown = request.fields.filter((field) => !(field in properties));
+  const unknown = request.fields.filter((field) => !Object.hasOwn(properties, field));
   if (unknown.length > 0) {
     fail(`Unknown fields on stream '${stream.name}': ${unknown.join(", ")}`, [stream.name]);
   }
@@ -357,6 +357,17 @@ export function resolveCoreSelection(
 
 export function validateCoreSelectionRequest(value: unknown): SelectionRequest {
   const candidate = cloneJson(value);
+  // The pinned contract predates processing permissions. Empty is ordinary
+  // access; every non-empty permission set is unsupported until a profile exists.
+  if (isObject(candidate) && Object.hasOwn(candidate, "processing_permissions")) {
+    if (!Array.isArray(candidate.processing_permissions) || candidate.processing_permissions.length !== 0) {
+      fail("This server does not support processing permissions, including AI training");
+    }
+    delete candidate.processing_permissions;
+  }
+  if (isObject(candidate) && candidate.purpose_code === "https://pdpp.dev/purpose/ai_training") {
+    fail("AI training is not supported by this server. Request ordinary access for a supported purpose.");
+  }
   if (!validateSelectionRequestSchema(candidate)) {
     const details = (validateSelectionRequestSchema.errors ?? [])
       .map((error) => `${error.instancePath || "/"} ${error.message || "is invalid"}`)

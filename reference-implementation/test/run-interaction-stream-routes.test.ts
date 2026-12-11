@@ -642,7 +642,8 @@ function makePhonePresentationCompanion({
   windowAcknowledgements: unknown[];
 }) {
   const baseline = { height: 900, rate: 30, width: 1440 };
-  const configurations = [{ height: 915, rate: 30, width: 412 }, { height: 412, rate: 30, width: 915 }, baseline];
+  // A phone portrait gets the screen of its own CSS shape scaled up to the 504 px minimum window width (xorg.conf has 504x1104).
+  const configurations = [{ height: 1104, rate: 30, width: 504 }, { height: 412, rate: 30, width: 915 }, baseline];
   return ({ browser_session_id }: { browser_session_id: string }): NekoCompanion => {
     // biome-ignore lint/suspicious/useAwait: Async callback preserves the dependency contract and rejection timing.
     const fetchImpl = async (url: string, init: { method?: string; body?: string } = {}): Promise<Response> => {
@@ -4288,7 +4289,7 @@ test("the controlling stream attachment selects phone portrait and landscape scr
       await waitForRunTerminal(asUrl, started.run_id);
 
       assert.deepEqual(screenSelections, [
-        { height: 915, rate: 30, width: 412 },
+        { height: 1104, rate: 30, width: 504 },
         { height: 412, rate: 30, width: 915 },
         { height: 900, rate: 30, width: 1440 },
       ]);

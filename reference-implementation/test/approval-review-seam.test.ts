@@ -15,6 +15,7 @@ import {
   getPendingConsent,
   initiateGrant,
   parsePendingConsentRequestUri,
+  readPendingConsentRequest,
   registerConnector,
   seedPreRegisteredClients,
 } from "../server/auth.ts";
@@ -437,6 +438,45 @@ test("malformed persisted single review rejects as invalid_request without issui
   assert.equal(await countRows("tokens"), 0);
 });
 
+// One definition of a damaged entry serves listing, deny and approval, whichever entry is damaged
+// and whichever entries the owner approved.
+for (const [damagedIndex, approvedIndex] of [
+  [1, 0],
+  [0, 1],
+] as const) {
+  test(`a batch with damaged entry ${String(damagedIndex)} cannot be approved for entry ${String(approvedIndex)} alone`, async () => {
+    await setup();
+    const deviceCode = await stageBatch();
+    const review = await getPendingConsent(deviceCode, {
+      approvedSourceIndexes: [approvedIndex],
+      finalizeReview: true,
+      subjectId: "owner_local",
+    });
+    const row = getDb()
+      .prepare("SELECT params_json FROM pending_consents WHERE device_code = ?")
+      .get<{ params_json: string }>(deviceCode);
+    const stored = JSON.parse(String(row?.params_json)) as { entries: Array<Record<string, unknown>> };
+    assert.ok(stored.entries[damagedIndex]);
+    delete stored.entries[damagedIndex].source_binding;
+    getDb()
+      .prepare("UPDATE pending_consents SET params_json = ? WHERE device_code = ?")
+      .run(JSON.stringify(stored), deviceCode);
+    assert.equal(readPendingConsentRequest(JSON.stringify(stored)), null, "listing and deny call it damaged");
+    await assert.rejects(
+      () =>
+        approveGrant(deviceCode, "owner_local", {
+          approval_review_revision: review?.reviewRevision,
+          approvedSourceIndexes: [approvedIndex],
+        }),
+      { code: "invalid_request" }
+    );
+    assert.equal(await countRows("grant_packages"), 0);
+    assert.equal(await countRows("grants"), 0);
+    assert.equal(await countRows("tokens"), 0);
+    assert.equal((await pendingStatus(deviceCode))?.status, "pending");
+  });
+}
+
 test("malformed persisted batch review rejects as invalid_request without issuing", async () => {
   await setup();
   const deviceCode = await stageBatch();
@@ -649,7 +689,7 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
     );
     const hostedByApprovalIdHtml = await hostedByApprovalId.text();
     assert.equal(hostedByApprovalId.status, 200, hostedByApprovalIdHtml);
-    assert.match(hostedByApprovalIdHtml, /Confirm each source/);
+    assert.match(hostedByApprovalIdHtml, /Choose data sources/);
     assert.ok(
       !hostedByApprovalId.url.includes(deviceCode),
       "hosted approval-id link must not put the device-code-equivalent request URI in the browser URL"
@@ -695,7 +735,7 @@ test("HTTP batch final review resumes the exact result without duplicate issuanc
     assert.match(resumedReviewHtml, /name="approval_review_revision"/);
     assert.match(resumedReviewHtml, /name="confirm_reviewed_decision"/);
     assert.doesNotMatch(resumedReviewHtml, /name="approved_source_indexes"/);
-    assert.doesNotMatch(resumedReviewHtml, /Confirm each source/);
+    assert.doesNotMatch(resumedReviewHtml, /Choose data sources/);
     assert.doesNotMatch(resumedReviewHtml, /aria-label="Source 1"/);
     assert.match(resumedReviewHtml, /aria-label="Reviewed source 2"/);
 

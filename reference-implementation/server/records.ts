@@ -147,6 +147,7 @@ import {
   ConnectorInstanceResolutionError,
   makeDefaultAccountConnectorInstanceId,
 } from "./stores/connector-instance-store.ts";
+import { fieldsNotInGrantMessage, grantFieldNames, readableFieldNamesOfScope } from "./readable-fields.ts";
 import { getDefaultConnectorStateStore } from "./stores/connector-state-store.ts";
 import { advanceSqliteDeviceIngestPrefix } from "./stores/device-exporter-store.ts";
 import { markSearchIndexDirtySqlite, recordSearchIndexDirtyEvidence } from "./stores/search-index-dirty-store.ts";
@@ -5319,7 +5320,7 @@ async function validateQueryRecordsRequest(
   if (Array.isArray(requestParams.fields) && streamGrant.fields) {
     const unauthorized = requestParams.fields.filter((field) => !streamGrant.fields?.includes(field));
     if (unauthorized.length) {
-      throw codedError(`Fields not in grant: ${unauthorized.join(", ")}`, "field_not_granted");
+      throw codedError(fieldsNotInGrantMessage(grantFieldNames(streamGrant)), "field_not_granted");
     }
   }
 
@@ -6129,7 +6130,7 @@ export async function getRecordFieldWindow(
   assertFieldWindowRecordVisible(row, effective);
 
   const fieldClass = classifyFieldType(row.field_type);
-  assertReadableStringField(fieldPath, fieldClass);
+  assertReadableStringField(fieldPath, fieldClass, readableFieldNamesOfScope(effective.fields, mStream));
   const { matchStart, windowOffset } = resolveFieldWindowOffset(selector, fieldPath, row.match_pos);
 
   const window = buildWindowEnvelope({

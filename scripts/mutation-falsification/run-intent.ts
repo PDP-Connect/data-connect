@@ -33,7 +33,7 @@ import {
   selectCohortTests,
   widenToStatements,
 } from "./select-pr-files.ts"
-import { classifySelection } from "./selection-outcome.ts"
+import { classifySelection, describeNotAttempted, type NotAttempted } from "./selection-outcome.ts"
 
 function argument(name: string): string {
   const index = process.argv.indexOf(`--${name}`)
@@ -291,6 +291,7 @@ if (selectedTestsPath !== undefined) {
   // is classified from the final selection, and one that was never there is a
   // run that asked for nothing.
   let exhaustedInventory = 0
+  let notAttempted: NotAttempted | undefined
   if (bound !== undefined && fullIntent.applicability === "applicable") {
     // The bound has to count the tests a trial will really run. An empty
     // selection does not mean "no tests": the configuration then runs its whole
@@ -358,18 +359,24 @@ if (selectedTestsPath !== undefined) {
             bound,
             sampleKey: argument("head"),
           })
+    if (sample.kind === "not_attempted") {
+      // No changed file can be sampled, which is a fact about this revision and
+      // the bound, not an error in the run. The intent is frozen with every file
+      // deferred and the reason recorded; the engine is not started.
+      notAttempted = sample.completeness
+      intent = freezeIntent({
+        cohort,
+        baseCommit: argument("base"),
+        headCommit: argument("head"),
+        diff,
+        executionInputs,
+        hunks,
+        sample: { paths: new Set(), completeness: sample.completeness },
+      })
+      candidates = []
+      process.stdout.write(`${describeNotAttempted(sample.completeness)}\n`)
+    }
     if (sample.kind === "partial") {
-      if (sample.paths.size === 0) {
-        // Rare once the inventory above is counted: every changed file is either
-        // larger than the bound on its own or loaded by no test. No sample can
-        // then produce evidence, and the job says so rather than mutating
-        // nothing and reporting an empty run.
-        throw new Error(
-          `the ${cohortName} change set exceeds one attempt's bound (${bound.maxChangedLines} ` +
-            `changed lines, ${bound.maxTests} test files per trial), and no changed file is ` +
-            `exercised by a selected test within that bound, so no sample can produce evidence.`
-        )
-      }
       intent = freezeIntent({
         cohort,
         baseCommit: argument("base"),
@@ -428,7 +435,7 @@ if (selectedTestsPath !== undefined) {
   // requested tests and has none left, which is not the same as one that
   // changed no test.
   const requested = Math.max(selectCohortTests(diff, cohort).length, candidates.length, exhaustedInventory)
-  const outcome = classifySelection(requested, tests.length)
+  const outcome = notAttempted?.reason ?? classifySelection(requested, tests.length)
   const outcomePath = optionalArgument("selection-outcome")
   if (outcomePath !== undefined) {
     writeFileSync(outcomePath, `${outcome}\n`)

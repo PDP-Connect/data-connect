@@ -185,6 +185,12 @@ jobs:
           # install-path journey below is one of those tests. The producer's engines pin node 24 too.
           node-version: "24.22.1"
 
+      - name: Restore connector release archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .connector-release-cache
+          key: connector-release-archives-v2-${{ runner.os }}-${{ hashFiles('connectors/lock.json') }}
+
       - name: Install this repository's dependencies
         run: npm ci --ignore-scripts
 

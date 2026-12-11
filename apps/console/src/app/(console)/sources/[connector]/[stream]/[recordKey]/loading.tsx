@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../../components/navigation-trail.ts";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
-import { DetailLoadingSkeleton } from "../../../../components/route-loading.tsx";
+import { TitledDetailLoadingSkeleton } from "../../../../components/titled-detail-loading.tsx";
 
 /**
  * Route-level loading state for a single record's detail page.
@@ -15,7 +16,7 @@ import { DetailLoadingSkeleton } from "../../../../components/route-loading.tsx"
 export default function RecordDetailLoading() {
   return (
     <RecordroomShellWithPalette>
-      <DetailLoadingSkeleton label="this record" />
+      <TitledDetailLoadingSkeleton breadcrumbs={navTrail("/sources")} label="the record" />
     </RecordroomShellWithPalette>
   );
 }

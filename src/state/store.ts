@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { configureStore, createSlice } from '@reduxjs/toolkit';
 import type { PayloadAction } from '@reduxjs/toolkit';
-import type { Run, Platform, AppState, ExportedData, ProgressPhase, ConnectorUpdateInfo, AuthState, AuthUser, ConnectedApp, AppConfig } from '../types';
+import type { Run, Platform, AppState, ExportedData, ProgressPhase, ConnectorUpdateInfo, ConnectorUpdateCheckStatus, AuthState, AuthUser, ConnectedApp, AppConfig } from '../types';
 import { getAccountRole } from '../config/account-access';
 
 const initialAuthState: AuthState = {
@@ -36,6 +36,7 @@ const initialState: AppState = {
   connectorUpdates: [],
   lastUpdateCheck: null,
   isCheckingUpdates: false,
+  connectorUpdateCheckStatus: 'notChecked',
   auth: initialAuthState,
   connectedApps: [],
   appConfig: initialAppConfig,
@@ -224,6 +225,12 @@ const appSlice = createSlice({
     setIsCheckingUpdates(state, action: PayloadAction<boolean>) {
       state.isCheckingUpdates = action.payload;
     },
+    setConnectorUpdateCheckStatus(
+      state,
+      action: PayloadAction<ConnectorUpdateCheckStatus>
+    ) {
+      state.connectorUpdateCheckStatus = action.payload;
+    },
     removeConnectorUpdate(state, action: PayloadAction<string>) {
       state.connectorUpdates = state.connectorUpdates.filter(
         (update) => update.id !== action.payload
@@ -298,6 +305,7 @@ export const {
   stopAllRuns,
   setConnectorUpdates,
   setIsCheckingUpdates,
+  setConnectorUpdateCheckStatus,
   removeConnectorUpdate,
   setAuthLoading,
   setAuthenticated,

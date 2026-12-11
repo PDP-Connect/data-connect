@@ -87,13 +87,15 @@ export function useInitialize() {
     connectorUpdatesInitialized.current = true;
 
     const runConnectorUpdateCheck = async () => {
-      const updates = await checkConnectorUpdates(dispatch, {
+      const result = await checkConnectorUpdates(dispatch, {
         onError: error => {
           console.error('[Initialize] Failed to check connector updates:', error);
         },
       });
 
-      const updatable = updates.filter(u => u.hasUpdate && u.runnable);
+      if (result.status === 'couldNotCheck') return;
+
+      const updatable = result.updates.filter(u => u.hasUpdate && u.runnable);
       if (updatable.length === 0) {
         console.info('[Initialize] All connectors up to date');
         return;

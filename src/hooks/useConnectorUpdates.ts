@@ -18,6 +18,9 @@ export function useConnectorUpdates() {
   const isCheckingUpdates = useSelector(
     (state: RootState) => state.app.isCheckingUpdates
   );
+  const checkStatus = useSelector(
+    (state: RootState) => state.app.connectorUpdateCheckStatus
+  );
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -27,9 +30,7 @@ export function useConnectorUpdates() {
       setError(null);
       return checkConnectorUpdates(dispatch, {
         onError: err => {
-          const errorMsg =
-            err instanceof Error ? err.message : 'Failed to check for updates';
-          setError(errorMsg);
+          setError("Couldn't check for updates");
           console.error('Failed to check for updates:', err);
         },
       });
@@ -91,7 +92,8 @@ export function useConnectorUpdates() {
     updates,
     lastUpdateCheck,
     isCheckingUpdates,
-    error,
+    error: error ??
+      (checkStatus === 'couldNotCheck' ? "Couldn't check for updates" : null),
     downloadErrors,
     hasUpdates,
     updateCount,

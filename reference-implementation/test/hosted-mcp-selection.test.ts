@@ -336,3 +336,12 @@ test("shouldPinSelectedConnection pins only a specific connection chosen among s
   assert.equal(shouldPinSelectedConnection("   ", 2), false);
   assert.equal(shouldPinSelectedConnection(undefined, 2), false);
 });
+
+for (const accessMode of ["one_time", "banana"]) {
+  test(`authorization details reject unsupported access mode ${accessMode}`, () => {
+    assert.throws(
+      () => buildHostedMcpAuthorizationDetailForConnector("spotify", ["saved_tracks"], accessMode),
+      { message: "Choose how this access should work." },
+    );
+  });
+}

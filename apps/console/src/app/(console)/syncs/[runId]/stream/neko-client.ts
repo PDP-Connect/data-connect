@@ -21,6 +21,7 @@ import {
   takeNekoTouchScrollSteps,
 } from "@opendatalabs/remote-surface/backends/neko";
 import type { RemoteSurfaceInputPayload } from "@opendatalabs/remote-surface/protocol";
+import { createRemoteInputGate } from "./stream-input-gate.ts";
 
 export interface NekoClientConfig {
   login?: {
@@ -174,6 +175,8 @@ let focusInterval: ReturnType<typeof setInterval> | null = null;
 let clipboardAbortController: AbortController | null = null;
 let clipboardWriteRestore: (() => void) | null = null;
 let controlPasteRestore: (() => void) | null = null;
+let controlInputGateRestore: (() => void) | null = null;
+const remoteInputGate = createRemoteInputGate();
 let mobileTextInputAbortController: AbortController | null = null;
 let mobileTextInputGuardRetry: ReturnType<typeof setTimeout> | null = null;
 let mobileTextInputGuardTextarea: HTMLTextAreaElement | null = null;
@@ -1056,6 +1059,9 @@ function stopMobileTextInputGuard(): void {
 export function pasteTextIntoNeko(text: string, opts: { focusKeyboardAfterPaste?: boolean } = {}): boolean {
   const focusKeyboardAfterPaste = opts.focusKeyboardAfterPaste ?? true;
   const control = nekoInstance?.control;
+  if (remoteInputGate.isBlocked()) {
+    return false;
+  }
   if (!text || typeof control?.paste !== "function") {
     emitNekoDebug("neko.clipboard_local_to_remote", {
       length: text.length,
@@ -1264,7 +1270,15 @@ function bridgeClipboardShortcut(event: KeyboardEvent): void {
 }
 
 export async function pasteLocalClipboardIntoNeko(): Promise<boolean> {
+  if (remoteInputGate.isBlocked()) {
+    return false;
+  }
+  const stillSameLivePeriod = remoteInputGate.startLivePeriodGuard();
   const text = await readNavigatorClipboard();
+  // The read can finish after the picture froze and came back; text read for the old period is dropped.
+  if (!stillSameLivePeriod()) {
+    return false;
+  }
   const pasted = pasteTextIntoNeko(text || "");
   emitNekoDebug("neko.clipboard_local_to_remote", {
     length: (text || "").length,
@@ -1996,6 +2010,7 @@ function attachMediaLayoutListeners(signal: AbortSignal): void {
     mediaEl.addEventListener("resize", refresh, { signal });
     mediaEl.addEventListener("loadedmetadata", refresh, { signal });
     mediaEl.addEventListener("loadeddata", refresh, { signal });
+    mediaEl.addEventListener("emptied", refresh, { signal });
     mediaEl.addEventListener("load", refresh, { signal });
     emitNekoDebug("neko.client.layout.media-observe", {
       intrinsic: getMediaIntrinsicSize(mediaEl),
@@ -2049,7 +2064,7 @@ function getMediaIntrinsicSize(mediaEl: HTMLElement): { height: number; width: n
   return null;
 }
 
-function getPrimaryNekoMediaElement(): HTMLElement | null {
+export function getPrimaryNekoMediaElement(): HTMLElement | null {
   return (
     ((nekoInstance?.$el?.querySelector(".neko-container video, .neko-container img") as HTMLElement | null) || null) ??
     nekoInstance?._video ??
@@ -2082,6 +2097,113 @@ function coverSize({
     left: (viewport.width - width) / 2,
     top: (viewport.height - height) / 2,
     width,
+  };
+}
+
+const imageGenerations = new WeakMap<HTMLElement, number>();
+
+export function getNekoMediaEpoch(element: HTMLElement | null): { element: HTMLElement | null; source: MediaProvider | number | null } {
+  return {
+    element,
+    source: element?.tagName === "VIDEO" ? (element as HTMLVideoElement).srcObject :
+      element?.tagName === "IMG" ? (imageGenerations.get(element) ?? 0) : null,
+  };
+}
+
+/** Signals decoded images and rendered video frames. Track mute closes a video stream. */
+export function watchNekoVideoFrames(onSignal: (signal: "frame" | "stopped") => void): (() => void) | null {
+  return watchMediaElementFrames(getPrimaryNekoMediaElement(), onSignal);
+}
+
+export function watchMediaElementFrames(
+  element: HTMLElement | null,
+  onSignal: (signal: "frame" | "stopped") => void,
+): (() => void) | null {
+  if (element?.tagName === "IMG") {
+    const image = element as HTMLImageElement;
+    let stopped = false;
+    let frameHandle: number | null = null;
+    let paintHandle: number | null = null;
+    const cancelFrame = () => {
+      if (frameHandle !== null) cancelAnimationFrame(frameHandle);
+      if (paintHandle !== null) cancelAnimationFrame(paintHandle);
+      frameHandle = null;
+      paintHandle = null;
+    };
+    const decode = () => {
+      if (typeof image.decode !== "function") return;
+      const current = imageGenerations.get(image) ?? 0;
+      const src = image.getAttribute("src");
+      const srcset = image.getAttribute("srcset");
+      void image.decode().then(() => {
+        if (!stopped && (imageGenerations.get(image) ?? 0) === current && image.getAttribute("src") === src && image.getAttribute("srcset") === srcset) {
+          cancelFrame();
+          frameHandle = requestAnimationFrame(() => {
+            frameHandle = null;
+            if (
+              stopped ||
+              (imageGenerations.get(image) ?? 0) !== current ||
+              image.getAttribute("src") !== src ||
+              image.getAttribute("srcset") !== srcset
+            ) return;
+            paintHandle = requestAnimationFrame(() => {
+              paintHandle = null;
+              if (
+                !stopped &&
+                (imageGenerations.get(image) ?? 0) === current &&
+                image.getAttribute("src") === src &&
+                image.getAttribute("srcset") === srcset
+              ) onSignal("frame");
+            });
+          });
+        }
+      }).catch(() => {});
+    };
+    const observer = new MutationObserver(() => {
+      cancelFrame();
+      imageGenerations.set(image, (imageGenerations.get(image) ?? 0) + 1);
+      onSignal("stopped");
+      if (!stopped) decode();
+    });
+    observer.observe(image, { attributes: true, attributeFilter: ["src", "srcset"] });
+    image.addEventListener("load", decode);
+    decode();
+    return () => {
+      stopped = true;
+      cancelFrame();
+      observer.disconnect();
+      image.removeEventListener("load", decode);
+    };
+  }
+  if (element?.tagName !== "VIDEO") {
+    return null;
+  }
+  const media = element as HTMLVideoElement;
+  let stopped = false;
+  let handle = 0;
+  if (typeof media.requestVideoFrameCallback !== "function") {
+    return null;
+  }
+  const onFrame = () => {
+    if (stopped) {
+      return;
+    }
+    onSignal("frame");
+    if (!stopped) handle = media.requestVideoFrameCallback(onFrame);
+  };
+  handle = media.requestVideoFrameCallback(onFrame);
+  const onMute = () => onSignal("stopped");
+  const stream = media.srcObject;
+  const tracks = stream && "getVideoTracks" in stream ? stream.getVideoTracks() : [];
+  for (const track of tracks) {
+    track.addEventListener("mute", onMute);
+  }
+  return () => {
+    stopped = true;
+    media.cancelVideoFrameCallback(handle);
+    for (const track of tracks) {
+      track.removeEventListener("mute", onMute);
+    }
   };
 }
 
@@ -2409,6 +2531,7 @@ export async function startNeko(
     suppressNekoCursorChrome(neko);
     startClipboardWriteGuard();
     startControlPasteGuard();
+    controlInputGateRestore = neko.control ? remoteInputGate.install(neko.control) : null;
     startMobileTextInputGuard();
     startClipboardBridge();
     startVideoPlaybackBridge();
@@ -2440,6 +2563,11 @@ export async function startNeko(
     stopNeko(container);
     throw err;
   }
+}
+
+/** Nothing reaches the remote page while blocked: the picture is not live, so the person cannot see where it would land. */
+export function setNekoRemoteInputBlocked(blocked: boolean): void {
+  remoteInputGate.setBlocked(blocked);
 }
 
 export function setNekoRemoteInputFocused(focused: boolean): void {
@@ -2613,6 +2741,8 @@ export function stopNeko(container: HTMLElement): void {
   }
   stopClipboardBridge();
   stopMobileTextInputGuard();
+  controlInputGateRestore?.();
+  controlInputGateRestore = null;
   stopControlPasteGuard();
   stopClipboardWriteGuard();
   stopVideoPlaybackBridge();
@@ -2665,16 +2795,40 @@ export function mapNekoPointerToRemoteForAdapter(clientX: number, clientY: numbe
  * Arrow keys, F-keys). Wraps `nekoInstance.control.keyPress(keysym)`
  * (verified in @demodesk/neko bundle L23746). Returns true on success.
  */
-export function dispatchNekoKeysymForAdapter(keysym: number): boolean {
-  const control = nekoInstance?.control;
-  if (typeof control?.keyPress === "function") {
-    control.keyPress(keysym);
-    return true;
+const SHIFT_L_KEYSYM = 0xffe1;
+
+/** One typed character as a key press, with Shift held around it when the character needs it. */
+export function typeNekoKeyForAdapter({ keysym, shift }: { keysym: number; shift: boolean }): boolean {
+  if (remoteInputGate.isBlocked()) {
+    return false;
   }
-  // Fallback: keyDown + keyUp pair if keyPress is missing on this build.
+  if (!shift) {
+    return dispatchNekoKeysymForAdapter(keysym);
+  }
+  const control = nekoInstance?.control;
+  if (typeof control?.keyDown !== "function" || typeof control.keyUp !== "function") {
+    return false;
+  }
+  control.keyDown(SHIFT_L_KEYSYM);
+  const pressed = dispatchNekoKeysymForAdapter(keysym);
+  control.keyUp(SHIFT_L_KEYSYM);
+  return pressed;
+}
+
+export function dispatchNekoKeysymForAdapter(keysym: number): boolean {
+  if (remoteInputGate.isBlocked()) {
+    return false;
+  }
+  const control = nekoInstance?.control;
+  // Down and up travel the same channel as every other key (the WebRTC data channel when it is open), so keys
+  // reach the remote in the order they were sent. `keyPress` goes over the websocket and can overtake them.
   if (typeof control?.keyDown === "function" && typeof control?.keyUp === "function") {
     control.keyDown(keysym);
     control.keyUp(keysym);
+    return true;
+  }
+  if (typeof control?.keyPress === "function") {
+    control.keyPress(keysym);
     return true;
   }
   return false;

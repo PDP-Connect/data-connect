@@ -5,22 +5,22 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { ApprovalReview, ConsentApprovalReview, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
+import type { ApprovalReview, ConsentApprovalReview, PendingApprovalClient, SingleConsentApprovalArtifact } from "../../../lib/ref-client.ts";
 import { ApprovalReview as ApprovalReviewView } from "./approval-review.tsx";
 
 (globalThis as { React?: typeof React }).React = React;
 
-const APPROVAL_BUTTON_RE = /Approve and issue grant/;
+const APPROVAL_BUTTON_RE = /Allow<\/button>/;
 const APPROVAL_CONFIRMATION_RE = /name="approval_confirmation"[^>]*value="approve"/;
 const APPROVAL_REVISION_RE =
   /name="approval_review_revision"[^>]*value="reference\.approval-review\.v1:sha256:reviewDigest"/;
 const REQUEST_URI_RE = /name="request_uri"[^>]*value="urn:pdpp:pending-consent:dc_reviewed"/;
-const NO_APPROVAL_BUTTON_RE = /<button[^>]*>Approve and issue grant<\/button>/;
+const NO_APPROVAL_BUTTON_RE = /<button[^>]*>Allow<\/button>/;
 const NO_DEVICE_SECRET_RE = /device_code|user_code|params_json/;
 const OWNER_DEVICE_CONTROL_RE = /Owner device control/;
-const OWNER_DEVICE_WARNING_RE = /not a scoped third-party data grant/;
-const REVIEW_CONTINUE_RE = /Continue to approval/;
-const BATCH_NON_ACTIONABLE_RE = /Batch approval is not available from this console review/;
+const OWNER_DEVICE_WARNING_RE = /There is no data access to review/;
+const REVIEW_CONTINUE_RE = /\?confirm=1">Allow/;
+const BATCH_APPROVAL_NOTICE_RE = /Open this request in the hosted approval page/;
 const BATCH_ARTIFACT_VERSION_RE = /reference\.batch-approval-review\.v1/;
 const NO_APPROVAL_ID_RE = /name="approval_id"[^>]*value="dc_/;
 const NO_MUTABLE_CONSENT_RE = /name="subject_id"|name="ai_training_consented"/;
@@ -86,12 +86,17 @@ function consent(overrides: Partial<ConsentApprovalReview> = {}): ConsentApprova
   };
 }
 
-function render(detail: ApprovalReview, confirm = false): string {
-  return renderToStaticMarkup(ApprovalReviewView({ approveAction: noAction, confirm, denyAction: noAction, detail }));
+function render(detail: ApprovalReview, confirm = false, client?: PendingApprovalClient | null, clientUnreadable = false): string {
+  return renderToStaticMarkup(React.createElement(ApprovalReviewView, { approveAction: noAction, client, clientUnreadable, confirm, denyAction: noAction, detail }));
+}
+
+function visibleMarkup(html: string): string {
+  return html.replace(/<details\b[\s\S]*?<\/details>/g, "");
 }
 
 test("single consent review renders PR114 artifact authority and no approval submit before confirmation", () => {
   const html = render(consent());
+  // RAISE-RULES 4: system facts remain available in Details while the visible request uses plain words.
   for (const label of [
     "reference.approval-review.v1",
     "owner_local",
@@ -124,6 +129,8 @@ test("single consent review renders PR114 artifact authority and no approval sub
 test("final consent confirmation carries the exact reviewed request uri and revision", () => {
   const html = render(consent(), true);
   assert.match(html, APPROVAL_BUTTON_RE);
+  // RAISE-RULES 5: approval adds a confirmation step that says what the app will be able to read.
+  assert.match(html, /will be able to read Spotify/);
   assert.match(html, APPROVAL_CONFIRMATION_RE);
   assert.match(html, APPROVAL_REVISION_RE);
   assert.match(html, REQUEST_URI_RE);
@@ -131,7 +138,7 @@ test("final consent confirmation carries the exact reviewed request uri and revi
   assert.doesNotMatch(html, NO_MUTABLE_CONSENT_RE);
 });
 
-test("batch review is explicit and non-actionable in the console", () => {
+test("batch review links to the approval page for this request", () => {
   const html = render(
     consent({
       approval_review: {
@@ -163,11 +170,13 @@ test("batch review is explicit and non-actionable in the console", () => {
     true
   );
   assert.match(html, BATCH_ARTIFACT_VERSION_RE);
-  assert.match(html, BATCH_NON_ACTIONABLE_RE);
+  // RAISE-RULES 4: batch review says where to decide it in plain words.
+  assert.match(html, BATCH_APPROVAL_NOTICE_RE);
+  assert.match(html, /href="\/consent\?approval_id=apr_review_safe"[^>]*>Open approval<\/a>/);
   assert.doesNotMatch(html, NO_APPROVAL_BUTTON_RE);
 });
 
-test("owner-device review warns about owner control without inventing grant scope or purpose", () => {
+test("owner-device review explains the device request without exposing system terms", () => {
   const html = render({
     approval_id: "apr_owner",
     client_id: "owner_cli",
@@ -179,4 +188,78 @@ test("owner-device review warns about owner control without inventing grant scop
   assert.match(html, OWNER_DEVICE_CONTROL_RE);
   assert.match(html, OWNER_DEVICE_WARNING_RE);
   assert.doesNotMatch(html, NO_OWNER_DEVICE_SCOPE_RE);
+});
+
+test("visible approval copy avoids system words in review and confirmation states", () => {
+  const banned = /\b(grant|bearer|scope|manifest|stream|connector|OAuth|PKCE|DCR|JWKS)\b/i;
+  // RAISE-RULES 4: technical evidence is folded into Details; visible copy stays plain.
+  // The copy is the text a person reads; class names (a source's mark is `pdpp-connector-icon`) are not copy.
+  const text = (html: string) => visibleMarkup(html).replace(/<[^>]*>/g, " ");
+  assert.doesNotMatch(text(render(consent())), banned);
+  assert.doesNotMatch(text(render(consent(), true)), banned);
+});
+
+test("reviewed requests humanize record kinds and connector names", () => {
+  const html = render(consent());
+  const visible = visibleMarkup(html);
+  const details = html.slice(html.indexOf("<details"), html.indexOf("</details>"));
+  // DIRECTION.md, PAGE-RULES 6: the reviewed request uses the connector's display name.
+  assert.match(visible, /Spotify/);
+  // DIRECTION.md, PAGE-RULES 6: kind names use the shared humanizer inside Details.
+  assert.match(details, /Top artists/);
+  // DIRECTION.md, PAGE-RULES 6: raw connector and kind names do not appear outside Details.
+  assert.doesNotMatch(visible, /top_artists|spotify/);
+});
+
+test("a request from an app that gave no name says who it is on the review page too", () => {
+  const nameless = consent({
+    approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
+  });
+  const html = visibleMarkup(
+    render(nameless, false, {
+      display_name: null,
+      registered_at: new Date(Date.now() - 3 * 60_000).toISOString(),
+      return_host: "tools.example",
+      verified_domain: null,
+    })
+  );
+  assert.match(html, /Sends you back to tools\.example · not verified · registered 3 minutes ago/);
+  assert.doesNotMatch(html, /\/cb|code=|state=/);
+});
+
+test("when who is asking cannot be read, the review page says so instead of guessing", () => {
+  const nameless = consent({
+    approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
+  });
+  assert.match(visibleMarkup(render(nameless, false, null, true)), /Could not check who is asking\./);
+  assert.doesNotMatch(visibleMarkup(render(nameless, false, null, false)), /Could not check who is asking/);
+});
+
+test("a verified domain the server sends is not shown when the request's own client id is not an https address", () => {
+  const dynamic = consent({
+    approval_review: artifact({ client: { client_display: null, client_id: "cli_unknown", registration_mode: "dynamic" } }),
+  });
+  const claimed = { display_name: null, registered_at: null, return_host: "tools.example", verified_domain: "claude.ai" };
+  const html = visibleMarkup(render(dynamic, false, claimed));
+  assert.doesNotMatch(html, /verified domain/);
+  assert.match(html, /Sends you back to tools\.example · not verified/);
+});
+
+test("an HTTPS display id without verification evidence retains the identity warning", () => {
+  const original = artifact();
+  const detail = consent({ approval_review: artifact({ client: { ...original.client, client_id: "https://app.example/client.json" } }) });
+  for (const confirm of [false, true]) {
+    const visible = visibleMarkup(render(detail, confirm));
+    assert.match(visible, /Not verified/);
+    assert.match(visible, /DataConnect could not confirm who runs this app/);
+  }
+});
+
+test("the review page for a damaged request offers Dismiss and no Allow control", async () => {
+  const { DamagedRequestPage } = await import("../../damaged-request.tsx");
+  const html = renderToStaticMarkup(React.createElement(DamagedRequestPage, { approvalId: "apr_damaged", denyAction: noAction }));
+  assert.match(html, /Dismiss<\/button>/);
+  assert.match(html, /This request is damaged/);
+  assert.match(html, /name="approval_id"[^>]*value="apr_damaged"/);
+  assert.doesNotMatch(html, /Allow|approval_confirmation|approval_review_revision|request_uri/);
 });

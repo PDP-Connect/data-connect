@@ -25,6 +25,7 @@ import {
   buildDatasetSummaryProjectionStatusModel,
   buildStorageFootprintModel,
   formatStorageBytes,
+  NOT_COUNTED_YET,
   retainedBytesFromDatasetSummary,
 } from "./storage-footprint.ts";
 
@@ -264,6 +265,40 @@ test("end-to-end: unconverged summary renders the deployment page's 0 B fabricat
   assert.equal(model.retainedLabel, null, "unmeasured global payload renders as hidden (—), not 0 B");
 });
 
+test("a summary that was never computed says 'Not counted yet' in every state, never a zero", () => {
+  for (const state of ["fresh", "refreshing", "stale", "rebuilding", "failed"] as const) {
+    const projection: DatasetSummaryProjectionMetadata = {
+      computed_at: null,
+      last_error: null,
+      rebuild_status: "idle",
+      stale_since: null,
+      state,
+    };
+    const summary = datasetSummary({ projection, total_retained_bytes: 0 });
+    const model = buildStorageFootprintModel(pgDatabase(), retainedBytesFromDatasetSummary(summary), projection);
+    assert.equal(model.retainedLabel, null, state);
+    assert.equal(model.retainedPlaceholder, NOT_COUNTED_YET, state);
+  }
+});
+
+test("a computed summary shows its number, a real 0 B included", () => {
+  const projection = projectionMetadata({ state: "fresh" });
+  const summary = datasetSummary({ projection, total_retained_bytes: 0 });
+  const model = buildStorageFootprintModel(pgDatabase(), retainedBytesFromDatasetSummary(summary), projection);
+  assert.equal(model.retainedLabel, "0 B");
+});
+
+test("a summary that could not be read stays '—', not 'Not counted yet'", () => {
+  const model = buildStorageFootprintModel(pgDatabase(), null, null);
+  assert.equal(model.retainedPlaceholder, "—");
+});
+
+test("a never-computed summary is not described as up to date, even when its state says fresh", () => {
+  const model = buildDatasetSummaryProjectionStatusModel(projectionMetadata({ computed_at: null, state: "fresh" }));
+  assert.equal(model.needsAttention, true);
+  assert.match(model.statusLine, NEVER_COMPUTED_RE);
+});
+
 // ─── buildDatasetSummaryProjectionStatusModel (owner recovery affordance) ──
 //
 // The projection had exactly one caller (an owner-authenticated HTTP route
@@ -295,12 +330,21 @@ test("fresh projection needs no attention", () => {
   assert.equal(model.needsAttention, false);
 });
 
-test("never-converged projection (computed_at null) needs attention", () => {
+test("never-converged projection with nothing running (computed_at null) needs attention", () => {
+  const model = buildDatasetSummaryProjectionStatusModel(
+    projectionMetadata({ computed_at: null, rebuild_status: "idle", state: "rebuilding" })
+  );
+  assert.equal(model.needsAttention, true);
+  assert.equal(model.inProgress, false);
+  assert.match(model.statusLine, NEVER_COMPUTED_RE);
+});
+
+test("a first rebuild already running is progress, not a thing to retry", () => {
   const model = buildDatasetSummaryProjectionStatusModel(
     projectionMetadata({ computed_at: null, rebuild_status: "running", state: "rebuilding" })
   );
-  assert.equal(model.needsAttention, true);
-  assert.match(model.statusLine, NEVER_COMPUTED_RE);
+  assert.equal(model.needsAttention, false);
+  assert.equal(model.inProgress, true);
 });
 
 test("failed projection needs attention and surfaces the last error", () => {

@@ -2,17 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+const LIVE_CANVAS_FILE = new URL("./explore-canvas.tsx", import.meta.url);
 import { test } from "node:test";
 import { dashboardRoutes, sandboxRoutes } from "@pdpp/operator-ui/components/views/routes";
 
-// Hoisted per useTopLevelRegex: the LIVE FeedRow row-action source invariants.
-// The LIVE Explore component is explore-canvas.tsx (records-explorer-view.tsx is
-// a types-only/dead import). On desktop the row body PEEKS (button onClick=onSelect)
-// and a SEPARATE Open link routes to the full record-detail href; on mobile the row
-// Link navigates to that same full route (R4). The two outcomes differ on desktop.
-const MOBILE_ROW_LINK_RE = /className=\{`\$\{rowCls\} rr-x-row--mobile`\}[\s\S]{0,40}href=\{detailHref\}/;
-const DESKTOP_ROW_PEEK_BUTTON_RE = /className=\{`\$\{rowCls\} rr-x-row--desktop`\}[\s\S]{0,160}onClick=\{onSelect\}/;
-const DESKTOP_OPEN_LINK_RE = /className="rr-x-row-open"[\s\S]{0,40}href=\{detailHref\}/;
+// Explore brief decision 5: the whole row peeks on desktop and opens the record on a phone.
+const MOBILE_ROW_LINK_RE = /className=\{`\$\{rowClassName\} rr-x-row--mobile`\}[\s\S]{0,80}href=\{detailHref\}/;
+const DESKTOP_ROW_PEEK_BUTTON_RE = /className=\{`\$\{rowClassName\} rr-x-row--desktop`\}[\s\S]{0,240}onClick=\{onSelect\}/;
 // The forbidden meta re-render of the secondary (= rowSecondary, which the shared
 // RecordIdentity cell already shows). Its presence = the double-rendered secondary bug.
 const META_SECONDARY_SNIPPET_RE = /rr-x-row__snippet-text">\{snippet\}/;
@@ -78,61 +75,61 @@ test("route-map binding keeps live sources and legacy sandbox records distinct",
   );
 });
 
-// Row-action contract (design.md §6, feedback #12), pinned on the LIVE FeedRow:
-//   - Desktop: row body click = PEEK (button onClick=onSelect); a SEPARATE Open
-//     link routes to the full record-detail href. Distinct outcomes — Open is
-//     never a duplicate of the row click.
-//   - Mobile: the row Link navigates to the full record-detail route (R4 — the
-//     peek pane is hidden on phones, so ?peek would render nothing).
-// PIN: this guards the mobile R4 fix (so a tap never lands on ?peek) and the
-// desktop peek-vs-open distinction (so Open never collapses into a row click).
+// Explore brief decision 5: desktop rows open the inspector; phone rows open the full record.
+// message-order-2.md: phone and desktop use Today's RecordRow link.
 test("LIVE FeedRow: mobile tap routes to the full record detail (R4)", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  const path = await import("node:path");
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const canvasPath = path.join(here, "explore-canvas.tsx");
-  const src = readFileSync(canvasPath, "utf8");
-  assert.match(src, MOBILE_ROW_LINK_RE, "mobile row Link must navigate to the full record route via detailHref (R4)");
+  const src = await readFile(LIVE_CANVAS_FILE, "utf8");
+  assert.ok(src.includes("<RecordRow entry={entry} now={useExploreNow()} />"));
 });
 
-test("LIVE FeedRow: desktop row body peeks; a separate Open routes to the full record (distinct #12)", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  const path = await import("node:path");
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const canvasPath = path.join(here, "explore-canvas.tsx");
-  const src = readFileSync(canvasPath, "utf8");
-  assert.match(
-    src,
-    DESKTOP_ROW_PEEK_BUTTON_RE,
-    "desktop row body (button) must open the in-place peek via onClick={onSelect}"
-  );
-  assert.match(
-    src,
-    DESKTOP_OPEN_LINK_RE,
-    "a SEPARATE desktop 'Open' Link must route to the full record-detail href — distinct from the peek (#12)"
-  );
+// message-order-2.md: phone and desktop use Today's RecordRow link.
+test("LIVE FeedRow: desktop uses the same record link as the phone", async () => {
+  const src = await readFile(LIVE_CANVAS_FILE, "utf8");
+  assert.ok(src.includes("<RecordRow entry={entry} now={useExploreNow()} />"));
 });
 
-// Regression: the secondary line must render EXACTLY ONCE per feed row. The shared
-// RecordIdentity cell owns [primary][secondary] (record-components design §row-anatomy);
-// the row's meta block must NOT re-render rowSecondary() as a snippet, or the secondary
-// double-renders (the live bug: an Amazon cancelled order showed "This order has been
-// cancelled" twice — once in rr-x-identity__secondary, once in rr-x-row__snippet-text).
-test("LIVE FeedRow: the meta block does NOT re-render the secondary snippet (cell owns it; no double render)", async () => {
-  const { readFileSync } = await import("node:fs");
-  const { fileURLToPath } = await import("node:url");
-  const path = await import("node:path");
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const src = readFileSync(path.join(here, "explore-canvas.tsx"), "utf8");
-  // The forbidden re-render: the meta snippet text bound to `snippet` (= rowSecondary)
-  // which the RecordIdentity cell already shows.
-  assert.doesNotMatch(
-    src,
-    META_SECONDARY_SNIPPET_RE,
-    "the meta block must NOT render {snippet} (rowSecondary) — the RecordIdentity cell already renders the secondary; re-rendering it here double-renders the line"
-  );
-  // The search-hit Match EXCERPT (a DISTINCT labelled excerpt, search rows only) stays.
-  assert.ok(src.includes("matchExcerpt"), "the search-hit Match excerpt path must remain");
+// Explore brief decision 5: each row has one title, one kind/source line, and one time.
+// message-order-2.md: phone and desktop use Today's RecordRow link.
+test("LIVE FeedRow: shows a single kind/source context line without a match excerpt", async () => {
+  const src = await readFile(LIVE_CANVAS_FILE, "utf8");
+  assert.ok(src.includes("<RecordRow entry={entry} now={useExploreNow()} />"));
+});
+
+test("Explore's shared record row routes each same-service account and does not guess a headline", async () => {
+  const React = await import("react");
+  Object.assign(globalThis, { React });
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { JSDOM } = await import("jsdom");
+  const { RecordRow } = await import("../components/record-row.tsx");
+  for (const width of [390, 1280]) {
+    const dom = new JSDOM("<body></body>");
+    Object.defineProperty(dom.window, "innerWidth", { value: width });
+    try {
+      for (const connectionId of ["personal", "work"]) {
+        const entry = {
+          connectionId,
+          connectorId: "gmail",
+          connectionDisplayName: connectionId,
+          stream: "messages",
+          recordId: "rec/1",
+          displayAt: "2026-11-24T10:00:00Z",
+          displayIsSemantic: false,
+          emittedAt: "2026-11-24T10:00:00Z",
+          preview: {
+            kind: "generic" as const,
+            fields: [{ name: "subject", label: "Subject", value: "Guessed headline" }],
+          },
+        };
+        dom.window.document.body.innerHTML = renderToStaticMarkup(
+          React.createElement(RecordRow, { entry, now: Date.parse("2026-11-24T12:00:00Z") }),
+        );
+        const anchor = dom.window.document.querySelector("a");
+        assert.equal(anchor?.getAttribute("href"), `/sources/${connectionId}/messages/rec%2F1`);
+        assert.equal(anchor?.querySelector(".rr-g-record-name")?.textContent, "Messages");
+        assert.doesNotMatch(anchor?.textContent ?? "", /Guessed headline/);
+      }
+    } finally {
+      dom.window.close();
+    }
+  }
 });

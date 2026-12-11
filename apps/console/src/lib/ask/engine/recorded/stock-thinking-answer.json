@@ -1,0 +1,541 @@
+{
+	"note": "Raw chunks from the engine (webgllm 0.3.13, Chrome, WebGL 2) for the question 'Which coffee filters did I buy?' with the console's six MCP tools. Reasoning-only chunks beyond the first three were dropped to keep the file small. Liquid LFM3 1.7B QAD Q4_0, thinking on, second turn after a search result was fed back.",
+	"chunks": [
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"role": "assistant",
+						"reasoning_content": "The"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"reasoning_content": " search"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"reasoning_content": " returned"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "You"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " have"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " a"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " record"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " of"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " buying"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " **"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "Mel"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "itta"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " cone"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " coffee"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " filters"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " #"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "4"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " ("
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "100"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " pieces"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": ")**,"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " purchased"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " on"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": " "
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "202"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "6"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "-"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "08"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "-"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "02"
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"content": "."
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {},
+					"finish_reason": "stop",
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-zw9wNpPRb9ePeCH7xYvI8WGn",
+			"object": "chat.completion.chunk",
+			"created": 1795982512,
+			"model": "http://127.0.0.1:8123/m/stock/LFM3-1.7B-QAD-Q4_0.gguf",
+			"choices": [],
+			"usage": {
+				"prompt_tokens": 4735,
+				"completion_tokens": 74,
+				"total_tokens": 4809,
+				"prompt_tokens_details": {
+					"cached_tokens": 4670
+				},
+				"completion_tokens_details": {
+					"reasoning_tokens": 0
+				}
+			},
+			"timings": {
+				"first_token_ms": 43.5,
+				"prompt_ms": 35.40000009536743,
+				"decode_ms": 289.5,
+				"prompt_tokens_per_second": 1836.158187143794,
+				"decode_tokens_per_second": 252.15889464594127
+			}
+		}
+	]
+}

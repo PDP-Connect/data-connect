@@ -1,8 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { navTrail } from "../../../../components/navigation-trail.ts";
 import { IcTimestamp } from "@pdpp/brand-react";
-import { PageHeader, Section } from "@pdpp/operator-ui/components/primitives";
+import { humanizeFieldLabel } from "@pdpp/display";
+import { Section } from "@pdpp/operator-ui/components/primitives";
+import { CheckPage } from "../../../../components/page-kinds.tsx";
+import { EmptyRows, Row, RowGroup } from "../../../../components/row.tsx";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment } from "react";
@@ -14,14 +18,14 @@ import {
   type ConnectorManifest,
   type FieldHealth,
   type StreamHealth,
-  listConnectorManifests,
   streamHealth,
 } from "../../../../lib/rs-client.ts";
 import {
   connectorInstanceIdForConnection,
   resolveConnectionForRecordsRoute,
-  sourceLabelForConnection,
 } from "../../../connection-route.ts";
+import { readHealthIconCatalog } from "./health-icon-read.ts";
+import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
 import { findManifestForConnectorId } from "../../../lib/relationships.ts";
 
 export const dynamic = "force-dynamic";
@@ -60,22 +64,27 @@ export default async function StreamHealthPage({
     }
     connectorId = connection.connector_id;
     connectionId = connection.connection_id;
-    sourceLabel = sourceLabelForConnection(connection);
+    sourceLabel = connectionDisplayName(
+      connection.display_name,
+      connection.connector_display_name,
+      connection.connector_id
+    );
     const [manifests, streamHealthResult] = await Promise.all([
-      listConnectorManifests().catch(() => []),
+      readHealthIconCatalog(),
       streamHealth(connectorId, streamName, {
         connectorInstanceId: connectorInstanceIdForConnection(connection),
         sampleSize,
       }),
     ]);
-    connectorIcon = findManifestForConnectorId(manifests, connectorId)?.icon ?? null;
+    connectorIcon = manifests ? findManifestForConnectorId(manifests, connectorId)?.icon ?? null : null;
     health = streamHealthResult;
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError) {
       return (
         <RecordroomShellWithPalette>
-          <PageHeader title="Stream health" />
+          <CheckPage title="What arrived">
           <ServerUnreachable />
+          </CheckPage>
         </RecordroomShellWithPalette>
       );
     }
@@ -132,34 +141,15 @@ function StreamHealthReport({
   const { fields, summary, emittedAt, cursorField, cursorRange } = health;
   const streamPath = `/sources/${encodeURIComponent(connectionId)}/${encodeURIComponent(streamName)}`;
 
-  return (
-    <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
-          { href: "/sources", label: "Sources" },
-          { href: `/sources/${encodeURIComponent(connectionId)}`, label: connectionId },
-          { href: streamPath, label: streamName },
-          { label: "health" },
-        ]}
-        count={
-          <>
-            sample {health.sampled.toLocaleString()} / {health.totalRecords.toLocaleString()}
-            {health.limited ? " · sample-based" : ""}
-          </>
-        }
-        description={
-          <span className="inline-flex items-center gap-2">
-            <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
-            <span>Source {sourceLabel}</span>
-          </span>
-        }
-        title={
-          <>
-            <code className="font-mono">{streamName}</code>{" "}
-            <span className="font-normal text-muted-foreground">· health</span>
-          </>
-        }
-      />
+  // GRAMMAR.md 7: how the records were checked folds at the foot, under Technical details.
+  const technical = (
+    <>
+        <p className="pdpp-caption pt-3 text-muted-foreground">Here is how we checked these records.</p>
+        <p className="pdpp-caption pt-3 text-muted-foreground">
+          These checks use {health.sampled.toLocaleString()} of {health.totalRecords.toLocaleString()} records
+          {health.limited ? `; the sample limit is ${health.sampleLimit.toLocaleString()}` : ""}.
+          {" "}You can change the sample size with ?sample=N, up to {MAX_SAMPLE.toLocaleString()}.
+        </p>
 
       <Section title="Summary">
         <p className="pdpp-body break-words">
@@ -277,6 +267,36 @@ function StreamHealthReport({
           </>
         )}
       </Section>
+    </>
+  );
+
+  return (
+    <RecordroomShellWithPalette>
+      <CheckPage technicalFold={technical} verdict={`${health.sampled.toLocaleString()} record${health.sampled === 1 ? "" : "s"} checked`} title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { href: streamPath, label: humanizeFieldLabel(streamName) }, { label: "What arrived" })} intro={
+          <span className="inline-flex items-center gap-2">
+            <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
+            <span>{sourceLabel}</span>
+          </span>
+        }>
+
+      <RowGroup label="What the records show">
+        {health.sampled === 0 ? <EmptyRows note="No records to check yet." /> : null}
+        {health.sampled > 0 && fields.length === 0 ? <EmptyRows note="No field information is available." /> : null}
+        {health.sampled > 0 && fields.length > 0
+          ? fields.map((field) => (
+              <Row
+                key={field.name}
+                label="check"
+                name={humanizeFieldLabel(field.name)}
+                second={field.nullCount > 0
+                  ? `${field.nullCount.toLocaleString()} checked record${field.nullCount === 1 ? " is" : "s are"} missing ${humanizeFieldLabel(field.name)}.`
+                  : `Every checked record has ${humanizeFieldLabel(field.name)}.`}
+              />
+            ))
+          : null}
+      </RowGroup>
+
+      </CheckPage>
     </RecordroomShellWithPalette>
   );
 }
@@ -300,39 +320,32 @@ function StreamHealthUnavailable({
 }) {
   return (
     <RecordroomShellWithPalette>
-      <PageHeader
-        breadcrumbs={[
-          { href: "/sources", label: "Sources" },
-          { href: `/sources/${encodeURIComponent(connectionId)}`, label: connectionId },
-          { label: streamName },
-          { label: "health" },
-        ]}
-        description={
+      <CheckPage title={`${humanizeFieldLabel(streamName)}: what arrived`} trail={navTrail("/sources", { href: `/sources/${encodeURIComponent(connectionId)}`, label: sourceLabel }, { label: humanizeFieldLabel(streamName) }, { label: "What arrived" })} intro={
           <span className="inline-flex items-center gap-2">
             <ConnectorMark connectorId={connectorId} icon={connectorIcon} name={sourceLabel} />
-            <span>Source {sourceLabel}</span>
+            <span>{sourceLabel}</span>
           </span>
-        }
-        title={
-          <>
-            <code className="font-mono">{streamName}</code>{" "}
-            <span className="font-normal text-muted-foreground">· health</span>
-          </>
-        }
-      />
-      <div className="rounded-md border border-border/70 bg-muted/30 p-4">
+        }>
+      <div className="border-border/70 border-y py-4">
         <p className="pdpp-caption text-foreground">
-          Stream health is not available for <code className="font-mono">{streamName}</code>.
+          What arrived is not available for {sourceLabel}.
         </p>
         <p className="pdpp-caption mt-2 text-muted-foreground">
-          The connector's current manifest no longer lists <code className="font-mono">{streamName}</code> — it was
-          likely renamed or retired, or this link is a stale entry. Open{" "}
+          Open{" "}
           <Link className="underline underline-offset-2" href={`/sources/${encodeURIComponent(connectionId)}`}>
-            the connection page
+            this data source
           </Link>{" "}
-          for the streams available now.
+          to see what it has now.
         </p>
+        <details className="mt-3 border-border/70 border-t pt-3">
+          <summary className="pdpp-caption cursor-pointer font-medium text-foreground">Details</summary>
+          <p className="pdpp-caption pt-3 text-muted-foreground">
+            The data source's current manifest no longer lists {streamName}. It may have been renamed or retired, or
+            this address may be out of date.
+          </p>
+        </details>
       </div>
+      </CheckPage>
     </RecordroomShellWithPalette>
   );
 }

@@ -23,7 +23,7 @@ SELECT gm.package_id, gm.grant_id, gm.token_id, gm.source_json, gm.status, gm.ad
        t.expires_at AS token_expires_at
 FROM grant_package_members gm
 JOIN grants g ON gm.grant_id = g.grant_id
-JOIN tokens t ON gm.token_id = t.token_id
+JOIN tokens t ON gm.token_id = t.token_id AND t.grant_id = gm.grant_id
 WHERE gm.package_id = ?
   AND gm.status = 'active'
   AND (gm.added_at > ? OR (gm.added_at = ? AND gm.grant_id > ?))

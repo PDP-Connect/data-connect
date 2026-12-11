@@ -14,8 +14,8 @@ import {
   readObservations,
   type ReportValidity,
 } from "./stryker-adapter.ts"
-import { type IntentPacket, verifyIntentDigest } from "./select-pr-files.ts"
-import { ENGINE_NOT_RUN } from "./selection-outcome.ts"
+import { readIntentPacket } from "./select-pr-files.ts"
+import { describeNotAttempted, ENGINE_NOT_RUN } from "./selection-outcome.ts"
 
 /**
  * Say what was wrong with the report, in terms of the artifact rather than of
@@ -51,12 +51,7 @@ function argument(name: string): string {
   return value
 }
 
-const intent = JSON.parse(readFileSync(argument("intent"), "utf8")) as IntentPacket
-if (!verifyIntentDigest(intent)) {
-  // The packet was edited between freezing and projection. Refusing here is the
-  // point: evidence bound to an intent nobody can vouch for is not evidence.
-  throw new Error(`intent packet digest does not match its contents: ${intent.intentDigest}`)
-}
+const intent = readIntentPacket(JSON.parse(readFileSync(argument("intent"), "utf8")))
 
 const reportPath = argument("report")
 const strykerExit = argument("stryker-exit")
@@ -101,11 +96,16 @@ const receipt = buildAttemptReceipt({
 writeFileSync(argument("out"), `${JSON.stringify(receipt, null, 2)}\n`)
 
 const { killed, survived, inconclusive, validDenominator } = receipt.summary
+// An attempt that mutated nothing has no counts to print: "survived=0" would
+// read as a run that found nothing.
 process.stdout.write(
-  `receipt ${receipt.receiptDigest} cohort=${argument("cohort")} ` +
-    `killed=${killed} survived=${survived} inconclusive=${inconclusive} ` +
-    `valid_denominator=${validDenominator} stryker_exit=${strykerExit} ` +
-    `completeness=${receipt.completeness.kind}\n`
+  receipt.completeness.kind === "not_attempted"
+    ? `receipt ${receipt.receiptDigest} cohort=${argument("cohort")} stryker_exit=${strykerExit} ` +
+        `completeness=${receipt.completeness.kind}\n`
+    : `receipt ${receipt.receiptDigest} cohort=${argument("cohort")} ` +
+        `killed=${killed} survived=${survived} inconclusive=${inconclusive} ` +
+        `valid_denominator=${validDenominator} stryker_exit=${strykerExit} ` +
+        `completeness=${receipt.completeness.kind}\n`
 )
 
 // A run that was applicable and produced no evidence must not report success.
@@ -157,7 +157,19 @@ const failures: string[] = []
 // receipt names the engine exit so it cannot be read as a clean run. No report is
 // expected, so none of the absent-evidence checks below apply.
 const engineNotStarted = strykerExit === ENGINE_NOT_RUN
-if (engineNotStarted) {
+// The intent says the attempt bound left nothing to mutate. That reason is the
+// only one the intent can carry, and the engine exit must agree with it: an
+// intent that says "not attempted" next to an engine that reports having run is
+// a malformed run, not a skip.
+const notAttempted = intent.completeness.kind === "not_attempted" ? intent.completeness : undefined
+if (notAttempted !== undefined && !engineNotStarted) {
+  failures.push(
+    `the intent records that no changed file was attempted (${notAttempted.reason}), but the ` +
+      `engine exit is ${strykerExit}, so the run does not match what was frozen`
+  )
+} else if (notAttempted !== undefined) {
+  process.stdout.write(`${describeNotAttempted(notAttempted)}\n`)
+} else if (engineNotStarted) {
   process.stdout.write(
     "The engine was not started: every test selected for this revision was withheld from the\n" +
       "mutation baseline, so no test can inform a mutant, and running the cohort's whole suite\n" +

@@ -190,3 +190,21 @@ test("a date-shaped value that is not a real date is refused as a date problem",
   assert.ok("error" in impossibleDay);
   assert.doesNotMatch(impossibleDay.error, /how long this access should last/);
 });
+
+test("console approval digest binds single-use mode and custom expiry", async () => {
+  const { computeHostedMcpDecisionDigest } = await import("../server/hosted-mcp-decision-digest.ts");
+  const terms = { clientId: "example", accessMode: "continuous", grantExpiry: "90d", sources: [{sourceKey:"example",streamNames:["orders"]}] };
+  const digest = computeHostedMcpDecisionDigest(terms);
+  assert.notEqual(digest, computeHostedMcpDecisionDigest({...terms,accessMode:"single_use"}));
+  assert.notEqual(digest, computeHostedMcpDecisionDigest({...terms,grantExpiry:"2027-01-20"}));
+});
+
+test("console calendar bounds are accepted at end of day and reject the following day", async () => {
+  const { grantExpiryDateBounds } = await import("../server/hosted-mcp-grant-expiry.ts");
+  const now = Date.parse("2026-11-29T12:00:00Z");
+  const bounds = grantExpiryDateBounds(now);
+  assert.equal(bounds.min, "2026-11-30");
+  assert.ok(!("error" in resolveGrantExpiry(bounds.max, "continuous", now)));
+  const next = new Date(Date.parse(`${bounds.max}T00:00:00Z`) + 86400000).toISOString().slice(0,10);
+  assert.ok("error" in resolveGrantExpiry(next, "continuous", now));
+});

@@ -139,6 +139,7 @@ test("POST /oauth/authorize/mcp-package revokes a created package when code issu
     asPublicUrl: null,
     consentChallengeStore: {
       create: async () => undefined,
+      expireDue: async () => 0,
       readPending: async () => ({
         authorizeParams: {
           client_id: "client_test",

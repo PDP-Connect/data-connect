@@ -65,7 +65,7 @@ test("confirmation before pointerup focuses only when the current mapped point i
   assert.equal(unrelated.state.affordanceVisible, false);
 });
 
-test("late confirmation matches the same completed gesture and exposes a retryable affordance", () => {
+test("a tap with no confirmed field yet raises the keyboard in the same gesture, and a late remote confirmation adds nothing", () => {
   let state = createMobileKeyboardFocusState();
   ({ state } = transition(state, { atMs: 10, pointerId: 3, remotePoint: editablePoint, type: "pointerdown" }));
   const released = transition(state, {
@@ -74,21 +74,12 @@ test("late confirmation matches the same completed gesture and exposes a retryab
     remotePoint: editablePoint,
     type: "pointerup",
   });
-  assert.equal(released.effect, "none");
-  assert.equal(released.state.gesture?.phase, "awaiting-confirmation");
+  assert.equal(released.effect, "focus-text-input");
+  assert.equal(released.state.gesture, null);
 
   const confirmed = transition(released.state, { atMs: 30, rect: editableRect, type: "remote-focus" });
-  assert.equal(confirmed.effect, "show-affordance");
-  assert.equal(confirmed.state.affordanceVisible, true);
-
-  const nextGesture = transition(confirmed.state, {
-    atMs: 40,
-    pointerId: 4,
-    remotePoint: unrelatedPoint,
-    type: "pointerdown",
-  });
-  assert.equal(nextGesture.state.affordanceVisible, false);
-  assert.equal(nextGesture.state.gesture?.pointerId, 4);
+  assert.equal(confirmed.effect, "none");
+  assert.equal(confirmed.state.affordanceVisible, false);
 });
 
 test("a warm confirmed editable rect focuses on one trusted tap", () => {
@@ -101,7 +92,7 @@ test("a warm confirmed editable rect focuses on one trusted tap", () => {
   assert.equal(released.state.affordanceVisible, false);
 });
 
-test("a warm cache miss leaves the late-confirmation affordance behavior unchanged", () => {
+test("a tap outside a warm confirmed field does not raise the keyboard", () => {
   let state = createMobileKeyboardFocusState();
   ({ state } = transition(state, { atMs: 10, rect: editableRect, type: "remote-focus" }));
   ({ state } = transition(state, { atMs: 20, pointerId: 3, remotePoint: unrelatedPoint, type: "pointerdown" }));
@@ -112,17 +103,15 @@ test("a warm cache miss leaves the late-confirmation affordance behavior unchang
   assert.equal(released.state.gesture, null);
 });
 
-test("an expired warm cache falls back to the existing late-confirmation affordance", () => {
+test("an expired warm cache no longer decides: the tap raises the keyboard in its own gesture", () => {
   let state = createMobileKeyboardFocusState();
   ({ state } = transition(state, { atMs: 10, rect: editableRect, type: "remote-focus" }));
   const atMs = 10 + MOBILE_KEYBOARD_EDITABLE_RECT_CACHE_TTL_MS + 1;
   ({ state } = transition(state, { atMs, pointerId: 3, remotePoint: editablePoint, type: "pointerdown" }));
 
   const released = transition(state, { atMs: atMs + 1, pointerId: 3, remotePoint: editablePoint, type: "pointerup" });
-  assert.equal(released.effect, "none");
-  assert.equal(released.state.gesture?.phase, "awaiting-confirmation");
-  const confirmed = transition(released.state, { atMs: atMs + 2, rect: editableRect, type: "remote-focus" });
-  assert.equal(confirmed.effect, "show-affordance");
+  assert.equal(released.effect, "focus-text-input");
+  assert.equal(released.state.gesture, null);
 });
 
 test("geometry, navigation, and remount each invalidate a warm editable cache", () => {
@@ -133,8 +122,7 @@ test("geometry, navigation, and remount each invalidate a warm editable cache", 
     ({ state } = transition(state, { atMs: 20, pointerId: 3, remotePoint: editablePoint, type: "pointerdown" }));
 
     const released = transition(state, { atMs: 30, pointerId: 3, remotePoint: editablePoint, type: "pointerup" });
-    assert.equal(released.effect, "none", reason);
-    assert.equal(released.state.gesture?.phase, "awaiting-confirmation", reason);
+    assert.equal(released.effect, "focus-text-input", reason);
   }
 });
 
@@ -228,8 +216,6 @@ test("pointer identity, movement, cancel, expiry, and blur fail closed", () => {
 
 test("failed affordance focus remains retryable and success consumes it", () => {
   let state = createMobileKeyboardFocusState();
-  ({ state } = transition(state, { atMs: 10, pointerId: 1, remotePoint: editablePoint, type: "pointerdown" }));
-  ({ state } = transition(state, { atMs: 20, pointerId: 1, remotePoint: editablePoint, type: "pointerup" }));
   ({ state } = transition(state, { atMs: 30, rect: editableRect, type: "remote-focus" }));
   assert.equal(state.affordanceVisible, true);
 
@@ -298,12 +284,10 @@ test("remote-focus at mount then first tap after realistic delay focuses directl
   assert.equal(released.state.gesture, null);
 });
 
-test("negative case: tap at expired stale geometry still requires re-confirmation", () => {
+test("a tap on stale geometry raises the keyboard in its own gesture instead of waiting for a second confirmation", () => {
   let state = createMobileKeyboardFocusState();
-  // Cache confirmed at t=0
   ({ state } = transition(state, { atMs: 0, rect: editableRect, type: "remote-focus" }));
 
-  // Tap arrives after cache has expired (beyond 3.5s)
   const atExpiredCache = MOBILE_KEYBOARD_EDITABLE_RECT_CACHE_TTL_MS + 100;
   ({ state } = transition(state, {
     atMs: atExpiredCache,
@@ -317,16 +301,6 @@ test("negative case: tap at expired stale geometry still requires re-confirmatio
     remotePoint: editablePoint,
     type: "pointerup",
   });
-
-  // Expired cache falls back to awaiting-confirmation pattern, requiring a second remote-focus
-  assert.equal(released.effect, "none");
-  assert.equal(
-    released.state.gesture?.phase,
-    "awaiting-confirmation",
-    "expired cache must re-confirm via second remote-focus"
-  );
-
-  // Re-confirmation arrives and shows affordance
-  const confirmed = transition(released.state, { atMs: atExpiredCache + 51, rect: editableRect, type: "remote-focus" });
-  assert.equal(confirmed.effect, "show-affordance");
+  assert.equal(released.effect, "focus-text-input");
+  assert.equal(released.state.gesture, null);
 });

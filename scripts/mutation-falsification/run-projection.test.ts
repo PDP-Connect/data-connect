@@ -23,7 +23,9 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import {
+  canonicalJSON,
   type CohortDefinition,
+  digestOf,
   type ExecutionInputs,
   freezeIntent,
   parseNameStatusZ,
@@ -147,6 +149,33 @@ describe("run-projection exit surface", () => {
 
     expect(result.status).toBe(1)
     expect(result.stderr).toContain("the engine wrote no report")
+  })
+
+  it("passes a valid survivor unchanged: no survived gate was added", () => {
+    const report = join(workdir, "mutation.json")
+    writeFileSync(
+      report,
+      `${JSON.stringify({
+        schemaVersion: "1",
+        files: {
+          "src/available-sources-list.tsx": {
+            mutants: [
+              {
+                id: "1",
+                mutatorName: "ConditionalExpression",
+                status: "Survived",
+                location: { start: { line: 12, column: 1 }, end: { line: 12, column: 5 } },
+                testsCompleted: 3,
+              },
+            ],
+          },
+        },
+      })}\n`
+    )
+    const result = runProjection({ intent: applicableIntentPath(), report, strykerExit: "0" })
+    expect(result.stdout).toContain("survived=1")
+    expect(result.stdout).not.toContain("Not applicable")
+    expect(result.status).toBe(0)
   })
 
   it("fails an applicable attempt whose baseline was rejected", () => {
@@ -304,5 +333,91 @@ describe("run-projection rejects reports it cannot read as evidence", () => {
     expect(receipt.attempt.baselineComplete).toBe(true)
     // Still no evidence -- accepting the run is not claiming it proved anything.
     expect(receipt.attempt.status).toBe("no_evidence")
+  })
+})
+
+describe("run-projection reads a not_attempted intent only when its shape is sound", () => {
+  /** A not_attempted packet, edited by `edit`, then re-sealed so its digest is intact. */
+  function notAttemptedIntentPath(edit: (completeness: Record<string, unknown>) => void): string {
+    const completeness: Record<string, unknown> = {
+      kind: "not_attempted",
+      reason: "no_traceable_test",
+      bound: { maxChangedLines: 20, maxTests: 2 },
+      files: { total: 1 },
+      changedLines: { total: 7 },
+      tests: { selected: 1, traced: 0 },
+    }
+    edit(completeness)
+    const body = {
+      schema: "pdpp.mutation.intent.v1",
+      cohort: "client",
+      baseCommit: "base",
+      headCommit: "head",
+      mutate: [],
+      scope: [],
+      excluded: [],
+      executionInputs: inputs,
+      applicability: "applicable",
+      completeness,
+    }
+    const path = join(workdir, "intent.json")
+    writeFileSync(path, `${JSON.stringify({ ...body, intentDigest: digestOf(canonicalJSON(body)) })}\n`)
+    return path
+  }
+
+  const absentReport = () => join(workdir, "absent-mutation.json")
+
+  it("still reports Not applicable for a well-formed packet", () => {
+    const result = runProjection({
+      intent: notAttemptedIntentPath(() => {}),
+      report: absentReport(),
+      strykerExit: "not_run",
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain("Not applicable: no test file selected")
+    expect(result.stdout).not.toContain("undefined")
+  })
+
+  it("still reports Not applicable for a well-formed no_candidate_fits_bound packet", () => {
+    const result = runProjection({
+      intent: notAttemptedIntentPath((c) => {
+        c.reason = "no_candidate_fits_bound"
+        c.tests = { selected: 3, traced: 2 }
+      }),
+      report: absentReport(),
+      strykerExit: "not_run",
+    })
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain("Not applicable: tests that exercise")
+  })
+
+  const malformed: readonly [string, (completeness: Record<string, unknown>) => void][] = [
+    ["no reason", (c) => delete c.reason],
+    ["an empty reason", (c) => (c.reason = "")],
+    ["an unknown reason", (c) => (c.reason = "because")],
+    ["no bound", (c) => delete c.bound],
+    ["a non-numeric count", (c) => (c.files = { total: "one" })],
+    [
+      "more traced tests than selected tests",
+      (c) => {
+        c.reason = "no_candidate_fits_bound"
+        c.tests = { selected: 1, traced: 2 }
+      },
+    ],
+    ["traced tests but the reason says none were traceable", (c) => (c.tests = { selected: 2, traced: 1 })],
+    ["no traced tests but the reason says they exist", (c) => (c.reason = "no_candidate_fits_bound")],
+    ["a zero bound", (c) => (c.bound = { maxChangedLines: 20, maxTests: 0 })],
+    ["an extra field", (c) => (c.note = "x")],
+    ["an extra count", (c) => (c.files = { total: 1, extra: 0 })],
+  ]
+  it.each(malformed)("rejects an intact-digest packet with %s", (_name, edit) => {
+    const result = runProjection({
+      intent: notAttemptedIntentPath(edit),
+      report: absentReport(),
+      strykerExit: "not_run",
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout).not.toContain("Not applicable")
+    expect(result.stderr).toContain("intent packet is malformed")
   })
 })

@@ -1,15 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { IcButton, IcInput } from "@pdpp/brand-react";
-import { StatusBadge } from "@pdpp/operator-ui/components/primitives";
-import type { StatusVocabulary } from "@pdpp/operator-ui/components/status-vocabularies";
+import { PendingButton } from "../../components/pending-button.tsx";
+import { IcInput } from "@pdpp/brand-react";
 import type { ProviderAppConfigGroup } from "../../lib/ref-client.ts";
+import { Field } from "../../components/field.tsx";
+import { RowGroup } from "../../components/row.tsx";
+import { StateMark } from "../../components/state-mark.tsx";
 
-const FIELD_STATUS_VOCABULARY: StatusVocabulary = {
-  configured: { label: "Configured", tone: "success" },
-  missing: { label: "Missing", tone: "warning" },
-};
 
 // One field within a group's single form. Only `label` is ever rendered — the
 // field's underlying logical key travels as part of the input `name` so the
@@ -21,20 +19,19 @@ const FIELD_STATUS_VOCABULARY: StatusVocabulary = {
 // the DOM for the owner (or anyone reading a page source dump) to see.
 function FieldInput({ field }: { field: ProviderAppConfigGroup["fields"][number] }) {
   return (
-    <label className="grid min-w-0 gap-1" htmlFor={`field-${field.logical_key}`}>
-      <span className="pdpp-eyebrow inline-flex flex-wrap items-baseline gap-x-2">
-        {field.label}
-        <StatusBadge inline status={field.configured ? "configured" : "missing"} vocabulary={FIELD_STATUS_VOCABULARY} />
-      </span>
+    <Field
+      help={field.configured ? "Configured" : <StateMark tone="attention">Missing</StateMark>}
+      id={`field-${field.logical_key}`}
+      label={field.label}
+    >
       <IcInput
         autoComplete="off"
-        className="w-full"
         id={`field-${field.logical_key}`}
         name={`field_${field.logical_key}`}
         placeholder={field.configured ? "Leave blank to keep the current value" : "Enter value"}
         type={field.secret ? "password" : "text"}
       />
-    </label>
+    </Field>
   );
 }
 
@@ -65,23 +62,18 @@ export function GroupForm({
 }) {
   const allConfigured = group.fields.every((field) => field.configured);
   return (
-    <div className="rounded-md border border-border" data-surface="human">
-      <div className="border-border/70 border-b px-5 py-3">
-        <h2 className="pdpp-eyebrow">{group.provider_identity_label}</h2>
-      </div>
-      <form action={action} className="grid gap-4 p-5">
+    <RowGroup label={group.provider_identity_label}>
+      <form action={action} className="rr-g-form">
         <input name="identity_group" type="hidden" value={group.identity_group} />
-        <div className="grid gap-4 sm:grid-cols-2">
-          {group.fields.map((field) => (
-            <FieldInput field={field} key={field.logical_key} />
-          ))}
-        </div>
-        <div>
-          <IcButton size="sm" type="submit" variant={allConfigured ? "ghost" : "human"}>
+        {group.fields.map((field) => (
+          <FieldInput field={field} key={field.logical_key} />
+        ))}
+        <div className="rr-g-form__submit">
+          <PendingButton tone="outlined" type="submit" pendingLabel="Saving…">
             {allConfigured ? "Update" : "Save"}
-          </IcButton>
+          </PendingButton>
         </div>
       </form>
-    </div>
+    </RowGroup>
   );
 }

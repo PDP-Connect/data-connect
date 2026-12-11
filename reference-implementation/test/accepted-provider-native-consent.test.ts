@@ -171,7 +171,15 @@ test("HTTP consent consumes one accepted provider-native revision without discov
       });
       assert.equal(validation.ok, false, "partial or mixed provider-native evidence must fail the public contract");
     }
-    const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(par.body.request_uri))}`);
+    const defaultPage = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(par.body.request_uri))}`);
+    const defaultHtml = await defaultPage.text();
+    assert.equal(defaultPage.status, 200, defaultHtml);
+    assert.match(defaultHtml, /Data authority/);
+    assert.ok(defaultHtml.includes(AUTHORITY));
+    assert.ok(defaultHtml.includes(String((declarationA.publisher as Record<string, unknown>).id)));
+    assert.match(defaultHtml, /hosted-ui-warning[\s\S]*Connector publisher[\s\S]*Not verified/);
+    assert.ok(!defaultHtml.includes(acceptedA.acceptedRevisionReference));
+    const resumed = await fetch(`${asUrl}/consent?request_uri=${encodeURIComponent(String(par.body.request_uri))}&technical=1`);
     const resumedHtml = await resumed.text();
     assert.equal(resumed.status, 200, resumedHtml);
     assert.match(resumedHtml, RESOURCE_AUTHORITY_RE);

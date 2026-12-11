@@ -231,11 +231,7 @@ export function compileClientRequestFilters(
   const denied = parsed.filter(({ field }) => !grant.fields?.includes(field));
   const [firstDenied] = denied;
   if (firstDenied) {
-    throw error(
-      firstDenied.name,
-      `Fields not in grant: ${[...new Set(denied.map(({ field }) => field))].join(", ")}`,
-      "field_not_granted"
-    );
+    throw error("filter", "Fields are not in this grant.", "field_not_granted");
   }
   const seen = new Set<string>();
   return parsed.map(({ field, operator, name, value }) => {

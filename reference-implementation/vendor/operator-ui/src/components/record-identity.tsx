@@ -47,7 +47,7 @@
  *     the cell never sniffs the preview for an image.
  */
 
-import { type RecordKind, type RecordPreview, rowPrimary, rowSecondary } from "@pdpp/display";
+import { type RecordKind, type RecordPreview, humanRecordTitle, rowPrimary, rowSecondary } from "@pdpp/display";
 import type { ReactElement } from "react";
 
 /**
@@ -109,7 +109,7 @@ export interface RecordIdentityView {
  * so it is computed once, not per surface.
  */
 export function recordIdentityView(preview: RecordPreview | null, recordKey: string): RecordIdentityView {
-  const declaredTitle = preview?.title ?? preview?.body ?? preview?.amount ?? preview?.author;
+  const declaredTitle = humanRecordTitle(preview?.title);
   return {
     isDerived: !declaredTitle,
     // biome-ignore lint/suspicious/noUnnecessaryConditions: The declared public input remains defensive at this boundary; removing the guard would reduce runtime tolerance.

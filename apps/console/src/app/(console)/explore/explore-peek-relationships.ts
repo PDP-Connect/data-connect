@@ -1,3 +1,4 @@
+import { optionalServerData } from "../lib/server-read.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
@@ -19,6 +20,7 @@
  * detail page produces — keeping the href logic unforked.
  */
 
+import { streamFeedRole, type FeedStream } from "@pdpp/connector-protocol";
 import type { DashboardDataSource } from "../lib/data-source.ts";
 import type { ExpandCapability } from "../lib/rs-client.ts";
 import {
@@ -88,7 +90,6 @@ export async function buildPeekRelationships(
   input: PeekRelationshipInput,
   dataSource: DashboardDataSource
 ): Promise<PeekRelationships> {
-  const empty: PeekRelationships = { parentBackLinks: [], relatedLinks: [], reverseChildListLinks: [] };
   const { connectionId, connectorId, stream, recordId, data } = input;
 
   // Resolve the connection's instance id so metadata reads scope to the right
@@ -105,8 +106,8 @@ export async function buildPeekRelationships(
     });
     const match = summaries.data.find((s) => s.connection_id === connectionId);
     connectorInstanceId = match?.connector_instance_id ?? match?.connection_id ?? connectionId;
-  } catch {
-    connectorInstanceId = connectionId;
+  } catch (error) {
+    throw error;
   }
 
   let expandCapabilities: ExpandCapability[] = [];
@@ -115,8 +116,8 @@ export async function buildPeekRelationships(
   let parentRelations: Array<{ parentStream: string; capability: ExpandCapability }> = [];
   try {
     const [metadata, manifests] = await Promise.all([
-      dataSource.getStreamMetadata(connectorId, stream, { connectorInstanceId }).catch(() => null),
-      dataSource.listConnectorManifests().catch(() => []),
+      optionalServerData(dataSource.getStreamMetadata(connectorId, stream, { connectorInstanceId })),
+      dataSource.listConnectorManifests(),
     ]);
     expandCapabilities = Array.isArray(metadata?.expand_capabilities) ? metadata.expand_capabilities : [];
     const connectorManifest = findManifestForConnectorId(manifests, connectorId);
@@ -124,9 +125,7 @@ export async function buildPeekRelationships(
     childManifestStream = connectorStreams.find((s) => s.name === stream);
     const parentMetadata = await Promise.all(
       candidateParentStreamsForChild(connectorManifest?.streams, stream).map(async (parentStream) => {
-        const parentMeta = await dataSource
-          .getStreamMetadata(connectorId, parentStream, { connectorInstanceId })
-          .catch(() => null);
+        const parentMeta = await optionalServerData(dataSource.getStreamMetadata(connectorId, parentStream, { connectorInstanceId }));
         return {
           expandCapabilities: Array.isArray(parentMeta?.expand_capabilities) ? parentMeta.expand_capabilities : [],
           parentStream,
@@ -134,8 +133,8 @@ export async function buildPeekRelationships(
       })
     );
     parentRelations = parentRelationsForChild(parentMetadata, stream);
-  } catch {
-    return empty;
+  } catch (error) {
+    throw error;
   }
 
   // Parent → child relations declared on THIS (parent) stream.
@@ -158,4 +157,29 @@ export async function buildPeekRelationships(
   const parentBackLinks = mergeParentBackLinks(parentBackLinkFromMeta, childHasOneLinks);
 
   return { parentBackLinks, relatedLinks, reverseChildListLinks };
+}
+
+/** Reuse only declared, parent-filtered links. No child reads and no guessed keys. */
+export function partLinksForRecord(streams: readonly FeedStream[], relationships: Pick<PeekRelationships, "relatedLinks" | "reverseChildListLinks">) {
+  const forwardLinks = relationships.relatedLinks.flatMap(link => {
+    const reverse = relationships.reverseChildListLinks.find(reverse =>
+      reverse.childStream === link.targetStream && reverse.foreignKey === link.childParentKeyField);
+    const href = link.navigable ? link.href : reverse?.href;
+    return href ? [{stream: link.targetStream, relation: link.relation, href}] : [];
+  });
+  const candidates = [...forwardLinks,
+    ...relationships.reverseChildListLinks.map(link => ({stream: link.childStream, relation: undefined, href: link.href}))];
+  const seen = new Set<string>();
+  const linkedStreams = new Set<string>();
+  return candidates.flatMap(link => {
+    if (!link.relation && linkedStreams.has(link.stream)) return [];
+    const declaration = streams.find(stream => stream.name === link.stream);
+    if (!declaration || streamFeedRole(declaration, streams) !== "part" || seen.has(link.relation ? `relation:${link.relation}` : `stream:${link.stream}`)) return [];
+    const url = new URL(link.href, "http://local");
+    const filters = [...url.searchParams].filter(([name]) => name.startsWith("filter["));
+    if (!filters.length) return [];
+    seen.add(link.relation ? `relation:${link.relation}` : `stream:${link.stream}`);
+    linkedStreams.add(link.stream);
+    return [link];
+  });
 }

@@ -19,6 +19,7 @@ import { buildReadRequest } from "../vendor/cli/src/read/commands.ts";
 import { createPdppMcpServer } from "../vendor/mcp-server/src/server.ts";
 import { TEST_PRE_REGISTERED_PUBLIC_CLIENTS } from "./fixtures/demo-clients.ts";
 import { closeTestServer } from "./helpers/close-test-server.ts";
+import { listedReadableFields } from "./helpers/listed-readable-fields.ts";
 
 interface Body {
   approval_review_revision: string;
@@ -28,7 +29,7 @@ interface Body {
   filter_fields: unknown;
   grant: { version: string; streams: Array<{ filter_fields?: unknown }> };
   has_more: boolean;
-  meta?: { count?: unknown };
+  meta?: { count?: unknown; warnings?: unknown[] };
   next_changes_since: string;
   next_cursor: string;
   request_uri: string;
@@ -59,6 +60,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       schema: {
         properties: {
           amount: { type: "number" },
+          fetched_at: { format: "date-time", type: "string" },
           id: { type: "string" },
           opaque: { items: { type: "string" }, type: "array" },
           secret: { type: "string" },
@@ -135,7 +137,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
               source: native.source_declaration.source,
               streams: [
                 {
-                  fields: ["id", "status", "amount", "time", "opaque"],
+                  fields: ["id", "status", "amount", "time", "opaque", "fetched_at"],
                   instance_ids: [instance],
                   name: stream.name,
                   time_range: { since: "2026-01-01T00:00:00Z" },
@@ -169,13 +171,24 @@ for (const backend of ["sqlite", "postgres"] as const) {
       const fieldsDenied = await request(`${base}/records?fields=secret&filter[absent]=x`, modern.token);
       assert.equal(fieldsDenied.status, 403, JSON.stringify(fieldsDenied.body));
       assert.equal(fieldsDenied.body.error.param, "fields");
+      // The error teaches the right names: only the grant's fields, never the stream's `secret`.
+      const grantedFields = ["id", "status", "amount", "time", "opaque", "fetched_at"];
+      assert.deepEqual(listedReadableFields(fieldsDenied.body.error.message), grantedFields);
+      assert.ok(!fieldsDenied.body.error.message.includes("secret"));
+      const legacyDenied = await request(`${base}/records?fields=secret`, legacy.token);
+      assert.equal(legacyDenied.body.error.code, "field_not_granted", JSON.stringify(legacyDenied.body));
+      assert.deepEqual(listedReadableFields(legacyDenied.body.error.message), grantedFields);
+      const unknownField = await request(`${base}/records?fields=sort%3F,expand%3F`, legacy.token);
+      assert.equal(unknownField.body.error.code, "unknown_field", JSON.stringify(unknownField.body));
+      assert.deepEqual(listedReadableFields(unknownField.body.error.message), grantedFields);
       const denied = await request(
         `${base}/records?filter[amount]=bad&filter[secret]=x&filter[absent]=x`,
         modern.token
       );
       assert.equal(denied.status, 403);
-      assert.equal(denied.body.error.param, "filter[secret]");
-      assert.equal(denied.body.error.message, "Fields not in grant: secret, absent");
+      assert.equal(denied.body.error.param, "filter");
+      assert.equal(denied.body.error.message, "Fields are not in this grant.");
+      assert.ok(!JSON.stringify(denied.body.error).includes("secret"));
       const invalid = await request(
         `${base}/records?filter[amount][gte]=10&filter[status]=x&filter[amount][gte]=11`,
         modern.token
@@ -276,7 +289,8 @@ for (const backend of ["sqlite", "postgres"] as const) {
       assert.equal(aggregate.body.value, 2);
       const aggregateDenied = await request(`${base}/aggregate?metric=count&filter[secret]=x`, modern.token);
       assert.equal(aggregateDenied.status, 403);
-      assert.equal(aggregateDenied.body.error.param, "filter[secret]");
+      assert.equal(aggregateDenied.body.error.param, "filter");
+      assert.ok(!JSON.stringify(aggregateDenied.body.error).includes("secret"));
       const aggregateLegacy = await request(`${base}/aggregate?metric=count&filter[status]=active`, legacy.token);
       assert.equal(aggregateLegacy.status, 400);
       // Freeze the request capability across a current declaration replacement:
@@ -286,6 +300,7 @@ for (const backend of ["sqlite", "postgres"] as const) {
       replacedStream.schema.properties.amount = { type: "string" };
       replacedStream.schema.properties.opaque = { type: "string" };
       replacedStream.schema.properties.region = { type: "string" };
+      Reflect.deleteProperty(replacedStream.schema.properties, "fetched_at");
       replacedStream.query.range_filters = { time: ["gt"] };
       replacement.streams = replacement.source_declaration.streams;
       Object.assign(native, replacement);
@@ -293,6 +308,23 @@ for (const backend of ["sqlite", "postgres"] as const) {
       const after = await request(`${base}/records?${filters}`, modern.token);
       assert.equal(after.status, 200, JSON.stringify(after.body));
       assert.equal(after.body.data.length, 2);
+      // The approved 0.2.0 grant persists `fetched_at`; reads must omit it with a warning
+      // after the stream drops it.
+      const droppedField = await request(`${base}/records?fields=id,fetched_at`, modern.token);
+      assert.equal(droppedField.status, 200, JSON.stringify(droppedField.body));
+      assert.deepEqual(Object.keys(droppedField.body.data[0]?.data ?? {}), ["id"]);
+      assert.ok(JSON.stringify(droppedField.body.meta?.warnings).includes("fetched_at"));
+      const droppedOnlyField = await request(`${base}/records?fields=fetched_at`, modern.token);
+      assert.equal(droppedOnlyField.status, 200, JSON.stringify(droppedOnlyField.body));
+      assert.deepEqual(droppedOnlyField.body.data[0]?.data, {});
+      assert.ok(JSON.stringify(droppedOnlyField.body.meta?.warnings).includes("fetched_at"));
+      const defaultFields = await request(`${base}/records`, modern.token);
+      assert.equal(defaultFields.status, 200, JSON.stringify(defaultFields.body));
+      assert.ok(!Object.hasOwn(defaultFields.body.data[0]?.data ?? {}, "fetched_at"));
+      assert.ok(JSON.stringify(defaultFields.body.meta?.warnings).includes("fetched_at"));
+      const ungrantedField = await request(`${base}/records?fields=secret`, modern.token);
+      assert.equal(ungrantedField.status, 403, JSON.stringify(ungrantedField.body));
+      assert.equal(ungrantedField.body.error.code, "field_not_granted");
       const addedField = await request(`${base}/records?filter[region]=north`, modern.token);
       assert.equal(addedField.status, 403, JSON.stringify(addedField.body));
       assert.equal(addedField.body.error.code, "field_not_granted");

@@ -5,6 +5,7 @@
   "description": "Playwright checks on a disposable, isolated DataConnect console.",
   "type": "module",
   "scripts": {
+    "scenes": "node --import tsx scenes/cli.ts",
     "test:e2e": "node harness.mjs",
     "test:harness": "node --test harness.test.mjs",
     "test:harness:cleanup": "node --test harness-cleanup.test.mjs"

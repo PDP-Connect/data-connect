@@ -1,0 +1,71 @@
+{
+	"note": "Raw chunks from the engine (webgllm 0.3.13, Chrome, WebGL 2) for the question 'Which coffee filters did I buy?' with the console's six MCP tools. Reasoning-only chunks beyond the first three were dropped to keep the file small. LiraNuna LFM3 1.7B Q4_K_M, thinking off, first turn.",
+	"chunks": [
+		{
+			"id": "chatcmpl-EyK7b1Rz1mtFSU5Z6u6iiPCU",
+			"object": "chat.completion.chunk",
+			"created": 1795982523,
+			"model": "http://127.0.0.1:8123/m/lira/LFM3-1.7B-Q4_K_M.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {
+						"role": "assistant",
+						"tool_calls": [
+							{
+								"index": 0,
+								"id": "call_kqGUnZH9ryog1aDiS9zlHEWx",
+								"type": "function",
+								"function": {
+									"name": "search",
+									"arguments": "{\"q\":\"coffee filter\"}"
+								}
+							}
+						]
+					},
+					"finish_reason": null,
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-EyK7b1Rz1mtFSU5Z6u6iiPCU",
+			"object": "chat.completion.chunk",
+			"created": 1795982523,
+			"model": "http://127.0.0.1:8123/m/lira/LFM3-1.7B-Q4_K_M.gguf",
+			"choices": [
+				{
+					"index": 0,
+					"delta": {},
+					"finish_reason": "tool_calls",
+					"logprobs": null
+				}
+			]
+		},
+		{
+			"id": "chatcmpl-EyK7b1Rz1mtFSU5Z6u6iiPCU",
+			"object": "chat.completion.chunk",
+			"created": 1795982523,
+			"model": "http://127.0.0.1:8123/m/lira/LFM3-1.7B-Q4_K_M.gguf",
+			"choices": [],
+			"usage": {
+				"prompt_tokens": 4671,
+				"completion_tokens": 19,
+				"total_tokens": 4690,
+				"prompt_tokens_details": {
+					"cached_tokens": 0
+				},
+				"completion_tokens_details": {
+					"reasoning_tokens": 0
+				}
+			},
+			"timings": {
+				"first_token_ms": 1547.2000002861023,
+				"prompt_ms": 1396,
+				"decode_ms": 148.09999990463257,
+				"prompt_tokens_per_second": 3345.9885386819483,
+				"decode_tokens_per_second": 121.5395004158738
+			}
+		}
+	]
+}

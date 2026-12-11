@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net"
 import test from "node:test"
 import { NextRequest } from "next/server"
 import { OWNER_AUTH_COOKIE_NAME } from "pdpp-reference-implementation/owner-session-constants"
-import proxy, { isAllowedConsoleHostFor, shouldRedirectOwnerToLogin } from "./proxy.ts"
+import proxy, { config, isAllowedConsoleHostFor, shouldRedirectOwnerToLogin } from "./proxy.ts"
 
 test("loopback bind host allows any request Host (regression guard: today's default posture)", () => {
   assert.equal(isAllowedConsoleHostFor("127.0.0.1:3001", "", []), true)
@@ -113,6 +113,38 @@ test("settings redirects signed-out owners and lets signed-in owners through", a
     const signedIn = await proxy(routeRequest("/settings", "console.test", "session"))
     assert.equal(signedIn.status, 200)
     assert.equal(signedIn.headers.get("location"), null)
+  } finally {
+    if (previousNodeEnv) {
+      Object.defineProperty(process.env, "NODE_ENV", previousNodeEnv)
+    } else {
+      Reflect.deleteProperty(process.env, "NODE_ENV")
+    }
+  }
+})
+
+test("the /chat page is owner-only like Explore: signed-out owners are sent to sign in and back", async () => {
+  const previousNodeEnv = Object.getOwnPropertyDescriptor(process.env, "NODE_ENV")
+  Object.defineProperty(process.env, "NODE_ENV", {
+    configurable: true,
+    enumerable: true,
+    value: "production",
+    writable: true,
+  })
+  try {
+    for (const route of ["/chat", "/chat/:path*"]) {
+      assert.ok(config.matcher.includes(route), `Next must run the proxy for ${route}`)
+    }
+    for (const path of ["/chat", "/explore"]) {
+      const signedOut = await proxy(routeRequest(path, "console.test"))
+      assert.equal(signedOut.status, 307, path)
+      const location = new URL(signedOut.headers.get("location") ?? "")
+      assert.equal(location.pathname, "/owner/login")
+      assert.equal(location.searchParams.get("return_to"), path)
+
+      const signedIn = await proxy(routeRequest(path, "console.test", "session"))
+      assert.equal(signedIn.status, 200, path)
+      assert.equal(signedIn.headers.get("x-robots-tag"), "noindex, nofollow")
+    }
   } finally {
     if (previousNodeEnv) {
       Object.defineProperty(process.env, "NODE_ENV", previousNodeEnv)

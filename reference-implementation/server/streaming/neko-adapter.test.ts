@@ -389,7 +389,8 @@ test("n.eko cover-fit selection chooses CSS-sized phone modes before rotation an
     baselineScreen: { height: 900, rate: 30, width: 1440 },
     screenConfigurations: [
       { height: 900, rate: 30, width: 1440 },
-      { height: 915, rate: 30, width: 412 },
+      // A phone portrait is scaled up to the 504 px minimum window width (xorg.conf has 504x1104).
+      { height: 1104, rate: 30, width: 504 },
       { height: 412, rate: 29, width: 915 },
     ],
   });
@@ -409,7 +410,7 @@ test("n.eko cover-fit selection chooses CSS-sized phone modes before rotation an
     .filter((request) => isNekoRequest(request.url, request, "/api/room/screen", "POST"))
     .map((request) => JSON.parse(required(request.body)));
   assert.deepEqual(selectionPostsBeforeStop, [
-    { height: 915, rate: 30, width: 412 },
+    { height: 1104, rate: 30, width: 504 },
     { height: 412, rate: 29, width: 915 },
   ]);
 

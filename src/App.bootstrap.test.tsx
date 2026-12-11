@@ -27,7 +27,7 @@ vi.mock("@tauri-apps/api/core", () => ({
     invokedCommands.push(cmd)
     switch (cmd) {
       case "check_connector_updates":
-        return []
+        return { status: "checked", updates: [] }
       case "load_runs":
         return []
       case "get_platforms":

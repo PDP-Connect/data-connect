@@ -208,6 +208,10 @@ const FOCUS_BINDING_NAME = "__pdppNekoFocusChanged";
 const BROWSER_OWNER_MODES = new Set(["neko-owned", "browser-owner"]);
 const STEALTH_MODES = new Set(["strict", "assistive"]);
 const MAX_COVER_CROP_RATIO = 0.02;
+// Chromium will not make a window narrower than this; a narrower screen clips the page on the right.
+const MIN_BROWSER_WINDOW_WIDTH = 500;
+// Smallest screen width the phone-shaped target is scaled up to (a multiple of 8, see estimateCapturedWidth).
+const PHONE_SHAPE_MIN_WIDTH = 504;
 const VERTICAL_CROP_WEIGHT = 2;
 
 function firstEnvValue(env: NodeJS.ProcessEnv, names: readonly string[]): string | undefined {
@@ -611,7 +615,23 @@ function rankNekoScreenConfigurations(
   targetWidth: number,
   targetHeight: number
 ): NekoScreenConfiguration[] {
-  return [...configs].sort((a, b) => compareNekoScreenConfigurations(a, b, targetWidth, targetHeight));
+  const usable = configs.filter((config) => config.width >= MIN_BROWSER_WINDOW_WIDTH);
+  return [...(usable.length ? usable : configs)].sort((a, b) =>
+    compareNekoScreenConfigurations(a, b, targetWidth, targetHeight)
+  );
+}
+
+/**
+ * Without CDP emulation (strict stealth) the page lays out at the window size, so a phone must get a screen of its
+ * own CSS shape, not its high-DPR pixel size. The shape is scaled up uniformly to the window minimum width.
+ */
+function phoneShapeDimensions(viewport: NekoViewport): { height: number; width: number } | null {
+  const css = viewportDimensions(viewport);
+  if (!css) {
+    return null;
+  }
+  const width = Math.max(css.width, PHONE_SHAPE_MIN_WIDTH);
+  return { height: Math.round((css.height * width) / css.width), width };
 }
 
 function viewportDimensions(viewport: NekoViewport | null | undefined): { height: number; width: number } | null {
@@ -1443,7 +1463,10 @@ export function createNekoCompanion(options: NekoCompanionOptions = {}): NekoCom
   }
 
   function screenConfigurationRequest(viewport: NekoViewport): ScreenConfigurationRequest | null {
-    const dimensions = viewportScreenDimensions(viewport);
+    const dimensions =
+      viewport.mobile === true && !assistiveBrowserControlAllowed
+        ? phoneShapeDimensions(viewport)
+        : viewportScreenDimensions(viewport);
     if (!dimensions) {
       return null;
     }

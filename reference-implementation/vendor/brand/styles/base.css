@@ -61,47 +61,20 @@
     background: var(--scrollbar-thumb);
     border-radius: 9999px;
   }
+  @media (hover: hover) and (pointer: fine) {
   ::-webkit-scrollbar-thumb:hover {
     background: var(--scrollbar-thumb-hover);
+  }
   }
 
   /* Hard stop for non-token animations/transitions. Duration tokens are already
      zeroed in tokens/motion.css; this covers keyframes and ad-hoc transitions. */
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      animation-duration: 0.001ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.001ms !important;
-      scroll-behavior: auto !important;
-    }
-  }
+
 }
 
 /* Keyframes stay unlayered — @keyframes are not cascade-layer participants. */
 @keyframes spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes slide-up {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
   }
 }

@@ -14,7 +14,7 @@ const Select = forwardRef<HTMLSelectElement, ComponentProps<"select">>(({ classN
   <div className="relative inline-flex w-full items-center">
     <select
       className={cn(
-        "pdpp-body inline-flex h-8 w-full min-w-0 appearance-none rounded-md border border-border bg-background py-1 pr-7 pl-2.5 text-foreground outline-none transition-colors hover:border-foreground/30 focus-visible:border-primary focus-visible:ring-[3px] focus-visible:ring-primary/20 disabled:cursor-not-allowed disabled:opacity-50",
+        "pdpp-body inline-flex h-8 w-full min-w-0 appearance-none rounded-md border border-border bg-background py-1 pr-7 pl-2.5 text-foreground outline-none hover:border-foreground/30 focus-visible:border-primary disabled:cursor-not-allowed disabled:opacity-50",
         className
       )}
       data-slot="select"

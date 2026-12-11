@@ -31,7 +31,7 @@ export async function invoke<T>(
     case "load_runs":
       return fixture.runs as T
     case "check_connector_updates":
-      return fixture.connectorUpdates as T
+      return { status: "checked", updates: fixture.connectorUpdates } as T
     case "download_connector":
       return undefined as T
     case "start_installed_pdpp_connector_run":

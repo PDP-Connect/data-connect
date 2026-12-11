@@ -150,6 +150,12 @@ function requireEmbeddedStreamSchemas(declaration: SourceDeclaration): void {
       );
     }
     assertLocalSchemaReferences(stream.schema, `/streams/${index}/schema`);
+    const properties = (stream.schema.properties ?? {}) as Record<string, unknown>;
+    const required = (stream.schema.required ?? []) as string[];
+    const undeclared = required.filter((name) => !Object.hasOwn(properties, name));
+    if (undeclared.length > 0) {
+      throw new InvalidSourceDeclarationError(`This source requires fields it does not define: ${undeclared.join(", ")}`);
+    }
   }
 }
 

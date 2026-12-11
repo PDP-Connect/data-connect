@@ -1,0 +1,17 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+import { assistantInstructions } from "./assistant-instructions.ts";
+import { addressReach } from "./remote-access.ts";
+export const assistants = assistantInstructions.map((item, index) => ({
+  ...item,
+  id: ["chatgpt", "claude", "claude-code", "other"][index]!,
+  icon: ["chatgpt", "anthropic", "claude-code", "other"][index]!,
+  url: ["https://chatgpt.com", "https://claude.ai", "https://code.claude.com", null][index],
+}));
+export function selectedAssistant(id?: string) {
+  return assistants.find((app) => app.id === id);
+}
+export function assistantNeedsAddress(id: string, origin: string) {
+  const reach = addressReach(origin).kind;
+  return reach === "unusable" || (["chatgpt", "claude", "other"].includes(id) && reach !== "public");
+}

@@ -25,6 +25,7 @@ import {
   getOwnerDeviceAuthorizationByUserCode,
   getOwnerDeviceAuthRowByApprovalId,
   initiateOwnerDeviceAuthorization,
+  issueFirstPartyOwnerBearer,
 } from "../auth.ts";
 
 /**
@@ -56,6 +57,21 @@ export function createOwnerDeviceAuthStore(): unknown {
       authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
     ): Promise<unknown> {
       return approveOwnerDeviceAuthorization(userCode, subjectId, {
+        ...(authorizationFence === undefined ? {} : { authorizationFence }),
+      });
+    },
+
+    /**
+     * Issue the subject's owner bearer to a first-party machine client in
+     * one step, with no pending device request in between.
+     */
+    // biome-ignore lint/suspicious/useAwait: The async signature is part of this caller-facing contract.
+    async issueFirstPartyBearer(
+      clientId: string,
+      subjectId?: string,
+      authorizationFence?: { credentialRevision?: string | null; sessionIdHash?: string }
+    ): Promise<unknown> {
+      return issueFirstPartyOwnerBearer(clientId, subjectId, {
         ...(authorizationFence === undefined ? {} : { authorizationFence }),
       });
     },

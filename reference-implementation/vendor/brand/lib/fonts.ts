@@ -7,12 +7,12 @@ export const brandSans = localFont({
   display: "swap",
   src: [
     {
-      path: "../../../../public/fonts/InterVariable.ttf",
+      path: "../fonts/InterVariable.ttf",
       style: "normal",
       weight: "100 900",
     },
     {
-      path: "../../../../public/fonts/InterVariable-Italic.ttf",
+      path: "../fonts/InterVariable-Italic.ttf",
       style: "italic",
       weight: "100 900",
     },

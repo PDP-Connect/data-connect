@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { projectInventory } from "pdpp-reference-implementation/reachability-projection"
 import { useState } from "react"
-import { Button } from "@/components/ui/button.tsx"
 import {
   ErrorNotice,
   ReachabilityFailure,
@@ -10,6 +9,7 @@ import {
 } from "./diagnostics.tsx"
 import { plain } from "./plain-text.ts"
 import type { requestReachability } from "./reachability-client.ts"
+import { Button } from "../components/button.tsx";
 
 type Provider = ReturnType<typeof projectInventory>["providers"][number]
 type Migration = Extract<
@@ -83,7 +83,7 @@ export function EarlierSetupCard({
             <div key={draftId}>
               <p>Draft: {draftId}</p>
               {!unavailable ? (
-                <Button
+                <Button tone="outlined"
                   disabled={disabled || busy}
                   onClick={() =>
                     setSelected({
@@ -92,7 +92,6 @@ export function EarlierSetupCard({
                     })
                   }
                   type="button"
-                  variant="outline"
                 >
                   Discard draft {draftId}
                 </Button>
@@ -113,18 +112,17 @@ export function EarlierSetupCard({
             draft.
           </p>
           <div className="flex gap-3">
-            <Button
+            <Button tone="filled"
               disabled={disabled || busy}
               onClick={() => void discard()}
               type="button"
             >
               Confirm discard
             </Button>
-            <Button
+            <Button tone="outlined"
               disabled={busy}
               onClick={() => setSelected(null)}
               type="button"
-              variant="outline"
             >
               Cancel
             </Button>

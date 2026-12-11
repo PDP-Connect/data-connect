@@ -346,7 +346,7 @@ function Chevron({ dim, open }: { dim?: boolean; open: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`inline-block shrink-0 text-muted-foreground text-xs transition-transform duration-150 ${
+      className={`inline-block shrink-0 text-muted-foreground text-xs ${
         open ? "rotate-90" : "rotate-0"
       } ${dim ? "opacity-50" : ""}`}
     >
@@ -428,7 +428,7 @@ function OptionalToggle({ enabled, label, onToggle }: { enabled: boolean; label:
     <button
       aria-checked={enabled}
       aria-label={label}
-      className={`relative h-4 w-7 shrink-0 rounded-full transition-colors duration-200 ${
+      className={`relative h-4 w-7 shrink-0 rounded-full ${
         enabled ? "bg-primary" : "bg-border"
       }`}
       onClick={onToggle}
@@ -436,7 +436,7 @@ function OptionalToggle({ enabled, label, onToggle }: { enabled: boolean; label:
       type="button"
     >
       <span
-        className={`absolute top-0.5 left-0.5 h-3 w-3 rounded-full bg-white transition-transform duration-200 ${
+        className={`absolute top-0.5 left-0.5 h-3 w-3 rounded-full bg-white ${
           enabled ? "translate-x-3" : "translate-x-0"
         }`}
       />

@@ -45,7 +45,12 @@ export interface FormattedAmount {
   text: string;
 }
 
+export type FormattedRecordFieldValue =
+  | { kind: "amount"; positive: boolean; text: string }
+  | { kind: "plain"; text: string };
+
 function normalizeType(value: unknown): string | null {
+  if (value && typeof value === "object") value = (value as {type?: unknown}).type;
   if (typeof value !== "string") {
     return null;
   }
@@ -53,10 +58,19 @@ function normalizeType(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
-function formatDollars(n: number): FormattedAmount {
-  const positive = n >= 0;
-  const sign = positive ? "" : "-";
-  return { text: `${sign}$${Math.abs(n).toFixed(2)}`, positive };
+/** ISO codes only: Intl otherwise accepts made-up three-letter codes. */
+export function declaredCurrency(declaration: unknown, data: Record<string, unknown> = {}): string | undefined {
+  if (!declaration || typeof declaration !== "object") return undefined;
+  const meta = declaration as {currency?: unknown; currencyField?: unknown};
+  const raw = typeof meta.currency === "string" ? meta.currency : typeof meta.currencyField === "string" ? data[meta.currencyField] : undefined;
+  if (typeof raw !== "string") return undefined;
+  const code = raw.trim().toUpperCase();
+  return Intl.supportedValuesOf("currency").includes(code) ? code : undefined;
+}
+function formatMoney(n: number, currency?: string): FormattedAmount {
+  return { positive: n >= 0, text: currency
+    ? new Intl.NumberFormat("en-US", {style: "currency", currency}).format(n)
+    : n.toFixed(2) };
 }
 
 /**
@@ -66,7 +80,7 @@ function formatDollars(n: number): FormattedAmount {
  * which case the caller keeps its plain rendering. No magnitude heuristic: an
  * undeclared field is never guessed at here.
  */
-export function formatDeclaredAmount(value: unknown, declaredType: unknown): FormattedAmount | null {
+export function formatDeclaredAmount(value: unknown, declaredType: unknown, data: Record<string, unknown> = {}): FormattedAmount | null {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return null;
   }
@@ -74,11 +88,92 @@ export function formatDeclaredAmount(value: unknown, declaredType: unknown): For
   if (!declared) {
     return null;
   }
+  if (declared === "currency_major_units") return formatMoney(value, declaredCurrency(declaredType, data));
   if (MINOR_UNITS_TYPE_RE.test(declared)) {
-    return formatDollars(value / 100);
+    return formatMoney(value / 100, declaredCurrency(declaredType, data));
   }
   if (MILLI_UNITS_TYPE_RE.test(declared)) {
-    return formatDollars(value / 1000);
+    return formatMoney(value / 1000, declaredCurrency(declaredType, data));
+  }
+  return null;
+}
+
+const GROUPED_NUMBER_TYPES = new Set(["number", "integer"]);
+// Numbers a person reads as a label, a date or a time, never as a quantity: ids, years, codes,
+// phone and postal numbers, and epoch times. Grouping them ("2,024", "1,700,000,000") misleads.
+const UNGROUPED_FIELD_NAME_RE =
+  /(?:^id$|_id$|Id$|ID$|year$|Year$|^zip|zip$|Zip$|postal|Postal|code$|Code$|phone|Phone|_at$|_ts$|timestamp|Timestamp|epoch|Epoch)/;
+const WHOLE_NUMBER_FORMAT = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+
+function isIdentifierLikeField(name: string): boolean {
+  return UNGROUPED_FIELD_NAME_RE.test(name);
+}
+
+/**
+ * The JSON-Schema `type` of a field as one lower-case word: a plain string type, or the
+ * single non-null member of a type list (`["integer", "null"]` → `integer`). Null otherwise.
+ */
+export function fieldSchemaType(schema: unknown): string | null {
+  if (!schema || typeof schema !== "object") {
+    return null;
+  }
+  const type = (schema as { type?: unknown }).type;
+  if (Array.isArray(type)) {
+    const nonNull = type.filter((item) => item !== "null");
+    return nonNull.length === 1 ? normalizeType(nonNull[0]) : null;
+  }
+  return normalizeType(type);
+}
+
+/** Map each field to its JSON-Schema `type` from a stream's `field_capabilities[field].schema`. */
+export function deriveFieldSchemaTypes(
+  metadata: { field_capabilities?: Record<string, { schema?: unknown } | null | undefined> | null } | null | undefined
+): Readonly<Record<string, string>> {
+  const raw = metadata?.field_capabilities;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const entries: Array<readonly [string, string]> = [];
+  for (const [name, cap] of Object.entries(raw)) {
+    const type = fieldSchemaType(cap?.schema);
+    if (type) {
+      entries.push([name, type]);
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+/**
+ * Format a field only when its value and types make the display safe: a declared monetary
+ * amount; a list of plain strings joined with ", "; or a whole number of 10,000 or more with
+ * grouping separators, only when the field's JSON-Schema type is number/integer and its name
+ * is not id-, year-, code-, phone-, postal- or time-like. Returns null to keep the caller's
+ * plain rendering.
+ */
+export function formatRecordFieldValue(
+  value: unknown,
+  fieldName: string,
+  declaredType: unknown,
+  schemaType?: unknown,
+  data: Record<string, unknown> = {}
+): FormattedRecordFieldValue | null {
+  const amount = formatDeclaredAmount(value, declaredType, data);
+  if (amount) {
+    return { kind: "amount", positive: amount.positive, text: amount.text };
+  }
+  if (Array.isArray(value) && value.length > 0 && value.every((item) => typeof item === "string")) {
+    return { kind: "plain", text: value.join(", ") };
+  }
+  const normalizedSchemaType = normalizeType(schemaType);
+  if (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    Math.abs(value) >= 10_000 &&
+    normalizedSchemaType !== null &&
+    GROUPED_NUMBER_TYPES.has(normalizedSchemaType) &&
+    !isIdentifierLikeField(fieldName)
+  ) {
+    return { kind: "plain", text: WHOLE_NUMBER_FORMAT.format(value) };
   }
   return null;
 }
@@ -86,11 +181,11 @@ export function formatDeclaredAmount(value: unknown, declaredType: unknown): For
 /** True when the declared type names a monetary unit this module formats. */
 export function isMonetaryDeclaredType(declaredType: unknown): boolean {
   const declared = normalizeType(declaredType);
-  return declared !== null && (MINOR_UNITS_TYPE_RE.test(declared) || MILLI_UNITS_TYPE_RE.test(declared));
+  return declared !== null && (declared === "currency_major_units" || MINOR_UNITS_TYPE_RE.test(declared) || MILLI_UNITS_TYPE_RE.test(declared));
 }
 
 interface StreamMetadataLike {
-  field_capabilities?: Record<string, { type?: unknown } | null | undefined> | null;
+  field_capabilities?: Record<string, { type?: unknown; currency?: string; currency_field?: string } | null | undefined> | null;
 }
 
 /**
@@ -104,11 +199,11 @@ export function deriveDeclaredFieldTypes(metadata: StreamMetadataLike | null | u
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return {};
   }
-  const entries: Array<readonly [string, string]> = [];
+  const entries: Array<readonly [string, DeclaredFieldTypes[string]]> = [];
   for (const [name, cap] of Object.entries(raw)) {
     const type = normalizeType(cap?.type);
     if (type) {
-      entries.push([name, type]);
+      entries.push([name, cap?.currency || cap?.currency_field ? {type, currency: cap.currency, currencyField: cap.currency_field} : type]);
     }
   }
   return Object.fromEntries(entries);

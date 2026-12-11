@@ -5,6 +5,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
+use std::future::Future;
 use std::path::{Component, Path, PathBuf};
 use tauri::{AppHandle, Manager};
 use tempfile::tempdir_in;
@@ -74,6 +75,19 @@ pub struct ConnectorUpdateInfo {
     pub has_update: bool,
     #[serde(rename = "isNew")]
     pub is_new: bool,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ConnectorUpdateCheckResult {
+    Checked { updates: Vec<ConnectorUpdateInfo> },
+    CouldNotCheck { reason: ConnectorUpdateCheckFailure },
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum ConnectorUpdateCheckFailure {
+    CatalogUnavailable,
 }
 
 #[derive(Debug, Clone)]
@@ -342,61 +356,65 @@ fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("Failed to write {:?}: {}", path, e))
 }
 
+async fn fetch_catalog_for_update_check(
+    source: impl Future<Output = Result<oci_catalog::Catalog, String>>,
+) -> Result<oci_catalog::Catalog, ConnectorUpdateCheckFailure> {
+    source.await.map_err(|error| {
+        log::warn!("OCI connector discovery unavailable: {error}");
+        ConnectorUpdateCheckFailure::CatalogUnavailable
+    })
+}
+
 #[tauri::command]
-pub async fn check_connector_updates(app: AppHandle) -> Result<Vec<ConnectorUpdateInfo>, String> {
+pub async fn check_connector_updates(app: AppHandle) -> Result<ConnectorUpdateCheckResult, String> {
     let lock = read_bundled_lock(&get_bundled_connectors_dir(&app))?;
-    let catalog = match oci_catalog::fetch_catalog().await {
-        Ok(catalog) => Some(catalog),
-        Err(error) => {
-            log::warn!("OCI connector discovery unavailable: {error}");
-            None
-        }
+    let catalog = match fetch_catalog_for_update_check(oci_catalog::fetch_catalog()).await {
+        Ok(catalog) => catalog,
+        Err(reason) => return Ok(ConnectorUpdateCheckResult::CouldNotCheck { reason }),
     };
     let mut updates = Vec::new();
-    if let Some(catalog) = &catalog {
-        for connector in &catalog.connectors {
-            let id = catalog_install_id(connector, &lock);
-            let locked = lock
-                .connectors
-                .iter()
-                .find(|entry| entry.connector_id == id);
-            let company = locked
-                .map(|entry| entry.company.clone())
-                .unwrap_or_else(|| connector.connector_key.clone());
-            let catalog_metadata = CatalogInstallMetadata::from_catalog(connector);
-            let required_bindings = catalog_metadata.required_bindings.clone();
-            let setup_modality = catalog_metadata.setup_modality.clone();
-            let current_version = get_installed_connector_version(id)?;
-            let has_update = current_version
-                .as_ref()
-                .is_some_and(|version| is_newer_version(version, &connector.latest.version));
-            let is_new = current_version.is_none();
-            let runnable = host_can_run(&required_bindings, setup_modality.as_deref());
-            let unavailable_reason =
-                host_unavailable_reason(&required_bindings, setup_modality.as_deref());
-            if has_update || is_new || !runnable {
-                updates.push(ConnectorUpdateInfo {
-                    tier: catalog_metadata.tier,
-                    required_bindings,
-                    setup_modality,
-                    runnable,
-                    unavailable_reason,
-                    id: id.to_string(),
-                    name: connector.display_name.clone(),
-                    description: locked
-                        .map(|entry| entry.description.clone())
-                        .unwrap_or_default(),
-                    company,
-                    current_version,
-                    latest_version: connector.latest.version.clone(),
-                    has_update,
-                    is_new,
-                });
-            }
+    for connector in &catalog.connectors {
+        let id = catalog_install_id(connector, &lock);
+        let locked = lock
+            .connectors
+            .iter()
+            .find(|entry| entry.connector_id == id);
+        let company = locked
+            .map(|entry| entry.company.clone())
+            .unwrap_or_else(|| connector.connector_key.clone());
+        let catalog_metadata = CatalogInstallMetadata::from_catalog(connector);
+        let required_bindings = catalog_metadata.required_bindings.clone();
+        let setup_modality = catalog_metadata.setup_modality.clone();
+        let current_version = get_installed_connector_version(id)?;
+        let has_update = current_version
+            .as_ref()
+            .is_some_and(|version| is_newer_version(version, &connector.latest.version));
+        let is_new = current_version.is_none();
+        let runnable = host_can_run(&required_bindings, setup_modality.as_deref());
+        let unavailable_reason =
+            host_unavailable_reason(&required_bindings, setup_modality.as_deref());
+        if has_update || is_new || !runnable {
+            updates.push(ConnectorUpdateInfo {
+                tier: catalog_metadata.tier,
+                required_bindings,
+                setup_modality,
+                runnable,
+                unavailable_reason,
+                id: id.to_string(),
+                name: connector.display_name.clone(),
+                description: locked
+                    .map(|entry| entry.description.clone())
+                    .unwrap_or_default(),
+                company,
+                current_version,
+                latest_version: connector.latest.version.clone(),
+                has_update,
+                is_new,
+            });
         }
     }
     log::info!("Found {} connector updates", updates.len());
-    Ok(updates)
+    Ok(ConnectorUpdateCheckResult::Checked { updates })
 }
 
 #[tauri::command]
@@ -1392,6 +1410,23 @@ mod tests {
             super::catalog_entry_for_download("github-pdpp", &lock, &empty)
                 .unwrap_err()
                 .contains("refusing bundled fallback")
+        );
+    }
+
+    #[tokio::test]
+    async fn update_check_reports_a_catalog_outage_as_a_distinct_result() {
+        let result = match super::fetch_catalog_for_update_check(async {
+            Err("catalog request failed: https://catalog.invalid/private-response".into())
+        })
+        .await
+        {
+            Ok(_) => panic!("a failed catalog source must not produce checked updates"),
+            Err(reason) => super::ConnectorUpdateCheckResult::CouldNotCheck { reason },
+        };
+
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            json!({"status": "couldNotCheck", "reason": "catalogUnavailable"})
         );
     }
 

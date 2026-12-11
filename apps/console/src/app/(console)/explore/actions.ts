@@ -7,7 +7,7 @@ import type { ExploreBucketRequest } from "@pdpp/operator-ui/components/views/re
 import { BUCKET_TIME_ZONE, type BucketSeries, chartIsVisible } from "@pdpp/operator-ui/explore/over-time-chart";
 import { mapBucketsResponseToSeries } from "@pdpp/operator-ui/explore/over-time-chart-bucket-mapping";
 import { liveDashboardDataSource } from "../lib/data-source.ts";
-import { getOwnerToken } from "../lib/owner-token.ts";
+import { getOwnerToken, ReferenceServerUnreachableError } from "../lib/owner-token.ts";
 import { verifyDashboardSession } from "../lib/verify-session.ts";
 
 /**
@@ -65,7 +65,8 @@ export async function loadExploreBuckets(req: ExploreBucketRequest): Promise<Buc
     // single index-backed call either counts the in-scope set exactly or fails
     // (→ null), so a returned series is never a silent undercount.
     return mapBucketsResponseToSeries(response, false);
-  } catch {
+  } catch (error) {
+      if (!(error instanceof ReferenceServerUnreachableError)) throw error;
     // Chart degrades to null; the feed (already rendered) is untouched.
     return null;
   }

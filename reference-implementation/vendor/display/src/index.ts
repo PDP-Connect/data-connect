@@ -21,6 +21,7 @@ export {
 export type { ConnectorDisplayInput, SourceDisplayInput } from "./identity/connector-display.ts";
 export {
   deriveSourceDisplayNameFallback,
+  formatConnectionDisplayName,
   formatConnectorKeyForDisplay,
   formatConnectorNameForDisplay,
   formatSourceForDisplay,
@@ -45,10 +46,13 @@ export {
 } from "./record/declared-field-roles.ts";
 export type { DeclaredFieldTypes } from "./record/declared-field-types.ts";
 export { humanizeFieldLabel } from "./record/field-label.ts";
-export type { FormattedAmount } from "./record/record-format.ts";
+export type { FormattedAmount, FormattedRecordFieldValue } from "./record/record-format.ts";
 export {
   deriveDeclaredFieldTypes,
+  deriveFieldSchemaTypes,
+  fieldSchemaType,
   formatDeclaredAmount,
+  formatRecordFieldValue,
   isMonetaryDeclaredType,
 } from "./record/record-format.ts";
 export type {
@@ -59,7 +63,7 @@ export type {
 } from "./record/record-kind.ts";
 export { classifyRecordKind } from "./record/record-kind.ts";
 export type { GenericField, RecordPreview } from "./record/record-preview.ts";
-export { buildRecordPreview, rowPrimary, rowSecondary } from "./record/record-preview.ts";
+export { buildRecordPreview, humanRecordTitle, rowPrimary, rowSecondary } from "./record/record-preview.ts";
 export type { StructuredCell } from "./record/structured-value.ts";
 export { formatStructuredCell } from "./record/structured-value.ts";
 export type { FusedSourceStatus } from "./source/fused-source-status.ts";

@@ -101,7 +101,7 @@ const VIEWER_DIRECT_CDP_KEYBOARD_POST_RE = /postInput\(\{[\s\S]*type: "keyboard"
 const VIEWER_REACT_CDP_KEYBOARD_HANDLER_RE = /onKeyDown=\{\(e\) => handleKey\(e, "keydown"\)\}|function handleKey\(/;
 const STREAM_SURFACE_RESOLUTION_POLL_PROP_RE = /pollForResolution\?: boolean/;
 const STREAM_SURFACE_RESOLUTION_POLL_GATE_RE =
-  /if \(!pollForResolution\) \{\s*return;\s*\}[\s\S]*setInterval\(\(\) => router\.refresh\(\), RESOLUTION_POLL_MS\)/;
+  /if \(!pollForResolution\) \{\s*return;\s*\}[\s\S]*setInterval\(\(\) => \{ if \(navigator\.onLine\) router\.refresh\(\); \}, RESOLUTION_POLL_MS\)/;
 const STREAM_PLAYGROUND_RESOLUTION_POLL_DISABLED_RE = /<StreamSurface[\s\S]*pollForResolution=\{false\}/;
 const SETTLING_DISPLAYABLE_BLOCK_RE = /if \(displayable && !mediaDisplayableRef\.current\) \{[\s\S]*?\n {8}\}/;
 const SET_MEDIA_READY_TRUE_RE = /setMediaReady\(true\)/;

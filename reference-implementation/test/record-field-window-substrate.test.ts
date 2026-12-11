@@ -288,6 +288,20 @@ async function runSubstrateConformance(label: string): Promise<void> {
     "field_not_found",
     `${label}: unknown field`
   );
+  // The error names the stream's readable fields, so the caller can pick one.
+  await assert.rejects(
+    () => getRecordFieldWindow(CONNECTOR_ID, STREAM, "e1", "nonexistent_field", allFieldsGrant, MANIFEST, {}),
+    (err: unknown) => {
+      assert.ok(isQueryError(err));
+      assert.ok(
+        err.message.startsWith(
+          "field 'nonexistent_field' is not present on this record. This stream's readable fields: attachment, body, created_at, id, read_count, subject. "
+        ),
+        `${label}: unknown field lists the readable fields: ${err.message}`
+      );
+      return true;
+    }
+  );
 
   // 8. Non-string field: read_count is an integer -> field_not_text.
   await expectError(

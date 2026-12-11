@@ -15,6 +15,10 @@ import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
+export type {
+  AppAccess, AppAccessSource, AppAccessSourceIdentity, RemoveAppAccessInput, RemoveAppAccessResult,
+} from "pdpp-reference-implementation/app-access";
 
 export interface SourceObject {
   connection_id?: string | null;
@@ -358,6 +362,9 @@ export interface RunSummary {
 }
 
 export interface RefConnectorRunSummary {
+  collection_facts?: {streams: readonly {stream:string;collected:number}[]} | null;
+  connector_error?: unknown;
+  terminal_reason?: string | null;
   event_count: number;
   failure_reason: string | null;
   finished_at: string | null;
@@ -440,6 +447,8 @@ export interface RefSchedule {
  * `reference-implementation/server/ref-control.ts`.
  */
 export interface RefLocalDeviceProgress {
+  device_name?: string | null;
+  source_instance_id?: string | null;
   last_heartbeat_at: string | null;
   last_heartbeat_status: string | null;
   last_ingest_at: string | null;
@@ -1395,6 +1404,12 @@ export interface RefConnectionHealthSnapshot {
    */
   forward_disposition?: RefForwardDisposition;
   last_success_at: string | null;
+  /**
+   * Whether the expected sync happened, sized against this source's own
+   * interval. The server sets it on every snapshot (`runtime/connection-health.ts`,
+   * `ConnectionHealthSnapshot.lateness`); absent on older servers.
+   */
+  lateness?: { state: "late" | "on_time" | "overdue" | "unknown" } | null;
   /** Non-secret owner CTA, or null when no attention is required. */
   next_action: RefNextAction | null;
   next_attempt_at: string | null;
@@ -1429,6 +1444,7 @@ export interface WebPushSubscriptionSummary {
 }
 
 class RefNotFoundError extends Error {
+  readonly name = "RefNotFoundError";
   readonly status = 404;
 }
 
@@ -1705,6 +1721,18 @@ export async function listGrants(opts: ListQuery = {}): Promise<ListResponse<Gra
     "/_ref/grants",
     opts as Record<string, string | number | undefined>
   )) as ListResponse<GrantSummary>;
+}
+
+export async function listAppAccess(): Promise<ListResponse<AppAccess>> {
+  return (await refFetch("/_ref/app-access")) as ListResponse<AppAccess>;
+}
+
+export async function removeAppAccess(input: RemoveAppAccessInput): Promise<RemoveAppAccessResult> {
+  return (await refFetch("/_ref/app-access/remove", undefined, {
+    body: JSON.stringify(input),
+    headers: { "content-type": "application/json" },
+    method: "POST",
+  })) as RemoveAppAccessResult;
 }
 
 export async function listRuns(opts: ListQuery = {}): Promise<ListResponse<RunSummary>> {
@@ -2010,10 +2038,12 @@ export async function getConnectorSchedule(
   options: { connectorInstanceId?: string | null } = {}
 ): Promise<RefSchedule | null> {
   try {
-    const path = options.connectorInstanceId
-      ? `/_ref/connections/${encodeURIComponent(options.connectorInstanceId)}/schedule`
-      : `/_ref/connectors/${encodeURIComponent(connectorId)}/schedule`;
-    return (await refFetch(path)) as RefSchedule;
+    // The server answers a schedule read on the connector route only; the connection route has no GET.
+    const path = `/_ref/connectors/${encodeURIComponent(connectorId)}/schedule`;
+    return (await refFetch(
+      path,
+      options.connectorInstanceId ? { connector_instance_id: options.connectorInstanceId } : undefined
+    )) as RefSchedule;
   } catch (err) {
     if (err instanceof RefNotFoundError) {
       return null;
@@ -2276,6 +2306,18 @@ export interface DeploymentDiagnostics {
     index: {
       kind: "sqlite-vec" | "blob-flat" | null;
       state: "built" | "building" | "stale" | null;
+      // Owner-facing reading of `state`; absent on a server that predates it.
+      health?: {
+        behind_sources: readonly string[];
+        cause: "no_backend" | "profile_mismatch" | null;
+        // The fields below are absent on a server that predates them.
+        cause_detail?: string | null;
+        failed_groups?: number;
+        kind: "ok" | "catching_up" | "behind" | "broken";
+        last_reason?: string | null;
+        last_reason_at?: string | null;
+        parked_groups?: number;
+      } | null;
       backfill_progress: {
         active_jobs: number;
         connector_id: string;
@@ -2360,6 +2402,7 @@ export type DeviceSourceInstanceHeartbeatHealth =
   | "unknown";
 
 export interface DeviceSourceInstance {
+  device_display_name?: string | null;
   accepted_record_count?: number;
   connector_id: string;
   connector_instance_id?: string | null;
@@ -2960,12 +3003,27 @@ export async function refSearch(query: string): Promise<{
   };
 }
 
+/** Who is asking, as the server projects it: no redirect path or query, ever. */
+export interface PendingApprovalClient {
+  /** The name the app gave, or null when it gave none. */
+  display_name: string | null;
+  /** When the app registered with this server. */
+  registered_at: string | null;
+  /** The host the app sends the owner back to. */
+  return_host: string | null;
+  /** Set only when this server verified the app's domain. */
+  verified_domain: string | null;
+}
+
 export interface PendingConsentApproval {
   approval_id: string;
   /** Batch requests require the hosted per-source review ceremony. */
   batch: boolean;
+  client?: PendingApprovalClient | null;
   client_id?: string | null;
   created_at: string;
+  /** The stored request cannot be read: it can be dismissed, never allowed. */
+  damaged?: boolean;
   grant_preview?: {
     source?: SourceObject | null;
     streams?: Array<{ name?: string } | string>;
@@ -2977,6 +3035,7 @@ export interface PendingConsentApproval {
 
 export interface PendingOwnerDeviceApproval {
   approval_id: string;
+  client?: PendingApprovalClient | null;
   client_id?: string | null;
   created_at: string;
   grant_preview?: null;
@@ -3188,7 +3247,11 @@ export interface OwnerIssuedClient {
  *       reference-implementation-architecture/spec.md
  */
 export async function listOwnerIssuedClients(): Promise<ListResponse<OwnerIssuedClient>> {
-  return (await refFetch("/_ref/clients", { owner: "true" })) as ListResponse<OwnerIssuedClient>;
+  const inventory = (await refFetch("/_ref/clients", { owner: "true" })) as ListResponse<OwnerIssuedClient>;
+  if (!inventory || inventory.object !== "list" || inventory.has_more !== false || !Array.isArray(inventory.data)) {
+    throw new Error("Owner-issued client inventory is incomplete or invalid.");
+  }
+  return inventory;
 }
 
 export interface UpdatedOwnerClient {
@@ -3688,4 +3751,20 @@ export async function abandonBrowserEnrollmentShell(
     headers: { "content-type": "application/json" },
     method: "POST",
   })) as { object: "enrollment_abandoned"; connection_id: string; connector_id: string; status: string };
+}
+
+export type { SyncHistory, SyncHistoryInput, SyncDay, SyncEntry, SyncOutcome } from "pdpp-reference-implementation/sync-history";
+export type { AppHistory, AppHistoryInput, AppReadDay, AppReadEntry, AccessChange } from "pdpp-reference-implementation/app-history";
+export async function listSyncHistory(input: import("pdpp-reference-implementation/sync-history").SyncHistoryInput): Promise<import("pdpp-reference-implementation/sync-history").SyncHistory> {
+  return await refFetch(`/_ref/sync-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/sync-history").SyncHistory;
+}
+export async function listAppHistory(input: import("pdpp-reference-implementation/app-history").AppHistoryInput): Promise<import("pdpp-reference-implementation/app-history").AppHistory> {
+  return await refFetch(`/_ref/app-history?${historyQuery(input)}`) as import("pdpp-reference-implementation/app-history").AppHistory;
+}
+function historyQuery(input: object): string {
+  const params = new URLSearchParams();
+  for (const [key,value] of Object.entries(input)) {
+    if (value !== undefined) params.set(key, Array.isArray(value) ? value.join(",") : String(value));
+  }
+  return params.toString();
 }
