@@ -14,6 +14,7 @@ import test from "node:test";
 import pg from "pg";
 import { closeDb } from "../server/db.ts";
 import { startServer } from "../server/index.ts";
+import { POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL, postgresSemanticSearch } from "../server/postgres-search.ts";
 import {
   closePostgresStorage,
   initPostgresStorage,
@@ -27,7 +28,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const POSTGRES_URL = configuredPostgresTestUrl;
 const RE_HNSW_FAILURE = /semantic_search_blob|relation|does not exist/i;
-const RE_HNSW_TIMEOUT = /statement timeout|canceling statement/i;
+const RE_HNSW_TIMEOUT = /statement timeout|canceling statement|attempt deadline exceeded/i;
 const RE_BOOTSTRAP_TIMEOUT = /Timed out waiting for PostgreSQL bootstrap serialization lock/;
 const RE_INCOMPATIBLE_SCHEMA = /foreign key constraint.*cannot be implemented|incompatible/i;
 let databaseCounter = 0;
@@ -383,7 +384,7 @@ if (POSTGRES_URL) {
           WHERE ns.nspname = current_schema()
             AND idx.relname = 'idx_pg_semantic_search_embedding_hnsw'`
       );
-      assert.equal(first.rowCount, 1, "concurrent maintenance leaves one global HNSW index");
+      assert.equal(first.rowCount, 0, "concurrent maintenance never builds a global index on a fresh database");
 
       await postgresQuery(
         "UPDATE semantic_hnsw_index_build SET state = 'running', completed_at = NULL, last_error = NULL WHERE build_key = 'semantic_hnsw'"
@@ -406,7 +407,7 @@ if (POSTGRES_URL) {
           WHERE ns.nspname = current_schema()
             AND idx.relname = 'idx_pg_semantic_search_embedding_hnsw'`
       );
-      assert.equal(second.rowCount, 1, "retry still leaves one global HNSW index");
+      assert.equal(second.rowCount, 0, "retry removed the obsolete global index");
       await runPostgresSemanticHnswMaintenance();
       const third = await postgresQuery<{ oid: string }>(
         `SELECT idx.oid::text AS oid
@@ -415,7 +416,7 @@ if (POSTGRES_URL) {
           WHERE ns.nspname = current_schema()
             AND idx.relname = 'idx_pg_semantic_search_embedding_hnsw'`
       );
-      assert.equal(third.rows[0]?.oid, second.rows[0]?.oid, "a ready index is not rebuilt on restart");
+      assert.equal(third.rowCount, 0, "restart does not recreate the global index");
     });
   });
 
@@ -452,7 +453,7 @@ if (POSTGRES_URL) {
   ];
 
   for (const wrong of WRONG_GLOBAL_DEFINITIONS) {
-    test(`a valid but semantically wrong global HNSW index is rebuilt (${wrong.label})`, async () => {
+    test(`a legacy global HNSW index is retired rather than rebuilt (${wrong.label})`, async () => {
       await withTempDatabase(async (url) => {
         await initPostgresStorage({ backend: "postgres", databaseUrl: url });
         await postgresQuery("DROP INDEX IF EXISTS idx_pg_semantic_search_embedding_hnsw");
@@ -473,57 +474,52 @@ if (POSTGRES_URL) {
         const logs: string[] = [];
         await runPostgresSemanticHnswMaintenance({ log: (line) => logs.push(line) });
 
-        const repaired = await postgresQuery<{ definition: string }>(
-          `SELECT pg_get_indexdef(idx.oid) AS definition
-             FROM pg_class idx
-             JOIN pg_namespace ns ON ns.oid = idx.relnamespace
-            WHERE ns.nspname = current_schema()
-              AND idx.relname = 'idx_pg_semantic_search_embedding_hnsw'`
-        );
-        assert.equal(repaired.rowCount, 1, "exactly one global HNSW index remains after repair");
-        const definition = repaired.rows[0]?.definition ?? "";
-        assert.ok(definition.includes("vector(384)"), `repaired index is 384-dimensional: ${definition}`);
-        assert.ok(definition.includes("vector_cosine_ops"), `repaired index uses cosine ops: ${definition}`);
-        assert.ok(
-          definition.includes("WHERE (vector_dims(embedding) = 384)"),
-          `repaired index carries the canonical predicate: ${definition}`
-        );
-        assert.ok(
-          logs.some((line) => line.includes("dropping unusable HNSW index")),
-          `the repair says why it rebuilt: ${logs.join(" | ")}`
-        );
+        const retired = await postgresQuery("SELECT to_regclass('idx_pg_semantic_search_embedding_hnsw') AS name");
+        assert.equal(retired.rows[0]?.name, null, "no legacy global index remains once coverage is established");
+        assert.ok(logs.some((line) => line.includes("retired the global index")));
         const state = await postgresQuery<{ state: string }>(
           "SELECT state FROM semantic_hnsw_index_build WHERE build_key = 'semantic_hnsw'"
         );
-        assert.equal(state.rows[0]?.state, "ready", "the durable state reports ready only after a real rebuild");
+        assert.equal(state.rows[0]?.state, "ready", "the durable state reports a verified retirement");
       });
     });
   }
 
-  test("a correct global HNSW index carrying operator tuning options is not rebuilt", async () => {
+  test("a tuned global HNSW index stays if retention hints miss an eligible vector connection", async () => {
     await withTempDatabase(async (url) => {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
-      await postgresQuery("DROP INDEX IF EXISTS idx_pg_semantic_search_embedding_hnsw");
-      // `WITH (m = ...)` changes the generated `pg_get_indexdef` text but not
-      // what the index means. Repair must keep an operator's deliberate tuning
-      // instead of dropping and rebuilding it on every startup.
-      await postgresQuery(
-        `CREATE INDEX idx_pg_semantic_search_embedding_hnsw ON semantic_search_blob
-           USING hnsw ((embedding::vector(384)) vector_cosine_ops) WITH (m = 32)
-           WHERE (vector_dims(embedding) = 384)`
-      );
-      const before = await postgresQuery<{ oid: string }>(
-        `SELECT idx.oid::text AS oid FROM pg_class idx JOIN pg_namespace ns ON ns.oid = idx.relnamespace
-          WHERE ns.nspname = current_schema() AND idx.relname = 'idx_pg_semantic_search_embedding_hnsw'`
-      );
-      await runPostgresSemanticHnswMaintenance();
-      const after = await postgresQuery<{ oid: string; definition: string }>(
-        `SELECT idx.oid::text AS oid, pg_get_indexdef(idx.oid) AS definition
-           FROM pg_class idx JOIN pg_namespace ns ON ns.oid = idx.relnamespace
-          WHERE ns.nspname = current_schema() AND idx.relname = 'idx_pg_semantic_search_embedding_hnsw'`
-      );
-      assert.equal(after.rows[0]?.oid, before.rows[0]?.oid, "a tuned but correct index is preserved");
-      assert.ok(after.rows[0]?.definition.includes("m='32'"), "the operator's tuning survives maintenance");
+      const minimum = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+      process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = "1";
+      try {
+        const vector = JSON.stringify(Array.from({ length: 384 }, (_, n) => (n % 7) / 7));
+        await postgresQuery(
+          `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
+           VALUES ($1, $2, $3, $4, $5::vector)`,
+          ["vector-only", "cin_vector_only", '["messages","body"]', "row", vector]
+        );
+        // Deliberately no retained_size_stream estimate for this fixture.
+        await postgresQuery(
+          `CREATE INDEX idx_pg_semantic_search_embedding_hnsw ON semantic_search_blob
+             USING hnsw ((embedding::vector(384)) vector_cosine_ops) WITH (m = 32)
+             WHERE (vector_dims(embedding) = 384)`
+        );
+        const read = () => postgresQuery<{ oid: string; definition: string }>(
+          `SELECT idx.oid::text AS oid, pg_get_indexdef(idx.oid) AS definition
+             FROM pg_class idx JOIN pg_namespace ns ON ns.oid = idx.relnamespace
+            WHERE ns.nspname = current_schema() AND idx.relname = 'idx_pg_semantic_search_embedding_hnsw'`
+        );
+        const before = await read();
+        await runPostgresSemanticHnswMaintenance();
+        const after = await read();
+        assert.equal(after.rows[0]?.oid, before.rows[0]?.oid, "missing vector coverage preserves the original index");
+        assert.ok(after.rows[0]?.definition.includes("m='32'"));
+        const state = await postgresQuery("SELECT state, last_error FROM semantic_hnsw_index_build WHERE build_key = 'semantic_hnsw'");
+        assert.equal(state.rows[0]?.state, "failed");
+        assert.match(String(state.rows[0]?.last_error), /lacks a verified partial/);
+      } finally {
+        if (minimum === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+        else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = minimum;
+      }
     });
   });
 
@@ -564,6 +560,10 @@ if (POSTGRES_URL) {
       await initPostgresStorage({ backend: "postgres", databaseUrl: url });
       const admin = new pg.Pool({ connectionString: url });
       const holder = await admin.connect();
+      await postgresQuery(
+        `INSERT INTO retained_size_stream (connector_instance_id, connector_id, stream, record_count, dirty)
+         VALUES ('cin_timeout_fixture', 'timeout-fixture', 'messages', 1000000, 0)`
+      );
       const previousTimeout = process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS;
       // Exception: this PostgreSQL case verifies that the server cancels a genuinely blocked statement at its deadline.
       process.env.PDPP_PG_SEMANTIC_HNSW_BUILD_TIMEOUT_MS = "100";
@@ -785,11 +785,10 @@ if (POSTGRES_URL) {
         // This tiny fixture proves index eligibility, not the planner's cost decision on a production table.
         await client.query("SET LOCAL enable_seqscan = off");
         await client.query("SET LOCAL enable_sort = off");
+        await client.query("SET LOCAL plan_cache_mode = force_custom_plan");
         const explain = await client.query(
-          `EXPLAIN (COSTS OFF) SELECT record_key FROM semantic_search_blob
-           WHERE connector_instance_id = $1 AND vector_dims(embedding) = 384
-           ORDER BY embedding::vector(384) <=> $2::vector(384) LIMIT $3`,
-          [instance, vector, 4]
+          `EXPLAIN (COSTS OFF) ${POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL}`,
+          [instance, ['["messages","body"]'], vector, 8, 4]
         );
         assert.ok(explain.rows.some((row) => String(row["QUERY PLAN"]).includes(index)));
       });
@@ -801,6 +800,8 @@ if (POSTGRES_URL) {
       const min = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
       const oldCap = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS;
       const ceiling = process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM;
+      const exactMax = process.env.PDPP_RS_SEARCH_POSTGRES_SEMANTIC_EXACT_MAX_ROWS;
+      process.env.PDPP_RS_SEARCH_POSTGRES_SEMANTIC_EXACT_MAX_ROWS = "1";
       process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = "2";
       process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS = "1"; // A former positive cap must no longer truncate inventory.
       process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM = "256MB";
@@ -825,6 +826,14 @@ if (POSTGRES_URL) {
             [instance, "same-service", "messages", count]
           );
         }
+        const scopeKey = '["messages","body"]';
+        const queryVector = JSON.parse(vector) as number[];
+        const hits = (instance: string) => postgresSemanticSearch({
+          connectorId: "same-service", connectorInstanceId: instance, stream: "messages",
+          scopeKeys: [scopeKey], queryVector, limit: 10,
+        });
+        await postgresQuery(`CREATE INDEX idx_pg_semantic_search_embedding_hnsw ON semantic_search_blob
+          USING hnsw ((embedding::vector(384)) vector_cosine_ops) WHERE (vector_dims(embedding) = 384)`);
         const names = await postgresQuery<{ idx: string }>(
           "SELECT 'idx_pg_semantic_hnsw_hot_' || left(md5(instance), 16) AS idx FROM unnest($1::text[]) AS items(instance)",
           [[a, b, legacy]]
@@ -848,6 +857,9 @@ if (POSTGRES_URL) {
         assert.ok(logs.some((line) => line.includes("maintenance_work_mem=262144kB")));
         const stillUnrelated = await postgresQuery("SELECT to_regclass($1)::oid AS oid", [nameB]);
         assert.notEqual(stillUnrelated.rows[0]?.oid, null, "an unrelated index was not dropped");
+        const beforeDrop = await Promise.all([hits(a), hits(small)]);
+        const kept = await postgresQuery("SELECT to_regclass('idx_pg_semantic_search_embedding_hnsw') AS name");
+        assert.ok(kept.rows[0]?.name, "the global index remains while one candidate failed");
         await postgresQuery(`DROP INDEX ${nameB}`);
         await runPostgresSemanticHnswMaintenance();
         assert.equal(await isPostgresSemanticInstanceHnswUsable(a), true);
@@ -855,6 +867,9 @@ if (POSTGRES_URL) {
         assert.equal(await isPostgresSemanticInstanceHnswUsable(small), false);
         assert.equal((await postgresQuery("SELECT to_regclass($1)::oid AS oid", [newLegacyName])).rows[0]?.oid, null);
         assert.equal((await postgresQuery("SELECT to_regclass($1)::oid AS oid", [legacyName])).rows[0]?.oid, legacyOID.rows[0]?.oid);
+        const retired = await postgresQuery("SELECT to_regclass('idx_pg_semantic_search_embedding_hnsw') AS name");
+        assert.equal(retired.rows[0]?.name, null, "both eligible partials verify before global retirement");
+        assert.deepEqual(await Promise.all([hits(a), hits(small)]), beforeDrop, "large partial and small exact reads are unchanged");
       } finally {
         if (min === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
         else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = min;
@@ -862,6 +877,8 @@ if (POSTGRES_URL) {
         else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS = oldCap;
         if (ceiling === undefined) delete process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM;
         else process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM = ceiling;
+        if (exactMax === undefined) delete process.env.PDPP_RS_SEARCH_POSTGRES_SEMANTIC_EXACT_MAX_ROWS;
+        else process.env.PDPP_RS_SEARCH_POSTGRES_SEMANTIC_EXACT_MAX_ROWS = exactMax;
       }
     });
   });

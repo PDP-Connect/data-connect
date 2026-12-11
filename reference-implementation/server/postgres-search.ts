@@ -14,7 +14,6 @@
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
-  isPostgresSemanticGlobalHnswUsable,
   isPostgresSemanticInstanceHnswUsable,
   isPostgresSemanticIterativeScanSupported,
   isPostgresSemanticVectorEmbedding,
@@ -24,6 +23,28 @@ import {
 } from "./postgres-storage.ts";
 import { sumCountRows } from "./search-index-counts.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
+
+export const POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL = `WITH ann AS MATERIALIZED (
+           SELECT connector_id, connector_instance_id, scope_key, record_key,
+                  (embedding::vector(384) <=> $3::vector(384))::float8 AS distance
+             FROM semantic_search_blob
+            WHERE connector_instance_id = $1
+              AND vector_dims(embedding) = 384
+            ORDER BY embedding::vector(384) <=> $3::vector(384)
+            LIMIT $4
+         ), scoped AS (
+           SELECT connector_id, connector_instance_id, scope_key, record_key, distance
+             FROM ann
+            WHERE scope_key = ANY($2::text[])
+            ORDER BY distance ASC, connector_id ASC, scope_key ASC, record_key ASC
+            LIMIT $5
+         )
+         SELECT FALSE AS is_probe, connector_id, connector_instance_id, scope_key, record_key, distance,
+                NULL::bigint AS candidates_scanned
+           FROM scoped
+          UNION ALL
+         SELECT TRUE AS is_probe, NULL, NULL, NULL, NULL, NULL,
+                (SELECT COUNT(*) FROM ann)::bigint`;
 
 type SearchEnvironment = NodeJS.ProcessEnv;
 
@@ -1751,7 +1772,7 @@ async function postgresSemanticSearchVector({
     broadProductionSearch &&
     retainedEstimate !== null &&
     retainedEstimate > postgresSemanticExactMaxRows() &&
-    ((await isPostgresSemanticGlobalHnswUsable()) || (await isPostgresSemanticInstanceHnswUsable(connectorInstanceId)));
+    (await isPostgresSemanticInstanceHnswUsable(connectorInstanceId));
   const candidateLimit = useCandidateWindow ? postgresSemanticCandidateLimit(boundedLimit) : boundedLimit;
   // The HNSW default ef_search (40) would silently cap a larger overscan;
   // clamp to pgvector's [1, 1000] GUC range. Integer-validated above via
@@ -1784,28 +1805,10 @@ async function postgresSemanticSearchVector({
       // filtering leaves NO rows at all, and a per-row column would then have
       // nowhere to live and would read as "nothing was truncated" — exactly
       // backwards. The probe row is tagged and stripped below.
+      // Bind the concrete instance while PostgreSQL is proving the partial predicate.
+      await client.query("SET LOCAL plan_cache_mode = force_custom_plan");
       const windowed = await client.query(
-        `WITH ann AS MATERIALIZED (
-           SELECT connector_id, connector_instance_id, scope_key, record_key,
-                  (embedding::vector(${dims}) <=> $3::vector(${dims}))::float8 AS distance
-             FROM semantic_search_blob
-            WHERE connector_instance_id = $1
-              AND vector_dims(embedding) = ${dims}
-            ORDER BY embedding::vector(${dims}) <=> $3::vector(${dims})
-            LIMIT $4
-         ), scoped AS (
-           SELECT connector_id, connector_instance_id, scope_key, record_key, distance
-             FROM ann
-            WHERE scope_key = ANY($2::text[])
-            ORDER BY distance ASC, connector_id ASC, scope_key ASC, record_key ASC
-            LIMIT $5
-         )
-         SELECT FALSE AS is_probe, connector_id, connector_instance_id, scope_key, record_key, distance,
-                NULL::bigint AS candidates_scanned
-           FROM scoped
-          UNION ALL
-         SELECT TRUE AS is_probe, NULL, NULL, NULL, NULL, NULL,
-                (SELECT COUNT(*) FROM ann)::bigint`,
+        POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL,
         [connectorInstanceId, scopeKeys, params[2], candidateLimit, boundedLimit]
       );
       const probeRow = windowed.rows.find((row) => row.is_probe === true);
