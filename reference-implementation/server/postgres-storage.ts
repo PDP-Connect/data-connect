@@ -6222,6 +6222,26 @@ async function buildRunHistoryIndexes(handle: RunHistoryIndexBuildHandle, log: S
       log("[PDPP] read index maintenance: schema bootstrap in progress; will retry on next start");
       return;
     }
+    if (!handle.requested) {
+      try {
+        // Retiring a redundant index is optional maintenance, never a boot gate.
+        await client.query("SET lock_timeout = '2s'");
+        await client.query("SET statement_timeout = '15s'");
+        const primary = await readPostgresIndexDefinition(client, "semantic_search_blob_pkey");
+        if (primary?.valid && primary.ready &&
+          normalizePostgresIndexDefinition(primary.definition).includes(
+            normalizePostgresIndexDefinition("semantic_search_blob USING btree (connector_instance_id, scope_key, record_key)")
+          )) {
+          await client.query("DROP INDEX CONCURRENTLY IF EXISTS idx_pg_semantic_search_scope");
+        }
+      } catch (error) {
+        if (handle.requested) throw error;
+        log(`[PDPP] Redundant semantic scope index cleanup will retry on next start: ${postgresMaintenanceErrorMessage(error)}`);
+      } finally {
+        await client.query("RESET lock_timeout");
+        await client.query("SET statement_timeout = 0");
+      }
+    }
     for (const index of READ_PATH_INDEXES) {
       if (handle.requested) {
         break;
@@ -7679,12 +7699,7 @@ async function ensurePostgresRecordsBlobSearchInstanceIndexes(client: PoolClient
       expectedFragments: ["blob_bindings USING btree (connector_instance_id, stream, record_key)"],
       name: "idx_pg_blob_bindings_record",
     });
-    await ensurePostgresIndexDefinition(client, {
-      createSql:
-        "CREATE INDEX IF NOT EXISTS idx_pg_semantic_search_scope ON semantic_search_blob(connector_instance_id, scope_key)",
-      expectedFragments: ["semantic_search_blob USING btree (connector_instance_id, scope_key)"],
-      name: "idx_pg_semantic_search_scope",
-    });
+    // Keep the separate binary index: repair uses a binary JSON-prefix range.
     await ensurePostgresIndexDefinition(client, {
       createSql:
         'CREATE INDEX IF NOT EXISTS idx_pg_semantic_search_scope_c ON semantic_search_blob(connector_instance_id, (scope_key COLLATE "C"), (record_key COLLATE "C"))',
@@ -7731,7 +7746,7 @@ interface PostgresIndexDefinition {
 }
 
 async function readPostgresIndexDefinition(
-  client: PoolClient,
+  client: Pick<PoolClient, "query">,
   indexName: string
 ): Promise<PostgresIndexDefinition | null> {
   const existing = await client.query<PostgresIndexDefinition>(

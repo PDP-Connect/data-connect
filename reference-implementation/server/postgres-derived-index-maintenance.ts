@@ -18,7 +18,6 @@ const HEAVY_TABLES = [
 const REINDEXABLE_DERIVED_INDEXES = [
   { indexName: "idx_pg_lexical_search_document", tableName: "lexical_search_index" },
   { indexName: "idx_pg_lexical_search_scope_document", tableName: "lexical_search_index" },
-  { indexName: "idx_pg_semantic_search_scope", tableName: "semantic_search_blob" },
   { indexName: "idx_pg_semantic_search_embedding_hnsw", tableName: "semantic_search_blob" },
 ] as const;
 const DEFAULT_MINIMUM_TABLE_BYTES = 32 * 1024 * 1024;
