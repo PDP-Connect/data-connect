@@ -1,21 +1,15 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import test, { before, mock } from "node:test";
+import test from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { loadHomeSourcePages } from "../../lib/home-source-pages.ts";
 import { buttonClass } from "../button.tsx";
 import { buildDemoInputs } from "./standing-demo-data.ts";
+import { StandingOverview } from "./standing-overview.tsx";
 import { buildHomeViewModel } from "./standing-view-model.ts";
-
-// The Home view reaches server actions (sync now, codes); the stub lets this file load them outside Next.
-mock.module("server-only", { exports: {} });
-let StandingOverview: typeof import("./standing-overview.tsx").StandingOverview;
-before(async () => {
-  ({ StandingOverview } = await import("./standing-overview.tsx"));
-});
 
 const PRACTICE_APP_0_RE = /Practice app 0/;
 const PRACTICE_APP_2_RE = /Practice app 2/;
