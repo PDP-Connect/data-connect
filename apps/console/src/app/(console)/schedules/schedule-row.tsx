@@ -21,6 +21,7 @@ import { pausedScheduleReason, scheduleChoices, scheduleSentence } from "./sched
 import { formatIntervalWords } from "./schedule-cadence-words.ts";
 import { deleteScheduleAction, pauseScheduleAction, resumeScheduleAction, upsertScheduleAction } from "./actions.ts";
 import { visibleTimeout } from "./visible-timeout.ts";
+import { SourceCadenceControl } from "../components/source-cadence-control.tsx";
 import { Button } from "../components/button.tsx";
 
 interface ScheduleRowProps {
@@ -169,13 +170,13 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
   }, [confirmedOff, serverSchedule]);
 
 
-  const handleSave = useCallback((choice?: string) => {
+  const handleSave = useCallback((choice?: string, preservePause = false) => {
     startTransition(async () => {
       const res = await upsertScheduleAction(summary.connector_id, {
         // connection_id is non-optional in the current contract; connector_instance_id
         // is a real legacy-server fallback (see recordsHrefForSummary above).
         connectionId: summary.connection_id ?? summary.connector_instance_id ?? null,
-        enabled: true,
+        enabled: !preservePause,
         every: choice ?? every,
         jitter: jitter || undefined,
       });
@@ -284,29 +285,35 @@ export function ScheduleRow({ connectorIcon, summary, runsHref, deviceName, pres
     nextSync = "Next sync paused";
   }
 
-  // GRAMMAR.md 3: one row per source: its name (a link to it), one line saying its schedule with
-  // "Change" in it, and Pause or Resume as the one trailing button. What Change opens sits under it.
   if (presentation === "plain") return (
     <li className="rr-g-rowitem">
       <Row
-        action={!localDevice && schedule ? <Button tone="outlined" aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} disabled={isPending || practice} onClick={enabled ? handlePause : handleResume}>{enabled ? "Pause" : "Resume"}</Button> : undefined}
+        action={!localDevice ? (
+          <div className="rr-g-buttons">
+            <SourceCadenceControl
+              choices={scheduleChoices(summary).flatMap(({ seconds }) => seconds === null ? [] : [{
+                seconds,
+                label: formatIntervalWords(seconds).replace(/^Every/u, "About every"),
+              }])}
+              disabled={isPending || practice}
+              name={displayName}
+              seconds={intervalSeconds}
+              onSelect={(seconds) => {
+                if (seconds === null) handleDelete();
+                else handleSave(`${seconds}s`, schedule !== null && !enabled);
+              }}
+            />
+            {schedule ? <Button tone="outlined" aria-label={`${enabled ? "Pause" : "Resume"} syncing ${displayName}`} disabled={isPending || practice} onClick={enabled ? handlePause : handleResume}>{enabled ? "Pause" : "Resume"}</Button> : null}
+          </div>
+        ) : undefined}
         label="schedule"
         mark={connectorIcon !== undefined ? <ConnectorMark connectorId={summary.connector_id} icon={connectorIcon} name={displayName} /> : undefined}
         name={<Link href={recordsHref}>{displayName}</Link>}
-        second={<>
-          {confirmedOff ? AUTOMATIC_SYNC_OFF : [scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")}
-          {!localDevice ? <>{" · "}<button aria-expanded={editState === "editing"} aria-label={`Change how often ${displayName} syncs`} className="rr-g-inline" disabled={isPending} onClick={() => setEditState(editState === "editing" ? "idle" : "editing")} type="button">Change</button></> : null}
-        </>}
+        second={confirmedOff ? AUTOMATIC_SYNC_OFF : schedule && !enabled && intervalSeconds !== null ?
+          `Paused · was ${formatIntervalWords(intervalSeconds).replace(/^Every/u, "about every")}` :
+          [scheduleSentence(summary, observedAt, deviceName), pausedScheduleReason(summary, deviceName)].filter(Boolean).join(". ")}
       >
-        {editState === "editing" ? <div className="rr-g-buttons" aria-label="How often to sync" role="group">
-          {scheduleChoices(summary).map((choice) => <Button tone="outlined" key={choice.seconds ?? "manual"} disabled={isPending || practice} aria-pressed={choice.seconds === (schedule?.interval_seconds ?? null)} onClick={() => choice.seconds === null ? setConfirmingDelete(true) : handleSave(`${choice.seconds}s`)}>{choice.label}{choice.seconds === null && !schedule ? " (now)" : ""}</Button>)}
-          <Button tone="outlined" onClick={() => setEditState("idle")}>Cancel</Button>
-        </div> : null}
-        {confirmingDelete ? <div role="alertdialog" aria-label="Stop automatic syncs" className="rr-g-stack">
-          <p>Automatic syncs will stop; your records will stay.</p>
-          <div className="rr-g-buttons"><Button tone="danger" disabled={isPending || practice} onClick={handleDelete}>Stop automatic syncs</Button><Button tone="outlined" onClick={() => setConfirmingDelete(false)}>Cancel</Button></div>
-        </div> : null}
-        {toast ? <div className="rr-g-stack" role="status"><p>This change could not be saved. Try again.</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
+        {toast ? <div className="rr-g-stack" role="status"><p>{toast.kind === "warning" ? "The schedule changed with a warning." : "This change could not be saved. Try again."}</p><div><Button tone="outlined" onClick={() => navigator.clipboard.writeText(toast.message)}>Copy details for support</Button></div></div> : null}
       </Row>
     </li>
   );
