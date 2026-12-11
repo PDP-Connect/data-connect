@@ -3,26 +3,15 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 
+import { containsTarget, samePublicReply } from "./helpers/people/server-isolation.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
 
 let world: PeopleWorld;
 before(async () => { world = await startPeopleWorld(); });
 after(async () => { await world?.close(); });
 
-// A marker only counts when it stands alone: person B's subject "owner_b" is a prefix of the public
-// capability names "owner_bearer_accepted"/"mcp_owner_bearer_rejected" in the AS metadata, which is
-// not a leak. A leaked marker in JSON or text is delimited by non-identifier bytes.
-function containsMarker(body: Buffer, marker: string): boolean {
-  const needle = Buffer.from(marker);
-  const identifierByte = (byte: number | undefined) =>
-    byte !== undefined &&
-    ((byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte === 95 || byte === 45);
-  for (let at = body.indexOf(needle); at !== -1; at = body.indexOf(needle, at + 1)) {
-    if (!identifierByte(body[at - 1]) && !identifierByte(body[at + needle.length])) return true;
-  }
-  return false;
-}
-
+// Person B's subject "owner_b" is a prefix of the public capability names "owner_bearer_accepted" and
+// "mcp_owner_bearer_rejected" in the AS metadata, which is not a leak, so markers match as whole tokens.
 async function assertSamePublicBytes(path: string, contentType: string) {
   const people = [world.people.A, world.people.B];
   const replies = await Promise.all([...people.map(person => person.sessionCookie), null].map(async cookie => {
@@ -36,13 +25,12 @@ async function assertSamePublicBytes(path: string, contentType: string) {
     assert.ok(body.length > 0);
     for (const person of people) {
       for (const marker of [person.subject, person.connectionId, person.recordKey, person.blobId]) {
-        assert.ok(marker && !containsMarker(body, marker), "public bytes contain a private fixture marker");
+        assert.ok(marker && !containsTarget(body.toString("latin1"), marker), "public bytes contain a private fixture marker");
       }
     }
     return body;
   }));
-  assert.deepEqual(replies[0], replies[2], "person A sees the anonymous bytes");
-  assert.deepEqual(replies[1], replies[2], "person B sees the anonymous bytes");
+  assert.ok(samePublicReply(replies), "person A, person B and a caller with no session see the same bytes");
 }
 
 test("AS GET /", async () => {

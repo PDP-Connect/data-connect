@@ -22,9 +22,7 @@
  */
 
 import { RecordroomShell } from "@pdpp/brand-react";
-import { NAV_DESTINATIONS } from "@pdpp/brand-react/navigation";
-import { useRouter } from "next/navigation";
-import { useEffect, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useAskNavItems } from "./ask-nav.tsx";
 import { useCommandPalette } from "./command-palette.tsx";
 import { LiveStatusStrip } from "./live-provider.tsx";
@@ -42,33 +40,6 @@ interface RecordroomShellWithPaletteProps {
 export function RecordroomShellWithPalette({ build, children, gateOwnerAccount = true, showLiveStatus = true }: RecordroomShellWithPaletteProps) {
   const { toggle } = useCommandPalette();
   const extraNavItems = useAskNavItems();
-  const router = useRouter();
-  // The brand shell draws its menu destinations as plain anchors (it cannot
-  // import the framework Link: the dependency is one-way, above), so a menu
-  // press would load a whole new document and drop everything the loaded
-  // app holds. The console owns routing, so route those presses here as
-  // client-side route changes, exactly as a Link to the same address would.
-  // Only the shell's own destinations are claimed: every other anchor (a
-  // sign-in link, a reload, an external address) keeps its own behaviour,
-  // as do modified presses that ask for a new tab or window.
-  useEffect(() => {
-    const destinations = new Set([
-      ...NAV_DESTINATIONS.map((item) => item.href),
-      ...(extraNavItems ?? []).map((item) => item.href),
-    ]);
-    function onClick(event: MouseEvent) {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-      if (!(event.target instanceof Element)) return;
-      const anchor = event.target.closest("a[href]");
-      if (!(anchor instanceof HTMLAnchorElement) || anchor.target || anchor.hasAttribute("download")) return;
-      const url = new URL(anchor.href);
-      if (url.origin !== window.location.origin || !destinations.has(url.pathname)) return;
-      event.preventDefault();
-      router.push(`${url.pathname}${url.search}${url.hash}`);
-    }
-    document.addEventListener("click", onClick);
-    return () => document.removeEventListener("click", onClick);
-  }, [extraNavItems, router]);
   return <OwnerAccountProvider>
     <RecordroomShell
       {...(extraNavItems ? { extraNavItems } : {})}
