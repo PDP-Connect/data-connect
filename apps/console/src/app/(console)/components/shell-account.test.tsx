@@ -128,6 +128,14 @@ test("the account menu shows the signed-in person's name", async () => {
   assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Maya", "Maya"]);
 });
 
+test("the account menu shows the signed-in person's picture when one is stored", async () => {
+  mount(async () => Response.json({ ...mayaAnswer, personId: "maya", hasPicture: true }));
+  await flush();
+  const imgs = [...(host?.querySelectorAll("summary img") ?? [])];
+  assert.equal(imgs.length, 2);
+  assert.ok(imgs.every((img) => img.getAttribute("alt") === "Maya" && img.getAttribute("src") === "/owner/people/maya/picture"));
+});
+
 test("the account menu reads Account for a signed-in person who has not chosen a name", async () => {
   mount(async () => Response.json({ ...mayaAnswer, name: null }));
   await flush();

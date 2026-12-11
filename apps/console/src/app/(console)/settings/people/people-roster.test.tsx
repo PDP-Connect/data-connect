@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { JSDOM } from "jsdom";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NO_WAY_IN } from "pdpp-reference-implementation/sign-in-service-words";
 import { type PeopleRosterModel, peopleRoster } from "./people-model.ts";
@@ -404,4 +406,48 @@ test("the list shows space in units a person reads, through the one rule People 
     "Space used: 1.3 GB",
     "",
   ]);
+});
+
+test("a roster row shows the person's picture when one is stored, and initials when none is", async () => {
+  const document = await renderRoster({
+    now: 1,
+    people: [
+      { ...base, id: "maya", name: "Maya Rivera", signInName: "maya", signInMethod: "Pocket ID", storageBytes: 0, hasPicture: true },
+      { ...base, id: "jo", name: "Jo Rivera", signInName: "jo", signInMethod: "Password", storageBytes: 0, hasPicture: false },
+    ],
+    invites: [],
+  });
+  const img = document.querySelector("img");
+  assert.equal(img?.getAttribute("alt"), "Maya Rivera");
+  assert.equal(img?.getAttribute("src"), "/owner/people/maya/picture");
+  const joRow = [...document.querySelectorAll("li")].find((li) => li.textContent?.includes("Jo Rivera"));
+  assert.equal(joRow?.querySelector("img"), null);
+  assert.ok(joRow?.textContent?.includes("JR"), "initials show when no picture is stored");
+});
+
+test("a picture that fails to load falls back to the initials", async () => {
+  const { PersonAvatar } = await import("./people-roster.tsx");
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/" });
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.append(host);
+  const previous = new Map<string, PropertyDescriptor | undefined>();
+  for (const [name, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, HTMLElement: dom.window.HTMLElement, Node: dom.window.Node, Event: dom.window.Event, IS_REACT_ACT_ENVIRONMENT: true })) {
+    previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, value, writable: true });
+  }
+  try {
+    const root = createRoot(host);
+    act(() => root.render(<PersonAvatar person={{ id: "maya", name: "Maya Rivera", hasPicture: true }} />));
+    const img = host.querySelector("img");
+    assert.equal(img?.getAttribute("alt"), "Maya Rivera");
+    act(() => img?.dispatchEvent(new dom.window.Event("error", { bubbles: true })));
+    assert.equal(host.querySelector("img"), null);
+    assert.equal(host.textContent, "MR");
+    act(() => root.unmount());
+  } finally {
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
 });
