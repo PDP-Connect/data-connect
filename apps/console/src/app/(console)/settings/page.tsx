@@ -73,7 +73,7 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <Row href="/settings/data-source-updates" name="Updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : "All up to date"} />
             <Row external href="https://github.com/PDP-Connect/data-connect/releases" name={`DataConnect ${identity.version}`} second="See the latest version" />
             <Row href="/settings/for-developers#early-features" name="Early features" />
-            <Row href="/settings/troubleshooting" name="Troubleshooting" second="See whether DataConnect itself is working." />
+            <Row href="/settings/troubleshooting" name="Troubleshooting" second="Check server health and find what went wrong." />
             {ownerSessions.enabled ? (practice ? <DesktopPairingSetting practice /> : <DesktopPairingSetting />) : null}
           </RowGroup>
         ) : null}

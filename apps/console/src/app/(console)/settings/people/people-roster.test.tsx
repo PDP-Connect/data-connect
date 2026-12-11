@@ -404,7 +404,7 @@ test("the list shows space in units a person reads, through the one rule People 
     "Space used: Less than 1 MB",
     "Space used: 1 MB",
     "Space used: 1.3 GB",
-    "",
+    "Space used: Not measured yet",
   ]);
 });
 
