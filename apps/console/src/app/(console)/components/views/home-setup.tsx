@@ -18,7 +18,7 @@ export function HomeSetup({ data, offeredSourcesSlot, invited = false }: { data:
       title={productPageNames.setup}
       intro="Connect your data, connect your assistant, then ask it something only your data can answer."
     >
-      <NeedsBlock data={data} />
+      <NeedsBlock data={data} allowPrimary={false} />
       <Steps
         steps={[
           {

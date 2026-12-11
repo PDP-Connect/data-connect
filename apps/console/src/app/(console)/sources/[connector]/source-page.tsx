@@ -1441,7 +1441,7 @@ function renderConnectorHeaderAction({
     return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><PendingButton type="submit" tone={statusAction.filled ? "filled" : "outlined"} pendingLabel="Working…">{statusAction.label}</PendingButton></form>;
   }
   if (statusAction?.kind === "install") {
-    return <ConnectorInstallPrompt actionLabel={statusAction.label} connectorKey={installKey} displayName={displayName} routeId={connectionId ?? connectorId} variant="inline" />;
+    return <ConnectorInstallPrompt actionLabel={statusAction.label} actionTone={statusAction.filled ? "filled" : "outlined"} connectorKey={installKey} displayName={displayName} routeId={connectionId ?? connectorId} variant="inline" />;
   }
   if (statusAction?.kind === "view_device") {
     const device = sourceInstances[0];

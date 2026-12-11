@@ -22,3 +22,13 @@ test("cancelling a request asks for confirmation before submitting the cancellat
 test("a manual request with no fields has a Done action", () => {
   assert.match(source, MANUAL_DONE_RE);
 });
+
+test("embedded code submits take the Needs you row's emphasis; standalone submits retain the primary action", () => {
+  assert.match(source, /const submitTone = inNeedsRow \? needActionTone : "filled"/);
+  assert.match(source, /const needActionTone = useNeedActionTone\(\)/);
+  assert.match(source, /<Button tone=\{submitTone\}[^>]*type="submit"/);
+  const loader = readFileSync(new URL("./pending-run-code.tsx", import.meta.url), "utf8");
+  assert.match(loader, /<RunInteractionForm[\s\S]*inNeedsRow=\{inNeedsRow\}/);
+  const home = readFileSync(new URL("../../components/views/standing-overview.tsx", import.meta.url), "utf8");
+  assert.match(home, /<CodeStep \{\.\.\.props\} inNeedsRow/);
+});

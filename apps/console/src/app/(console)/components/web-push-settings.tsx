@@ -942,6 +942,9 @@ export function WebPushSettings({
       {!busy && permission === "granted" ? <a href="/notifications">Finish setting up notifications</a> : null}
     </div>;
   }
+  // These two Settings presentations never coexist; enable is the same action.
+  const enableNotifications = <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable} type="button">Turn on notifications</Button>;
+
 
   if (plain || practice) {
     const on = practice ? ["on", "devices"].includes(practice) : enabled;
@@ -975,7 +978,7 @@ export function WebPushSettings({
         <div className="flex flex-wrap gap-2">{onAtEarlierAddress ? enableAtCurrentAddress : null}<Button tone="outlined" disabled={busy || Boolean(practice)} onClick={sendTest}>Send a test</Button><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)}>Turn off</Button></div>
       </> : <>
         <p>Only when {needsYouOf("a data source")} to sign in or approve something. The message never contains your data.</p>
-        <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
+        {enableNotifications}
       </>}
       {cleanupNotice}
       {otherDevices.length ? <div className="grid gap-2">
@@ -995,7 +998,7 @@ export function WebPushSettings({
           </li>;
         })}</ul>
       </div> : null}
-      {confirmingEndpoint ? <div role="alertdialog" aria-label={confirmingEarlier ? `Remove ${confirmingName}` : `Turn off notifications for ${confirmingName}`} className="grid gap-2"><p>Turn off notifications for {confirmingName}? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>{confirmingEarlier ? "Remove" : "Turn off"}</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
+      {confirmingEndpoint ? <div role="alertdialog" aria-label={confirmingEarlier ? `Remove ${confirmingName}` : `Turn off notifications for ${confirmingName}`} className="grid gap-2"><p>Turn off notifications for {confirmingName}? It will stop receiving them.</p><div className="flex gap-2"><Button tone="danger" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>{confirmingEarlier ? "Remove" : "Turn off"}</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
       {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
     </section>;
@@ -1012,11 +1015,7 @@ export function WebPushSettings({
         </BoundedLoading>
       ) : null}
 
-      {!unavailable && !checking && !enabled ? (
-        <Button className="w-fit" disabled={busy} onClick={enable} tone="filled" type="button">
-          Turn on notifications
-        </Button>
-      ) : null}
+      {!unavailable && !checking && !enabled ? enableNotifications : null}
 
       {receivingDevices.length > 0 ? (
         <ul aria-label="Devices receiving notifications" className="divide-y divide-border/70 border-y border-border/70">

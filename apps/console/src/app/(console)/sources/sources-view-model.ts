@@ -957,6 +957,11 @@ export function toSourcesView(
 
 export type SourceListSort = "name" | "last-synced";
 
+/** Only live list rows enter the status groups or compete with the page's Add action. */
+export function isActiveSourceListRow(instance: SourceInstanceView): boolean {
+  return !instance.setupFailed && !instance.setupUnfinished && !instance.archived && !instance.revoked;
+}
+
 /** Source-list order: needs before running, then manual, scheduled and device-fed. */
 export function groupSourcesForList(instances: readonly SourceInstanceView[], sort: SourceListSort) {
   const groups = { needs: [] as SourceInstanceView[], running: [] as SourceInstanceView[], manual: [] as SourceInstanceView[], scheduled: [] as SourceInstanceView[], device: [] as SourceInstanceView[] };

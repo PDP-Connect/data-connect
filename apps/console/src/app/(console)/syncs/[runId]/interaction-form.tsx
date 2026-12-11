@@ -10,6 +10,7 @@ import { type RunInteractionActionState, submitRunInteractionAction } from "./ac
 import { Field } from "../../components/field.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { Button } from "../../components/button.tsx";
+import { useNeedActionTone } from "../../components/needs-you.tsx";
 
 interface InteractionField {
   autocomplete?: string | null;
@@ -31,12 +32,15 @@ interface Props {
   serviceName?: string;
   returnHref?: string;
   heading?: boolean;
+  inNeedsRow?: boolean;
 }
 
 const INITIAL: RunInteractionActionState = { error: null, status: null };
 
-export function RunInteractionForm({ runId, interactionId, kind, message, fields, submitLabel, previewError, preview, serviceName, returnHref, heading = true }: Props) {
+export function RunInteractionForm({ runId, interactionId, kind, message, fields, submitLabel, previewError, preview, serviceName, returnHref, heading = true, inNeedsRow = false }: Props) {
   const router = useRouter();
+  const needActionTone = useNeedActionTone();
+  const submitTone = inNeedsRow ? needActionTone : "filled";
   const [isPending, startTransition] = useTransition();
   const [state, setState] = useState<RunInteractionActionState>({ ...INITIAL, error: previewError ?? null });
   const [confirmingCancel, setConfirmingCancel] = useState(false);
@@ -136,7 +140,7 @@ export function RunInteractionForm({ runId, interactionId, kind, message, fields
         </fieldset>
       ) : (
         <div className="rr-g-form__submit">
-          <Button tone="filled" disabled={isPending} type="submit">
+          <Button tone={submitTone} disabled={isPending} type="submit">
             {isPending ? "Submitting…" : effectiveSubmitLabel}
           </Button>
           {kind !== "credentials" ? <Button tone="outlined" disabled={isPending} onClick={handleCancel} type="button">
