@@ -16,17 +16,19 @@ export interface DisplayMarkLayers {
   readonly template?: ConnectorIconLike | null;
   /** The bundled mark for the connector identity (`sanitized-assets.json`). */
   readonly bundled?: ConnectorIconLike | null;
+  fallback?: ConnectorIconLike | null;
 }
 
-const DISPLAY_MARK_ORDER = ["manifest", "template", "bundled"] as const;
+const DISPLAY_MARK_ORDER = ["manifest", "template", "fallback", "bundled"] as const;
 
 /**
  * The one precedence rule for a connector's display mark, first hit wins:
  *   1. `manifest`: a mark the manifest owns;
  *   2. `template`: the server-projected template mark, used when the console
  *      has no manifest mark of its own (the server copy is not normalized);
- *   3. `bundled`: the shipped mark for the connector identity;
- *   4. nothing, which renders the deterministic monogram.
+ *   3. `fallback`: the generated letter for a manifest without its own artwork;
+ *   4. `bundled`: the shipped mark for the connector identity;
+ *   5. nothing, which renders the deterministic monogram.
  * Every surface reaches a mark through this function, so no two surfaces can
  * order the same layers differently.
  */

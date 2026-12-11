@@ -615,7 +615,7 @@ test("the header name is measured again when a font arrives after first paint", 
     Object.defineProperty(win.document, "fonts", { configurable: true, value: { ready: new Promise<void>(resolve => { fontsArrived = resolve; }) } });
   });
   await flush();
-  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary')?.textContent;
+  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary [data-account-name]')?.textContent;
   assert.equal(shown(), "Maya", "in the fallback font the whole name (110 px) does not fit in 100 px");
   pixelsACharacter = 8; // the real font is narrower: the whole name is 88 px
   await act(async () => { fontsArrived(); });

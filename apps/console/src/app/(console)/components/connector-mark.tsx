@@ -70,7 +70,7 @@ export function ConnectorMark({
     return createElement("span", {
       "aria-hidden": true,
       className: ["pdpp-connector-icon", className].filter(Boolean).join(" "),
-      style: { backgroundColor: resolvedIcon?.backgroundColor ?? "#475569", color: "#fff" },
+      style: { backgroundColor: resolvedIcon?.backgroundColor ?? "var(--foreground)", color: "var(--background)" },
     }, createElement("span", { className: "pdpp-monogram", style: { backgroundColor: "transparent", color: "inherit" } },
       connectorMarkLetter(name).toLocaleUpperCase()));
   }
