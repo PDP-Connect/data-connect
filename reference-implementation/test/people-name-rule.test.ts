@@ -86,6 +86,10 @@ async function sql(text: string, params: unknown[] = []): Promise<void> {
 		.run(...params);
 }
 
+/** A GET and a POST as this cookie, named so the access manifest sees the asserted request. */
+const get = (cookie: string, path: string) => send(cookie, path);
+const post = (cookie: string, path: string, json: Record<string, unknown>) => send(cookie, path, json);
+
 async function send(cookie: string, path: string, json?: Record<string, unknown>) {
 	const response = await fetch(`${world.asUrl}${path}`, {
 		headers: {
@@ -322,15 +326,43 @@ test("going back to the service's name acts only on the signed-in person, whoeve
 		[b.personId],
 	);
 	// A asks, naming B in the body: A has no service name, and B is untouched.
-	const asA = await send(aCookie, "/owner/me/name/use-service", { personId: b.personId, subjectId: world.people.B.subject });
+	const asA = await post(aCookie, "/owner/me/name/use-service", { personId: b.personId, subjectId: world.people.B.subject });
 	assert.equal(asA.status, 409, JSON.stringify(asA.body));
 	assert.equal((await createPeopleStore().findBySubject(world.people.B.subject))?.name, "Bee Typed");
 	// B asks for themself: their name goes back to the service's.
-	const asB = await send(bCookie, "/owner/me/name/use-service", {});
+	const asB = await post(bCookie, "/owner/me/name/use-service", {});
 	assert.equal(asB.status, 204, JSON.stringify(asB.body));
 	const after = await createPeopleStore().findBySubject(world.people.B.subject);
 	assert.equal(after?.name, "Bee Service");
 	assert.equal(after?.nameSource, "provider");
+});
+
+test("a person reads only their own name and picture, and an admin reads anyone's picture", async () => {
+	const aCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.A, OWNER_PASSWORD);
+	const bCookie = await signInAs(world.asUrl, SIGN_IN_NAMES.B, B_PASSWORD);
+	const people = await createPeopleStore().list();
+	const a = people.find((person) => person.subjectId === world.people.A.subject);
+	const b = people.find((person) => person.subjectId === world.people.B.subject);
+	assert.ok(a && b);
+	// The name read takes no person id: B sees B's own name and service name, never A's.
+	const bName = await get(bCookie, "/owner/me/name");
+	assert.equal(bName.status, 200, JSON.stringify(bName.body));
+	assert.equal((bName.body as { name?: string }).name, b.name);
+	const png = Buffer.from("89504e470d0a1a0a", "hex").toString("base64");
+	await sql(
+		"INSERT INTO people_oidc_identities(issuer, oidc_subject, person_id, client_id, picture_url, picture_content_type, picture_base64) VALUES ('https://sign-in.example.test', 'sub-a', ?, 'client-1', 'https://pictures.example.test/a.png', 'image/png', ?) ON CONFLICT(issuer, oidc_subject) DO UPDATE SET picture_content_type = excluded.picture_content_type, picture_base64 = excluded.picture_base64",
+		[a.personId, png],
+	);
+	await sql(
+		"UPDATE people_oidc_identities SET picture_content_type = 'image/png', picture_base64 = ? WHERE oidc_subject = 'sub-b'",
+		[png],
+	);
+	// B, who is not an admin, cannot see A's picture: the answer is the same as for a person with none.
+	const bSeesA = await get(bCookie, `/owner/people/${a.personId}/picture`);
+	assert.equal(bSeesA.status, 404);
+	assert.equal((await get(bCookie, `/owner/people/${b.personId}/picture`)).status, 200, "B sees their own picture");
+	assert.equal((await get(aCookie, `/owner/people/${b.personId}/picture`)).status, 200, "the admin sees B's picture");
+	assert.equal((await get("", `/owner/people/${a.personId}/picture`)).status, 401, "no session sees nothing");
 });
 
 test("one recovery code sent twice at once works exactly once", async () => {

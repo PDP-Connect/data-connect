@@ -298,6 +298,7 @@
 			"AS POST /owner/people/invites/:inviteId/cancel"
 		],
 		"console action (console)/settings/people/people-actions.ts#changePerson": [
+			"AS GET /owner/people/:personId/picture",
 			"AS GET /owner/session",
 			"AS POST /owner/people/:personId/access",
 			"AS POST /owner/people/:personId/role",
@@ -345,7 +346,12 @@
 			"AS GET /owner/session",
 			"AS POST /owner/sign-in-help/notice/dismiss"
 		],
+		"console action (console)/settings/your-name-actions.ts#restoreServiceName": [
+			"AS GET /owner/session",
+			"AS POST /owner/me/name/use-service"
+		],
 		"console action (console)/settings/your-name-actions.ts#saveYourName": [
+			"AS GET /owner/me/name",
 			"AS GET /owner/session",
 			"AS POST /owner/me/name"
 		],
@@ -1524,6 +1530,7 @@
 		],
 		"console page /settings/password-and-sign-in": [
 			"AS GET /owner/login",
+			"AS GET /owner/me/name",
 			"AS GET /owner/password",
 			"AS GET /owner/provider",
 			"AS GET /owner/session",
@@ -1532,6 +1539,7 @@
 			"AS POST /owner/login",
 			"AS POST /owner/logout",
 			"AS POST /owner/me/name",
+			"AS POST /owner/me/name/use-service",
 			"AS POST /owner/password/change",
 			"AS POST /owner/provider/link",
 			"AS POST /owner/provider/password",
@@ -1544,6 +1552,7 @@
 		"console page /settings/people": [
 			"AS GET /owner/login",
 			"AS GET /owner/people",
+			"AS GET /owner/people/:personId/picture",
 			"AS GET /owner/people/first-invite",
 			"AS GET /owner/people/invites",
 			"AS GET /owner/session",
@@ -2602,7 +2611,8 @@
 		"console action (console)/apps/page.tsx#denyPracticeAction": [
 			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1"
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console action (console)/apps/pending-actions.ts#approveReviewedPendingApprovalAction": [
 			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
@@ -2840,9 +2850,13 @@
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/settings/sign-in-help/sign-in-help-actions.ts#post@1"
 		],
+		"console action (console)/settings/your-name-actions.ts#restoreServiceName": [
+			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
+			"app/(console)/settings/your-name-actions.ts#postOwnName@1"
+		],
 		"console action (console)/settings/your-name-actions.ts#saveYourName": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/settings/your-name-actions.ts#saveYourName@1"
+			"app/(console)/settings/your-name-actions.ts#postOwnName@1"
 		],
 		"console action (console)/sources/[connector]/[stream]/today-preference-action.ts#saveTodayKindVisibility": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -3133,7 +3147,8 @@
 		"console page /apps": [
 			"app/(console)/lib/operator-approvals.ts#fetchAs@1",
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1"
+			"app/(console)/lib/ref-client.ts#refFetch@1",
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
 		],
 		"console page /apps/:grantId": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
@@ -3410,7 +3425,7 @@
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1",
 			"app/(console)/settings/sign-in-help/sign-in-help-data.ts#read@1",
-			"app/(console)/settings/your-name-actions.ts#saveYourName@1",
+			"app/(console)/settings/your-name-actions.ts#postOwnName@1",
 			"app/(console)/settings/your-name-data.ts#loadYourName@1"
 		],
 		"console page /settings/people": [

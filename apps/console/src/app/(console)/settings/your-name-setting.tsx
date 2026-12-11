@@ -25,14 +25,14 @@ export function YourNameSetting({
   serviceName,
   serviceLabel,
   save,
-  useServiceName,
+  restoreServiceName,
 }: {
   name: string | null
   nameSource?: string | null
   serviceName?: string | null
   serviceLabel?: string | null
   save: (name: string) => Promise<SaveYourNameResult>
-  useServiceName?: () => Promise<SaveYourNameResult>
+  restoreServiceName?: () => Promise<SaveYourNameResult>
 }) {
   const [value, setValue] = useState(name ?? "")
   const [source, setSource] = useState(nameSource ?? null)
@@ -61,12 +61,12 @@ export function YourNameSetting({
     }
   }
 
-  async function useThatName() {
-    if (busy || !useServiceName || !serviceName) return
+  async function restoreThatName() {
+    if (busy || !restoreServiceName || !serviceName) return
     setBusy(true)
     setMessage(null)
     try {
-      const result = await useServiceName()
+      const result = await restoreServiceName()
       if (result.ok) {
         setValue(serviceName)
         setSource("provider")
@@ -99,7 +99,7 @@ export function YourNameSetting({
       {source === "typed" && serviceName && serviceLabel ? (
         <p>
           {serviceLabel} calls you {serviceName}.{" "}
-          <Button disabled={busy} onClick={() => void useThatName()} tone="outlined" type="button">
+          <Button disabled={busy} onClick={() => void restoreThatName()} tone="outlined" type="button">
             Use that name
           </Button>
         </p>

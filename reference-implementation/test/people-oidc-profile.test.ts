@@ -17,6 +17,7 @@ import { closeDb, getDb, initDb } from "../server/db.ts";
 import { MAX_PICTURE_BYTES, type OidcIdentity, profileFromClaims, startOidc } from "../server/people-oidc.ts";
 import { applyServiceProfile, readServicePicture, useOwnServiceName } from "../server/stores/people-oidc-store.ts";
 import { attachPeopleRoutes } from "../server/owner-people-routes.ts";
+import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 import { createPeopleStore, sqlAll } from "../server/stores/people-store.ts";
 import { closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -277,6 +278,11 @@ function fakePictureFetch(answer: () => Response, address = "93.184.216.34") {
 	return { options, state };
 }
 
+/** The scope a signed-in session for this subject would carry. */
+function as(subjectId: string) {
+	return personScopeFromCheckedSubject(subjectId, "owner_session");
+}
+
 function pngResponse(bytes: Buffer = PNG_BYTES): Response {
 	return new Response(new Uint8Array(bytes), { headers: { "content-type": "image/png" } });
 }
@@ -286,13 +292,20 @@ eachBackend("a picture claim is fetched once, stored, and kept when later sign-i
 	await link(owner.personId, "sub-picture");
 	const good = fakePictureFetch(() => pngResponse());
 	await applySignIn(signIn("sub-picture", { name: "Sam", picture: "https://pictures.example.test/sam.png" }), good.options);
-	assert.deepEqual(await readServicePicture(owner.personId), { bytes: PNG_BYTES, contentType: "image/png" }, "the stored picture is what the route serves");
+	assert.deepEqual(await readServicePicture(as("owner-picture"), owner.personId), { bytes: PNG_BYTES, contentType: "image/png" }, "the stored picture is what the route serves");
+	const store = createPeopleStore();
+	const member = await store.createPerson({ isAdmin: false, name: "Kim", signInName: null, subjectId: "picture-member", verifier: null });
+	assert.equal(await readServicePicture(as("picture-member"), owner.personId), null, "another person who is not an admin sees no picture");
+	await link(member.personId, "sub-picture-member");
+	await applySignIn(signIn("sub-picture-member", { name: "Kim", picture: "https://pictures.example.test/kim.png" }), fakePictureFetch(() => pngResponse()).options);
+	assert.deepEqual((await readServicePicture(as("owner-picture"), member.personId))?.bytes, PNG_BYTES, "an admin sees anyone's picture");
+	assert.deepEqual((await readServicePicture(as("picture-member"), member.personId))?.bytes, PNG_BYTES, "a person sees their own picture");
 
 	await applySignIn(signIn("sub-picture", { name: "Sam", picture: "https://pictures.example.test/sam.png" }), good.options);
 	assert.equal(good.state.fetches, 1, "the same picture URL is not fetched twice");
 
 	await applySignIn(signIn("sub-picture", { name: "Sam" }), good.options);
-	assert.deepEqual((await readServicePicture(owner.personId))?.bytes, PNG_BYTES, "a missing claim keeps the last picture");
+	assert.deepEqual((await readServicePicture(as("owner-picture"), owner.personId))?.bytes, PNG_BYTES, "a missing claim keeps the last picture");
 
 	const oversize = Buffer.alloc(MAX_PICTURE_BYTES + 1);
 	PNG_BYTES.copy(oversize);
@@ -308,7 +321,7 @@ eachBackend("a picture claim is fetched once, stored, and kept when later sign-i
 			signIn("sub-picture", { name: "Sam", picture: `https://pictures.example.test/other-${index}.png` }),
 			failure.options,
 		);
-		assert.deepEqual((await readServicePicture(owner.personId))?.bytes, PNG_BYTES, `failed picture ${index} keeps the previous picture`);
+		assert.deepEqual((await readServicePicture(as("owner-picture"), owner.personId))?.bytes, PNG_BYTES, `failed picture ${index} keeps the previous picture`);
 	}
 	assert.equal(failures[2]?.state.fetches, 0, "a private address is refused before any fetch");
 });
@@ -370,7 +383,7 @@ eachBackend("'Use that name' restores the service's name and the next sign-in wi
 	await applySignIn(signIn("sub-back", { name: "Maya Rivera" }));
 	assert.equal((await stored("back-to-service")).name, "Mom", "typed name survives the sign-in");
 	assert.equal(
-		await useOwnServiceName("back-to-service"),
+		await useOwnServiceName(as("back-to-service")),
 		"ok",
 	);
 	assert.deepEqual(
@@ -387,14 +400,14 @@ eachBackend("going back is refused when the service has given no name", async ()
 		isAdmin: false, name: "Mom", signInName: null, subjectId: "no-service-name", verifier: null,
 	});
 	assert.equal(
-		await useOwnServiceName("no-service-name"),
+		await useOwnServiceName(as("no-service-name")),
 		"no_service_name",
 		"no link at all",
 	);
 	await link(person.personId, "sub-no-name");
 	await applySignIn(signIn("sub-no-name", {}));
 	assert.equal(
-		await useOwnServiceName("no-service-name"),
+		await useOwnServiceName(as("no-service-name")),
 		"no_service_name",
 		"a link whose service never gave a name",
 	);

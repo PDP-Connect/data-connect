@@ -4,11 +4,11 @@
 import { randomUUID } from "node:crypto";
 import type { QueryResultRow } from "pg";
 import { fetchServicePicture, type FetchServicePictureOptions, type OidcIdentity } from "../people-oidc.ts";
-import { requireStorageScope, type StorageScope } from "../person-scope.ts";
+import { type PersonScope, requirePersonScope, requireStorageScope, type StorageScope } from "../person-scope.ts";
 import { isPostgresStorageBackend } from "../postgres-storage.ts";
 import { createCredentialCipherFromEnv } from "./credential-encryption.ts";
 import { isoNow, storedGroups, UPSERT_LINKED_LAST_GROUPS_SQL } from "./people-admission-sql.ts";
-import { ACTIVE_ADMIN, activePersonWhere, type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
+import { ACTIVE_ADMIN, activeAdminWhere, activePersonWhere, type FenceTransaction, canSignInWithPassword, type PeopleStore, type PersonRecord, sqlAll } from "./people-store.ts";
 import type { FirstPasswordFence } from "./owner-password-verifier-store.ts";
 
 type Slot = "active" | "draft";
@@ -114,14 +114,21 @@ async function applyServicePicture(
 	}
 }
 
-/** A person's stored service picture, for the authenticated picture route. Null when they have none. */
+/**
+ * A person's stored service picture, as the viewer may see it: their own, or anyone's when the viewer is an
+ * active admin. Null when the person has none or the viewer may not see it, so the two look the same.
+ */
 export async function readServicePicture(
+	viewer: PersonScope,
 	personId: string,
 ): Promise<{ bytes: Buffer; contentType: string } | null> {
+	const { personId: viewerSubject } = requirePersonScope(viewer);
 	const [row] = await sqlAll<{ picture_content_type: string | null; picture_base64: string | null }>(
-		`SELECT picture_content_type, picture_base64 FROM people_oidc_identities
-		 WHERE person_id = ? AND picture_base64 IS NOT NULL AND picture_content_type IS NOT NULL`,
-		[personId],
+		`SELECT i.picture_content_type, i.picture_base64 FROM people_oidc_identities i
+		 JOIN people v ON v.subject_id = ? AND ${activePersonWhere("v")}
+		 WHERE i.person_id = ? AND i.picture_base64 IS NOT NULL AND i.picture_content_type IS NOT NULL
+			AND (v.person_id = i.person_id OR ${activeAdminWhere("v")})`,
+		[viewerSubject, personId],
 	);
 	if (!row?.picture_base64 || !row.picture_content_type) return null;
 	return { bytes: Buffer.from(row.picture_base64, "base64"), contentType: row.picture_content_type };
@@ -131,7 +138,8 @@ export async function readServicePicture(
  * The active service's latest name for this person and the service's configured label, from their link to it.
  * Null when they have no link to the active service, or it has never given a name.
  */
-export async function readLinkedServiceName(subjectId: string): Promise<{ name: string; label: string } | null> {
+export async function readLinkedServiceName(scope: PersonScope): Promise<{ name: string; label: string } | null> {
+	const { personId: subjectId } = requirePersonScope(scope);
 	const [row] = await sqlAll<{ name: string; label: string }>(
 		`SELECT i.name, c.label FROM people p
 		JOIN people_oidc_identities i ON i.person_id = p.person_id
@@ -150,9 +158,10 @@ export async function readLinkedServiceName(subjectId: string): Promise<{ name: 
  * they are no longer the install's only active person).
  */
 export async function useOwnServiceName(
-	subjectId: string,
+	scope: PersonScope,
 	options: { readonly onlyWhileSoleActivePerson?: boolean } = {},
 ): Promise<"ok" | "no_service_name" | "person_unavailable"> {
+	const { personId: subjectId } = requirePersonScope(scope);
 	const soleActive = options.onlyWhileSoleActivePerson
 		? " AND (SELECT COUNT(*) FROM people WHERE removed_at IS NULL AND paused_at IS NULL) = 1"
 		: "";

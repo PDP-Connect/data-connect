@@ -24,7 +24,7 @@ async function withSetting(
   name: string | null,
   save: (name: string) => Promise<SaveYourNameResult>,
   check: (root: HTMLElement, dom: JSDOM, rechecks: () => number) => Promise<void>,
-  service?: { nameSource: string; serviceName: string; serviceLabel: string; useServiceName: () => Promise<SaveYourNameResult> },
+  service?: { nameSource: string; serviceName: string; serviceLabel: string; restoreServiceName: () => Promise<SaveYourNameResult> },
 ) {
   let rechecks = 0
   const counted = () => {
@@ -131,7 +131,7 @@ test("a typed name offers the service's name, and using it follows the service a
     nameSource: "typed",
     serviceName: "Maya Rivera",
     serviceLabel: "Vivid Fish",
-    useServiceName: async () => { used += 1; return { ok: true } },
+    restoreServiceName: async () => { used += 1; return { ok: true } },
   })
 })
 
@@ -143,6 +143,6 @@ test("a name that follows the service says where it comes from", async () => {
     nameSource: "provider",
     serviceName: "Maya Rivera",
     serviceLabel: "Vivid Fish",
-    useServiceName: async () => ({ ok: true }),
+    restoreServiceName: async () => ({ ok: true }),
   })
 })

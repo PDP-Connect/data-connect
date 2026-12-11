@@ -242,7 +242,7 @@ function requestOrigin(req: { readonly headers: Record<string, string | undefine
 }
 
 /** What each action that waits on the people fence tells the person when the fence could not finish in time. */
-const INVITATIONS_BUSY_MESSAGE = "Couldn't turn on invitations. Try again.";
+const INVITATIONS_BUSY_MESSAGE = "Couldn’t turn on invitations. Try again.";
 const PERSON_BUSY_MESSAGE = "Could not update this person. Try again.";
 const SIGN_IN_HELP_BUSY_MESSAGE = "That change couldn’t be saved. Try again.";
 const HELP_LINK_BUSY_MESSAGE = "Could not make a link for this person. Try again.";
@@ -542,6 +542,11 @@ ${elsewhere}
 		return await deps.requireSignedIn(req, res);
 	}
 
+	/** The scope of the person a request acts as, decided by the session (or, with sign-in off, the open person). */
+	function ownScope(current: { readonly sub: string }) {
+		return personScopeFromCheckedSubject(current.sub, deps.readOpenPerson ? "read_authority" : "owner_session");
+	}
+
 	get("/owner/me/name", async (req, res) => {
 		const current = await ownNameSubject(req, res);
 		if (!current) return;
@@ -550,7 +555,7 @@ ${elsewhere}
 			error(res, 403, "person_unavailable", deps.readOpenPerson ? "Turn on sign-in to change your name." : "Sign in again to change your name.");
 			return;
 		}
-		const service = await readLinkedServiceName(current.sub);
+		const service = await readLinkedServiceName(ownScope(current));
 		res
 			.status(200)
 			.setHeader("Cache-Control", "no-store")
@@ -573,8 +578,7 @@ ${elsewhere}
 			error(res, 400, "invalid_name", INVALID_PERSON_NAME_MESSAGE);
 			return;
 		}
-		const scope = personScopeFromCheckedSubject(current.sub, deps.readOpenPerson ? "read_authority" : "owner_session");
-		if (!(await deps.people.setOwnName(scope, name, { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) }))) {
+		if (!(await deps.people.setOwnName(ownScope(current), name, { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) }))) {
 			error(res, 403, "person_unavailable", deps.readOpenPerson ? "Turn on sign-in to change your name." : "Sign in again to change your name.");
 			return;
 		}
@@ -588,7 +592,7 @@ ${elsewhere}
 		if (!deps.csrfAuthorized(req, res)) return;
 		const current = await ownNameSubject(req, res);
 		if (!current) return;
-		const outcome = await useOwnServiceName(current.sub, { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) });
+		const outcome = await useOwnServiceName(ownScope(current), { onlyWhileSoleActivePerson: Boolean(deps.readOpenPerson) });
 		if (outcome === "no_service_name") {
 			error(res, 409, "no_service_name", "Your sign-in service has not given a name to use.");
 			return;
@@ -693,23 +697,27 @@ ${elsewhere}
 		return req.readAuthority.reader.subjectId;
 	}
 
-	// A person's picture from their sign-in service, stored on sign-in (never hotlinked). Only a signed-in
-	// person of this install may see it; with sign-in off, the same open-person gate as naming yourself.
+	// A person's picture from their sign-in service, stored on sign-in (never hotlinked). A person sees their own;
+	// an admin sees everyone's for People. With sign-in off, the same open-person gate as naming yourself.
 	get("/owner/people/:personId/picture", async (req, res) => {
+		let current: { readonly sub: string } | null;
 		if (deps.readOpenPerson) {
 			if (deps.requireOpenServerRequest) {
 				let admitted = false;
 				await deps.requireOpenServerRequest(req, res, () => { admitted = true; });
 				if (!admitted) return;
 			}
-			if (!(await deps.readOpenPerson(req))) {
+			current = await deps.readOpenPerson(req);
+			if (!current) {
 				error(res, 403, "person_unavailable", "Turn on sign-in to see pictures.");
 				return;
 			}
-		} else if (!(await deps.requireSignedIn(req, res))) {
-			return;
+		} else {
+			current = await deps.requireSignedIn(req, res);
+			if (!current) return;
 		}
-		const picture = await readServicePicture(req.params?.personId ?? "");
+		// Your own picture, or anyone's for an admin; any other person's answers as if they had none.
+		const picture = await readServicePicture(ownScope(current), req.params?.personId ?? "");
 		if (!picture) {
 			error(res, 404, "picture_unavailable", "This person has no picture.");
 			return;
@@ -992,7 +1000,7 @@ ${elsewhere}
 
 	get("/owner/people/first-invite", pageAdmin, async (req, res: S) => {
 		const admin = await deps.people.findBySubject(adminSubject(req));
-		const service = admin ? await readLinkedServiceName(admin.subjectId) : null;
+		const service = admin ? await readLinkedServiceName(ownScope({ sub: admin.subjectId })) : null;
 		res
 			.status(200)
 			.setHeader("Content-Type", "application/json")
