@@ -599,6 +599,11 @@ async function ensurePostgresDerivedIndexMaintenanceReceiptTable(client: PoolCli
       started_at TIMESTAMPTZ NOT NULL,
       completed_at TIMESTAMPTZ,
       error_text TEXT
+    );
+    CREATE TABLE IF NOT EXISTS postgres_relation_key_probe_memory (
+      id SMALLINT PRIMARY KEY CHECK (id = 1),
+      signature TEXT NOT NULL,
+      fields JSONB NOT NULL
     )
   `);
 }
