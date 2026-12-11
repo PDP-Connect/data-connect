@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
-import { WhoCanJoin } from "./who-can-join.tsx";
+// The not-ready reason links to People; the router behind a real link is not part of what these tests read.
+mock.module("next/link", { defaultExport: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> });
 
 type Respond = (path: string, init: RequestInit) => Response;
 
@@ -40,6 +41,7 @@ async function withSection(respond: Respond, check: (root: HTMLElement) => Promi
   Object.assign(globalThis, globals);
   // react-dom decides at load time whether the DOM supports input events, so it loads after the globals.
   const { createRoot } = await import("react-dom/client");
+  const { WhoCanJoin } = await import("./who-can-join.tsx");
   const container = dom.window.document.querySelector<HTMLElement>("#root");
   assert.ok(container);
   const root = createRoot(container);
@@ -83,6 +85,7 @@ test("three choices, the standing sentence, who was turned away and who is not l
       assert.equal(radio(root, "Only people I invite").checked, true);
       assert.equal(radio(root, "People in a group at Hearth").disabled, false);
       assert.equal(radio(root, "Anyone Hearth lets in").checked, false);
+      assert.equal(root.querySelector('a[href="/settings/people"]'), null);
       const text = root.textContent ?? "";
       assert.match(text, /People who already have a DataConnect here keep it\. To end someone’s access, pause or remove them in People\./u);
       // Each is a row: the name, then when (the shared date words: the year only when it is not this one) and why. The date's no-break spaces read as plain ones here.
@@ -167,10 +170,17 @@ test("before the owner's check under People, only invitations are open, and the 
       assert.equal(radio(root, "Only people I invite").disabled, false);
       assert.equal(radio(root, "People in a group at Hearth").disabled, true);
       assert.equal(radio(root, "Anyone Hearth lets in").disabled, true);
-      assert.match(
-        root.textContent ?? "",
-        /Nobody can join without an invitation yet\. First, in People, press Invite someone and finish the check that everything here is yours\./u
-      );
+      // The closed choices also look closed, and the open one does not.
+      assert.doesNotMatch(radio(root, "Only people I invite").closest("label")?.className ?? "", /opacity-60/u);
+      assert.match(radio(root, "People in a group at Hearth").closest("label")?.className ?? "", /opacity-60/u);
+      assert.match(radio(root, "Anyone Hearth lets in").closest("label")?.className ?? "", /opacity-60/u);
+      // The reason sits directly under the group, with the way to People.
+      const reason = root.querySelector("#who-can-join-not-ready");
+      assert.ok(reason);
+      assert.equal(root.querySelector("fieldset")?.nextElementSibling, reason);
+      assert.match(reason.textContent ?? "", /You can choose these after you invite your first person\./u);
+      const link = reason.querySelector('a[href="/settings/people"]');
+      assert.equal(link?.textContent, "Go to People");
     }
   );
 });
