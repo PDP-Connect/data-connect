@@ -1163,7 +1163,7 @@ function SourceRecords({ action, children, language, model, now, zone }: { actio
 }
 
 async function SourceWaitRecommendation(props: { connectorId: string; connectionId: string; displayName: string }) {
-  const ready = await scheduledOwnerWaitConnections([props.connectionId]).catch(() => []);
+  const ready = await scheduledOwnerWaitConnections([props.connectionId]).catch((): readonly string[] => []);
   return ready.includes(props.connectionId) ? <WaitRecommendation {...props} /> : null;
 }
 
