@@ -20,6 +20,8 @@ export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer"
 
 export interface AddSourceRow {
   readonly accountCount: number;
+  readonly accountHref?: string;
+  readonly hasKnownAccounts?: boolean;
   readonly action: SetupLink | null;
   readonly block: AddSourceBlock | null;
   /** The name as supplied by the selected catalog entry. */
@@ -251,6 +253,16 @@ export function existingSourceHref(connectorKey: string, connectionId: string): 
   return `/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
 }
 
+/** The same owner-scoped exact snapshot supplies the count and destination. */
+function existingAccountsHref(accounts: readonly (readonly [string, string])[]): string | undefined {
+  const first = accounts[0];
+  if (!first) return undefined;
+  if (accounts.length === 1) return existingSourceHref(first[1], first[0]);
+  const query = new URLSearchParams();
+  for (const key of new Set(accounts.map(([, connectorKey]) => connectorKey))) query.append("source_connector", key);
+  return `/data-sources?${query.toString()}`;
+}
+
 /** Names in A to Z order, ignoring case and reading numbers as numbers ("Library 2" before "Library 10"). */
 function compareByName(a: { displayName: string }, b: { displayName: string }): number {
   return compareNames(a.displayName, b.displayName);
@@ -331,7 +343,8 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       ? [...serviceAccounts?.entries() ?? []].filter(([, key]) => key === entry.connectorKey)
       : [...serviceAccounts?.entries() ?? []];
     const firstAccount = ownAccounts[0];
-    const accountCount = ownAccounts.length;
+    const accountCount = input.existingAccountsUnavailable ? 0 : ownAccounts.length;
+    const accountHref = accountCount > 0 ? existingAccountsHref(ownAccounts) : undefined;
     const method = setupMethod(entry);
     const group = setupGroup(entry);
     const way = describeWay(entry, group);
@@ -340,12 +353,14 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const collisionTitle = (byVisibleName.get(visibleNameKey(displayName))?.size ?? 0) > 1 ? way?.title ?? method : null;
     const action = block
       ? firstAccount && {
-        href: accountCount > 1 ? "/data-sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
+         href: accountHref ?? existingSourceHref(firstAccount[1], firstAccount[0]),
         label: ADD_SOURCE_COPY.viewAccounts,
       }
       : { href: addSourceHref(entry.connectorKey), label: firstAccount ? ADD_SOURCE_COPY.addAnother : (method ?? ADD_SOURCE_COPY.openSetup) };
     const row: AddSourceRow = {
       accountCount,
+      ...(accountHref ? { accountHref } : {}),
+      hasKnownAccounts: ownAccounts.length > 0,
       action: action ?? null,
       block,
       catalogLabel: dataSourceServiceName({ display_name: entry.displayName }, entry.connectorKey),
@@ -369,10 +384,13 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   for (const [identity, serviceAccounts] of accounts) {
     if (groups.has(identity)) continue;
     const [firstId, connectorKey] = serviceAccounts.entries().next().value!;
-    const accountCount = serviceAccounts.size;
+    const accountCount = input.existingAccountsUnavailable ? 0 : serviceAccounts.size;
+    const accountHref = accountCount > 0 ? existingAccountsHref([...serviceAccounts]) : undefined;
     rows.push({
       accountCount,
-      action: { href: accountCount > 1 ? "/data-sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
+      ...(accountHref ? { accountHref } : {}),
+      hasKnownAccounts: true,
+      action: { href: accountHref ?? existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
       block: null,
       connectorKey,
       displayName: formatConnectorNameForDisplay({ displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey, connectorId: connectorKey }),
@@ -415,7 +433,7 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const shown = (row: AddSourceRow) => row.accountCount > 0 || developerMode || row.publicTier !== "development";
+  const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || developerMode || row.publicTier !== "development";
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
     .sort((a, b) => rank(b) - rank(a));
   const rows = matchingRows(model.rows);

@@ -107,6 +107,7 @@ export default async function RecordsIndexPage({
   searchParams,
 }: {
   searchParams?: Promise<{
+    source_connector?: string | string[];
     demo?: string;
     error?: string;
     message?: string;
@@ -115,6 +116,9 @@ export default async function RecordsIndexPage({
   }>;
 }) {
   const params = searchParams ? await searchParams : {};
+  const connectorKeys = Array.isArray(params.source_connector) ? params.source_connector : params.source_connector ? [params.source_connector] : [];
+  const afterAccountFilter = (instances: ReturnType<typeof toSourcesView>) => connectorKeys.length === 0 ? instances :
+    instances.filter((instance) => connectorKeys.includes(instance.connectorId) && !instance.revoked && !instance.archived && !instance.setupUnfinished);
   const host = await resolveHost();
   const pageState = parseConnectorSummaryPageState(params);
 
@@ -133,7 +137,7 @@ export default async function RecordsIndexPage({
         {/* interactive=false: the demo never reaches a live server, so the
             mutating Sync/Revoke controls are read-only here. */}
         <SourcesView
-          instances={instances}
+           instances={afterAccountFilter(instances)}
           interactive={false}
           reactivateAction={reactivateConnectionAction}
           resumeAction={resumeConnectionAction}
@@ -200,8 +204,9 @@ export default async function RecordsIndexPage({
     <RecordroomShellWithPalette host={host}>
       <SourcesPage error={params.error} message={params.message} purgeRetryId={params.purge_retry} quietAdd={actionEmphasis(instances.some((instance) => instance.statusWords.needsYou)).optional === "quiet"}>
         <RecordsPagePoller readAt={requestTime()} running={runningCount > 0}>
+          {connectorKeys.length > 0 ? <p>Showing connected accounts for this data source. <Link href={SOURCES_PATH}>Show all data sources</Link></p> : null}
           <SourcesView
-            instances={instances}
+            instances={afterAccountFilter(instances)}
             interactive={true}
             pagingInPlay={isPagedRequest(pageState) || page.hasMore}
             reactivateAction={reactivateConnectionAction}

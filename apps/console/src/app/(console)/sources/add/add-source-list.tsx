@@ -42,10 +42,10 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
   const way = row.collisionWay ?? (name && wayTitle ? { title: wayTitle, accessibleName: `${shownName}, ${wayTitle.toLowerCase()}` } : undefined);
   const blockLinks = block?.links.filter((link) => link.href !== "/data-sources/add") ?? [];
   const grouped = Boolean(name);
-  // A data source's ways are separate connectors: their counts cannot be added into one true total, so
-  // a way shows none and is a plain link.
-  const accountCount = grouped ? 0 : row.accountCount;
-  const isSimpleLink = action && !block && accountCount === 0;
+  // Each way links to its own accounts rather than claiming a total for the whole service.
+  const accountCount = row.accountHref ? row.accountCount : 0;
+  const accountLink = accountCount > 0 ? row.accountHref : undefined;
+  const isSimpleLink = action && !block && !accountLink;
   const accessibleName = extraLabel ? `${way?.accessibleName ?? shownName}, ${extraLabel}` : way?.accessibleName;
   const method = block ? null : row.method;
   const matchedWay = grouped ? undefined : wayTitle;
@@ -53,7 +53,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
     <li aria-label={isSimpleLink ? undefined : accessibleName} className="break-inside-avoid" data-testid={`add-source-row-${row.connectorKey}`}>
       <Row
         aria-label={isSimpleLink ? accessibleName : undefined}
-        action={!isSimpleLink && action ? <SourceSetupLink link={action} tone="plain" /> : undefined}
+        action={!isSimpleLink && action && action.href !== accountLink ? <SourceSetupLink link={action} tone="plain" /> : undefined}
         className={!isSimpleLink && action ? "rr-g-add-way" : undefined}
         href={isSimpleLink ? action.href : undefined}
         mark={<ConnectorMark connectorId={row.connectorKey} icon={row.icon} name={row.displayName} tileSize="subject" />}
@@ -68,7 +68,7 @@ function ServiceRow({ row, name, wayTitle, extraLabel }: {
               {matchedWay && matchedWay !== method ? <span className="block">{matchedWay}</span> : null}
             </>}
             {extraLabel ? <span className="block">{extraLabel}</span> : null}
-            {accountCount > 0 ? <span className="block tabular-nums">{connectedAccountCountWords(accountCount)}</span> : null}
+             {accountLink ? <Link className="block tabular-nums underline underline-offset-4" href={accountLink}>{connectedAccountCountWords(accountCount)}</Link> : null}
             <DefinitionOriginNote definition={row.definition} />
           </>
         ) : undefined}
