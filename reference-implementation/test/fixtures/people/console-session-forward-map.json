@@ -1338,13 +1338,6 @@
 			"AS POST /owner/login",
 			"AS POST /owner/logout"
 		],
-		"console page /server-checks": [
-			"AS GET /.well-known/oauth-authorization-server",
-			"AS GET /_ref/deployment",
-			"AS GET /owner/session",
-			"AS GET /owner/sessions",
-			"AS POST /owner/logout"
-		],
 		"console page /server-checks/access-for-scripts-and-tools": [
 			"AS DELETE /_ref/clients/:clientId/tokens/:tokenIdPublic",
 			"AS DELETE /oauth/register/:clientId",
@@ -1526,19 +1519,15 @@
 			"AS GET /owner/sessions",
 			"AS POST /owner/logout"
 		],
-		"console page /settings/technical": [
+		"console page /settings/troubleshooting": [
+			"AS GET /.well-known/oauth-authorization-server",
+			"AS GET /_ref/dataset/summary",
+			"AS GET /_ref/deployment",
 			"AS GET /owner/login",
 			"AS GET /owner/people",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /owner/login",
-			"AS POST /owner/logout"
-		],
-		"console page /settings/troubleshooting": [
-			"AS GET /.well-known/oauth-authorization-server",
-			"AS GET /_ref/deployment",
-			"AS GET /owner/session",
-			"AS GET /owner/sessions",
 			"AS POST /owner/logout"
 		],
 		"console page /sign-in-help": [
@@ -2385,9 +2374,6 @@
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)"
 		],
-		"console page /server-checks": [
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
-		],
 		"console page /server-checks/access-for-scripts-and-tools": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/operator-bootstrap.ts#fetchAs)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
@@ -2434,14 +2420,12 @@
 		"console page /settings/storage": [
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)"
 		],
-		"console page /settings/technical": [
+		"console page /settings/troubleshooting": [
+			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/people/people-data.ts#requestPeople)",
 			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/settings/reachability-client.ts#requestReachability)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#canOpenOwnerPasswordWindowAction)",
 			"a path that reaches a server call only beyond the walk's two-call limit (app/(console)/settings/owner-password-first-setup-actions.ts#requestOwnerPasswordWindowAction)"
-		],
-		"console page /settings/troubleshooting": [
-			"a fetch whose headers come from a source the walk cannot resolve (app/(console)/lib/ref-client.ts#refFetch)"
 		],
 		"console page /stream-playground": [
 			"a fetch to an address the walk cannot read (it may be a Request with its own headers) (app/(console)/syncs/[runId]/stream/stream-viewer-remote-surface-transport.ts#createPdppRemoteSurfaceTransport)",
@@ -3300,11 +3284,6 @@
 			"app/(console)/lib/ref-client.ts#refFetch@1",
 			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
-		"console page /server-checks": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/lib/ref-client.ts#refFetch@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
-		],
 		"console page /server-checks/access-for-scripts-and-tools": [
 			"app/(console)/deployment/tokens/actions.ts#revokeOwnerTokenAction@1",
 			"app/(console)/lib/operator-bootstrap.ts#fetchAs@1",
@@ -3399,16 +3378,12 @@
 			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
 			"app/(console)/settings/people/people-data.ts#requestPeople@1"
 		],
-		"console page /settings/technical": [
-			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
-			"app/(console)/settings/people/people-data.ts#requestPeople@1",
-			"app/(console)/settings/reachability-client.ts#requestReachability@1"
-		],
 		"console page /settings/troubleshooting": [
 			"app/(console)/lib/owner-token.ts#checkDashboardOwnerSession@1",
 			"app/(console)/lib/ref-client.ts#refFetch@1",
-			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1"
+			"app/(console)/settings/owner-sessions-data.ts#loadOwnerSessionInventory@1",
+			"app/(console)/settings/people/people-data.ts#requestPeople@1",
+			"app/(console)/settings/reachability-client.ts#requestReachability@1"
 		],
 		"console page /sign-in-help": [],
 		"console page /stream-playground": [

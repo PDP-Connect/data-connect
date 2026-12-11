@@ -608,7 +608,7 @@ test("pages about running the server are the admin's; a person keeps their own s
 		"/settings/data-source-updates",
 		"/settings/how-people-sign-in",
 		"/settings/remote-access",
-		"/server-checks",
+		"/settings/troubleshooting",
 		"/server-checks/technical",
 		"/server-checks/sign-in-apps-for-data-sources",
 		"/server-checks/access-for-scripts-and-tools/technical",

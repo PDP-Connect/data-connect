@@ -87,12 +87,12 @@ export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => flattenNavItem
 export const SEARCH_DESTINATION = { href: "/search", label: productPageNames.search };
 
 /**
- * Pages that are not in the menu but still have a place in a trail: Settings > For developers and
- * the pages it lists. Trails and the command palette find them here.
+ * Pages that are not in the menu but still have a place in a trail: Settings > For developers, the
+ * pages it lists, and Troubleshooting. Trails and the command palette find them here.
  */
 export const DEVELOPER_DESTINATIONS: NavItem[] = [
   { label: "For developers", href: "/settings/for-developers" },
-  { label: "Server checks", href: "/server-checks" },
+  { label: "Troubleshooting", href: "/settings/troubleshooting" },
   { label: "Collectors on your devices", href: "/device-exporters" },
   { label: "Webhooks", href: "/webhooks" },
 ];

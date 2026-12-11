@@ -206,14 +206,6 @@ html:has(.rr-app) {
   padding: 12px 18px 0;
   border-top: 1px solid var(--border);
 }
-.rr-side__version {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-family: var(--font-sans);
-  font-size: var(--text-small);
-  color: var(--foreground-faint);
-  white-space: nowrap;
-}
 
 .rr-search-button {
   display: flex;
