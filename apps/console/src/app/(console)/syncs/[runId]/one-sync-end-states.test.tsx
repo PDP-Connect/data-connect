@@ -83,13 +83,13 @@ test("finished with some kinds not copied: each kind says why, or says DataConne
   assertQuiet(page, "finished with gaps");
 });
 
-test("stopped by the person: one sentence for who started and stopped it, the rest says why it was not copied, one step", async () => {
-  const page = await render({ outcome: "stopped", trigger: "manual", evidence: { reason: "owner_cancelled", error: null, connector_error: null }, kinds: KINDS, total: 3, missing: [{ name: "records", canRetry: false }], retryHref: "/connect/browser-session/northwind", currentSource: NEXT_STEP });
+test("stopped by the person: one sentence for who started and stopped it, no second reason, no source setup state", async () => {
+  const page = await render({ outcome: "stopped", trigger: "manual", evidence: { reason: "owner_cancelled", error: null, connector_error: null }, kinds: KINDS, total: 3, missing: [{ name: "records", canRetry: false, reason: "Northwind asked DataConnect to try again later." }], retryHref: "/connect/browser-session/northwind", currentSource: NEXT_STEP });
   assert.equal(page.sentence, "You started this sync and stopped it before it finished.");
-  assert.match(page.body, /Some records\s*DataConnect doesn’t know why\./, "a stop is not offered as the reason: the history keeps no per-kind cause");
-  assert.doesNotMatch(page.body, /because the sync was stopped/);
-  assert.match(page.state, /Northwind still needs setup\./, "the one line above the step says what the step is for");
-  assert.deepEqual(page.steps, ["Continue setup"], "one next step, and no sentence that sends the person to another page");
+  assert.match(page.body, /Not copied this timeSome records/, "the row still names what was not copied");
+  assert.doesNotMatch(page.body, /try again later|doesn’t know why|because the sync was stopped/, "no second reason under Not copied this time");
+  assert.doesNotMatch(page.body, /still needs setup|Continue setup/, "the source's setup state is said on the source's page, not here");
+  assert.deepEqual(page.steps, [], "no setup step on a page about one sync");
   assert.deepEqual(page.foot, ["Open Northwind"]);
   assertQuiet(page, "stopped");
   const other = await render({ outcome: "stopped", trigger: "scheduled", evidence: { reason: "owner_cancelled", error: null, connector_error: null }, missing: [], currentSource: undefined });
