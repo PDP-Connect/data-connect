@@ -24,7 +24,7 @@ export const HOSTED_UI_FONT_CSS = HOSTED_UI_FONTS.map(
   font-family: "Inter Variable";
   font-style: ${style};
   font-weight: 100 900;
-  font-display: swap;
+  font-display: optional;
   src: url("${url}") format("truetype");
 }`
 ).join("\n");
