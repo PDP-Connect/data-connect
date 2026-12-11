@@ -1574,24 +1574,28 @@ function renderConsentSourceMark(iconSvg: string | null | undefined): string {
     : `<span class="hosted-ui-consent-source-mark" aria-hidden="true" data-approval-source-stand-in><svg viewBox="${APPROVAL_SOURCE_STAND_IN.viewBox}"><path d="${APPROVAL_SOURCE_STAND_IN.path}" fill="currentColor"/></svg></span>`;
 }
 
+function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclarationDisplay | undefined, ui: ConsentUiRenderer, live: boolean): string {
+  return streams.map(stream => {
+    const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);
+    const showFieldLimit = fieldLimit || (live && stream.fields?.length);
+    const recordLimit = approvalSelectionLimits({ resources: stream.resources ?? null });
+    const dateLimit = approvalSelectionLimits({ time_constraint: stream.time_constraint ?? stream.time_range ?? null });
+    const limits = [
+      showFieldLimit ? `<p class="pdpp-caption" data-approval-field-limit>${ui.escapeHtml(fieldLimit)}</p>` : "",
+      recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
+      dateLimit ? `<p class="pdpp-caption" data-approval-date-limit>${ui.escapeHtml(dateLimit)}</p>` : "",
+    ].join("");
+    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><div><div data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
+  }).join("");
+}
+
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
   const groups = sources.map(({ name, service, streams, display, index, evidence, iconSvg, line }) => {
     const servicePrefix = service ? `${service} · ` : "";
     const account = line ?? (servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null);
     const source = account && !line ? service || name : name;
     const mark = renderConsentSourceMark(iconSvg);
-    const types = streams.map(stream => {
-      const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);
-      const showFieldLimit = fieldLimit || (live && stream.fields?.length);
-      const recordLimit = approvalSelectionLimits({ resources: stream.resources ?? null });
-      const dateLimit = approvalSelectionLimits({ time_constraint: stream.time_constraint ?? stream.time_range ?? null });
-      const limits = [
-        showFieldLimit ? `<p class="pdpp-caption" data-approval-field-limit>${ui.escapeHtml(fieldLimit)}</p>` : "",
-        recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
-        dateLimit ? `<p class="pdpp-caption" data-approval-date-limit>${ui.escapeHtml(dateLimit)}</p>` : "",
-      ].join("");
-      return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><div><div data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
-    }).join("");
+    const types = renderConsentTypeRows(streams, display, ui, live);
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
     return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
@@ -2485,6 +2489,12 @@ function buildBatchSourceCards(
           )}" data-record-count="${streams.length}" /><span><bdi>${ui.escapeHtml(rowLabel)}</bdi></span></label>`
         : "";
       const selectionDetails = selectionFormId ? buildSourceNarrowingControls(card, ui, selectionFormId) : "";
+      // The one list a person can change: the types are named visibly under the
+      // source card (not only inside "Choose types of data"), carrying the
+      // data-approval-source/type hooks the live-count script reads.
+      const visibleTypes = selectionFormId
+        ? `<div class="hosted-ui-consent-account-group" data-approval-source="${card.index}">${card.consentDisplay?.allStreamsCount === streams.length ? renderConsentBreadth(card.consentDisplay, ui) : ""}${renderConsentTypeRows(streams, card.consentDisplay, ui, true)}</div>`
+        : "";
       // MANIFEST: the requested streams, named/described by the manifest.
       const manifestBlock = renderAuthorshipBlock(
         "manifest",
@@ -2517,11 +2527,11 @@ function buildBatchSourceCards(
         ariaLabel: `Source ${card.index + 1}`,
         children: `<h3 class="pdpp-title"><bdi>${ui.escapeHtml(
           rowLabel
-        )}</bdi></h3>${clientPurposeBlock}${clientClaimsBlock}${manifestBlock}${protocolBlock}${selectionDetails}`,
+        )}</bdi></h3>${clientPurposeBlock}${clientClaimsBlock}${selectionFormId ? "" : manifestBlock}${protocolBlock}${selectionDetails}`,
         surface: "human",
       });
       return selectionFormId
-        ? `<div class="hosted-ui-consent-source-row" data-hosted-consent-source>${sourceCheckbox}<details class="hosted-ui-details hosted-ui-consent-source-details"><summary>Choose types of data</summary>${details}</details></div>`
+        ? `<div class="hosted-ui-consent-source-row" data-hosted-consent-source>${sourceCheckbox}${visibleTypes}<details class="hosted-ui-details hosted-ui-consent-source-details"><summary>Choose types of data</summary>${details}</details></div>`
         : `<details class="hosted-ui-details hosted-ui-consent-source-details"><summary><bdi>${ui.escapeHtml(
             rowLabel
           )}</bdi></summary>${details}</details>`;
@@ -2635,6 +2645,7 @@ function buildBatchConsentSummaryScript(): string {
     const posted = new FormData(form);
     let count = 0;
     let shownSources = 0;
+    // Each group is the visible type list under one source card in "Choose data sources".
     for (const group of document.querySelectorAll("[data-approval-source]")) {
       const index = group.dataset.approvalSource;
       const included = posted.getAll("approved_source_indexes").includes(index);
@@ -2940,7 +2951,9 @@ function renderBatchConsentHtml(
     ? `<section class="hosted-ui-batch-sources" aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
         <p class="pdpp-caption">${approvalPickerNote}</p>
+        ${cards.length ? `<p class="pdpp-caption" data-approval-source-count>${ui.escapeHtml(approvalSourceCount(cards.length))}</p>` : ""}
         ${perSourceForm}${sourceCards}
+        <p data-hosted-consent-summary hidden>Nothing selected yet.</p>
       </section>`
     : "";
   const batchDetails = [
@@ -2977,7 +2990,7 @@ function renderBatchConsentHtml(
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration,
       after: renderAfterYouAllow(copies, renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
-      read: [sourceSelection, renderConsentKinds(sources, ui, Boolean(sourceFormId))].join("\n"),
+      read: [sourceSelection, sourceFormId ? "" : renderConsentKinds(sources, ui)].join("\n"),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
     renderApprovalFoot({
