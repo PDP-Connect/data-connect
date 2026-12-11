@@ -741,7 +741,7 @@ if (POSTGRES_URL) {
         assert.ok(definition.includes("vector(384)"), `repaired index is 384-dimensional: ${definition}`);
         assert.ok(definition.includes("vector_cosine_ops"), `repaired index uses cosine ops: ${definition}`);
 
-        // Second pass over the now-correct index must be a no-op. This is the
+        // A later pass over the now-correct index must be a no-op. This is the
         // half a removed identity comparison actually breaks: with the
         // comparison gone, the expected predicate no longer matches the
         // correctly-rebuilt index either, so maintenance drops and rebuilds it
@@ -793,6 +793,76 @@ if (POSTGRES_URL) {
         );
         assert.ok(explain.rows.some((row) => String(row["QUERY PLAN"]).includes(index)));
       });
+    });
+  });
+  test("hot builder covers every eligible connection, preserves a legacy name and retries a blocked candidate", async () => {
+    await withTempDatabase(async (url) => {
+      await initPostgresStorage({ backend: "postgres", databaseUrl: url });
+      const min = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+      const oldCap = process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS;
+      const ceiling = process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM;
+      process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = "2";
+      process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS = "1"; // A former positive cap must no longer truncate inventory.
+      process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM = "256MB";
+      const a = "cin_samepref_a";
+      const b = "cin_samepref_b";
+      const legacy = "cin_keep_legacy";
+      const small = "cin_small_fixture";
+      const legacyName = "idx_pg_semantic_hnsw_hot_legacy_fixture";
+      const vector = JSON.stringify(Array.from({ length: 384 }, (_, n) => (n % 7) / 7));
+      try {
+        for (const [instance, count] of [[a, 2], [b, 3], [legacy, 2], [small, 1]] as const) {
+          // biome-ignore lint/performance/noAwaitInLoops: declare a finite independent fixture.
+          await postgresQuery(
+            `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
+             SELECT $1, $2, $3, n::text, $4::vector FROM generate_series(1, $5::integer) n`,
+            ["same-service", instance, '["messages","body"]', vector, count]
+          );
+          // biome-ignore lint/performance/noAwaitInLoops: declare a finite independent fixture.
+          await postgresQuery(
+            `INSERT INTO retained_size_stream (connector_instance_id, connector_id, stream, record_count, dirty)
+             VALUES ($1, $2, $3, $4, 0)`,
+            [instance, "same-service", "messages", count]
+          );
+        }
+        const names = await postgresQuery<{ idx: string }>(
+          "SELECT 'idx_pg_semantic_hnsw_hot_' || left(md5(instance), 16) AS idx FROM unnest($1::text[]) AS items(instance)",
+          [[a, b, legacy]]
+        );
+        const [nameA, nameB, newLegacyName] = names.rows.map((row) => row.idx);
+        assert.ok(nameA && nameB && newLegacyName);
+        assert.notEqual(nameA, nameB, "sharing the first eight characters does not collide");
+        await postgresQuery(`CREATE INDEX ${legacyName} ON semantic_search_blob
+          USING hnsw ((embedding::vector(384)) vector_cosine_ops)
+          WHERE connector_instance_id = 'cin_keep_legacy' AND vector_dims(embedding) = 384`);
+        const legacyOID = await postgresQuery("SELECT to_regclass($1)::oid AS oid", [legacyName]);
+        // Block the largest candidate's name with an unrelated index on a disposable table.
+        await postgresQuery("CREATE TABLE hot_name_fixture (n integer)");
+        await postgresQuery(`CREATE INDEX ${nameB} ON hot_name_fixture (n)`);
+        const logs: string[] = [];
+        await runPostgresSemanticHnswMaintenance({ log: (line) => logs.push(line) });
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(a), true, "another candidate survives the failure");
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(b), false);
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(small), false);
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(legacy), true);
+        assert.ok(logs.some((line) => line.includes("maintenance_work_mem=262144kB")));
+        const stillUnrelated = await postgresQuery("SELECT to_regclass($1)::oid AS oid", [nameB]);
+        assert.notEqual(stillUnrelated.rows[0]?.oid, null, "an unrelated index was not dropped");
+        await postgresQuery(`DROP INDEX ${nameB}`);
+        await runPostgresSemanticHnswMaintenance();
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(a), true);
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(b), true);
+        assert.equal(await isPostgresSemanticInstanceHnswUsable(small), false);
+        assert.equal((await postgresQuery("SELECT to_regclass($1)::oid AS oid", [newLegacyName])).rows[0]?.oid, null);
+        assert.equal((await postgresQuery("SELECT to_regclass($1)::oid AS oid", [legacyName])).rows[0]?.oid, legacyOID.rows[0]?.oid);
+      } finally {
+        if (min === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS;
+        else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MIN_ROWS = min;
+        if (oldCap === undefined) delete process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS;
+        else process.env.PDPP_PG_SEMANTIC_HOT_INDEX_MAX_CONNECTIONS = oldCap;
+        if (ceiling === undefined) delete process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM;
+        else process.env.PDPP_PG_SEMANTIC_INDEX_MAINTENANCE_WORK_MEM = ceiling;
+      }
     });
   });
 } else {
