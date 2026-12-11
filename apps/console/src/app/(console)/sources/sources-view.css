@@ -2,6 +2,23 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+.rr-s-row__last-sync {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.rr-s-row__last-sync[data-overdue] {
+  color: var(--destructive);
+  font-weight: var(--weight-label);
+}
+
+@media (min-width: 900px) {
+  .rr-s-count-row .rr-g-row__trail {
+    flex: 0 0 11rem;
+    text-align: end;
+  }
+}
+
 .rr-s-header {
   display: grid;
   gap: var(--scale-12);
