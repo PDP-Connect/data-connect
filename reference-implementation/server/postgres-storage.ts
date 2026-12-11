@@ -290,7 +290,7 @@ interface SemanticHnswIndexShape {
  * Select the structural shape of a same-name index. Returns at most one row;
  * no row means no index of that name exists in the current schema.
  */
-const SEMANTIC_HNSW_INDEX_SHAPE_QUERY = `
+const SEMANTIC_HNSW_INDEX_SHAPE_SELECT = `
   SELECT ix.indisvalid AS valid,
          ix.indisready AS ready,
          am.amname AS access_method,
@@ -305,8 +305,12 @@ const SEMANTIC_HNSW_INDEX_SHAPE_QUERY = `
     JOIN pg_index ix ON ix.indexrelid = idx.oid
     JOIN pg_am am ON am.oid = idx.relam
     JOIN pg_class tbl ON tbl.oid = ix.indrelid
-   WHERE ns.nspname = current_schema() AND idx.relname = $1
-   LIMIT 1`;
+   WHERE ns.nspname = current_schema()`;
+const SEMANTIC_HNSW_INDEX_SHAPE_QUERY = `${SEMANTIC_HNSW_INDEX_SHAPE_SELECT} AND idx.relname = $1 LIMIT 1`;
+
+// Any hot index (by name prefix) whose predicate is exactly this connection's, whatever its full name.
+const SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY = `${SEMANTIC_HNSW_INDEX_SHAPE_SELECT}
+     AND left(idx.relname, length($1)) = $1 AND pg_get_expr(ix.indpred, ix.indrelid) = $2`;
 
 /** Keep SQL NULL distinct from the empty string: a missing predicate is not "". */
 function nullableCatalogText(value: unknown): string | null {
@@ -5727,8 +5731,12 @@ export async function runPostgresSemanticHnswMaintenance({
  */
 let semanticGlobalHnswVerifiedUsable = false;
 
+// Like the global flag: once a connection's partial is verified usable it stays so for this process.
+const semanticInstanceHnswVerifiedUsable = new Set<string>();
+
 export function __resetPostgresSemanticHnswReadinessCacheForTest(): void {
   semanticGlobalHnswVerifiedUsable = false;
+  semanticInstanceHnswVerifiedUsable.clear();
 }
 
 export async function isPostgresSemanticGlobalHnswUsable(): Promise<boolean> {
@@ -5749,6 +5757,22 @@ export async function isPostgresSemanticGlobalHnswUsable(): Promise<boolean> {
   } catch {
     // A catalog read failure must not upgrade the read path to the
     // possibly-truncating candidate window.
+    return false;
+  }
+}
+
+/** A same-dimension, ready partial for this exact connection, even with no global index. */
+export async function isPostgresSemanticInstanceHnswUsable(connectorInstanceId: string): Promise<boolean> {
+  if (!isPostgresStorageBackend()) return false;
+  if (semanticInstanceHnswVerifiedUsable.has(connectorInstanceId)) return true;
+  const predicate = semanticHotHnswPredicate(connectorInstanceId);
+  try {
+    const result = await postgresQuery(SEMANTIC_INSTANCE_HNSW_SHAPE_QUERY, [SEMANTIC_HOT_HNSW_INDEX_PREFIX, predicate]);
+    const usable = result.rows.some((row) => isSemanticHnswIndexUsable(readSemanticHnswIndexShape(row), predicate));
+    if (usable) semanticInstanceHnswVerifiedUsable.add(connectorInstanceId);
+    return usable;
+  } catch {
+    // As for the global index: a catalog read failure keeps the exact path.
     return false;
   }
 }
