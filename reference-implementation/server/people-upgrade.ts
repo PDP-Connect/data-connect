@@ -194,7 +194,9 @@ const SCHEDULE_ROOT = {
 
 /**
  * Connection ids that have records, and the connector of one record under each, found with index probes per id
- * instead of reading every record.
+ * instead of reading every record. The ORDER BY on the per-id lookup follows the unique
+ * (connector_instance_id, stream, record_key) index: with LIMIT 1 alone, PostgreSQL's generic plan scans the whole
+ * table for a connection whose rows sit late in it (over 90 s on ten million records, where this takes 36 ms).
  */
 export const DISTINCT_RECORD_SOURCES = `
   WITH RECURSIVE ids(id) AS (
@@ -203,7 +205,8 @@ export const DISTINCT_RECORD_SOURCES = `
     SELECT (SELECT min(connector_instance_id) FROM records WHERE connector_instance_id > ids.id)
       FROM ids WHERE ids.id IS NOT NULL
   )
-  SELECT id, (SELECT connector_id FROM records WHERE records.connector_instance_id = ids.id LIMIT 1) AS connector_id
+  SELECT id, (SELECT connector_id FROM records WHERE records.connector_instance_id = ids.id
+      ORDER BY connector_instance_id, stream, record_key LIMIT 1) AS connector_id
     FROM ids WHERE id IS NOT NULL`;
 
 interface RecordSource {
