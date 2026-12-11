@@ -77,6 +77,7 @@ import {
   groupApprovalSources,
 } from "@pdpp/display";
 import { approvalFoot, approvalSections } from "../../../../../reference-implementation/vendor/display/src/identity/approval-words.ts";
+import { approvalTypePreview, dataSourceIcon } from "../../../../../reference-implementation/vendor/display/src/identity/approval-sources.ts";
 import { APPROVAL_SOURCE_STAND_IN, BrandMark, IcInput, Monogram } from "@pdpp/brand-react";
 import { TaskPage, TechnicalDisclosure } from "@/app/(console)/components/page-kinds.tsx";
 import { Row, RowGroup } from "@/app/(console)/components/row.tsx";
@@ -575,6 +576,7 @@ function SourceRow({
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={rowLabel} /></span>
             {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
             {showAllTypes ? null : <span className={styles.sourceCount}>{approvalTypeCount(selected.length, total, language)}{limited ? " · some limited" : ""}</span>}
+            {!expanded && !showAllTypes ? <span className={styles.sourcePreview}><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
           </label>
         </span>
         {source.streams.some(stream => !stream.inventoryOnly) && !showAllTypes ? <Button tone="quiet" className={styles.expandButton}
@@ -640,13 +642,14 @@ function ReviewSourceRow({
     <section className={styles.sourceRow} data-grouped={grouped} data-review-row="" hidden={hidden}>
       <div className={styles.sourceHead} data-account-head>
         {!grouped ? <span className={styles.sourceIcon}>
-          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={source.icon ?? null} name={source.name} />
+          <ConnectorMark connectorId={source.connectorId ?? ""} fallback={<ApprovalSourceStandIn />} icon={dataSourceIcon({ icon: source.icon })} name={source.name} />
         </span> : null}
         <span className={styles.sourceText}>
           <span className={styles.sourceLabel}>
             <span className={`pdpp-body ${styles.sourceName}`}><SourceName value={label} /></span>
             {(!grouped || source.archived) && shownAccount ? <span className={styles.sourceAccount}><SourceName value={shownAccount} /></span> : null}
             {count ? <span className={styles.sourceCount}>{count}</span> : null}
+            {collapsible && !expanded ? <span className={styles.sourcePreview}><bdi>{approvalTypePreview(source.streams.filter(stream => !stream.inventoryOnly).map(stream => stream.label), language)}</bdi></span> : null}
           </span>
         </span>
         {collapsible && source.streams.some(stream => !stream.inventoryOnly) ? (
