@@ -2329,6 +2329,20 @@ function FeedDays({
 // art: docs/research/explore-future-dated-records-prior-art-2026-06-21.md
 // (YNAB "Pending", Stripe/Gmail "Scheduled", Things/Todoist "Upcoming").
 
+function useSlowLoadMore(active: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => setSlow(true), 5_000);
+    // Each new load starts fresh: the old one's slow flag clears when it ends.
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [active]);
+  return active && slow;
+}
+
 function UpcomingSection({
   connectorIcons,
   upcoming,
@@ -2383,6 +2397,7 @@ function UpcomingSection({
   // window remains, the expanded body offers a load-more that walks to exhaustion —
   // so every one of the N records is reachable, never a capped head.
   const loadMorePending = isPending && pendingKind === "loadmore";
+  const slow = useSlowLoadMore(loadMorePending);
   const visibleDays = showAllDays ? upcoming : upcoming.slice(0, UPCOMING_PREVIEW_DAYS);
   const hiddenDayCount = upcoming.length - visibleDays.length;
   return (
@@ -2445,7 +2460,7 @@ function UpcomingSection({
                 onClick={onLoadMore}
                 type="button"
               >
-                {loadMorePending ? "Loading…" : "Load more upcoming ↓"}
+                {loadMoreLabel("Load more upcoming ↓", isPending, pendingKind, slow)}
               </button>
             </div>
           ) : null}
@@ -2513,6 +2528,7 @@ function FeedBody({
   /** Walk the Upcoming (future) projection one page further (count==reachability). */
   onLoadMoreUpcoming: (cursor: string | null) => void;
 }) {
+  const slowLoadMore = useSlowLoadMore(isLoadMorePending(isPending, pendingKind));
   // The SERVER owns the past/future split: it excludes future-dated records from
   // the main feed (visibleFeed) and returns them as a separate Upcoming projection
   // (data.upcoming) with a true total (data.upcomingTotal). The client renders what
@@ -2667,7 +2683,7 @@ function FeedBody({
               so hidden from assistive tech — the button's busy label carries the
               accessible signal. Shown only for a Load-more push specifically. */}
           {isLoadMorePending(isPending, pendingKind) ? <span aria-hidden className="rr-x-loadmore__spinner" /> : null}
-          {loadMoreLabel(loadMoreRestingLabel(data.descriptor.kind), isPending, pendingKind)}
+          {loadMoreLabel(loadMoreRestingLabel(data.descriptor.kind), isPending, pendingKind, slowLoadMore)}
         </button>
       ) : null}
     </div>
