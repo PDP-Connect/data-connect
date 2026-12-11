@@ -320,8 +320,8 @@ test("the run’s typed reason wins over a stale status reason and over text tha
   assert.notEqual(typed.note, staleOnly.note);
   // Free text from the connector that names a typed-only code cannot stand in for it.
   const spoof = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "authentication_error", message: "authentication_error" } });
-  // The connector did give a reason, and the table has no words for it: the page says that, not that nothing is known.
-  assert.equal(spoof.note, "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.");
+  // The connector gave a code the table has no words for: the page says what the source status says.
+  assert.equal(spoof.note, "The last sync stopped. DataConnect couldn’t tell why.");
   // A connector failure with a message and no code gets the same answer the source status gives it.
   const messageOnly = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: "The export page did not load" });
   assert.equal(messageOnly.note, spoof.note);
