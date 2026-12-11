@@ -9,7 +9,8 @@ import {
 } from "../components/connector-summary-page.tsx";
 import { isPagedRequest, parseConnectorSummaryPageState } from "../components/connector-summary-pager.ts";
 import { ReferenceServerUnreachableError } from "../lib/owner-token.ts";
-import { listDeviceExporterSourceInstances, listConnectorSummaries } from "../lib/ref-client.ts";
+import { listDeviceExporterSourceInstances, listConnectorSummaries, scheduledOwnerWaitConnections } from "../lib/ref-client.ts";
+import { WaitRecommendation } from "./wait-recommendation.tsx";
 import { listConnectorManifests } from "../lib/rs-client.ts";
 import { SupportCopy } from "../components/support-copy.tsx";
 import { ListPage } from "../components/page-kinds.tsx";
@@ -76,6 +77,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
   }
 
   const summaries = scheduledSources(page.items);
+  const waits = new Set(practice ? [] : await scheduledOwnerWaitConnections(summaries.flatMap((summary) => summary.connection_id && summary.schedule?.enabled ? [summary.connection_id] : [])).catch(() => []));
   const deviceSources = !practice && summaries.some((source) => source.source_kind === "local_device") ? await listDeviceExporterSourceInstances() : { data: [] };
   const deviceNames = new Map(deviceSources.data.map((source) => [source.connector_instance_id, source.device_display_name ?? undefined]));
   const hasActiveRun = summaries.some(
@@ -90,6 +92,7 @@ export default async function SchedulesPage({ searchParams }: { searchParams?: P
           <ul className="rr-g-group__body">
             {summaries.map((summary) => (
               <ScheduleRow
+                waitRecommendation={summary.connection_id && waits.has(summary.connection_id) ? <WaitRecommendation connectorId={summary.connector_id} connectionId={summary.connection_id} displayName={summary.display_name || summary.connector_id} /> : undefined}
                 connectorIcon={connectorIcons[summary.connector_id]}
                 key={summary.connection_id ?? summary.connector_instance_id ?? summary.connector_id}
                 deviceName={practice ? "Work computer" : deviceNames.get(summary.connection_id)}
