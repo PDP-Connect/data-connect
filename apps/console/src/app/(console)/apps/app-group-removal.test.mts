@@ -84,7 +84,7 @@ test("a connection is removed on its own, and the others stay", async () => {
   assert.equal(screen.getAllByRole("button", { name: /More actions for Allowed/ }).length, 14, "each connection has its own remove control");
   fireEvent.click(screen.getAllByRole("button", { name: /More actions for Allowed/ })[3]!);
   fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Claude: Allowed/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Remove Claude" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove approval" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, ["cli_3"]);
 });
@@ -190,7 +190,7 @@ test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verif
   assert.equal(screen.getAllByRole("button", { name: /More actions for Allowed/ }).length, 8);
   fireEvent.click(screen.getAllByRole("button", { name: /More actions for Allowed/ })[0]!);
   fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Codex: Allowed/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Remove Codex" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove approval" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, [local.connections?.[0]?.clientId]);
   assert.equal(screen.getAllByRole("button", { name: /More actions for Allowed/ }).length, 7);

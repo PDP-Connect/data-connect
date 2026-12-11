@@ -110,8 +110,10 @@ function joinedAccountName(entry: ExplorerFeedEntry): string {
 /** Who "and N more from …" names: the source's plain name, with the account beside it only when the person has two of that source. Null when no name is known; the line then says only "and N more". */
 function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice: boolean): string | null {
   if (entry.sourceName) return twice ? joinedAccountName(entry) : entry.sourceName;
-  const known = entry.connectionId !== undefined && sources.some((source) => source.id === entry.connectionId);
-  return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : carriedSourceName(entry);
+  const known = sources.find((source) => source.id === entry.connectionId);
+  if (!known) return carriedSourceName(entry);
+  // readSourceName is the shared account label ("Gmail · account"); a sole account is named plainly.
+  return twice ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : known.serviceName ?? readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
 }
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
