@@ -1019,6 +1019,7 @@ export function ConnectorPageView({
           </>
         }
         technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
+        technicalFoldLabel="What went wrong"
         technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
         title={header.title}
         trail={navTrail("/data-sources", { label: header.title })}
