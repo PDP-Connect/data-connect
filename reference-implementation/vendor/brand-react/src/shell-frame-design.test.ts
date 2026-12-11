@@ -110,6 +110,7 @@ const EXPECTED_SECTION_BY_ROUTE: Record<string, "data-sources" | "apps" | "setti
   "/settings/storage": "settings",
   "/settings/how-people-sign-in": "settings",
   "/settings/technical": "settings",
+  "/settings/troubleshooting": "settings",
   "/data-sources": "data-sources",
   "/data-sources/[connector]": "data-sources",
   "/data-sources/[connector]/[stream]": "data-sources",
