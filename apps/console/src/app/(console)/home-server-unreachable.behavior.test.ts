@@ -6,6 +6,8 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 Object.assign(globalThis, { React });
 mock.module("server-only", { exports: {} });
+// Home reads the admin gate through personMayChangeInstall; the person here is the admin (not invited, below).
+mock.module(new URL("./settings/owner-sessions-data.ts", import.meta.url).href, { exports: { personMayChangeInstall: async () => true, loadOwnerSessionInventory: async () => ({ enabled: true, isAdmin: true, sessions: [], bearers: [] }) } });
 mock.module(new URL("./settings/admin-page-guard.ts", import.meta.url).href, { exports: { readIsInvitedPerson: async () => false } });
 mock.module("next/headers", { exports: { headers: async () => new Headers({ "accept-language": "en-US" }), cookies: async () => ({ get: () => undefined }) } });
 

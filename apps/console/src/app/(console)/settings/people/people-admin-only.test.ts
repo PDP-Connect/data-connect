@@ -85,6 +85,7 @@ test("the admin's check page reads the first-invite state", async () => {
   answerEvery(200, { invitingAllowed: true, hasOutsideAddress: false, signInName: "sam", object: "first_invite_check" });
   assert.deepEqual(await loadFirstInvite("/settings/people/before-invite"), {
     displayName: null,
+    serviceName: null,
     invitingAllowed: true,
     hasOutsideAddress: false,
     signInName: "sam",
