@@ -153,18 +153,20 @@ test("the Add a data source route exists", async () => {
 
 // Add-page design "Page 1": one list of services that can be connected, found by search.
 test("the Add page builds one list of connectable services from the catalog", async () => {
-  const [page, read, list, header] = await Promise.all([
+  const [page, read, list, header, boundary] = await Promise.all([
     readFile(RECORDS_ADD_PAGE_FILE, "utf8"),
     readFile(`${SOURCES}add/add-source-catalog-read.ts`, "utf8"),
     readFile(`${SOURCES}add/add-source-list.tsx`, "utf8"),
     readFile(`${SOURCES}add/add-source-header.tsx`, "utf8"),
+    readFile(`${SOURCES}add/add-source-status-boundary.tsx`, "utf8"),
   ]);
   assert.match(read, LIST_CONNECTOR_MANIFESTS_RE);
   assert.match(read, LIST_OWNER_CONNECTOR_TEMPLATES_RE);
   assert.match(read, BUILD_CONNECTOR_CATALOG_RE);
-  assert.ok(page.includes("readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true, retryToken"));
+  assert.ok(page.includes("startAddSourceCatalogReads({ boundedCatalog: true, checkKeyStorage: true, retryToken"));
   assert.match(page, /buildAddSourceList\(/);
-  assert.match(page, /<AddSourceList /);
+  assert.match(page, /<AddSourceStatusBoundary /);
+  assert.match(boundary, /<AddSourceList /);
   assert.match(page, /<AddSourceTask>/);
   assert.match(header, /title=\{ADD_SOURCE_COPY\.heading\}/);
   assert.match(list, /name="source_q"/);

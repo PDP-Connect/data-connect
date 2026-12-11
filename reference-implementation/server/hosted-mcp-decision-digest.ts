@@ -53,6 +53,11 @@ export interface HostedMcpPickerSubmittedDecision {
   clientId: string;
   /** Owner-selected grant lifetime option/date. */
   grantExpiry?: string | null;
+  /**
+   * The named zone a picked day ends in, when the page sent one. Digested only when present, so every decision
+   * without a picked day (and every older page) keeps the digest it always had.
+   */
+  grantExpiryZone?: string | null;
   /** Sorted `sourceKey -> sorted stream names`, exactly as approved. */
   sources: Array<{
     sourceKey: string;
@@ -109,6 +114,7 @@ export function computeHostedMcpDecisionDigest(decision: HostedMcpPickerSubmitte
     accessMode: decision.accessMode,
     clientId: decision.clientId,
     grantExpiry: decision.grantExpiry ?? null,
+    ...(decision.grantExpiryZone ? { grantExpiryZone: decision.grantExpiryZone } : {}),
     sources: [...decision.sources]
       .map((source) => ({
         sourceKey: source.sourceKey,

@@ -6,6 +6,8 @@ export const ACTION_ERROR_COPY = "This could not be done. Try again.";
 
 /** The radio for the safe default; the button that follows it keeps `REMOVE_KEEP_LABEL`. */
 export const REMOVE_KEEP_CHOICE = "Keep its saved records";
+/** The question under the removal panel's already visible heading. */
+export const REMOVE_RECORDS_QUESTION = "What should happen to its saved records?";
 export const REMOVE_ERASE_LABEL = "Also delete its saved records";
 export const REMOVE_ERASE_SUBMIT_LABEL = "Delete the records and remove";
 

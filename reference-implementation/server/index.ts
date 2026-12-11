@@ -104,7 +104,9 @@ import {
   reconcileConnectorUninstalls,
 } from "./connector-install/index.ts";
 import { removeConnectorActivation } from "./connector-install/activation-authority.ts";
+import { listConnectorDefinitionFacts, listConnectorDefinitionRemovals, manifestProviderIdentityGroup, removeConnectorDefinition } from "./connector-definition-store.ts";
 import { installedConnectorManifestRegistration } from "./connector-install/manifest-registration.ts";
+import { connectorHasActiveRun, previousSyncsOfConnector, startConnectorAutoUpdates } from "./connector-auto-update-runtime.ts";
 import { validateConnectorManifest } from "./connector-manifest-validation.ts";
 import {
   connectorLifecycleDataDir,
@@ -125,6 +127,7 @@ import {
 } from "./browser-profile-purge.ts";
 import { createLiveRevisions, type LiveRevisions, registerDefaultLiveTopics } from "./live-revisions.ts";
 import { createInstanceIdentityProvider } from "./instance-identity.ts";
+import { ACCEPT_NEW_IDENTITY_ENV, enforceInstanceIdentityPin } from "./instance-identity-pin.ts";
 import { createRecoveryKeyStore } from "./recovery-key-store.ts";
 import {
   createEscalationDelivery,
@@ -217,7 +220,7 @@ import {
   withConnectorInstanceWrite,
 } from "./connector-instance-write-coordinator.ts";
 import { isLocalDeviceConnection } from "./connector-instance-placement.ts";
-import { canonicalConnectorKey, isInternalConnectorId } from "./connector-key.ts";
+import { canonicalConnectorKey, isConnectorKey, isInternalConnectorId } from "./connector-key.ts";
 import {
   CONNECTOR_MAINTENANCE_SWEEP_INTERVAL_MS,
   createResumableConnectorMaintenanceSweep,
@@ -290,6 +293,7 @@ import {
   buildProtectedResourceMetadata,
   buildSemanticRetrievalCapability,
   forwardedPublicOrigin,
+  heldOriginOverConfigured,
   heldRoutePublicOrigin,
   isLocalOrPrivateRequestOrigin,
   isPrivateNetworkHost,
@@ -315,10 +319,10 @@ import {
   systemScope,
 } from "./person-scope.ts";
 import { personalDatasetReads } from "./personal-dataset.ts";
-import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
+import { type ReadAuthority, type ReadAuthorityDeps, type ReadAuthorityRequest, isMintedReadAuthority, openInstanceSession, ownDataOwner, readAuthorityMiddleware, resolveReadAuthority } from "./read-authority.ts";
 import { createInstallAdminGuard } from "./install-admin-guard.ts";
 import { purgeExpiredPeople } from "./people-purge.ts";
-import { createPeopleStore, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
+import { createPeopleStore, isActivePerson, isLiveAdmin, isPersonDisabled } from "./stores/people-store.ts";
 import { readOidcConfig } from "./stores/people-oidc-store.ts";
 import { resolvePushRecipients } from "./push-recipients.ts";
 import { mountOwnerSetupRoutes } from "./owner-setup.ts";
@@ -442,7 +446,9 @@ import {
 import {
   applyRetainedSizeBlobDelta,
   markRetainedSizeTopRowsStale,
+  listKnownEmptyStreams,
   listRetainedSizeStreams,
+  readArchivedEntryFacts,
 } from "./retained-size-read-model.ts";
 import {
   createAgentConnectAttemptStore,
@@ -479,6 +485,7 @@ import { mountOwnerConnectorInstall } from "./routes/owner-connector-install.ts"
 import { mountOwnerControl } from "./routes/owner-control.ts";
 import { mountOwnerRemoteAccess } from "./routes/owner-remote-access.ts";
 import { type StartedReachability, startHostReachability, unhostedRouteMayRemain } from "./reachability/host.ts";
+import { type DesktopLanPauseReason, readPausedSameWifiAddress } from "./reachability/lan-pause.ts";
 import { OPERATIONS_FOLDER, ReachabilityOperations } from "./reachability/operations.ts";
 import { mountServiceChallenge } from "./reachability/service-challenge.ts";
 import {
@@ -941,10 +948,12 @@ interface MutationContext {
   actorId?: string | null;
   actorType?: string | null;
   connectorId?: string | null;
+  connectorInstanceId?: string | null;
   operation?: string | null;
   requestedEmitted?: boolean;
   requestedRecordId?: string | null;
   requestId?: string | null;
+  runId?: string | null;
   scenarioId?: string | null;
   sourceDescriptor?: unknown;
   streamId?: string | null;
@@ -975,6 +984,8 @@ interface ServerOpts {
   onStreamingViewportQueued?: (input: { interactionId: string; runId: string }) => void;
   /** Trusted host injects one long-lived reachability service and its usage policy. */
   reachability?: StartedReachability;
+  /** Narrow status for the address the Connect page uses, not the owner's host settings. */
+  resolveSameWifiPaused?: (resource: string | null) => Promise<DesktopLanPauseReason | undefined>;
   /**
    * The published origins of the routes this server holds right now. A request that
    * arrives for one of them is answered with that address (see `heldRoutePublicOrigin`).
@@ -1024,6 +1035,8 @@ interface ServerOpts {
   hasOtherPersonPassword?: boolean;
   hasActiveHouseholdProvider?: boolean;
   onPersonAccessChanged?: import("./owner-auth.ts").OwnerAuthPlaceholderOptions["onPersonAccessChanged"];
+  /** The server's identity; `startServer` passes the one it has checked against the database. */
+  instanceIdentity?: () => import("./instance-identity.ts").InstanceIdentity;
 
   cimdEnabled?: boolean;
   cimdFetchDependencies?: CimdFetchDependencies;
@@ -1855,6 +1868,20 @@ function resolveReachableFromOutside(opts: ServerOpts): () => boolean {
 // Without a request: the configured (or loopback runtime) address. With one: the address of
 // a route this server holds when the request arrived for it and configuration names only
 // loopback, so a desktop's remote route publishes its own address without a restart.
+// The address this server gives apps when no request names one: what Connect offers to paste.
+// The configured address, unless configuration names only loopback and the server holds a route
+// whose proof it accepts: then that route's published origin, from the same list discovery
+// matches requests against. With no such route, the configured (loopback) address.
+function resolveAppResourceBase(opts: ServerOpts): () => string | null {
+  const configured =
+    opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
+  const publishedOrigins = resolvePublishedOrigins(opts);
+  return () => {
+    const base = configured();
+    return heldOriginOverConfigured(publishedOrigins()[0] ?? null, base) ?? base;
+  };
+}
+
 function resolveServerTrustedResourceBase(opts: ServerOpts): (req?: unknown) => string | null {
   const configured =
     opts.resolveTrustedResourceBase ?? (() => resolveTrustedResourceBase({ configuredPublicUrl: opts.rsPublicUrl }));
@@ -2389,9 +2416,11 @@ function buildMutationContext(
   res: ResLike,
   {
     connectorId = null as string | null,
+    connectorInstanceId = null as string | null,
     operation = null as string | null,
     streamId = null as string | null,
     requestedRecordId = null as string | null,
+    runId = null as string | null,
     submittedRecordCount = null as number | null,
     traceId = null as string | null,
     scenarioId = null as string | null,
@@ -2402,10 +2431,12 @@ function buildMutationContext(
     actorId: req.tokenInfo?.subject_id || null,
     actorType: "subject",
     connectorId,
+    connectorInstanceId,
     operation,
     requestedEmitted: false,
     requestedRecordId,
     requestId,
+    runId,
     scenarioId: scenarioId || null,
     sourceDescriptor: connectorId ? buildSourceDescriptor({ id: connectorId, kind: "connector" }) : null,
     streamId,
@@ -2429,6 +2460,9 @@ async function emitMutationEvent(
     data: {
       operation: context.operation,
       source: context.sourceDescriptor ?? null,
+      ...(context.operation === "ingest_records" && context.connectorInstanceId
+        ? { connector_instance_id: context.connectorInstanceId }
+        : {}),
       ...(context.requestedRecordId ? { requested_record_id: context.requestedRecordId } : {}),
       ...(typeof context.submittedRecordCount === "number"
         ? { submitted_record_count: context.submittedRecordCount }
@@ -2438,6 +2472,9 @@ async function emitMutationEvent(
     event_type: eventType,
     object_id: context.requestId ?? null,
     object_type: "mutation_request",
+    ...(context.operation === "ingest_records"
+      ? { request_id: context.requestId ?? null, run_id: context.runId ?? null }
+      : {}),
     scenario_id: context.scenarioId ?? null,
     status,
     stream_id: context.streamId ?? null,
@@ -3172,15 +3209,6 @@ function connectionConfigDeploymentFieldsFromManifest(manifest: ConnectorManifes
     });
   }
   return out;
-}
-
-function manifestProviderIdentityGroup(manifest: ConnectorManifest): string | null {
-  const raw = (
-    manifest as unknown as {
-      capabilities?: { auth?: { provider_identity_group?: unknown } | null };
-    }
-  ).capabilities?.auth?.provider_identity_group;
-  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
 /**
@@ -4946,6 +4974,11 @@ export function buildAsApp(opts: ServerOpts = {}) {
     (outsideAddress.protocol === "https:" || outsideAddress.protocol === "http:") &&
     !isPrivateNetworkHost(outsideAddress.hostname);
   let localPlayground: ReturnType<typeof createPlayground> | undefined;
+  // Invitation links and desktop pairing are made from this identity (`<PDPP_DATA_DIR>/instance-identity.json`,
+  // outside the database). Load it now, so a data directory that cannot keep it, or a file that does not
+  // parse, stops the boot instead of failing the first admin who asks for a link. First boot creates it.
+  const instanceIdentity = opts.instanceIdentity ?? createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data"));
+  instanceIdentity();
   const ownerAuth = createOwnerAuthPlaceholder({
     password: ownerAuthConfig.password,
     passwordManagedByDesktop: ownerAuthConfig.passwordManagedByDesktop,
@@ -4986,8 +5019,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
         } }
       : {}),
     hasOutsideAddress,
-    // Created on first use under PDPP_DATA_DIR, so a server that never pairs a desktop writes nothing.
-    instanceIdentity: createInstanceIdentityProvider(process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data")),
+    instanceIdentity,
   });
   opts.onOwnerAuthReady?.(ownerAuth);
   const tokenIntrospectionOptions = { requireConsoleOwnerSessionBinding: ownerAuth.enabled };
@@ -5460,6 +5492,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
     listBindingsForLabels: ({ connectorId, ownerSubjectId }: { connectorId: string; ownerSubjectId: string }) =>
       listOwnerVisibleConnectorInstances(ownerSubjectId, connectorId),
     listRegisteredConnectorIds,
+    listKnownEmptyStreams,
     listStreamsWithRecords: async ({
       connectorId,
       connectorInstanceId,
@@ -5473,6 +5506,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
       });
       return rows.filter((row) => Number(row.record_count || 0) > 0).map((row) => String(row.stream));
     },
+    readArchivedEntryFacts,
     projectBindingForWire,
   };
   const explicitAsBaseUrl = opts.asPublicUrl || (opts.ignoreAmbientPublicUrls ? null : process.env.AS_PUBLIC_URL);
@@ -5486,6 +5520,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
   // consentStore.initiateGrant delegation, same createHostedMcpGrantPackage
   // delegation, same auth-code staging and redirect.
   const trustedResourceBase = resolveServerTrustedResourceBase(opts);
+  const appResourceBase = resolveAppResourceBase(opts);
   mountAsAuthorize(app, {
     asPublicUrl: opts.asPublicUrl || null,
     ...(opts.clientLogoFetchDependencies ? { clientLogoFetchOptions: opts.clientLogoFetchDependencies } : {}),
@@ -5761,6 +5796,7 @@ export function buildAsApp(opts: ServerOpts = {}) {
 
   mountRefAppAccess(app, {
     requireOwnerSession: ownerAuth.requireOwnerSession,
+    requireReadAuthority,
     ownerSubjectId: getOwnerSubjectId,
     ownerScope: ownerPersonScope,
     list: listAppAccess,
@@ -5950,9 +5986,10 @@ export function buildAsApp(opts: ServerOpts = {}) {
     deleteCimdDocument,
     getCimdDocument,
     getMcpResource: () => {
-      const base = trustedResourceBase();
+      const base = appResourceBase();
       return base ? trustedMcpResource(base) : null;
     },
+    ...(opts.resolveSameWifiPaused ? { resolveSameWifiPaused: opts.resolveSameWifiPaused } : {}),
     getOwnerSubjectId,
     isServerAdmin: async (scope: PersonScope) => isLiveAdmin(await readAuthorityPeople.findBySubject(requirePersonScope(scope).personId)),
     ownerPersonScope,
@@ -7635,6 +7672,8 @@ function createOwnerConnectorInstallService(
   return createConnectorInstallService({
     ...installedConnectorManifestRegistration,
     ...registryDependencies,
+    hasActiveRun: connectorHasActiveRun,
+    previousSyncs: previousSyncsOfConnector,
     removeActivation: removeConnectorActivation,
     assertUninstallAllowed: async (connectorId) => {
       const activeRun = isPostgresStorageBackend()
@@ -8745,6 +8784,17 @@ function buildRsApp(opts: ServerOpts = {}) {
     getConnectorManifest: (connectorId: string) => getConnectorManifest(connectorId),
     getOwnerTokenSubjectId,
     handleError,
+    listConnectorDefinitionFacts: async (req: ReqLike) => {
+      // Templates remain available to members; only a checked admin bearer can see removal controls.
+      const checked = await resolveReadAuthority(
+        { people: createPeopleStore(), readSession: async () => null },
+        { purpose: "server_page_by_bearer", req: { headers: req.headers ?? {}, tokenInfo: req.tokenInfo ?? null }, source: "request" },
+      );
+      return listConnectorDefinitionFacts(
+        checked.ok && isMintedReadAuthority(checked.authority) && checked.authority.access === "server_pages_only" &&
+        checked.authority.reader.kind === "admin_owner_bearer"
+      );
+    },
     listRegisteredConnectorIds,
     projectStorageDisplayName,
     readinessResolver: ownerConnectorReadinessResolver,
@@ -8778,16 +8828,18 @@ function buildRsApp(opts: ServerOpts = {}) {
     { people: createPeopleStore(), readSession: async () => null },
     { purpose: "server_page_by_bearer", refuse: (res, refusal) => pdppError(res, refusal.status, refusal.code, refusal.message) },
   );
-  // Install and update take only verified catalog artifacts (server/connector-install/index.ts
-  // install: digest must be in the verified catalog; update: the catalog's latest), so any
-  // signed-in person may use them. Uninstall and local sources stay with requireInstallAdmin.
+  // Install takes only verified catalog artifacts (server/connector-install/index.ts: the digest must be in the
+  // verified catalog), so any signed-in person may add one at its current version. Update, update batches, the
+  // automatic-update setting, uninstall and local sources change the install for everyone and stay with requireInstallAdmin.
   const requireInstallPerson = requireSignedInSession("person_data");
   // `person_data` carries no admin flag, so an install asks the people store about the person who signed in.
+  const callerInstallSubject = (req: unknown): string | null =>
+    // The cookie routes carry a read authority; the bearer routes (readiness, auto-update) carry the person's own owner token.
+    (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
+    (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id ??
+    null;
   const callerIsInstallAdmin = async (req: unknown): Promise<boolean> => {
-    // The cookie routes carry a read authority; the bearer routes (readiness) carry the person's own owner token.
-    const subject =
-      (req as { readAuthority?: ReadAuthority }).readAuthority?.reader.subjectId ??
-      (req as { tokenInfo?: { subject_id?: string } }).tokenInfo?.subject_id;
+    const subject = callerInstallSubject(req);
     return subject ? isLiveAdmin(await createPeopleStore().findBySubject(subject)) : false;
   };
 
@@ -8801,6 +8853,26 @@ function buildRsApp(opts: ServerOpts = {}) {
     requireAdmin: requireInstallAdmin,
     requirePerson: requireInstallPerson,
     callerIsAdmin: callerIsInstallAdmin,
+    removeDefinition: (value: string, revision: string, req: unknown) => {
+      const authority = (req as { readAuthority?: ReadAuthority }).readAuthority;
+      if (!isMintedReadAuthority(authority) || authority.access !== "server_pages_only" || authority.reader.kind !== "admin_session") {
+        return Promise.resolve({ kind: "not_admin" } as const);
+      }
+      const connectorId = canonicalConnectorKey(value);
+      if (!connectorId || !isConnectorKey(connectorId)) {
+        return Promise.resolve({ kind: "not_found" } as const);
+      }
+      // The guard checks the actor, including the sole local admin when sign-in is off. The store
+      // still decides whether this person is an active admin inside the removal transaction.
+      return removeConnectorDefinition(connectorId, revision, personScopeFromCheckedSubject(authority.reader.subjectId, "read_authority"));
+    },
+    listDefinitionRemovals: listConnectorDefinitionRemovals,
+    requireAdminBearer: requireInstallAdminBearer,
+    callerSubject: callerInstallSubject,
+    canContinueManualUpdate: async (person: string) => {
+      // A batch started by an admin stops continuing when that person stops being a live admin.
+      return isLiveAdmin(await createPeopleStore().findBySubject(person));
+    },
     requireOwner,
     requireToken,
     service: ownerConnectorInstallService,
@@ -9271,6 +9343,15 @@ async function startServerOwned(
 
   const people = createPeopleStore();
   const originalOwner = await people.adoptInstallOwner(installOwnerSubjectId);
+  // The identity file and this database must agree, before anything is made from the identity.
+  const identityDataDir = process.env.PDPP_DATA_DIR || path.join(process.cwd(), "data");
+  const instanceIdentity = createInstanceIdentityProvider(identityDataDir);
+  await enforceInstanceIdentityPin({
+    acceptReplacing: process.env[ACCEPT_NEW_IDENTITY_ENV]?.trim() || undefined,
+    dataDir: identityDataDir,
+    identity: instanceIdentity,
+    warn: (message) => logger.warn(message),
+  });
   const desktopIdentityPath = process.env.PDPP_DESKTOP_STARTUP_IDENTITY_PATH;
   if (desktopIdentityPath !== undefined) writeDesktopStartupIdentity(desktopIdentityPath, originalOwner);
   await adoptLegacyCimdDocuments(personScopeFromCheckedSubject(installOwnerSubjectId, "owner_session"));
@@ -9299,7 +9380,7 @@ async function startServerOwned(
   }
   const hasOtherPersonPassword = !configuredOwnerPassword && ownerPasswordVerifier === null && (await people.list()).some(
     (person) => person.subjectId !== installOwnerSubjectId &&
-      person.removedAt === null && person.pausedAt === null && person.hasVerifier
+      isActivePerson(person) && person.hasVerifier
   );
   const hasOwnerPassword = configuredOwnerPassword || ownerPasswordVerifier !== null || hasOtherPersonPassword;
   const hasActiveHouseholdProvider = Boolean(await readOidcConfig("active"));
@@ -9671,6 +9752,9 @@ async function startServerOwned(
     ownerSubjectId: ownerAuthSubjectId,
     ...(connectorInstallService.isConnectorRestorePending
       ? { isConnectorRestorePending: connectorInstallService.isConnectorRestorePending }
+      : {}),
+    ...(connectorInstallService.hasPendingSwap
+      ? { hasPendingConnectorSwap: connectorInstallService.hasPendingSwap }
       : {}),
     ...(connectorInstallService.peekVerifiedCatalog
       ? { peekVerifiedConnectorCatalog: connectorInstallService.peekVerifiedCatalog }
@@ -10059,6 +10143,7 @@ async function startServerOwned(
         unhostedRouteMayRemain: !reachability?.service && unhostedRouteMayRemainAtStart,
       }));
   const asApp = buildAsApp({
+    instanceIdentity,
     publishedOrigins,
     reachableFromOutside,
     onOwnerAuthReady: (auth: ReturnType<typeof createOwnerAuthPlaceholder>) => { recoveryAuthBridge.current = auth; },
@@ -10114,6 +10199,9 @@ async function startServerOwned(
     publicDynamicClientRegistrationRateLimit: opts.publicDynamicClientRegistrationRateLimit,
     referenceRevision: opts.referenceRevision,
     resolveIntrospectionIssuer: () => configuredAsIssuer || asPublicUrl,
+    resolveSameWifiPaused: (resource: string | null) => readPausedSameWifiAddress(
+      resource, hasPublicUrl || publishedOrigins().length > 0, reachability?.readPausedLanReason,
+    ),
     resolveTrustedResourceBase: resolveRuntimeTrustedResourceBase,
     staticSecretCredentialProber,
     streamingClearTimeout: opts.streamingClearTimeout,
@@ -10362,6 +10450,10 @@ async function startServerOwned(
           () => logger.warn("reachability library recovery remains unknown")
         )
       : Promise.resolve();
+  if (!opts.reachability) {
+    // An address the owner left on comes back by itself; its status reads "Turning on again" meanwhile.
+    void reachability?.service?.resumeStayingOn().catch(() => logger.warn("reachability stay-on resume failed"));
+  }
   warnIfLoopbackOriginPortDisagreesWithBoundPort("configured RS public origin", configuredRsPublicUrl, rsPort);
   owner.checkpoint("resource server bound");
 
@@ -10794,6 +10886,18 @@ async function startServerOwned(
           }
         }
       })();
+  if (!nativeConfig?.nativeManifest) {
+    const stopAutoUpdates = startConnectorAutoUpdates(connectorInstallService, {
+      onChanged: () => {
+        invalidateConnectorSummariesCache();
+        void schedulerManager?.refresh().catch((err) => {
+          logger.warn({ err }, "could not refresh schedules after an automatic connector update");
+        });
+      },
+      onError: (err) => logger.warn({ err }, "automatic connector update round failed"),
+    });
+    rsServer.once("close", stopAutoUpdates);
+  }
   markStartupProfilePhase(STARTUP_PROFILE_PHASE.postListenerStartup);
   const startupTotalMs = startupProfileEnabled
     ? Number((performance.now() - startupTimingStartedAt).toFixed(3))
@@ -12160,9 +12264,9 @@ if (isMainModule(import.meta.url, process.argv[1])) {
           finish();
         }
       });
-    // Close the remote-access route this process owns. It runs beside the HTTP
-    // drain, is bounded by REACHABILITY_SHUTDOWN_DEADLINE_MS, and must settle
-    // before storage closes so its journal writes land.
+    // Close the remote-access routes this process owns beside the HTTP drain.
+    // Its wait is bounded by the close deadline plus the journal grace;
+    // returning does not guarantee its journal writes landed.
     const reachabilityClosed = (server.stopReachability?.() ?? Promise.resolve()).catch((err) => {
       cliLogger.warn({ err }, "remote access route close failed during shutdown");
     });

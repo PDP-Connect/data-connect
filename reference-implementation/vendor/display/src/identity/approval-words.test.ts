@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import test from "node:test";
-import { APPROVAL_SECTION_ORDER, approvalBreadth, approvalSections, approvalSelectionLimits, approvalSummaryLine } from "./approval-words.ts";
+import { APPROVAL_SECTION_ORDER, approvalBreadth, approvalHeadline, approvalHeadlineName, approvalIdentity, approvalNameVouched, approvalSections, approvalSelectionLimits, approvalSentenceName, approvalSummaryLine, saysItIs, unknownAppName, unverifiedAppWarning } from "./approval-words.ts";
 
 test("approval section order is identity, duration, after, read, independent of insertion order", () => {
   assert.deepEqual(APPROVAL_SECTION_ORDER, ["identity", "duration", "after", "read"]);
@@ -14,4 +14,51 @@ test("approval counts group thousands and keep the singular record wording", () 
   assert.match(approvalBreadth(1234), /^All 1,234 types of data/u);
   assert.equal(approvalSelectionLimits({ resources: ["one"] }), "Only 1 specific record.");
   assert.equal(approvalSelectionLimits({ resources: Array(1234).fill("record") }), "Only 1,234 specific records.");
+});
+
+test("the headline names the app only when the app gave a name, and the sources it asks for", () => {
+  assert.equal(approvalHeadline("Concert Finder", ["Steam"]), "Concert Finder wants to read Steam");
+  assert.equal(approvalHeadline("  Concert Finder ", ["Steam", "Gmail"]), "Concert Finder wants to read data from 2 data sources");
+  assert.equal(approvalHeadline("Concert Finder", []), "Concert Finder wants to read your data");
+  for (const none of [null, undefined, "", "   ", unknownAppName]) {
+    assert.equal(approvalHeadline(none, ["Steam"]), "An app wants to read Steam");
+  }
+  assert.equal(approvalHeadline("x".repeat(80), []), `${"x".repeat(59)}… wants to read your data`);
+});
+
+test("a request that was not checked says only what the app says it is, and that it cannot tell where you go", () => {
+  const unchecked = approvalIdentity({ name: "Concert Finder", checked: false, returnHost: "evil.example", verifiedHost: "evil.example" });
+  assert.equal(unchecked.title, "Says it is Concert Finder.");
+  assert.equal(unchecked.address, "DataConnect can't tell where you go after you approve.");
+  assert.equal(unchecked.warning, unverifiedAppWarning);
+  assert.ok(!unchecked.summary.includes("evil.example"));
+  assert.equal(approvalIdentity({ name: null, checked: false }).title, "An app that gave no name.");
+  assert.equal(saysItIs(null), "An app that gave no name.");
+});
+
+// Risk: a name an app gave about itself became the headline DataConnect states, with a smaller identity section under it
+// saying the name was not verified. Oracle: the one rule both pages call, over every combination of what DataConnect knows.
+test("an app is named in the headline only when DataConnect vouches for it, from the same facts the identity section reads", () => {
+  const name = "Concert Finder";
+  assert.equal(approvalHeadlineName({ name }), null, "nothing verified");
+  assert.equal(approvalHeadlineName({ name, verifiedHost: null, setUpOnServer: false }), null);
+  assert.equal(approvalHeadlineName({ name, verifiedHost: "concert.example" }), name, "its address was verified");
+  assert.equal(approvalHeadlineName({ name, setUpOnServer: true }), name, "set up on this server");
+  assert.equal(approvalHeadlineName({ name, verifiedHost: "concert.example", checked: false }), null, "the request could not be checked");
+  assert.equal(approvalHeadlineName({ name: null, verifiedHost: "concert.example" }), null, "no name was given");
+  for (const facts of [{}, { verifiedHost: "concert.example" }, { setUpOnServer: true }, { checked: false, verifiedHost: "concert.example" }]) {
+    const vouched = approvalNameVouched(facts);
+    const identity = approvalIdentity({ name, ...facts });
+    // The identity section asserts the name exactly when the headline does; otherwise it says "Says it is".
+    assert.equal(vouched, !identity.title.startsWith("Says it is"), JSON.stringify(facts));
+    assert.equal(approvalHeadline(approvalHeadlineName({ name, ...facts }), ["Steam"]), vouched ? `${name} wants to read Steam` : "An app wants to read Steam");
+  }
+});
+
+// Risk: the headline left a claimed name out, but the sentences about keeping data and what the app may do repeated it.
+test("a sentence names an app only when the headline would, and otherwise says this app", () => {
+  assert.equal(approvalSentenceName(approvalHeadlineName({ name: "Concert Finder", verifiedHost: "concert.example" })), "Concert Finder");
+  assert.equal(approvalSentenceName(approvalHeadlineName({ name: "Concert Finder" })), "This app");
+  assert.equal(approvalSentenceName(approvalHeadlineName({ name: "Concert Finder" }), "middle"), "this app");
+  assert.equal(approvalSentenceName(unknownAppName), "This app");
 });

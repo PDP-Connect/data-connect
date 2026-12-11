@@ -4,14 +4,16 @@
 import { notFound } from "next/navigation";
 import { RecordroomShellWithPalette } from "@/app/(console)/components/recordroom-shell-with-palette.tsx";
 import { ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
-import { readAddSourceCatalog } from "../../sources/add/add-source-catalog-read.ts";
+import { sourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
+import { startAddSourceCatalogReads, type AddSourceCatalogRead } from "../../sources/add/add-source-catalog-read.ts";
 import { AddSourceTask } from "../../sources/add/add-source-header.tsx";
 import { StateMark } from "../../components/state-mark.tsx";
 import { isDeterministicSourcesReadError } from "../../sources/read-error-classification.ts";
 import { isInvitedPerson } from "../../settings/invited-person.ts";
 import { loadOwnerSessionInventory } from "../../settings/owner-sessions-data.ts";
-import { buildAddSourceList, setupGroup } from "../../sources/add/add-source-list-model.ts";
-import { AddSourceList, AddSourceLoadFailed } from "../../sources/add/add-source-list.tsx";
+import { type AddSourceListModel, buildAddSourceList, setupGroup } from "../../sources/add/add-source-list-model.ts";
+import { AddSourceLoadFailed } from "../../sources/add/add-source-list.tsx";
+import { AddSourceStatusBoundary, type AddSourceStatusModel } from "../../sources/add/add-source-status-boundary.tsx";
 import { setupErrorCopy } from "../../sources/add/setup-error-copy.ts";
 
 export const dynamic = "force-dynamic";
@@ -25,19 +27,29 @@ interface PageParams {
 export default async function AddSourcePage({ searchParams }: { searchParams: Promise<PageParams> }) {
   const params = await searchParams;
   const retryToken = typeof params.catalog_retry === "string" ? params.catalog_retry : undefined;
-  let model: ReturnType<typeof buildAddSourceList>;
-  let notFresh: Awaited<ReturnType<typeof readAddSourceCatalog>>["catalogNotFresh"];
+  let model: AddSourceListModel;
+  let pendingModel: AddSourceListModel | null;
+  let completeModel: Promise<AddSourceStatusModel> | undefined;
+  let notFresh: AddSourceCatalogRead["catalogNotFresh"];
   try {
     const inventory = await loadOwnerSessionInventory("/data-sources/add");
     const invited = isInvitedPerson(inventory);
     if (!inventory.enabled && invited) notFound();
-    const read = await readAddSourceCatalog({ boundedCatalog: true, checkKeyStorage: true, retryToken });
-    notFresh = read.catalogNotFresh;
-    // Sources set up on the computer that runs DataConnect are offered to an admin only. A member gets no
-    // tile for them, so a search for one ends in the ordinary "nothing matches" line.
-    model = buildAddSourceList(invited
+    const reads = startAddSourceCatalogReads({ boundedCatalog: true, checkKeyStorage: true, retryToken });
+    // Both deliveries keep the existing member check: a source set up on the host belongs to an admin.
+    const listModel = (read: AddSourceCatalogRead) => buildAddSourceList(invited
       ? { ...read, catalog: read.catalog.filter((entry) => setupGroup(entry) !== "computer") }
       : read);
+    const { read, statusPending } = await reads.initial;
+    notFresh = read.catalogNotFresh;
+    model = listModel(read);
+    pendingModel = statusPending ? awaitingInstallStatus(read, model) : null;
+    if (statusPending) {
+      completeModel = reads.complete.then((settled): AddSourceStatusModel =>
+        settled.kind === "ready" ? { kind: "ready", model: listModel(settled.read) } : settled
+      );
+      completeModel.catch(() => {});
+    }
   } catch (err) {
     if (err instanceof ReferenceServerUnreachableError || isDeterministicSourcesReadError(err)) {
       return (
@@ -56,8 +68,21 @@ export default async function AddSourcePage({ searchParams }: { searchParams: Pr
     <RecordroomShellWithPalette>
       <AddSourceTask>
         {setupError ? <p role="alert"><StateMark tone="attention">{setupError}</StateMark></p> : null}
-        <AddSourceList model={model} notFresh={notFresh} query={sourceQuery} retryToken={retryToken} />
+        <AddSourceStatusBoundary completeModel={completeModel} model={model} notFresh={notFresh} pendingModel={pendingModel} query={sourceQuery} retryToken={retryToken} />
       </AddSourceTask>
     </RecordroomShellWithPalette>
   );
+}
+
+/** Keep catalog rows visible without claiming status failed or adding a retry while it is still in flight. */
+function awaitingInstallStatus(read: AddSourceCatalogRead, model: AddSourceListModel): AddSourceListModel {
+  const dependent = new Set(read.catalog
+    .filter((entry) => entry.deploymentReadiness.state !== "unchecked" && entry.readiness?.reason !== "catalog_loading" &&
+      sourceSetupCardModel(entry, read.lifecycleFor(entry), read.catalogTransientlyUnavailable).state === "status_unknown")
+    .map((entry) => entry.connectorKey));
+  return {
+    ...model,
+    // Under the existing unknown-state rule these rows already have no package action; known account links are safe.
+    rows: model.rows.map((row) => dependent.has(row.connectorKey) ? { ...row, block: null } : row),
+  };
 }

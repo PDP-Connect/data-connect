@@ -20,7 +20,7 @@ const reviewFor = (expiresAt: string) => ({
     disclosure: { revision: "1" },
     expiresAt,
     configuration: { revision: "r1", values: {} },
-    consent: { facts: [], disclosures: {}, scope: { kind: "route" }, consentFactsDigest: DIGEST },
+    consent: { facts: [], disclosures: {}, scope: { kind: "route", operationalScope: "fixture-library-operational-route" }, consentFactsDigest: DIGEST },
   },
 });
 

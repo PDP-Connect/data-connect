@@ -55,6 +55,12 @@ const EXPECTED_CODE_TO_STATUS = {
   connector_source_identity_refused: 409,
   connector_run_active: 409,
   connector_version_not_current: 403,
+  // A person who is not an admin asked to replace an installed package (only an admin may).
+  connector_replace_needs_admin: 403,
+  // An Update all row names a data source that was removed after the batch was queued.
+  connector_update_not_installed: 409,
+  // An Update all row names a data source whose sync is admitted or running: nothing is installed under it.
+  connector_update_sync_running: 409,
   connector_instance_busy: 503,
   connector_instance_storage_stalled: 503,
   // The three config-revision codes. `stale_write` is a propose() whose
@@ -63,6 +69,8 @@ const EXPECTED_CODE_TO_STATUS = {
   // well-formed requests the world moved underneath, so they join the other
   // 409s (approval_conflict, static_secret_identity_conflict) rather than
   // becoming 400s. `revision_not_found` is a plain missing resource.
+  // A recovered fragment never collects again (server/recovered-fragment.ts).
+  connector_instance_archived: 409,
   connector_instance_config_not_proposed: 409,
   connector_instance_config_revision_not_found: 404,
   connector_instance_config_stale_write: 409,

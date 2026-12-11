@@ -19,7 +19,7 @@ import { REMOTE_ACCESS_SIGN_IN_NOTICE } from "./remote-access-words.ts";
 import type { requestReachability } from "./reachability-client.ts";
 import { publicError, ReachabilityFailure } from "./reachability-errors.ts";
 import { withoutVendorName } from "./plain-text.ts";
-import { readerName } from "./way-text.ts";
+import { readerAnswer, readerName, type WayWords } from "./way-words.ts";
 import type { ServiceEntry } from "./setup-services.ts";
 
 type Request = typeof requestReachability;
@@ -335,8 +335,8 @@ export type FactKind = "access" | "traffic" | "deal";
 export type FactLine = { kind: FactKind; text: string };
 
 /** One short line per material fact, all read from the review being shown. */
-export function disclosureLines(candidate: Candidate): string[] {
-  return formatDisclosures(candidate).lines.map((line) => line.text);
+export function disclosureLines(candidate: Candidate, words: WayWords | null = null): string[] {
+  return formatDisclosures(candidate, words).lines.map((line) => line.text);
 }
 
 const isDisclosureRecord = (value: unknown): value is Record<string, unknown> =>
@@ -354,7 +354,7 @@ const listOf = <T>(item: (value: unknown) => value is T) => (value: unknown): va
  * or identified as metadata. The unclassified remainder is still available to the generic text walker.
  * Invalid known values open Details even if they happen to look like machine words.
  */
-export function formatDisclosures(candidate: Candidate, language = DEFAULT_LANGUAGE): { lines: FactLine[]; remaining: unknown; unread: boolean } {
+export function formatDisclosures(candidate: Candidate, words: WayWords | null = null, language = DEFAULT_LANGUAGE): { lines: FactLine[]; remaining: unknown; unread: boolean } {
   const consent = candidate.consent;
   const original = consent?.disclosures;
   const rest: Record<string, unknown> = isDisclosureRecord(original) ? { ...original } : {};
@@ -402,27 +402,36 @@ export function formatDisclosures(candidate: Candidate, language = DEFAULT_LANGU
   } else if (rest.transport === "tcp") {
     lines.push({ kind: "traffic", text: "This connection is not encrypted. Others may be able to read what passes through." });
   }
-  const service = readerName(candidate.providerId);
-  let payloadReading = `${service} may be able to read what passes through. DataConnect can't check.`;
+  const service = readerName(words);
+  // Who can read what passes through is said only where the way claims it, by the library's own rule: whether the
+  // service can read the traffic, yes or no, with the secure connection ending at the service or at this computer.
+  // A way with no claim (a local network address, Tailscale's own network, a hand-set address) gets no line about it.
+  // With a claim, the service sits between, and the reader the library names for the way is that service.
+  const trafficFacts = isDisclosureRecord(rest.traffic) ? rest.traffic : {};
+  const claims = isBoolean(trafficFacts.providerCanReadPayload) &&
+    (trafficFacts.tlsTermination === "endpoint" || trafficFacts.tlsTermination === "provider");
+  const trafficLines: FactLine[] = [];
+  // "unknown" is a gap in the facts, never a reader.
+  const known = (list: string[] | undefined) => (list ?? []).filter((item) => item.trim().toLowerCase() !== "unknown");
+  // Read before the section below takes the facts it words.
+  const answer = readerAnswer(words, trafficFacts);
   section("traffic", (traffic) => {
     const reads = take(traffic, "providerCanReadPayload", (v): v is boolean | null => v === null || isBoolean(v));
-    if (reads === true) payloadReading = `${service} can see what passes through.`;
-    if (reads === false) payloadReading = `${service} can't read what passes through.`;
-    wordEnum(traffic, "tlsTermination", {
-      // Encryption that ends at your device is the expected default and needs no words.
-      endpoint: "",
-      provider: "The secure connection ends at the service, not at your device.",
-      unknown: "We can't tell where the secure connection ends.",
-    }, "traffic");
-    const readers = take(traffic, "readers", listOf(isText));
+    const ends = take(traffic, "tlsTermination", oneOf("endpoint", "provider", "unknown"));
+    // Encryption that ends at your device is the expected default and needs no words.
+    if (ends === "provider") trafficLines.push({ kind: "traffic", text: "The secure connection ends at the service, not at your device." });
+    const readers = known(take(traffic, "readers", listOf(isText)));
     // Named here, above the button: Details sits below it unless something is unreadable.
-    if (readers?.length) lines.push({ kind: "traffic", text: `These can read your traffic: ${joinList(readers, language)}.` });
-    const metadata = take(traffic, "metadataVisibleTo", listOf(isText));
-    if (metadata?.length) lines.push({ kind: "traffic", text: `These can see when and how much you connect: ${joinList(metadata, language)}.` });
+    if (readers.length) trafficLines.push({ kind: "traffic", text: `These can read your traffic: ${joinList(readers, language)}.` });
+    const metadata = known(take(traffic, "metadataVisibleTo", listOf(isText)));
+    if (metadata.length) trafficLines.push({ kind: "traffic", text: `These can see when and how much you connect: ${joinList(metadata, language)}.` });
+    if (reads === true) trafficLines.push({ kind: "traffic", text: `${service} can see what passes through.` });
+    if (reads === false) trafficLines.push({ kind: "traffic", text: `${service} can't read what passes through.` });
     // Reference to supporting evidence, not a statement about the connection.
     take(traffic, "evidenceRef", (v): v is string | null => v === null || typeof v === "string");
   });
-  lines.push({ kind: "traffic", text: payloadReading });
+  if (claims) lines.push(...trafficLines);
+  if (answer) lines.push({ kind: "traffic", text: answer });
 
   let price = "We can't tell what this costs.";
   section("cost", (cost) => {
@@ -455,14 +464,16 @@ export function formatDisclosures(candidate: Candidate, language = DEFAULT_LANGU
   });
 
   const usage = consent?.scope?.query.usage?.kind;
-  lines.push({
-    kind: "deal",
-    text:
-      usage === "session" ? "Turns off by itself."
-      : usage === "durable" ? "Stays on until you turn it off."
-      : usage === "attached" ? "Stays on while DataConnect runs."
-      : "We can't tell how long this lasts.",
-  });
+  // A temporary session has no timer, so it says nothing about turning itself off: the address line says what changes.
+  if (usage !== "session") {
+    lines.push({
+      kind: "deal",
+      text:
+        usage === "durable" ? "Stays on until you turn it off."
+        : usage === "attached" ? "Stays on while DataConnect runs."
+        : "We can't tell how long this lasts.",
+    });
+  }
   // Supported modes are catalog metadata; the usage above is the one being approved.
   take(rest, "lifetimes", listOf(oneOf("session", "attached", "durable")));
   // Lifecycle implementation and ownership are not reach, privacy, or the approved usage.
@@ -505,8 +516,10 @@ const factKindOrder: FactKind[] = ["access", "traffic", "deal"];
  * The one line each kind shows above Turn on, and every line that then belongs
  * in Details: access reads best as the sign-in line the classifier emits first;
  * traffic as the payload reading, which names who sees what passes through; the
- * deal kind joins all of its fragments into one sentence. Null when a kind has
- * no line, so the caller keeps every line above the button (fail closed).
+ * deal kind joins all of its fragments into one sentence. A way that makes no
+ * claim about who can read its traffic has no traffic line, and shows none here.
+ * Null when access or deal has no line, so the caller keeps every line above the
+ * button (fail closed).
  */
 export function shortFactLines(lines: FactLine[], language = DEFAULT_LANGUAGE): { shown: FactLine[]; rest: FactLine[] } | null {
   const shown: FactLine[] = [];
@@ -514,6 +527,7 @@ export function shortFactLines(lines: FactLine[], language = DEFAULT_LANGUAGE): 
   for (const kind of factKindOrder) {
     const ofKind = lines.filter((line) => line.kind === kind && !used.has(line));
     const first = ofKind[0];
+    if (first === undefined && kind === "traffic") continue;
     if (first === undefined) return null;
     if (kind === "deal") {
       shown.push({ kind, text: joinDealFragments(ofKind.map((line) => line.text), language) });
@@ -551,7 +565,8 @@ export const reviewExpired = (review: Review, now: number): boolean => {
 
 // ---------- how a finished operation reads ----------
 
-// Codes the host reports only when it refused before it did anything.
+// Codes the host reports only when it refused before it did anything, or (operation_superseded) when a
+// newer change replaced the start; with a handle, only a settled record with confirmed cleanup counts.
 const beforeAnyEffect = new Set([
   "host_policy_denied",
   "artifact_integrity_failed",
@@ -566,6 +581,7 @@ const beforeAnyEffect = new Set([
   "unsupported",
   "provider_unavailable",
   "operation_conflict",
+  "operation_superseded",
 ]);
 
 /**

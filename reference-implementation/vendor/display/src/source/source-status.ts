@@ -158,6 +158,18 @@ export function isArchivedSource(connector: SourceStatusInput): boolean {
   return connector.source_visibility === "archived" || connector.source_visibility === "hidden_from_sources";
 }
 
+/** What every surface says about an archived entry: Data sources, its page, an app's page and the approval chooser. */
+export const ARCHIVED_SOURCE_SENTENCE = "Saved from a data source that was removed.";
+
+/**
+ * Whether a source counts where a number means connected data sources (Home's "N data sources", Schedules, the add
+ * page's accounts, an app that reads "all" of them). An archived source keeps records from a data source that was
+ * removed: it is never one of them. Where a number means "places your records are from", count every source.
+ */
+export function countsAsConnectedSource(connector: SourceStatusInput): boolean {
+  return !isArchivedSource(connector);
+}
+
 /**
  * A SETUP-FAILED source: a revoked retired-setup-shell binding that never had a
  * successful run. Server-derived in `deriveSourceVisibility` (`ref-control.ts`)

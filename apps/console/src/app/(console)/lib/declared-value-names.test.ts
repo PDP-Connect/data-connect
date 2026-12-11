@@ -73,6 +73,11 @@ const NOT_PRINTED = new Set([
   "AdapterSetupResult.state",
 ]);
 
+// Setup endpoints are open, provider-declared instructions, not the closed transport enum of a way.
+function isOpenSetupTransport(path: string): boolean {
+  return /^(?:(?:Interactive)?SetupOperation\.nextAction|(?:Safe|Approved)?SetupAction|Action)\.(?:connect|listen)\.transport$/.test(path);
+}
+
 type Declared = { path: string; values: string[] };
 
 /** The string-literal members of a type the checker has resolved. A type it cannot list (a plain `string`, a number) throws. */
@@ -80,7 +85,7 @@ function literalMembers(type: ts.Type, path: string): string[] {
   if (type.isUnion()) return type.types.flatMap((member) => literalMembers(member, path));
   if (type.isStringLiteral()) return [type.value];
   // A place no page prints may declare free text; it is read, and the page test below proves it is not shown.
-  if (type.flags & ts.TypeFlags.String && NOT_PRINTED.has(path)) return [];
+  if (type.flags & ts.TypeFlags.String && (NOT_PRINTED.has(path) || isOpenSetupTransport(path))) return [];
   assert.fail(`${path}: this test cannot read a type with flags ${type.flags} as a list of values; teach it, or the value will go unchecked`);
 }
 
@@ -141,7 +146,9 @@ function contractDeclarations(): Declared[] {
     // The platform's own types (Promise, Error, AbortSignal) are not the contract; only their type arguments are read.
     if (!isRoot && !mapped && symbol && !inContract(symbol) && symbol.name !== "__type" && symbol.name !== "__object") return;
     for (const property of checker.getPropertiesOfType(type)) {
-      const name = mapped ? "*" : property.name;
+      const openEndpoint = (property.name === "connect" || property.name === "listen") &&
+        isOpenSetupTransport([...trail, property.name, "transport"].join("."));
+      const name = mapped && !openEndpoint ? "*" : property.name;
       const propertyType = checker.getTypeOfSymbol(property);
       const path = [...trail, name].join(".");
       if (WATCHED.has(property.name) && !mapped) {
@@ -196,13 +203,17 @@ const unnamed = (declared: Declared[]) =>
 
 test("every value the contract declares for a way has a name, and every declaration site is known", () => {
   const declared = contractDeclarations();
-  const unknownSites = declared.filter((entry) => !CONTRACT_SITES.has(entry.path) && !NOT_PRINTED.has(entry.path)).map((entry) => entry.path);
+  const unknownSites = declared.filter((entry) => !CONTRACT_SITES.has(entry.path) && !NOT_PRINTED.has(entry.path) && !isOpenSetupTransport(entry.path)).map((entry) => entry.path);
   assert.deepEqual(unknownSites, [], "the contract declares a value at a place this test does not list: name its values and add the place to CONTRACT_SITES");
   const missingSites = [...CONTRACT_SITES.keys(), ...NOT_PRINTED].filter((path) => !declared.some((entry) => entry.path === path));
   assert.deepEqual(missingSites, [], "this test lists a place the contract no longer declares: remove it");
   for (const entry of declared) {
-    if (!NOT_PRINTED.has(entry.path)) assert.ok(entry.values.length >= 2, `${entry.path} read as ${JSON.stringify(entry.values)}`);
+    if (isOpenSetupTransport(entry.path)) assert.deepEqual(entry.values, [], `${entry.path} must remain open setup detail`);
+    else if (!NOT_PRINTED.has(entry.path)) assert.ok(entry.values.length >= 2, `${entry.path} read as ${JSON.stringify(entry.values)}`);
   }
+  const openTransport = declared.filter((entry) => isOpenSetupTransport(entry.path));
+  assert.ok(openTransport.some(({ path }) => path.endsWith(".connect.transport")), "connect must be read as an open setup endpoint");
+  assert.ok(openTransport.some(({ path }) => path.endsWith(".listen.transport")), "listen must be read as an open setup endpoint");
   assert.deepEqual(unnamed(declared), [], "values with no name in lib/enum-labels.ts");
 });
 

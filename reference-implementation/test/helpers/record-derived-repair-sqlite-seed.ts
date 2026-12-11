@@ -29,7 +29,10 @@ export const MANIFEST = {
       name: "messages",
       primary_key: ["id"],
       schema: {
-        properties: { id: { type: "string" }, received_at: { format: "date-time", type: "string" } },
+        properties: {
+          id: { type: "string" },
+          received_at: { format: "date-time", type: "string", x_pdpp_role: "event-time" },
+        },
         required: ["id"],
         type: "object",
       },

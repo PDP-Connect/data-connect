@@ -141,7 +141,7 @@ mock.module(new URL("../../../../lib/rs-client.ts", import.meta.url).href, {
         ? { expand_capabilities: [], field_capabilities: { avatar_url: { granted: false }, channel_url: { granted: true } } }
         : stream === "messages"
         ? { expand_capabilities: [{ cardinality: "has_one", child_parent_key_field: "mail_id", granted: true, name: "body", stream: "mail_bodies", target_stream: "mail_bodies", usable: true }], field_capabilities: { ...Object.fromEntries(actorNames.map((name) => [name, { granted: true, role: "actor" }])), subject: { role: "primary-title" }, ...liveOverrides } }
-        : { expand_capabilities: [], field_capabilities: { text: { granted: true, role: "primary-title" } } },
+        : { expand_capabilities: [], field_capabilities: { mail_id: { granted: true, type: "text" }, text: { granted: true, role: "primary-title" } } },
     listConnectorManifests: async () => [{ connector_id: "c", streams }, statusManifest],
     queryRecords: async () => ({ data: [], has_more: false, object: "list", warnings: [] }),
   },
@@ -380,6 +380,7 @@ test("the same record keeps its declared Markdown title in its recent preview an
     object: "timeline_record", record_key: markdownChannel.id, stream: "channels",
   }], [], {
     listConnectorManifests: async () => [{ connector_id: "c", streams }],
+    listConnectorSummaries: async () => ({ data: [] }),
   } as Parameters<typeof presentTimelineRecords>[2]);
   const dom = new JSDOM(await render("channels", {}, markdownChannel.id));
   try {

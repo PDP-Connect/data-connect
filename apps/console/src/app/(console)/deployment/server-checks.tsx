@@ -6,7 +6,7 @@
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { Section } from "@pdpp/operator-ui/components/primitives";
 import Link from "next/link";
-import { CHECKING_DATACONNECT, checksHeadline, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
+import { CHECKING_DATACONNECT, checksHeadline, observedServerAddress, plainServerChecks, type PlainCheck } from "./plain-checks.ts";
 import { Row, RowGroup } from "../components/row.tsx";
 import { StateMark } from "../components/state-mark.tsx";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -178,7 +178,11 @@ function statusWords(status: ReadinessRow["status"]): { label: string; sentence:
 
 const subscribeToAddress = () => () => {};
 function useBrowserOrigin(): string | null {
-  return useSyncExternalStore(subscribeToAddress, () => window.location.origin, () => null);
+  return useSyncExternalStore(
+    subscribeToAddress,
+    () => observedServerAddress(window.location.protocol.slice(0, -1), window.location.host),
+    () => null,
+  );
 }
 
 function useRefreshTokenProbe(skip = false): RefreshTokenProbe {

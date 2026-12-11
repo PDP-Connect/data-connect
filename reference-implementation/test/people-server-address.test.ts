@@ -10,6 +10,9 @@
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { personScopeFromOwnerSession } from "../server/person-scope.ts";
+import { readPausedSameWifiAddress } from "../server/reachability/lan-pause.ts";
+import { type MountRefAdminContext, mountRefServerAddress } from "../server/routes/ref-admin.ts";
 import { actAs, personActor } from "./helpers/people/actors.ts";
 import { createPeopleStore, isLiveAdmin, type PersonRecord } from "../server/stores/people-store.ts";
 import { type PeopleWorld, startPeopleWorld } from "./helpers/people/world.ts";
@@ -46,6 +49,39 @@ test("a member can read the server address; the deployment report still refuses 
   const asAdmin = await admin.as("/_ref/server-address");
   assert.equal(asAdmin.status, 200);
   assert.deepEqual(asAdmin.body, { ...body, you_run_this_server: true }, "the admin gets the same address and is told she runs it");
+});
+
+test("a paused Same Wi-Fi member gets the reason alone, never the loopback address or host settings", async () => {
+  const resource = "http://127.0.0.1:18700/mcp";
+  for (const reason of ["no_network", "public_address"] as const) {
+    const registered: unknown[] = [];
+    const app = {
+      get(path: string, ...handlers: unknown[]) {
+        assert.equal(path, "/_ref/server-address");
+        registered.push(...handlers);
+      },
+    };
+    const context: Pick<MountRefAdminContext, "getMcpResource" | "handleError" | "isServerAdmin" | "ownerPersonScope" | "requireOwnerSession" | "resolveSameWifiPaused"> = {
+      getMcpResource: () => resource,
+      handleError: (_response, error) => { throw error; },
+      isServerAdmin: async (scope) => isLiveAdmin(await createPeopleStore().findBySubject(scope.personId)),
+      ownerPersonScope: () => personScopeFromOwnerSession({ ownerSession: { sub: world.people.B.subject } }, undefined),
+      requireOwnerSession: () => { /* The existing HTTP cases verify this mounted guard. */ },
+      resolveSameWifiPaused: (address) => readPausedSameWifiAddress(address, false, async () => reason),
+    };
+    mountRefServerAddress(app as unknown as Parameters<typeof mountRefServerAddress>[0], context as MountRefAdminContext);
+    assert.equal(registered[0], context.requireOwnerSession);
+    let body: unknown;
+    const response = {
+      headers: new Headers(),
+      set(name: string, value: string) { this.headers.set(name, value); },
+      json(value: unknown) { body = value; },
+    };
+    const route = registered[1] as (request: unknown, reply: typeof response) => Promise<void>;
+    await route({}, response);
+    assert.deepEqual(body, { object: "server_address", same_wifi_paused: reason, you_run_this_server: false });
+    assert.equal(response.headers.get("cache-control"), "no-store");
+  }
 });
 
 test("someone not signed in is not told the address", async () => {

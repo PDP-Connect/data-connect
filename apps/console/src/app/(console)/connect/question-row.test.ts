@@ -5,9 +5,11 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
+import { CopyField } from "../components/copy-field.tsx";
 import { QuestionRow } from "./question-row.tsx";
 
-test("Copy puts the exact question text on the clipboard", async () => {
+test("Copy writes the exact question and gives the same persistent feedback as the address", async ({ mock }) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true });
   const oldClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
   const copied: string[] = [];
@@ -21,13 +23,23 @@ test("Copy puts the exact question text on the clipboard", async () => {
   const root = createRoot(container);
   try {
     const question = "What did I write about the river?";
-    await act(async () => root.render(React.createElement(QuestionRow, { question })));
-    const button = dom.window.document.querySelector("button");
-    assert.ok(button);
-    assert.equal(button.textContent, "Copy");
-    await act(async () => button.click());
-    assert.deepEqual(copied, [question]);
-    assert.equal(button.textContent, "Copied");
+    const address = "https://dataconnect.example/mcp";
+    await act(async () => root.render(React.createElement(React.Fragment, null,
+      React.createElement(CopyField, { label: "Server address", value: address }),
+      React.createElement(QuestionRow, { question }),
+    )));
+    const [addressButton, questionButton] = container.querySelectorAll("button");
+    assert.ok(addressButton && questionButton);
+    assert.equal(questionButton.textContent, "Copy");
+    await act(async () => {
+      addressButton.click();
+      questionButton.click();
+    });
+    assert.deepEqual(copied, [address, question]);
+    assert.equal(questionButton.textContent, "Copied");
+    await act(async () => mock.timers.tick(2_001));
+    assert.equal(addressButton.textContent, "Copied");
+    assert.equal(questionButton.textContent, addressButton.textContent);
   } finally {
     await act(async () => root.unmount());
     if (oldClipboard) {

@@ -5,7 +5,6 @@ import { test, mock } from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { sourceStatusWords } from "../../lib/source-status-words.ts";
 import { buildDemoInputs, demoAppsReads } from "./standing-demo-data.ts";
 import { buildHomeViewModel } from "./standing-view-model.ts";
 Object.assign(globalThis, { React });
@@ -108,4 +107,30 @@ test("Home shows the name the source supplies in source rows", () => {
   inputs.sourcePage.sources = [{ ...original, connector_id: "example", connector_display_name: "Example", display_name: "example" }];
   const result = buildHomeViewModel({ ...(inputs), language: "en-US" });
   assert.ok(result.dataSources.some(row => row.name === "Example"));
+});
+
+test("the empty state says nothing needs you only when the server checks pass", async () => {
+  const { StandingOverview } = await import("./standing-overview.tsx");
+  const emptyHome = (serverChecksHeadline: string | null) => {
+    const inputs = buildDemoInputs("calm", homeHrefs);
+    inputs.sourcePage = { kind: "ok", hasMore: false, sources: [] };
+    inputs.summary = null;
+    inputs.serverChecksHeadline = serverChecksHeadline;
+    const data = buildHomeViewModel({ ...inputs, language: "en-US" });
+    assert.equal(data.noSources, true);
+    assert.equal(data.needsVisible, false);
+    return renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+  };
+  assert.match(emptyHome("Everything is working."), /Nothing needs you · No data sources yet/);
+  for (const [headline, words] of [
+    ["1 check needs attention.", /1 check needs attention\./],
+    ["DataConnect can’t work until 1 thing is fixed.", /can’t work until 1 thing is fixed/],
+    [null, /Checking DataConnect…/],
+  ] as const) {
+    const html = emptyHome(headline);
+    assert.doesNotMatch(html, /Nothing needs you/);
+    assert.match(html, words);
+    // Adding a source is still offered when the server is not ready or unknown.
+    assert.match(html, /href="\/sources\/add"/);
+  }
 });

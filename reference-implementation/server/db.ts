@@ -541,6 +541,11 @@ CREATE TABLE IF NOT EXISTS connectors (
   created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+CREATE TABLE IF NOT EXISTS connector_definition_origins (
+  connector_id TEXT PRIMARY KEY REFERENCES connectors(connector_id) ON DELETE CASCADE,
+  origin TEXT NOT NULL CHECK (origin IN ('shipped', 'added_on_server'))
+);
+
 -- Content digest of the manifest first accepted under each (connector, version),
 -- kept independent of which revision is current so a superseded version's
 -- accepted content is still protected from equivocation.
@@ -554,6 +559,13 @@ CREATE TABLE IF NOT EXISTS connector_accepted_declarations (
 CREATE TABLE IF NOT EXISTS connector_installs (
   connector_id TEXT PRIMARY KEY,
   record_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS connector_auto_update_state (
+  state_key TEXT PRIMARY KEY,
+  state_json TEXT NOT NULL,
+  version INTEGER NOT NULL,
   updated_at TEXT NOT NULL
 );
 
@@ -1234,7 +1246,9 @@ CREATE TABLE IF NOT EXISTS people (
 CREATE TABLE IF NOT EXISTS people_install_state (
   singleton           INTEGER PRIMARY KEY CHECK (singleton = 1),
   adopted_subject_id  TEXT,
-  inviting_allowed_at INTEGER
+  inviting_allowed_at INTEGER,
+  -- Public fingerprint of the server's identity file (instance-identity-pin.ts), written once.
+  instance_identity_fingerprint TEXT
 );
 
 CREATE TABLE IF NOT EXISTS people_oidc_config (
@@ -1267,7 +1281,9 @@ CREATE TABLE IF NOT EXISTS people_invites (
   token_hash TEXT NOT NULL UNIQUE,
   inviter_id TEXT NOT NULL REFERENCES people(person_id) ON DELETE CASCADE,
   name       TEXT NOT NULL,
-  expires_at INTEGER NOT NULL
+  expires_at INTEGER NOT NULL,
+  idempotency_key_hash TEXT,
+  closed_at  INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_owner_device_auth_status_expires
@@ -2892,6 +2908,23 @@ CREATE TABLE IF NOT EXISTS provider_app_config (
   updated_at     TEXT NOT NULL,
   PRIMARY KEY (identity_group, logical_key)
 );
+
+CREATE TABLE IF NOT EXISTS connector_definition_app_settings (
+  identity_group TEXT NOT NULL,
+  logical_key TEXT NOT NULL,
+  connector_id TEXT NOT NULL REFERENCES connectors(connector_id) ON DELETE CASCADE,
+  PRIMARY KEY (identity_group, logical_key),
+  FOREIGN KEY (identity_group, logical_key) REFERENCES provider_app_config(identity_group, logical_key) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS connector_definition_removals (
+  id TEXT PRIMARY KEY,
+  actor_person_id TEXT REFERENCES people(person_id) ON DELETE SET NULL,
+  display_name TEXT NOT NULL,
+  occurred_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_connector_definition_removals_history
+  ON connector_definition_removals(occurred_at DESC, id DESC);
 `;
 
 /** Test seam: called with the text of every statement the server prepares (the first time it prepares it). */
@@ -4225,9 +4258,37 @@ interface LocalDeviceMigrationContext {
   upsertInstance: SqliteStatement;
 }
 
-interface LocalDeviceMigrationIdentity {
+interface LocalDeviceMigrationBinding {
   bindingKey: string;
   connectorKey: string;
+  representative: LocalDeviceSourceRow;
+  updatedAt: string;
+}
+
+function groupLocalDeviceMigrationRows(rows: LocalDeviceSourceRow[]) {
+  const groups = new Map<string, LocalDeviceMigrationBinding>();
+  return rows.map((row) => {
+    const bindingKey = canonicalSourceBindingKey({ kind: "local_device", local_binding_name: row.local_binding_id });
+    const connectorKey = canonicalConnectorKey(row.connector_id) ?? row.connector_id;
+    const key = JSON.stringify([row.owner_subject_id, connectorKey, bindingKey]);
+    const updatedAt = row.updated_at || row.created_at || "";
+    const existing = groups.get(key);
+    if (existing) {
+      // Keep the same last row the ordered sweep used to leave behind, but
+      // only project that row's binding onto the shared connection.
+      existing.representative = row;
+      if (updatedAt > existing.updatedAt) {
+        existing.updatedAt = updatedAt;
+      }
+      return { binding: existing, row };
+    }
+    const binding = { bindingKey, connectorKey, representative: row, updatedAt };
+    groups.set(key, binding);
+    return { binding, row };
+  });
+}
+
+interface LocalDeviceMigrationIdentity {
   currentInstanceId: string | null;
   existingBindingInstanceId: string | null;
   legacyInstanceId: string | null;
@@ -4236,10 +4297,9 @@ interface LocalDeviceMigrationIdentity {
 
 function resolveLocalDeviceMigrationIdentity(
   context: LocalDeviceMigrationContext,
-  row: LocalDeviceSourceRow
+  row: LocalDeviceSourceRow,
+  { bindingKey, connectorKey }: LocalDeviceMigrationBinding
 ): LocalDeviceMigrationIdentity | null {
-  const bindingKey = canonicalSourceBindingKey({ kind: "local_device", local_binding_name: row.local_binding_id });
-  const connectorKey: string = canonicalConnectorKey(row.connector_id) ?? row.connector_id;
   const oldConnectorId = legacyLocalDeviceConnectorId(row.connector_id, row.source_instance_id);
   const legacyRows = context.legacyInstanceRows.all<ConnectorInstanceIdRow>(
     oldConnectorId,
@@ -4301,17 +4361,22 @@ function resolveLocalDeviceMigrationIdentity(
     }
   }
 
-  return { bindingKey, connectorKey, currentInstanceId, existingBindingInstanceId, legacyInstanceId, oldConnectorId };
+  return { currentInstanceId, existingBindingInstanceId, legacyInstanceId, oldConnectorId };
 }
 
-function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, row: LocalDeviceSourceRow): number {
+function migrateLocalDeviceConnectorRow(
+  context: LocalDeviceMigrationContext,
+  row: LocalDeviceSourceRow,
+  binding: LocalDeviceMigrationBinding
+): number {
+  const { bindingKey, connectorKey, representative } = binding;
   const sourceBinding = {
-    device_id: row.device_id,
+    device_id: representative.device_id,
     kind: "local_device",
-    local_binding_name: row.local_binding_id,
-    source_instance_id: row.source_instance_id,
+    local_binding_name: representative.local_binding_id,
+    source_instance_id: representative.source_instance_id,
   };
-  const identity = resolveLocalDeviceMigrationIdentity(context, row);
+  const identity = resolveLocalDeviceMigrationIdentity(context, row, binding);
   if (!identity) {
     return 0;
   }
@@ -4320,35 +4385,39 @@ function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, ro
     identity.currentInstanceId ||
     identity.existingBindingInstanceId ||
     identity.legacyInstanceId ||
-    canonicalConnectorInstanceId(row.owner_subject_id, identity.connectorKey, "local_device", identity.bindingKey);
+    canonicalConnectorInstanceId(row.owner_subject_id, connectorKey, "local_device", bindingKey);
   const createdAt = row.created_at || context.now;
-  const updatedAt = row.updated_at || context.now;
+  const updatedAt = row.updated_at || row.created_at || binding.updatedAt || context.now;
   const displayName = row.display_name || row.local_binding_id || row.connector_id;
+  const needsSourceBackfill = identity.currentInstanceId !== resolvedInstanceId || row.connector_id !== connectorKey;
+  // A bound, undated legacy row does not create a newer timestamp simply by booting.
+  const projectedUpdatedAt =
+    binding.updatedAt || (needsSourceBackfill || !identity.existingBindingInstanceId ? updatedAt : "");
   const status = row.status === "revoked" ? "revoked" : "active";
   const manifest = stableJson({
-    connector_id: identity.connectorKey,
+    connector_id: connectorKey,
     display_name: displayName,
     streams: [],
   });
 
-  context.upsertConnector.run(identity.connectorKey, manifest, createdAt);
+  context.upsertConnector.run(connectorKey, manifest, createdAt);
   context.upsertInstance.run(
     resolvedInstanceId,
     row.owner_subject_id,
-    identity.connectorKey,
-    displayName,
+    connectorKey,
+    representative.display_name || representative.local_binding_id || representative.connector_id,
     status,
-    identity.bindingKey,
+    bindingKey,
     stableJson(sourceBinding),
     createdAt,
-    updatedAt,
+    projectedUpdatedAt,
     status === "revoked" ? (row.revoked_at ?? updatedAt) : null
   );
   let backfilledRows = 0;
-  if (identity.currentInstanceId !== resolvedInstanceId || row.connector_id !== identity.connectorKey) {
+  if (needsSourceBackfill) {
     context.updateSourceInstance.run(
       resolvedInstanceId,
-      identity.connectorKey,
+      connectorKey,
       updatedAt,
       row.device_id,
       row.source_instance_id
@@ -4360,7 +4429,7 @@ function migrateLocalDeviceConnectorRow(context: LocalDeviceMigrationContext, ro
       context.raw,
       table,
       identity.oldConnectorId,
-      identity.connectorKey,
+      connectorKey,
       resolvedInstanceId
     );
   }
@@ -4541,8 +4610,8 @@ function migrateLocalDeviceConnectorInstances(scope: SystemScope, raw: SqliteDat
       upsertInstance,
     };
     let backfilledRows = 0;
-    for (const row of rows) {
-      backfilledRows += migrateLocalDeviceConnectorRow(context, row);
+    for (const { binding, row } of groupLocalDeviceMigrationRows(rows)) {
+      backfilledRows += migrateLocalDeviceConnectorRow(context, row, binding);
     }
     return { backfilledRows, rebuilt: false };
   });
@@ -6867,6 +6936,17 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   // callbacks, commit) rolls the unit back and runs it again, so a callback can
   // run more than once for one successful bootstrap.
   raw.exec(SCHEMA);
+  addColumnIfMissing(raw, "connectors", "definition_incarnation", "TEXT");
+  // A fresh definition must not reuse the marker of an identical deleted row.
+  // The schema transaction holds the writer lock while legacy rows get a marker.
+  raw.exec(`
+    UPDATE connectors SET definition_incarnation=lower(hex(randomblob(16))) WHERE definition_incarnation IS NULL;
+    CREATE TRIGGER IF NOT EXISTS connector_definition_incarnation_insert
+    AFTER INSERT ON connectors WHEN NEW.definition_incarnation IS NULL
+    BEGIN
+      UPDATE connectors SET definition_incarnation=lower(hex(randomblob(16))) WHERE connector_id=NEW.connector_id;
+    END;
+  `);
   addColumnIfMissing(raw, "web_push_subscriptions", "owner_session_hash", "TEXT");
   addColumnIfMissing(raw, "web_push_subscriptions", "registration_revision", "TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing(raw, "web_push_subscriptions", "web_origin", "TEXT");
@@ -7112,6 +7192,13 @@ function buildSqliteSchemaInTransaction(scope: SystemScope, raw: SqliteDatabase,
   ensureRetainedSizeStoredFigureColumns(raw);
   addColumnIfMissing(raw, "people", "paused_at", "INTEGER");
   addColumnIfMissing(raw, "people", "purged_at", "INTEGER");
+  addColumnIfMissing(raw, "people_install_state", "instance_identity_fingerprint", "TEXT");
+  addColumnIfMissing(raw, "people_invites", "idempotency_key_hash", "TEXT");
+  // Cancelled or used: kept until it expires, so its attempt key cannot make a new invitation.
+  addColumnIfMissing(raw, "people_invites", "closed_at", "INTEGER");
+  raw.exec(
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_people_invites_idempotency_hash ON people_invites(inviter_id, idempotency_key_hash) WHERE idempotency_key_hash IS NOT NULL"
+  );
   // Existing names: the install owner's placeholder is the default (the person the install was adopted with, or
   // before adoption its earliest person, while still called "Admin"). A person with no password of their own who
   // signs in through a service was made by an invitation, whose name an admin typed ('invite'). Everyone else is

@@ -30,6 +30,7 @@ import {
   postgresDeclaredContentSql, RECORD_TEXT_SPACE, sqliteDeclaredContentSql,
 } from "./browse-content.ts";
 import { randomUUID } from "node:crypto";
+import { recordPlacement } from "../vendor/display/src/record/record-placement.ts";
 import { execDynamicSqlAcknowledged, iterateDynamicSqlAcknowledged } from "../lib/db.ts";
 import type {
   ExploreRecordBucketGranularity,
@@ -93,12 +94,12 @@ const EXPLORE_PLACEMENT_FALLBACK_SQL = "COALESCE(NULLIF(semantic_time, ''), emit
  * How PostgreSQL reads place records right now: by first-copy time once its index is valid, else by the older key. An
  * operation asks once (ExploreTimelineDependencies.placementMode) and pins the answer into every read and cursor.
  */
-async function postgresPlacementMode(): Promise<PlacementMode> {
+export async function postgresPlacementMode(): Promise<PlacementMode> {
   return (await isPostgresReadIndexValid(PLACEMENT_TIME_INDEX_NAME)) ? "placed" : "emitted";
 }
 
 /** The placement expression of a mode. The one place a mode becomes SQL. */
-function placementSqlFor(mode: PlacementMode): string {
+export function placementSqlFor(mode: PlacementMode): string {
   return mode === "emitted" ? EXPLORE_PLACEMENT_FALLBACK_SQL : EXPLORE_PLACEMENT_SQL;
 }
 
@@ -557,7 +558,8 @@ function sqlitePartitionPageQuery(
       SELECT connector_instance_id AS connectorId, connector_id AS connectorType,
              stream, record_key AS recordKey,
              record_json AS recordJson, emitted_at AS emittedAt,
-             ${semanticExpression} AS semanticTime
+             ${semanticExpression} AS semanticTime,
+             semantic_time <> '' AS hasEventTime
       FROM records
       WHERE ${whereParts.join(" AND ")}
       ORDER BY ${semanticExpression} ${directionSql.order}, record_key ${directionSql.order}
@@ -585,6 +587,7 @@ function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope
     recordKey: string;
     recordJson: string;
     emittedAt: string;
+    hasEventTime: boolean | number;
     semanticTime: string;
   }> = [];
   for (const row of iterateDynamicSqlAcknowledged<{
@@ -594,6 +597,7 @@ function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope
     recordKey: string;
     recordJson: string;
     emittedAt: string;
+    hasEventTime: boolean | number;
     semanticTime: string;
   }>(sql, binds)) {
     rawRows.push(row);
@@ -610,6 +614,7 @@ function sqliteFetchPartitionPage(input: PartitionPageInput, person: PersonScope
     connectorType: r.connectorType,
     data: parseSqliteRecordJson(r.recordJson),
     emittedAt: r.emittedAt,
+    placement: recordPlacement(r.semanticTime, Boolean(r.hasEventTime)),
     recordKey: r.recordKey,
     semanticTime: r.semanticTime,
     stream: r.stream,
@@ -773,7 +778,8 @@ function sqliteFetchUpcomingTaggedRows(
     SELECT connector_instance_id AS connectorId, connector_id AS connectorType,
            stream, record_key AS recordKey,
            record_json AS recordJson, emitted_at AS emittedAt,
-           ${semanticExpression} AS semanticTime
+           ${semanticExpression} AS semanticTime,
+           semantic_time <> '' AS hasEventTime
     FROM records
     WHERE ${query.where} AND ${personFilter.sql}
     ORDER BY ${semanticExpression} ASC, record_key ASC
@@ -787,6 +793,7 @@ function sqliteFetchUpcomingTaggedRows(
     recordKey: string;
     recordJson: string;
     emittedAt: string;
+    hasEventTime: boolean | number;
     semanticTime: string;
   }>(sql, [...query.binds, ...personFilter.binds, input.limit + 1])) {
     if (tagged.length >= input.limit) {
@@ -799,6 +806,7 @@ function sqliteFetchUpcomingTaggedRows(
         connectorType: row.connectorType,
         data: parseSqliteRecordJson(row.recordJson),
         emittedAt: row.emittedAt,
+        placement: recordPlacement(row.semanticTime, Boolean(row.hasEventTime)),
         recordKey: row.recordKey,
         semanticTime: row.semanticTime,
         stream: row.stream,
@@ -1153,7 +1161,8 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   const direction = partitionPageDirection(input);
 
   // Order by declared event time or first-copy time; snapshot membership is still the ingest id.
-  const semExpr = await postgresPlacementSql(input.placementMode);
+  const mode = input.placementMode ?? (await postgresPlacementMode());
+  const semExpr = placementSqlFor(mode);
 
   // Snapshot stability via ingest sequence: id <= snapshotSeq excludes rows
   // ingested after the snapshot, including backfilled rows with old emitted_at.
@@ -1174,7 +1183,8 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
   const result = await postgresQuery(
     `SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType",
             stream, record_key AS "recordKey", record_json AS "recordJson",
-            emitted_at AS "emittedAt", ${semExpr} AS "semanticTime"
+            emitted_at AS "emittedAt", ${semExpr} AS "semanticTime",
+            semantic_time <> '' AS "hasEventTime"
      FROM records
      WHERE connector_instance_id = $1
        AND stream = $2
@@ -1198,6 +1208,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
     recordKey: string;
     recordJson: unknown;
     emittedAt: string;
+    hasEventTime: boolean | number;
     semanticTime: string;
   }>;
   const hasMore = rawRows.length > limit;
@@ -1208,6 +1219,7 @@ async function postgresFetchPartitionPage(input: PartitionPageInput, person: Per
     connectorType: r.connectorType,
     data: parsePostgresRecordJson(r.recordJson),
     emittedAt: r.emittedAt,
+    placement: recordPlacement(r.semanticTime, Boolean(r.hasEventTime), mode === "emitted" ? "saved" : "added"),
     recordKey: r.recordKey,
     semanticTime: r.semanticTime,
     stream: r.stream,
@@ -1281,7 +1293,8 @@ async function postgresFetchUpcoming(
   options: { readonly onInFlightChange?: (inFlight: number) => void } = {},
   browseStream: AsyncTimelineBrowseStream = () => Promise.resolve(undefined)
 ): Promise<UpcomingFetchResult> {
-  const semExpr = await postgresPlacementSql(input.placementMode);
+  const mode = input.placementMode ?? (await postgresPlacementMode());
+  const semExpr = placementSqlFor(mode);
   const computeTotal = input.computeTotal !== false;
   const afterByKey = upcomingAfterPositionMap(input.afterPositions);
 
@@ -1357,7 +1370,8 @@ async function postgresFetchUpcomingTaggedRows(
   const result = await postgresQuery(
     `SELECT connector_instance_id AS "connectorId", connector_id AS "connectorType",
             stream, record_key AS "recordKey", record_json AS "recordJson",
-            emitted_at AS "emittedAt", ${semanticExpression} AS "semanticTime"
+            emitted_at AS "emittedAt", ${semanticExpression} AS "semanticTime",
+            semantic_time <> '' AS "hasEventTime"
      FROM records
      WHERE ${query.where} AND ${personFilter.sql}
      ORDER BY ${semanticExpression} ASC, record_key ASC
@@ -1372,6 +1386,7 @@ async function postgresFetchUpcomingTaggedRows(
     recordKey: string;
     recordJson: unknown;
     emittedAt: string;
+    hasEventTime: boolean | number;
     semanticTime: string;
   }>) {
     if (tagged.length >= input.limit) {
@@ -1384,6 +1399,8 @@ async function postgresFetchUpcomingTaggedRows(
         connectorType: row.connectorType,
         data: parsePostgresRecordJson(row.recordJson),
         emittedAt: row.emittedAt,
+        placement: recordPlacement(row.semanticTime, Boolean(row.hasEventTime),
+          semanticExpression === EXPLORE_PLACEMENT_FALLBACK_SQL ? "saved" : "added"),
         recordKey: row.recordKey,
         semanticTime: row.semanticTime,
         stream: row.stream,

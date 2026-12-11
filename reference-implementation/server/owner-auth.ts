@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { labelOwnerSession } from "@pdpp/display";
+import { NEW_PASSWORD_TOO_SHORT } from "@pdpp/display/new-password";
 
 /**
  * Reference-only owner-auth placeholder.
@@ -86,7 +87,7 @@ import {
 } from "./owner-password-verifier.ts";
 import type { OwnerPasswordVerifierStore } from "./stores/owner-password-verifier-store.ts";
 import type { OwnerPasswordCheckResult } from "./owner-password-check.ts";
-import { createPeopleStore, isLiveAdmin, type PeopleStore, type PersonRecord, personDisplayName } from "./stores/people-store.ts";
+import { createPeopleStore, isActivePerson, isLiveAdmin, type PeopleStore, type PersonRecord, personDisplayName } from "./stores/people-store.ts";
 import { OWNER_BEARER_CACHE_ID_HEADER } from "./owner-session-constants.ts";
 import { getOwnerSessionStore, isCurrentConsoleBearer } from "./stores/owner-session-store.ts";
 import { revokeWebPushForSignedOutSession } from "./web-push-notifications.ts";
@@ -239,10 +240,12 @@ export interface OwnerAuthPlaceholderOptions {
   /** Whether an outside address was configured for invitation links. */
   hasOutsideAddress?: boolean;
   /**
-   * This server's Ed25519 identity, loaded lazily. Required (with
-   * `resolvePublicOrigin`) for the desktop-pairing routes to mount.
+   * This server's Ed25519 identity. Required: invitation links and (with
+   * `resolvePublicOrigin`) desktop pairing are made from it, so a server
+   * that cannot give one must not boot. `startServer` loads it before it
+   * builds this.
    */
-  instanceIdentity?: () => InstanceIdentity;
+  instanceIdentity: () => InstanceIdentity;
   sameSite?: OwnerSessionSameSite;
   sessionTtlSeconds?: number;
   subjectId?: string | null;
@@ -716,7 +719,7 @@ interface OwnerAuthRouteContext {
   readonly credentialSource: () => OwnerCredentialSource;
   readonly credentialSourceFor: (person: PersonRecord) => OwnerCredentialSource;
   readonly desktopPairings: DesktopPairingStore;
-  readonly instanceIdentity: (() => InstanceIdentity) | undefined;
+  readonly instanceIdentity: () => InstanceIdentity;
   readonly changeAppPassword: (
     password: string,
     subjectId: string,
@@ -1272,7 +1275,7 @@ async function handleDesktopPairingCreate(
   }
   const { code, expiresAtMs } = context.desktopPairings.create(issuer.idHash);
   const serverOrigin = new URL(resolvePublicOrigin(req)).origin;
-  const identity = requireInstanceIdentity(context);
+  const identity = context.instanceIdentity();
   res
     .status(201)
     .setHeader("Cache-Control", "no-store")
@@ -1288,11 +1291,6 @@ async function handleDesktopPairingCreate(
       // The fragment never reaches a server; /settings is the page that made the code.
       link: `${serverOrigin}/settings#code=${code}&key=${identity.publicKey}`,
     });
-}
-
-function requireInstanceIdentity(context: OwnerAuthRouteContext): InstanceIdentity {
-  if (!context.instanceIdentity) throw new Error("instance identity is not configured");
-  return context.instanceIdentity();
 }
 
 const IDENTITY_NONCE_RE = /^[A-Za-z0-9_-]+$/u;
@@ -1329,7 +1327,7 @@ function handleDesktopPairingIdentity(
     });
     return;
   }
-  const identity = requireInstanceIdentity(context);
+  const identity = context.instanceIdentity();
   const serverOrigin = new URL(resolvePublicOrigin(req)).origin;
   res
     .status(200)
@@ -1391,7 +1389,7 @@ async function handleDesktopPairingRedeem(
     return;
   }
   context.loginRateLimiter.recordSuccess(req);
-  const identity = requireInstanceIdentity(context);
+  const identity = context.instanceIdentity();
   const sessionLabel = sanitizeDesktopPairingLabel(label);
   const minted = await context.session.issueToken(req, sessionLabel, DESKTOP_PAIRING_SESSION_TTL_SECONDS, issuerSubject);
   if (!minted) {
@@ -1515,7 +1513,7 @@ export function createOwnerAuthPlaceholder({
   onPersonAccessChanged,
   onPersonAdminAccessLost,
   onSessionSignedOut = revokeWebPushForSignedOutSession,
-}: OwnerAuthPlaceholderOptions = {}): OwnerAuthPlaceholder {
+}: OwnerAuthPlaceholderOptions): OwnerAuthPlaceholder {
   // `exactOptionalPropertyTypes` won't accept `undefined` in these fields,
   // so we fall back to the declared `null` sentinel the controller already
   // understands as "not provided."
@@ -1707,7 +1705,7 @@ export function createOwnerAuthPlaceholder({
           ? await people.findBySignInName(signInName)
           : null;
     // A removed person cannot sign in, whatever the password.
-    return found && found.removedAt === null && found.pausedAt === null ? found : null;
+    return found && isActivePerson(found) ? found : null;
   }
 
   // Every failed attempt costs one password verification, whatever went wrong:
@@ -1932,7 +1930,7 @@ export function createOwnerAuthPlaceholder({
         res.status(400).json({
           error: {
             code: "owner_password_too_short",
-            message: `New passwords must be at least ${OWNER_PASSWORD_MIN_LENGTH} characters long.`,
+            message: NEW_PASSWORD_TOO_SHORT,
           },
         });
         return;
@@ -2025,7 +2023,7 @@ export function createOwnerAuthPlaceholder({
       if (!current) return;
       if (accountView) {
         const person = await people.findBySubject(current.sub);
-        if (!person || person.removedAt !== null || person.pausedAt !== null) {
+        if (!person || !isActivePerson(person)) {
           denyOwnerAccess(req, res);
           return;
         }
@@ -2121,6 +2119,7 @@ export function createOwnerAuthPlaceholder({
       findPersonToSignIn,
       finishSignIn: (req, res, person) => finishOwnerSignIn(req, res, context, person),
       hasOutsideAddress,
+      instanceIdentity,
       loginRateLimiter,
       passwordMatches,
       ...(onPersonAccessChanged ? { onPersonAccessChanged } : {}),
@@ -2177,7 +2176,7 @@ export function createOwnerAuthPlaceholder({
       });
     }
 
-    if (resolvePublicOrigin && instanceIdentity) {
+    if (resolvePublicOrigin) {
       app.post("/owner/desktop-pairings/identity", (req, res) => {
         handleDesktopPairingIdentity(req, res, context, resolvePublicOrigin);
       });

@@ -13,7 +13,7 @@
 
 import { storedTimeSortKey } from "@pdpp/display/date-words";
 import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explorer-utils";
-import { groupDateFallbackRuns, type FeedRowItem } from "./explore-presentation.ts";
+import { groupDateFallbackRuns, type FeedRowItem, type KindLabeler } from "./explore-presentation.ts";
 import { personDayHeading, relativeDayWord } from "../history/day-cut.ts";
 import { calendarDayAt, recordCalendarDay, recordTimeValue, type ViewerTimeZone } from "./record-calendar-day.ts";
 
@@ -351,12 +351,16 @@ export type DayItem =
   | { item: FeedRowItem<ExplorerFeedEntry>; kind: "row" };
 
 /** The day's units with every stretch of consecutive single records grouped by `groupDateFallbackRuns`. */
-export function dayItems(units: readonly DayRenderUnit[], allowFallbackGrouping = true): DayItem[] {
+export function dayItems(
+  units: readonly DayRenderUnit[],
+  allowFallbackGrouping = true,
+  { kindOf, language }: { kindOf?: KindLabeler; language?: string } = {},
+): DayItem[] {
   const items: DayItem[] = [];
   let singles: ExplorerFeedEntry[] = [];
   const flush = () => {
     // With a kind chosen, every record keeps its own row: grouping them would hide the list behind one click.
-    const rows = allowFallbackGrouping ? groupDateFallbackRuns(singles) : singles.map((entry) => ({ entry }));
+    const rows = allowFallbackGrouping ? groupDateFallbackRuns(singles, undefined, language, undefined, kindOf) : singles.map((entry) => ({ entry }));
     items.push(...rows.map((item): DayItem => ({ item, kind: "row" })));
     singles = [];
   };

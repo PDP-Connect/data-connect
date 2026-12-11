@@ -68,6 +68,7 @@ test("Home, data sources, and data source pages use the shared status wording", 
     "ENTER_THE_CODE",
     "SourceStatusWords",
     "manifestCredentialKind",
+    "manualStartWithheld",
     "sourceStatusWords",
   ]);
   assert.match(sourcesModel, /statusWordsNow = sourceStatusWords\(summary,/);
@@ -76,10 +77,14 @@ test("Home, data sources, and data source pages use the shared status wording", 
     "DEVICE_STEPS_LABEL",
     "SourceStatusAction",
     "UNMEASURED_CAVEAT",
+    "canStartSync as sourceCanStartSync",
     "manifestCredentialKind",
+    "manualStartWithheld",
     "sourceNeverConnected",
     "sourceStateSentence",
     "sourceStatusWords",
+    "stopNeedsUpdate",
+    "unrecognisedStopReason",
   ]);
   assert.match(detail, /SourceStateSentenceText/);
   assert.match(rowStatus, /SourceStatusText/);

@@ -138,6 +138,11 @@ export {
   type LocalDeviceOutboxTerminalCommitSupersessionInput,
 } from "./local-device-outbox.ts";
 export {
+  type LocalObservationIdentity,
+  type LocalObservationRecord,
+  readLatestCollectorObservation,
+} from "./observation-store.ts";
+export {
   assertPlacementOrThrow,
   COLLECTOR_RUNTIME_CAPABILITIES,
   type ConnectorPlacementInput,

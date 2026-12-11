@@ -1,6 +1,8 @@
 "use client";
 import { navTrail } from "../../components/navigation-trail.ts";
-import { appAccessEndLine, appAccessKindLine, knownAppPlace } from "../app-access-words.ts";
+import { appAccessEndLine, appAccessKindLine, knownAppPlace, removeConnectionQuestion } from "../app-access-words.ts";
+import { appAccessRemovalReason, type AppAccessRemovalFailure } from "../app-action-words.ts";
+import { ARCHIVED_SENTENCE } from "../../lib/source-status-words.ts";
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 import Link from "next/link";
@@ -69,7 +71,8 @@ export function AppPage({
   // can read ends at the same time (or none ends); the source rows say the rest.
   const ends = new Set(visibleRows.filter((row) => row.in_force).map((row) => row.expires_at ?? null));
   const [onlyEnd] = ends;
-  const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { offsetMinutes: offset, timeZone: recent?.timeZone }) : "";
+  // The stored moment with its time, in the person's zone and language: a picked day's end is a time of day there.
+  const until = reading && ends.size === 1 ? approvalEnd(onlyEnd ?? null, { includeTime: true, language, offsetMinutes: offset, ...(recent?.timeZone ? { timeZone: recent.timeZone } : {}), ...(recent?.now === undefined ? {} : { now: recent.now }) }) : "";
   const confirmation = (title: string, sentence: string, submit: (() => void) | undefined, label: string, cancel: () => void) => (
     <div aria-label={title} className="rr-g-stack" role="alertdialog">
       <p>{title}</p>
@@ -86,9 +89,10 @@ export function AppPage({
   );
   const question = (key: string, title: string, sentence: string, submit: () => void, label: string) =>
     removal.question === key ? confirmation(title, sentence, submit, label, () => removal.setQuestion(null)) : null;
-  const removalFailure = (action?: { retry: () => void; technicalHref: string }) => (
+  const removalFailure = (reason: AppAccessRemovalFailure, action?: { retry: () => void; technicalHref: string }) => (
     <div className="rr-g-stack" role="alert">
       <StateMark tone="attention">Access could not be removed.</StateMark>
+      <p className="rr-g-second">{appAccessRemovalReason(reason)}</p>
       {action ? (
         <div className="rr-g-buttons">
           <Button tone="outlined" disabled={removal.busy} onClick={action.retry}>
@@ -102,7 +106,7 @@ export function AppPage({
     </div>
   );
   const failure = (source: string, retry: () => void) =>
-    removal.error?.source === source ? removalFailure({ retry, technicalHref: `/apps/${encodeURIComponent(app.hrefId)}/technical` }) : null;
+    removal.error?.source === source ? removalFailure(removal.error.reason, { retry, technicalHref: `/apps/${encodeURIComponent(app.hrefId)}/technical` }) : null;
   const earlierDetails = (entry: EarlierRemoval | undefined, action?: { retry: () => void; technicalHref: string }) =>
     entry && entry.status !== "removed" ? (
       <>
@@ -113,7 +117,7 @@ export function AppPage({
           "Remove connection",
           removal.cancelEarlier,
         ) : null}
-        {entry.status === "failed" ? removalFailure(action) : null}
+        {entry.status === "failed" ? removalFailure(entry.reason, action) : null}
       </>
     ) : null;
   const state =
@@ -166,6 +170,7 @@ export function AppPage({
     place: knownAppPlace(app.place),
     grouped: local && joined,
     returnsToVerifiedOrigin: app.returnsToVerifiedOrigin === true,
+    nameGiven: app.nameGiven !== false,
   }) : "";
   const approvals = appApprovals(app, offset);
   const approvalLabel = (day: string, count: number) =>
@@ -214,7 +219,12 @@ export function AppPage({
                 label="source"
                 mark={<ConnectorMark connectorId={source.source.connector_id || source.source.id} name={name} />}
                 name={sourceHref ? <Link href={sourceHref}>{joinList(source.accountNames ?? [], language) || name}</Link> : joinList(source.accountNames ?? [], language) || name}
-                second={[appAccessKindLine(source, language), reading && source.in_force && source.short_lived ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · ")}
+                second={[
+                  // An archived entry: this app's grant names a data source that was removed, and the server still
+                  // returns its saved records to it (test/people-archived-source-app-reads.test.ts).
+                  source.archived ? ARCHIVED_SENTENCE : "",
+                  [appAccessKindLine(source, language), reading && source.in_force && (source.short_lived || ends.size > 1) ? appAccessEndLine(source.expires_at, { offset, timeZone: recent?.timeZone }, language, recent?.now) : ""].filter(Boolean).join(" · "),
+                ].filter(Boolean).join(" ")}
               >
                 {question(
                   key,
@@ -254,7 +264,7 @@ export function AppPage({
               >
                 {question(
                   key,
-                  `Remove ${app.name}'s ${name.toLowerCase()}?`,
+                  removeConnectionQuestion(app.name, name),
                   "That connection will no longer be able to read your data. It keeps anything it already read.",
                   () => void removal.remove(key, undefined, [connection.clientId]),
                   "Remove connection"

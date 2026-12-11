@@ -4,11 +4,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { resolvePublicUrl } from "../server/metadata.ts"
+import { isLocalOrPrivateRequestOrigin, resolvePublicUrl } from "../server/metadata.ts"
 import {
   ReachabilityContractError,
   defaultAsPublicUrl,
   evaluateReachabilityRequest,
+  getReachabilityRequestContext,
   isRemoteOriginRequest,
   parseReachabilityContract,
   selfCallUrlHostForBindHost,
@@ -442,11 +443,15 @@ test("a held route's exact origin passes the hosted Host check; any other host k
     return evaluateReachabilityRequest(req, contract, { hosted: true, reachableFromOutside: NOT_PUBLISHED, publishedOrigins: () => held })
   }
   assert.equal(evaluate({ host: "fixture.app.lhr.life" }), null)
+  // https's default port named explicitly is the same address.
+  assert.equal(evaluate({ host: "fixture.app.lhr.life:443" }), null)
   assert.equal(evaluate({ host: "fixture.tail0000.ts.net:8443" }), null)
   for (const host of [
     "attacker.example",
     "fixture.app.lhr.life:8080",
+    // A non-default published port must be named exactly: no port, or :443, is another address.
     "fixture.tail0000.ts.net",
+    "fixture.tail0000.ts.net:443",
     // A held origin that is not https is never trusted.
     "plain.example",
   ]) {
@@ -468,4 +473,41 @@ test("a configured reference origin outranks every held route", () => {
   })
   assert.equal(decision?.status, 400)
   assert.equal(decision?.code, "invalid_host")
+})
+
+// The desktop app leaves PDPP_TRUSTED_PROXIES unset while remote access is Off, so the server keeps
+// the bundled console's forwarded host and protocol. That may decide only which address the server
+// names. It must not make a request count as this computer that did not count before. With an address
+// published, each request is judged under the environment the app passes now and the one it passed
+// before (PDPP_TRUSTED_PROXIES set and empty). "This computer" here is the server's one host-based
+// locality answer on this branch, `isLocalOrPrivateRequestOrigin`.
+test("the console's forwarded host names an address only; it makes no request count as this computer", () => {
+  const desktop = (extra: Record<string, string>) => parseReachabilityContract({
+    env: { PDPP_BIND_HOST: "127.0.0.1", PDPP_REFERENCE_ORIGIN: "", PDPP_TRUSTED_HOSTS: "", ...extra },
+  })
+  const now = desktop({})
+  const before = desktop({ PDPP_TRUSTED_PROXIES: "" })
+  const published = ["https://fixture.app.lhr.life"]
+  const judge = (contract: ReachabilityContract, headers: Record<string, string>) => {
+    // Every request reaches this listener from loopback: it binds 127.0.0.1 only.
+    const req = request({ host: "127.0.0.1:7663", ...headers }, "127.0.0.1")
+    // An address is published, so the server is reachable from outside (`mayCarryOutsideRequests`).
+    evaluateReachabilityRequest(req, contract, { hosted: false, publishedOrigins: () => published, reachableFromOutside: () => true })
+    return { local: isLocalOrPrivateRequestOrigin(req), route: getReachabilityRequestContext(req)?.publishedOrigin ?? null }
+  }
+  for (const forwarded of ["127.0.0.1", "127.0.0.1:7664", "localhost", "localhost:7664", "[::1]:7664"]) {
+    for (const proto of ["http", "https"]) {
+      const headers = { "x-forwarded-host": forwarded, "x-forwarded-proto": proto }
+      const shown = judge(now, headers)
+      assert.equal(shown.route, null, `${forwarded} is not the published address`)
+      assert.ok(!shown.local || judge(before, headers).local, `${forwarded} counts as this computer only if it did before`)
+    }
+  }
+  // A direct call with no forwarded headers is judged as before.
+  assert.deepEqual(judge(now, {}), judge(before, {}))
+  // A request through the route is named as the route and is not this computer. Before, the
+  // forwarded host was dropped, so the same request counted as this computer.
+  const viaRoute = { "x-forwarded-host": "fixture.app.lhr.life", "x-forwarded-proto": "http" }
+  assert.deepEqual(judge(now, viaRoute), { local: false, route: published[0] })
+  assert.deepEqual(judge(before, viaRoute), { local: true, route: null })
 })

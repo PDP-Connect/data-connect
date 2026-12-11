@@ -4,7 +4,8 @@
 import { gettingReadyCopy, programCopy } from "../../../apps/console/src/app/(console)/sources/add/connect-copy.ts"
 import { defineScene } from "../scene-types.ts"
 
-const collectorPage = "/data-sources/add/codex"
+const collectorKey = "codex"
+const collectorPage = `/data-sources/add/${collectorKey}`
 const addCollector = [{ role: "button", name: gettingReadyCopy.add("OpenAI Codex CLI") }] as const
 const localSetup = [...addCollector, { role: "button", name: programCopy.localSetup }] as const
 const practiceMessage = "The practice library book drop closes at 6 p.m."
@@ -19,14 +20,16 @@ export const desktopWalkScenes = [
     id: "desktop-collector-network-setup",
     title: "Add a data source: copy a one-time setup command for the same network",
     publicOrigin: "http://192.168.23.7:7664",
-    steps: [],
-    pages: [{ actions: addCollector, also: [programCopy.sameNetwork], expect: programCopy.enrollmentLifetime(15), path: collectorPage }],
+    // This scene shows the setup command, not installing its package. Seed the
+    // practice package so the real setup page can prepare the command on open.
+    steps: [{ register: [collectorKey] }, { catalog: [{ connector: collectorKey, installed: "1.0.0", available: "1.0.0" }] }],
+    pages: [{ also: [programCopy.sameNetwork, programCopy.copySetup], expect: programCopy.enrollmentLifetime(15), path: collectorPage }],
   }),
   defineScene({
     id: "desktop-collector-local-only",
     title: "Add a data source: the command can only work on this computer",
     steps: [],
-    pages: [{ actions: addCollector, also: [programCopy.remoteRequired], expect: programCopy.localSetup, path: collectorPage }],
+    pages: [{ actions: addCollector, changesWorld: true, also: [programCopy.remoteRequired], expect: programCopy.localSetup, path: collectorPage }],
   }),
   defineScene({
     id: "desktop-collector-before-sync",
@@ -61,7 +64,7 @@ export const desktopWalkScenes = [
       { expect: practiceMessage, path: "/explore" },
       { expect: "Synced ", path: "/data-sources" },
       { expect: "Synced ", path: "/data-sources/{conn:a}" },
-      { expect: "1 older record of a kind this source no longer provides", path: "/data-sources/{conn:a}/technical" },
+      { expect: "1 older record of a type this source no longer provides", path: "/data-sources/{conn:a}/technical" },
       { expect: "Practice reader", path: "/oauth/authorize?{picker:reader}" },
     ],
   }),
