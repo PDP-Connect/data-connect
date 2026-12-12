@@ -1111,7 +1111,7 @@ test("provider metadata routes expose current honest capability set", async () =
     assert.equal(protectedResource.body.resource_name, "DataConnect Resource Server");
     assert.deepEqual(protectedResource.body.authorization_servers, [asUrl]);
     assert.deepEqual(protectedResource.body.bearer_methods_supported, ["header"]);
-    assert.equal(protectedResource.body.pdpp_provider_connect_version, "draft-2026-04-16");
+    assert.equal(protectedResource.body.pdpp_provider_connect_version, "0.1");
     assert.equal(protectedResource.body.pdpp_self_export_supported, true);
     assert.deepEqual(protectedResource.body.pdpp_token_kinds_supported, ["owner", "client"]);
     assert.equal(protectedResource.body.pdpp_core_query_base, `${rsUrl}/v1`);
