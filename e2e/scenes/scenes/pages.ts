@@ -300,7 +300,7 @@ export const pageScenes = [
       { expect: "Twitter/X Archive", name: "development-search", path: "/data-sources/add?source_q=Twitter%2FX%20Archive" },
       { expect: "Google Calendar", name: "sign-in-settings-missing", path: "/data-sources/add/google-calendar" },
     ],
-    steps: [{ register: ["google_calendar"] }, { enableDeveloperMode: true }],
+    steps: [{ register: ["google_calendar"] }, { enableEarlyFeature: "Data sources still in development" }],
     title: "Add a data source: experimental source search and a missing sign-in app",
   }),
   defineScene({
@@ -381,7 +381,7 @@ export const pageScenes = [
       { expect: "My sign-in", name: "sign-in", path: "/settings/password-and-sign-in" },
       { expect: "Data source updates", name: "packages", path: "/settings/data-source-updates" },
       { expect: "For developers", name: "for-developers", path: "/settings/for-developers" },
-      { expect: "Experimental data sources", name: "legacy-developer-mode", path: "/settings#developer-mode" },
+      { expect: "Data sources still in development", name: "legacy-developer-mode", path: "/settings#developer-mode" },
       { expect: "Tokens", name: "tokens", path: "/server-checks/access-for-scripts-and-tools" },
       { expect: "Notifications", name: "notifications", path: "/notifications" },
       { expect: "Privacy", name: "privacy", path: "/privacy" },
@@ -393,7 +393,7 @@ export const pageScenes = [
       { expect: "Sign-in apps", name: "provider-apps", path: "/server-checks/sign-in-apps-for-data-sources" },
     ],
     step: 2,
-    steps: [],
+    steps: [{ enableEarlyFeature: "Data sources that copy from your own devices" }],
     title: "Settings: each section as it loads on a fresh server",
   }),
   defineScene({

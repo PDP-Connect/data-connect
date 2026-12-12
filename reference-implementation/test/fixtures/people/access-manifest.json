@@ -657,6 +657,13 @@
 			"reason": "Replayed: B answered 200 with none of A's things.",
 			"readAuthority": "function"
 		},
+		"AS GET /_ref/sync-history/scheduled-waits": {
+			"class": "person",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B asked about A's connection and answered 200 with none of A's things.",
+			"readAuthority": "function"
+		},
 		"AS GET /_ref/traces": {
 			"class": "person",
 			"evidence": "isolation",

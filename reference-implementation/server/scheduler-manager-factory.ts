@@ -952,7 +952,7 @@ export function createReferenceSchedulerManager({
               data: { connector_instance_id: waitConnection },
             });
           } catch {
-            logger("[PDPP] Could not record a scheduled run's owner wait; recommendation remains unknown");
+            logger.warn?.("[PDPP] Could not record a scheduled run's owner wait; recommendation remains unknown");
           }
         }
         if (runId) {

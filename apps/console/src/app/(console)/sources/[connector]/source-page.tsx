@@ -40,7 +40,7 @@ import {
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-words.ts";
-import { scheduledOwnerWaitConnections } from "../../lib/ref-client.ts";
+import { connectionsThatAlwaysWait } from "../../schedules/owner-waits.ts";
 import { WaitRecommendation } from "../../schedules/wait-recommendation.tsx";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { listConnectionsByConnector } from "../../lib/ref-client.ts";
@@ -1163,8 +1163,8 @@ function SourceRecords({ action, children, language, model, now, zone }: { actio
 }
 
 async function SourceWaitRecommendation(props: { connectorId: string; connectionId: string; displayName: string }) {
-  const ready = await scheduledOwnerWaitConnections([props.connectionId]).catch((): readonly string[] => []);
-  return ready.includes(props.connectionId) ? <WaitRecommendation {...props} /> : null;
+  const waits = await connectionsThatAlwaysWait([props.connectionId]);
+  return waits.has(props.connectionId) ? <WaitRecommendation {...props} /> : null;
 }
 
 async function OtherAccounts({ connectionId, connectorInstanceId, connectorId }: { connectionId: string; connectorInstanceId: string | null; connectorId: string }) {

@@ -89,7 +89,14 @@ test("semantic C keys: fresh bootstrap, busy legacy cutover, reboot, uniqueness 
       WHERE x.indrelid = 'semantic_search_blob'::regclass AND x.indisreplident`)).rows,
     [{ identity: SEMANTIC_C_KEY_INDEX }]);
 
-    await client.query("SET enable_seqscan = off");
+    // Plan against analyzed data under the default planner. The planned connection must hold many
+    // rows in other streams: when PostgreSQL 16 expects about one row for the connection, the scope and record
+    // conditions save nothing and it keeps only connector_instance_id in the Index Cond.
+    await client.query(`INSERT INTO semantic_search_blob
+      (connector_id, connector_instance_id, scope_key, record_key, embedding)
+      SELECT 'music', 'inst', $1, 'r' || n, '[0.1, 0.2]' FROM generate_series(1, 2000) n`,
+    [JSON.stringify(["albums", "normal"])]); // another stream, outside the planned scope ranges
+    await client.query("ANALYZE semantic_search_blob");
     const point = `SELECT record_key FROM semantic_search_blob WHERE connector_instance_id = $1
       AND scope_key COLLATE "C" = ANY($2::text[]) AND record_key COLLATE "C" = ANY($3::text[])`;
     const [lower, upper] = semanticScopeByteBounds("track_%");

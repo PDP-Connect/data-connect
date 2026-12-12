@@ -89,7 +89,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -1839,6 +1839,9 @@ export async function ingestRecords(
   }
 }
 
+// Index maintenance runs for whichever connection wrote the batch, not for a signed-in person.
+const DERIVED_DELETE_SCOPE = systemScope("delete derived search rows for a connection's deleted records");
+
 /**
  * Runs each changed record's derived index maintenance. A failure is
  * deliberately NOT surfaced back onto `batch.outcomes`: those outcomes were
@@ -1920,7 +1923,7 @@ async function runDeferredRecordIndexes(
         return withPostgresTransaction(async (client) => {
           assertCurrentStorageGeneration(scheduledGeneration);
           await lockConnectorManifestPublication(client, connectorId);
-          await postgresDeleteCurrentDerivedRows(client, connectorInstanceId, stream, candidates);
+          await postgresDeleteCurrentDerivedRows(DERIVED_DELETE_SCOPE, client, connectorInstanceId, stream, candidates);
         }, { lockConnectorInstanceId: connectorInstanceId });
       }, scheduledGeneration);
     } catch (err) {

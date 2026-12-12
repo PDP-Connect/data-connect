@@ -32,6 +32,7 @@ import {
   type PeopleWorld,
   type Person,
   type PersonId,
+  seedScheduledOwnerWaits,
   SIGN_IN_NAMES,
   signInAs,
 } from "./world.ts";
@@ -251,6 +252,9 @@ async function targets(world: PeopleWorld, personId: PersonId, template: string,
       stream_id: "messages",
       trace_id: `people-isolation-app-history-trace-${historyFixtureKey}-${personId}`,
     });
+  }
+  if (template === "/_ref/sync-history/scheduled-waits") {
+    await seedScheduledOwnerWaits(p);
   }
   if (template === "/device" || template.startsWith("/device/")) {
     const pending = await client.as("/oauth/device_authorization", {
@@ -474,6 +478,9 @@ function request(
   }
   if (template === "/_ref/search") {
     query.set("q", select(p.runs.finished));
+  }
+  if (template === "/_ref/sync-history/scheduled-waits") {
+    query.set("connections", select(p.connectionId));
   }
   if (["/v1/search", "/v1/search/hybrid", "/v1/search/semantic"].includes(template)) {
     // Both people seed the same searchable phrase. The response must include

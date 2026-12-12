@@ -734,12 +734,14 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
     }
     else if ("form" in step) await form(step.form)
     else if ("grant" in step) await grant(step.grant)
-    else if ("enableDeveloperMode" in step) {
+    else if ("enableEarlyFeature" in step) {
       const page = await context.newPage()
       try {
-        await page.goto(`${stack.baseUrl}/settings/for-developers`, { waitUntil: "networkidle" })
-        const developerMode = page.getByRole("switch", { name: /Experimental data sources/ })
-        if ((await developerMode.getAttribute("aria-checked")) !== "true") await developerMode.click()
+        await page.goto(`${stack.baseUrl}/settings`, { waitUntil: "networkidle" })
+        const feature = page.getByRole("switch", { name: step.enableEarlyFeature })
+        if ((await feature.getAttribute("aria-checked")) !== "true") await feature.click()
+        // The switch saves on the server; wait until it reads back on before the scene goes on.
+        await page.getByRole("switch", { checked: true, name: step.enableEarlyFeature }).waitFor()
       } finally {
         await page.close()
       }

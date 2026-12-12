@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import pg from "pg";
+import { systemScope } from "../server/person-scope.ts";
 import { postgresDeleteCurrentDerivedRows } from "../server/postgres-search.ts";
 import type { PostgresTransactionClient } from "../server/postgres-storage.ts";
 import { dedicatedPostgresTestUrl } from "./helpers/dedicated-postgres-test-url.ts";
@@ -10,7 +11,7 @@ import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
 const url = dedicatedPostgresTestUrl(configuredPostgresTestUrl);
 
-test("1,000 planned deletes use three SQL statements per chunk and preserve a rewritten row", { skip: !url }, async () => {
+test("1,000 planned deletes use three SQL statements per chunk and preserve a rewritten row", { skip: url ? false : "PDPP_TEST_POSTGRES_URL is not set" }, async () => {
   const client = new pg.Client({ connectionString: url! });
   await client.connect();
   try {
@@ -26,7 +27,7 @@ test("1,000 planned deletes use three SQL statements per chunk and preserve a re
     const statements: string[] = [];
     const logged = { query: (sql: string, params: unknown[]) => { statements.push(sql); return client.query(sql, params); } } as unknown as PostgresTransactionClient;
     for (const start of [1, 501]) {
-      await postgresDeleteCurrentDerivedRows(logged, "a", "stream",
+      await postgresDeleteCurrentDerivedRows(systemScope("test"), logged, "a", "stream",
         Array.from({length: 500}, (_, index) => ({recordKey: String(index + start), version: 1})));
     }
     assert.equal(statements.length, 6);

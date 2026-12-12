@@ -46,9 +46,9 @@ export const routeScenes = [
   defineScene({
     id: "routes-tools",
     pages: [
-      { expect: "Turn on Developer mode", name: "grant-packages", path: "/apps/grant-packages" },
+      { expect: "This page is for developers.", name: "grant-packages", path: "/apps/grant-packages" },
       { expect: "Access for scripts and tools", name: "grant-bootstrap", path: "/apps/bootstrap" },
-      { expect: "Turn on Developer mode", name: "grant-request", path: "/apps/request" },
+      { expect: "This page is for developers.", name: "grant-request", path: "/apps/request" },
       { expect: "Server", name: "sources-deployment", path: "/sources/deployment" },
       { expect: "Schedules", name: "sources-schedules", path: "/sources/schedules" },
       { expect: "Foundation showcase", name: "design-system", path: "/design-system" },

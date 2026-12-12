@@ -59,6 +59,7 @@ import {
 	OWNER_PASSWORD,
 	type PeopleWorld,
 	type Person,
+	seedScheduledOwnerWaits,
 	SIGN_IN_NAMES,
 	signInAs,
 } from "./world.ts";
@@ -1185,6 +1186,7 @@ async function seedPerson(
 		object_type: "connection",
 		trace_id: `trace_people_${Label}`,
 	});
+	await seedScheduledOwnerWaits(P);
 	const device = await asCaller("/oauth/device_authorization", {
 		body: { client_id: "pdpp_cli", login_hint: SIGN_IN_NAMES[P.id] },
 		method: "POST",
@@ -1475,6 +1477,7 @@ function build(
 	if (/^\/_ref\/app-history\/records$/.test(template)) query = `grant_ids=${A.app.grantId}`;
 	else if (/^\/_ref\/app-history/.test(template) || template === "/_ref/sync-history")
 		query = "first=2026-01-01&last=2026-12-31";
+	else if (template === "/_ref/sync-history/scheduled-waits") query = `connections=${A.connectionId}`;
 	return {
 		...(body === undefined ? {} : { body }),
 		credential,
