@@ -129,13 +129,18 @@ function lockBusy(error: unknown): boolean {
  * Retry NOWAIT, never queue: about five minutes of tries per run.
  */
 const SWAP_ATTEMPTS = 60;
-const SWAP_PAUSE_MS = 5_000;
-const pauseBeforeNextSwap = () => new Promise<void>((resolve) => setTimeout(resolve, SWAP_PAUSE_MS));
 
 /** Caller holds the derived-maintenance and shared bootstrap session locks. */
 export async function migratePostgresSemanticCKeys(
   client: SemanticKeyClient,
-  { swapAttempts = SWAP_ATTEMPTS, swapPause = pauseBeforeNextSwap }: { swapAttempts?: number; swapPause?: () => Promise<void> } = {}
+  {
+    swapAttempts = SWAP_ATTEMPTS,
+    // Pause on the server, not in a timer: a bootstrap's cancel then lands on
+    // this statement and ends the run, instead of missing an idle session.
+    swapPause = async () => {
+      await client.query("SELECT pg_sleep(5)");
+    },
+  }: { swapAttempts?: number; swapPause?: () => Promise<void> } = {}
 ): Promise<SemanticKeyMaintenance> {
   // Bound a stuck build/drop, including waits for old snapshots, independently
   // of the short timeout for catalog locks. Startup does not run this function.

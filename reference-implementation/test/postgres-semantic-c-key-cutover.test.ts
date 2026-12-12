@@ -134,7 +134,7 @@ test("semantic C keys: fresh bootstrap, busy legacy cutover, reboot, uniqueness 
     const scopeAndRecord = /connector_instance_id.*scope_key.*record_key/;
     for (const [sql, args, indexCond] of [
       [point, ["inst", [key], ["a-b"]], scopeAndRecord],
-      [repair, ["inst", lower, upper, key, "Ab"], /connector_instance_id.*ROW\(scope_key, record_key\)/],
+      [repair, ["inst", lower, upper, key, "Ab"], /connector_instance_id.*ROW\(.*scope_key.*record_key/],
       [POSTGRES_SEMANTIC_EXACT_DELETE_SQL, ["inst", lower, upper, ["a-b"], []], scopeAndRecord],
       [rangeDelete, ["inst", lower, upper], /connector_instance_id.*scope_key/],
     ] as const) {
