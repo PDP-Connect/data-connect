@@ -789,6 +789,30 @@ const APP_READS = [
   ["Codex", "chatgpt", "2026-11-17T17:30:00.000Z", 1],
 ] as const
 
+// The scene registers each app while signed in as the owner, which stamps the owner on the app's registration. Home counts
+// every active token of a registration stamped that way as "scripts or tools" the owner made, so Sam would show four of them.
+// A real app registers itself, with no stamp, and its token is the app's own, which Home shows under the app. Take the stamp
+// off the three apps' registrations; the apps, their grants and their tokens stay.
+const appsRegisterThemselves: SceneStep = {
+  store: "the apps' own registrations",
+  why: "The scene registers the apps through the owner's session, which marks them as made by the owner; a real app registers itself, unmarked.",
+  sql: [
+    `UPDATE oauth_clients SET metadata_json = json_remove(metadata_json, '$.issuer_subject_id')
+       WHERE json_extract(metadata_json, '$.client_name') IN ('Claude', 'ChatGPT', 'Codex')`,
+  ],
+}
+
+// The one person's name, as Sam would save it under Settings, Your name: the row that setting writes (the server's setOwnName).
+// The scene format has no step for that setting.
+const samNamesThemself: SceneStep = {
+  store: "Sam's own name",
+  why: "Settings, Your name saves this row; the scene format has no step for it. Without it the corner shows the install's placeholder, Account.",
+  sql: [
+    `UPDATE people SET name = 'Sam Reyes', name_source = 'typed'
+       WHERE removed_at IS NULL AND paused_at IS NULL AND purged_at IS NULL`,
+  ],
+}
+
 const appReadHistory: SceneStep = {
   store: "Sam's app read history",
   why: "The three apps were approved before their first read. Use fixed dates: SQLite's clock is not the scene clock.",
@@ -820,8 +844,10 @@ export const sitePerson = defineScene({
     {
       // Sam added the nine sources three weeks ago, so a library, a profile or contacts (records with no date of their own, dated by when
       // they arrived) is not new today: Today leads with what happened today, Maya's message first. "Hades II" is a game never played.
-      absent: ["Needs you", "The last sync stopped", "Hades II"],
+      absent: ["Needs you", "The last sync stopped", "Hades II", "scripts or tools"],
       also: [
+        // The corner names the one person; with no name saved it reads "Account".
+        "Sam Reyes",
         ...["Claude", "ChatGPT", "Codex"].map(text => ({ in: "Apps that can read your data", text })),
         ...["See you at seven!", "Maya Chen", "Your table at Larch, 7:00 pm"].map(text => ({ in: "New in your data", text })),
       ],
@@ -851,6 +877,8 @@ export const sitePerson = defineScene({
     { clock: `+${CONNECTED_DAYS_BEFORE}d` },
     ...SAM_SOURCES.map(syncToday),
     ...appGrants,
+    appsRegisterThemselves,
+    samNamesThemself,
     appReadHistory,
   ],
   timezoneId: "America/Los_Angeles",

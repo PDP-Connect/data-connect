@@ -94,3 +94,31 @@ test("the picture pages use three scoped app registrations and their own read hi
 
   assert.deepEqual(sitePerson.pages.map(page => page.name), ["home", "sources", "explore", "apps", "activity"])
 })
+
+test("Today shows no scripts or tools and names the one person: the two store steps change only the apps' stamp and the one person's name", () => {
+  const step = (name: string) => {
+    const found = sitePerson.steps.find(candidate => "store" in candidate && candidate.store === name)
+    assert.ok(found && "sql" in found, name)
+    return found.sql
+  }
+  const db = new DatabaseSync(":memory:")
+  try {
+    db.exec(`CREATE TABLE oauth_clients (client_id TEXT PRIMARY KEY, metadata_json TEXT);
+      CREATE TABLE people (person_id TEXT PRIMARY KEY, name TEXT, name_source TEXT, removed_at TEXT, paused_at TEXT, purged_at TEXT);`)
+    const insertClient = db.prepare("INSERT INTO oauth_clients VALUES (?, ?)")
+    for (const name of ["Claude", "ChatGPT", "Codex", "Meal Planner"]) insertClient.run(name, JSON.stringify({ client_name: name, issuer_subject_id: "owner" }))
+    db.prepare("INSERT INTO people VALUES ('p1', 'Account', 'default', NULL, NULL, NULL), ('p2', 'Gone', 'typed', '2026-01-01', NULL, NULL)").run()
+    for (const sql of [...step("the apps' own registrations"), ...step("Sam's own name")]) db.exec(sql)
+    const stamps = db.prepare("SELECT json_extract(metadata_json, '$.client_name') AS name, json_extract(metadata_json, '$.issuer_subject_id') AS stamp FROM oauth_clients ORDER BY name").all().map(row => ({ ...row }))
+    assert.deepEqual(stamps, [{ name: "ChatGPT", stamp: null }, { name: "Claude", stamp: null }, { name: "Codex", stamp: null }, { name: "Meal Planner", stamp: "owner" }])
+    assert.deepEqual(db.prepare("SELECT person_id, name, name_source FROM people ORDER BY person_id").all().map(row => ({ ...row })), [
+      { person_id: "p1", name: "Sam Reyes", name_source: "typed" },
+      { person_id: "p2", name: "Gone", name_source: "typed" },
+    ])
+  } finally {
+    db.close()
+  }
+  const home = sitePerson.pages.find(page => page.name === "home")
+  assert.ok(home?.absent?.includes("scripts or tools"))
+  assert.ok(home?.also?.includes("Sam Reyes"))
+})
