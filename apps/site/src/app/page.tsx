@@ -16,8 +16,8 @@ import { Row, RowGroup } from "../../../console/src/app/(console)/components/row
 import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
-import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count } from "./built-catalog.tsx";
-import { CLIENT_GROUPS, DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE, STAGE_TILES, type Source, type StageMoment } from "./life.ts";
+import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
+import { CLIENT_GROUPS, DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE, type Source, type StageMoment } from "./life.ts";
 import { LiveCatalog } from "./live-catalog.tsx";
 import { type MomentView, momentViews, sliceView } from "./moments.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
@@ -203,7 +203,6 @@ export default async function Page() {
   const fromSam = (await momentViews()).map(fromRecords).filter((moment): moment is StageMoment => moment !== null);
   const [friends, health, year, work] = DESIGN_MOMENTS;
   const moments = [friends, health, ...fromSam, year, work].filter((moment): moment is StageMoment => moment !== undefined);
-  const names = new Map(LIFE_AREAS.flatMap((area) => area.sources.map((source) => [source.id, source.name] as const)));
   const slice = sliceView();
 
   return (
@@ -266,7 +265,7 @@ export default async function Page() {
               drawnFrom={moments.map((moment) => moment.sources.map((source) => source.id))}
               label="Things an AI can do with your life as context"
               tabs={moments.map((moment) => moment.tab)}
-              tiles={STAGE_TILES.map((id) => ({ id, mark: <Tile source={{ id, name: names.get(id) ?? id }} /> }))}
+              tiles={STAGE_SERVICES.map((source) => ({ id: source.id, mark: <Tile source={source} /> }))}
             />
           </figure>
         </section>

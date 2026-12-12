@@ -149,14 +149,6 @@ export const SAME_SERVICE: Readonly<Record<string, string>> = {
   youtube_takeout: "youtube",
 };
 
-/** The tiles drifting on the opening's painting, left field then right field. */
-export const STAGE_TILES: readonly string[] = [
-  "whatsapp", "oura", "gmail", "chase", "spotify", "google_maps", "google_calendar", "strava", "notion", "venmo",
-  "imessage", "youtube", "apple_health", "reddit", "claude_code",
-  "netflix_export", "doordash", "chatgpt", "amazon", "github", "slack", "uber", "whoop", "signal", "steam",
-  "meta", "ynab", "linkedin", "apple_photos", "discord_browser",
-];
-
 /** Apps that accept a server the person adds themselves (MCP), by who uses them. Their marks are in client-marks.ts. */
 export const CLIENT_GROUPS: readonly { readonly title: string; readonly line: string; readonly apps: readonly string[] }[] = [
   { apps: ["ChatGPT", "Claude", "Gemini", "Perplexity", "Le Chat"], line: "The assistants most people already have open.", title: "Everyday assistants" },

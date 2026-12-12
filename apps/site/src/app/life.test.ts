@@ -10,9 +10,9 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { BUILT_CATALOG, BUILT_WALL, Count } from "./built-catalog.tsx";
+import { BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
 import { readCatalog, wallState } from "./catalog.ts";
-import { DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE, STAGE_TILES } from "./life.ts";
+import { DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE } from "./life.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 const SHIPPED = join(HERE, "../../../../reference-implementation/test/fixtures/shipped-manifests/connectors");
@@ -26,7 +26,7 @@ const known = new Set([
 const shown = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id));
 
 test("every source on the page is a connector with a manifest", () => {
-  const named = [...shown, ...STAGE_TILES, ...DESIGN_MOMENTS.flatMap((moment) => moment.sources.map((source) => source.id))];
+  const named = [...shown, ...STAGE_SERVICES.map((source) => source.id), ...DESIGN_MOMENTS.flatMap((moment) => moment.sources.map((source) => source.id))];
   assert.deepEqual(named.filter((id) => !known.has(id)), []);
 });
 
@@ -57,7 +57,10 @@ test("every shipped connector is on the wall, or is a second way to collect a so
   assert.deepEqual(shipped.filter((key) => !shown.includes(key) && !(SAME_SERVICE[key] && shown.includes(SAME_SERVICE[key]))), []);
 });
 
-test("every tile on the stage is on the wall, and each moment's sources have a tile to wake", () => {
-  assert.deepEqual(STAGE_TILES.filter((id) => !shown.includes(id)), []);
-  assert.deepEqual(DESIGN_MOMENTS.flatMap((moment) => moment.sources.map((source) => source.id)).filter((id) => !STAGE_TILES.includes(id)), []);
+test("the marks around the opening's card are exactly the wall's offered services, in the wall's order", () => {
+  const offered = LIFE_AREAS.flatMap((area) => area.sources.map((source) => source.id)).filter((id) => BUILT_WALL.tiers[id] === "offered");
+  assert.deepEqual(STAGE_SERVICES.map((source) => source.id), offered);
+  assert.deepEqual(STAGE_SERVICES.map((source) => source.id).filter((id) => !shown.includes(id)), []);
+  // Every offered service is counted by the legend, so the marks and the count cannot disagree.
+  assert.equal(STAGE_SERVICES.length, BUILT_WALL.counts.offered - BUILT_WALL.extras.filter((extra) => extra.tier === "offered").length);
 });

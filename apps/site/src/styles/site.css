@@ -408,6 +408,15 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   overflow: hidden;
 }
 
+/* A few marks, all of them available today, sit as one centred block: at most five to a row, none cut off. */
+.site-stage__tiles[data-density="few"] {
+  gap: var(--scale-8);
+  height: auto;
+  max-width: calc(var(--site-tile-few-per-row) * var(--site-tile-band) + (var(--site-tile-few-per-row) - 1) * var(--scale-8));
+  padding: 0;
+  overflow: visible;
+}
+
 .site-tile {
   flex: none;
   width: var(--site-tile-band);
@@ -1749,6 +1758,19 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
     scale: 1.16;
   }
 
+  /* A few marks, all of them available today: larger, clearly at rest and in full colour. */
+  .site-stage__tiles[data-density="few"] {
+    max-width: none;
+  }
+
+  .site-stage__tiles[data-density="few"] .site-tile[data-size="1"] { width: var(--site-tile-few-1); height: var(--site-tile-few-1); }
+  .site-stage__tiles[data-density="few"] .site-tile[data-size="2"] { width: var(--site-tile-few-2); height: var(--site-tile-few-2); }
+
+  .site-stage__tiles[data-density="few"] .site-tile:not([data-awake="true"]) .site-tile__body {
+    filter: saturate(var(--site-tile-few-colour));
+    opacity: var(--site-tile-few-rest);
+  }
+
   .site-stage__card {
     width: min(var(--site-stage-card), var(--site-stage-card-share));
   }
@@ -1867,6 +1889,10 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   @media (min-width: 1100px) {
     .site-tile__body {
       animation: site-drift calc(5s + var(--drift) * 0.6s) ease-in-out calc(var(--drift) * -1.3s) infinite alternate;
+    }
+
+    .site-stage__tiles[data-density="few"] .site-tile__body {
+      animation-duration: calc((5s + var(--drift) * 0.6s) * var(--site-tile-few-drift));
     }
 
     .site-tile[data-awake="true"] .site-tile__body {

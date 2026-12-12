@@ -101,6 +101,15 @@
   --site-tile-rest: 0.82;
   --site-tile-rest-near: 0.94;
   --site-tile-rest-colour: 0.7;
+  /* The opening with a few marks (stage-spots.ts, data-density="few"): all of them are data sources a person can add
+     today, so they are larger, rest clearly and drift at half the speed. */
+  --site-tile-few-1: 64px;
+  --site-tile-few-2: 84px;
+  --site-tile-few-rest: 0.92;
+  --site-tile-few-colour: 1;
+  --site-tile-few-drift: 2;
+  /* On a phone, marks per row: nine sit as five and four, never eight and one. */
+  --site-tile-few-per-row: 5;
   --site-client-tile: 44px;
   --site-client-width: 5.75rem;
   --site-client-pad: 14%;
@@ -153,6 +162,7 @@
   --site-tile-rest: 0.55;
   --site-tile-rest-near: 0.66;
   --site-tile-rest-colour: 0.25;
+  --site-tile-few-rest: 0.8;
   --site-chip-dev-mark: 0.5;
   --site-chip-dev-saturation: 0.25;
 

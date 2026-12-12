@@ -7,7 +7,7 @@
 
 import builtCatalog from "../../public/catalog.json";
 import { readCatalog, type WallTier, wallState } from "./catalog.ts";
-import { LIFE_AREAS, type LifeArea, SAME_SERVICE } from "./life.ts";
+import { LIFE_AREAS, type LifeArea, SAME_SERVICE, type Source } from "./life.ts";
 
 export const BUILT_CATALOG = readCatalog(builtCatalog);
 
@@ -27,3 +27,9 @@ export function Count({ tier }: { tier: WallTier }) {
     </span>
   );
 }
+
+/** The services a person can add today, in the wall's order: the marks around the opening's card. */
+export const stageServices = (areas: readonly LifeArea[], tiers: Readonly<Record<string, WallTier>>): Source[] =>
+  areas.flatMap((area) => area.sources).filter((source) => tiers[source.id] === "offered");
+
+export const STAGE_SERVICES = stageServices(LIFE_AREAS, BUILT_WALL.tiers);

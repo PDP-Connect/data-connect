@@ -9,28 +9,12 @@
 // With no script the first moment shows. With reduced motion nothing advances on its own; the tabs still work.
 
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { spotsFor } from "./stage-spots.ts";
 
 export interface StageTile {
   readonly id: string;
   readonly mark: ReactNode;
 }
-
-interface Spot {
-  readonly x: number;
-  readonly y: number;
-  /** 0 small and far, 1 middle, 2 large and near. */
-  readonly size: 0 | 1 | 2;
-}
-
-// Where each tile rests, in hundredths of the stage: fifteen in the left field, fifteen in the right.
-const SPOTS: readonly Spot[] = [
-  { size: 2, x: 17.5, y: 21 }, { size: 1, x: 6, y: 13 }, { size: 0, x: 26.5, y: 9 }, { size: 1, x: 9.5, y: 38 }, { size: 2, x: 21.5, y: 50 },
-  { size: 0, x: 3.5, y: 58 }, { size: 1, x: 14, y: 68 }, { size: 2, x: 6.5, y: 84 }, { size: 0, x: 24.5, y: 76 }, { size: 1, x: 19, y: 90 },
-  { size: 0, x: 12.5, y: 5 }, { size: 0, x: 28, y: 20.5 }, { size: 0, x: 2.5, y: 30 }, { size: 0, x: 27, y: 93 }, { size: 0, x: 15, y: 52 },
-  { size: 2, x: 82, y: 19 }, { size: 1, x: 93.5, y: 11 }, { size: 0, x: 73.5, y: 8 }, { size: 1, x: 90, y: 36 }, { size: 2, x: 78.5, y: 49 },
-  { size: 0, x: 96.5, y: 55 }, { size: 1, x: 86, y: 67 }, { size: 2, x: 93, y: 83 }, { size: 0, x: 75.5, y: 75 }, { size: 1, x: 81, y: 91 },
-  { size: 0, x: 87, y: 4 }, { size: 0, x: 72.5, y: 30 }, { size: 0, x: 97.5, y: 28 }, { size: 0, x: 73, y: 93 }, { size: 0, x: 85, y: 51 },
-];
 
 interface Thread {
   readonly id: string;
@@ -61,6 +45,8 @@ export function Stage({
   const tabList = useRef<HTMLDivElement>(null);
 
   const awake = drawnFrom[active] ?? [];
+  // A few marks sit on a table of their own, larger and in the open; with more marks than spots, only the spots are shown.
+  const { density, spots } = spotsFor(tiles.length);
 
   const show = (index: number) => {
     setActive(index);
@@ -125,9 +111,9 @@ export function Stage({
             <path className="site-stage__thread" d={thread.d} key={`${turn}-${thread.id}`} pathLength={1} />
           ))}
         </svg>
-        <div aria-hidden="true" className="site-stage__tiles">
-          {tiles.map((tile, index) => {
-            const spot = SPOTS[index % SPOTS.length];
+        <div aria-hidden="true" className="site-stage__tiles" data-density={density === "few" ? "few" : undefined}>
+          {tiles.slice(0, spots.length).map((tile, index) => {
+            const spot = spots[index];
             if (!spot) return null;
             return (
               <span
