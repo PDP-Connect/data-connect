@@ -18,6 +18,7 @@ import {
   webPushUnavailableCause,
 } from "../lib/web-push-availability.ts";
 import { BoundedLoading } from "./bounded-loading.tsx";
+import { canOfferSyncNotifications, SYNC_NOTIFICATION_OFFER_KEY } from "./sync-notification-offer.ts";
 import type { PersonZone } from "../history/day-cut.ts";
 import { usePersonDate } from "../history/person-date-context.tsx";
 import { deviceNameWithDates, webPushDeviceDates } from "./web-push-device-dates.ts";
@@ -139,7 +140,6 @@ async function detectExistingSubscription(dispatch: (action: DeviceAction) => vo
     if (isCancelled()) {
       return;
     }
-    dispatch({ swState: registration ? "registered" : "absent", type: "swState" });
     try {
       await registration?.update();
     } catch {
@@ -152,6 +152,7 @@ async function detectExistingSubscription(dispatch: (action: DeviceAction) => vo
     if (existing) {
       dispatch({ endpoint: existing.endpoint, status: "Web Push is enabled for this browser.", type: "subscribed" });
     }
+    dispatch({ swState: registration ? "registered" : "absent", type: "swState" });
   } catch {
     if (!isCancelled()) {
       dispatch({
@@ -627,16 +628,33 @@ function earlierAddress(webOrigin: string | null | undefined, currentOrigin: str
   return Boolean(webOrigin && currentOrigin && webOrigin !== currentOrigin);
 }
 const subscribeBrowser = () => () => {};
+// Whether the sync-wait offer was already made before this page load. Read once
+// and kept, so the offer stays on screen for the visit that records it.
+let syncOfferMadeBeforeLoad: boolean | undefined;
+function readSyncOfferMadeBeforeLoad(): boolean {
+  if (syncOfferMadeBeforeLoad === undefined) {
+    try {
+      syncOfferMadeBeforeLoad = localStorage.getItem(SYNC_NOTIFICATION_OFFER_KEY) !== null;
+    } catch {
+      // If remembering the choice is unavailable, do not offer it at all.
+      syncOfferMadeBeforeLoad = true;
+    }
+  }
+  return syncOfferMadeBeforeLoad;
+}
+const syncOfferMadeOnServer = () => true;
 
 export function WebPushSettings({
   config,
   subscriptions,
   plain = false,
+  offerOnWait = false,
   practice,
   deviceZone = 0,
   deviceNow,
 }: {
   plain?: boolean;
+  offerOnWait?: boolean;
   practice?: string;
   deviceZone?: PersonZone;
   deviceNow?: number;
@@ -738,9 +756,8 @@ export function WebPushSettings({
     setBusy(true);
     setTestStatus(null);
     try {
-      const registration = await navigator.serviceWorker.register("/pdpp-dashboard-sw.js");
-      dispatch({ swState: "registered", type: "swState" });
-      const result = await Notification.requestPermission();
+      // Ask in the button gesture, before any asynchronous worker registration.
+      const result = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
       dispatch({ permission: result, type: "permission" });
       if (result !== "granted") {
         dispatch({
@@ -752,6 +769,8 @@ export function WebPushSettings({
         });
         return;
       }
+      const registration = await navigator.serviceWorker.register("/pdpp-dashboard-sw.js");
+      dispatch({ swState: "registered", type: "swState" });
       const subscription =
         (await registration.pushManager.getSubscription()) ??
         (await registration.pushManager.subscribe({
@@ -896,6 +915,37 @@ export function WebPushSettings({
     : <Button tone="outlined" disabled={busy || Boolean(practice) || !config.enabled} onClick={enable} type="button">Turn on alerts here</Button>;
   const cleanupNotice = pendingLocalCleanup ? <div role="alert"><p>Off on this browser. Could not confirm removal from the server.</p><Button tone="outlined" disabled={busy} onClick={() => disable(pendingLocalCleanup)}>Retry removal</Button></div> : null;
 
+  const syncOfferMade = useSyncExternalStore(subscribeBrowser, readSyncOfferMadeBeforeLoad, syncOfferMadeOnServer);
+  const offerShown = offerOnWait && canOfferSyncNotifications({
+    checked: swState === "registered" || swState === "absent",
+    canSubscribe: config.enabled && Boolean(config.public_key) && !unavailable && !switchAddress,
+    subscribed: endpoint !== null,
+    // Granted but not subscribed here (for example just after pressing the offer):
+    // keep the offer so "Finish setting up notifications" shows.
+    permission: permission === "granted" ? "default" : permission,
+    offered: syncOfferMade,
+  });
+  useEffect(() => {
+    if (!offerShown) return;
+    try {
+      localStorage.setItem(SYNC_NOTIFICATION_OFFER_KEY, "1");
+    } catch {
+      // Storage refused the write; the offer may show again on a later visit.
+    }
+  }, [offerShown]);
+
+  if (offerOnWait) {
+    if (!offerShown) return null;
+    return <div className="rr-g-stack">
+      <p>{`Want a message on this device the next time ${needsYouOf("a data source")}?`}</p>
+      <Button tone="outlined" disabled={busy} onClick={enable} type="button">Turn on notifications</Button>
+      {!busy && permission === "granted" ? <a href="/notifications">Finish setting up notifications</a> : null}
+    </div>;
+  }
+  // These two Settings presentations never coexist; enable is the same action.
+  const enableNotifications = <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable} type="button">Turn on notifications</Button>;
+
+
   if (plain || practice) {
     const on = practice ? ["on", "devices"].includes(practice) : enabled;
     const onAtEarlierAddress = !practice && on && receivingDevices.some(
@@ -928,7 +978,7 @@ export function WebPushSettings({
         <div className="flex flex-wrap gap-2">{onAtEarlierAddress ? enableAtCurrentAddress : null}<Button tone="outlined" disabled={busy || Boolean(practice)} onClick={sendTest}>Send a test</Button><Button tone="outlined" disabled={busy || Boolean(practice)} onClick={() => endpoint && setConfirmingEndpoint(endpoint)}>Turn off</Button></div>
       </> : <>
         <p>Only when {needsYouOf("a data source")} to sign in or approve something. The message never contains your data.</p>
-        <Button tone="filled" className="w-fit" disabled={busy || Boolean(practice)} onClick={enable}>Turn on notifications</Button>
+        {enableNotifications}
       </>}
       {cleanupNotice}
       {otherDevices.length ? <div className="grid gap-2">
@@ -948,7 +998,7 @@ export function WebPushSettings({
           </li>;
         })}</ul>
       </div> : null}
-      {confirmingEndpoint ? <div role="alertdialog" aria-label={confirmingEarlier ? `Remove ${confirmingName}` : `Turn off notifications for ${confirmingName}`} className="grid gap-2"><p>Turn off notifications for {confirmingName}? It will stop receiving them.</p><div className="flex gap-2"><Button tone="filled" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>{confirmingEarlier ? "Remove" : "Turn off"}</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
+      {confirmingEndpoint ? <div role="alertdialog" aria-label={confirmingEarlier ? `Remove ${confirmingName}` : `Turn off notifications for ${confirmingName}`} className="grid gap-2"><p>Turn off notifications for {confirmingName}? It will stop receiving them.</p><div className="flex gap-2"><Button tone="danger" disabled={busy || Boolean(practice)} onClick={() => disable(confirmingEndpoint)}>{confirmingEarlier ? "Remove" : "Turn off"}</Button><Button tone="outlined" onClick={() => setConfirmingEndpoint(null)}>Cancel</Button></div></div> : null}
       {testStatus ? <p role="status">{testStatus.startsWith("Test notification sent") ? "Test sent. Check your notifications." : "The test could not be sent. Try again."}</p> : null}
       {pendingLocalCleanup || status.startsWith("Permission:") || status === "Checking this browser…" || status.includes("enabled") || status.includes("disabled") || status === "Unavailable" ? null : <div role="status"><p>This could not be completed. Try again.</p><Button tone="outlined" onClick={() => navigator.clipboard.writeText(status)}>Copy details for support</Button></div>}
     </section>;
@@ -965,11 +1015,7 @@ export function WebPushSettings({
         </BoundedLoading>
       ) : null}
 
-      {!unavailable && !checking && !enabled ? (
-        <Button className="w-fit" disabled={busy} onClick={enable} tone="filled" type="button">
-          Turn on notifications
-        </Button>
-      ) : null}
+      {!unavailable && !checking && !enabled ? enableNotifications : null}
 
       {receivingDevices.length > 0 ? (
         <ul aria-label="Devices receiving notifications" className="divide-y divide-border/70 border-y border-border/70">

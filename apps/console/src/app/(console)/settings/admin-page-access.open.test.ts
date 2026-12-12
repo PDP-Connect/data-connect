@@ -161,7 +161,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   assert.doesNotMatch(signIn, /Loading sign-in settings/);
   const otherManagementPages = [
     () => import("./remote-access/page.tsx"),
-    () => import("../server-checks/page.tsx"),
+    () => import("./troubleshooting/page.tsx"),
     () => import("../server-checks/technical/page.tsx"),
     () => import("../server-checks/sign-in-apps-for-data-sources/page.tsx"),
     () => import("../server-checks/access-for-scripts-and-tools/technical/page.tsx"),
@@ -264,8 +264,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const { document } = view.window;
       assert.equal(document.querySelectorAll('section[aria-label="People"] li').length, 1);
       const text = document.body.textContent ?? "";
-      assert.match(text, /137 MB/);
-      assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
+      const withoutMeasurementDate = text.replace(/\s+·\s+measured [A-Za-z]{3} \d{1,2}\b/gu, "");
+      assert.match(withoutMeasurementDate, /137\s+MB/u);
+      assert.deepEqual(withoutMeasurementDate.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
       assert.doesNotMatch(text, /space used by everyone|\b(?:two|three) people\b/i);
     } finally {
       view.window.close();
@@ -280,8 +281,9 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       const { document } = view.window;
       assert.equal(document.querySelector('[data-row="server-total"]'), null, "the total covers everyone's data");
       const text = document.body.textContent ?? "";
-      assert.match(text, /137 MB/);
-      assert.deepEqual(text.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
+      const withoutMeasurementDate = text.replace(/\s+·\s+measured [A-Za-z]{3} \d{1,2}\b/gu, "");
+      assert.match(withoutMeasurementDate, /137\s+MB/u);
+      assert.deepEqual(withoutMeasurementDate.match(/\d+/g), ["137"], "no other amount, total, or count is displayed");
     } finally {
       view.window.close();
     }
@@ -330,7 +332,6 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
   ];
   const { default: NotFound } = await import("../not-found.tsx");
   const { default: ForDevelopers } = await import("./for-developers/page.tsx");
-  const { default: Technical } = await import("./technical/page.tsx");
   const managementLinks = /href="\/(?:settings\/(?:people|data-source-updates|how-people-sign-in|remote-access)|server-checks(?:\/(?:technical|sign-in-apps-for-data-sources|access-for-scripts-and-tools\/technical))?)(?:[?#][^"]*)?"/;
   const setupLink = /href="\/owner\/login#turn-on-sign-in">Turn on sign-in to manage this server\.<\/a>/;
   const { CommandPaletteProvider } = await import("../components/command-palette.tsx");
@@ -370,9 +371,7 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
       else assert.equal(nameControl(password), null);
       const developers = pageMarkup(await ForDevelopers());
       assert.match(developers, /href="\/server-checks\/access-for-scripts-and-tools"/);
-      const technical = pageMarkup(await Technical());
-      assert.match(technical, /Technical details for Settings/);
-      for (const markup of [settings, password, developers, technical]) {
+      for (const markup of [settings, password, developers]) {
         assert.doesNotMatch(markup, managementLinks);
       }
       for (const path of ["/owner/people", "/owner/people/first-invite"]) {
@@ -413,8 +412,10 @@ test("the named sole owner with sign-in off opens Settings, Add a data source an
         for (const { name, bytes, shown } of storageFixtures) {
           assert.equal(people.find((person) => person.name === name)?.storageBytes, bytes);
           const row = rows.find((row) => row.textContent?.includes(name));
-          assert.ok([...row?.querySelectorAll("p") ?? []].some((cell) => cell.textContent?.endsWith(shown)),
-            `${name} shows their own last measured figure, ${shown}`);
+          const measured = [...row?.querySelectorAll("p") ?? []].find((cell) =>
+            cell.textContent?.replace(/\s/gu, " ").includes(`${shown} · measured `)
+          );
+          assert.ok(measured, `${name} shows their own last measured figure, ${shown}, with its date`);
         }
       } finally {
         view.window.close();

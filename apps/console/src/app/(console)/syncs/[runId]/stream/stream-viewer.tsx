@@ -2942,7 +2942,7 @@ function StreamStage({
           // Best-effort: a failed POST (401/410/5xx) is dropped; the next
           // legitimate resize will retry. Don't surface as `trouble` — the
           // stream is still functional, just at a stale viewport.
-          fetch(url, {
+          return fetch(url, {
             body,
             credentials: "same-origin",
             headers: { "Content-Type": "application/json" },

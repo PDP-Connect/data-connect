@@ -33,6 +33,7 @@
   --sidebar: oklch(0.974 0.003 85);
   --scrim: oklch(0.15 0.01 60 / 0.5);
   --shadow-floating: 0 8px 24px -6px oklch(0.1 0 0 / 0.18);
+  --shadow-tile: 0 2px 5px oklch(0 0 0 / 0.14);
   --primary: oklch(0.50 0.13 245);
   --primary-foreground: oklch(0.995 0.001 90);
   --primary-tint: oklch(0.50 0.13 245 / 0.08);

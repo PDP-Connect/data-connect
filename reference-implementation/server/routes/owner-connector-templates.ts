@@ -330,6 +330,9 @@ function projectSetupPlan(
   const ownerActionable = isActionableManifest && isActionablePlan;
   return {
     catalog_disposition: plan.catalogDisposition,
+    // The connector's own declared credential kind, so every page names the way
+    // in from the declaration even when the manifest itself is not at hand.
+    credential_kind: staticSecretCredentialCaptureFromManifest(manifest)?.kind ?? null,
     deployment_readiness: plan.deploymentReadiness,
     enrollment_key: plan.enrollmentKey ?? null,
     next_step_kind: plan.nextStepKind,

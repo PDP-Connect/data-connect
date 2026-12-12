@@ -3,17 +3,29 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import test, { before } from "node:test";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { JSDOM } from "jsdom";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { buildOwnerConnectorCatalog, type OwnerConnectorTemplateLike } from "../../lib/connection-catalog.ts";
 import { KeyConnectBody } from "./connect-bodies.tsx";
-import { setDeveloperMode } from "../../lib/source-setup-development.ts";
+import { EarlyFeaturesProvider } from "../../lib/early-features-context.tsx";
 import { amazon, chase, claudeCode, installed, ynab } from "./add-flow-fixtures.ts";
 import { buildAddSourceList } from "./add-source-list-model.ts";
-import { AddSourceList } from "./add-source-list.tsx";
+let AddSourceList: typeof import("./add-source-list.tsx").AddSourceList;
+before(async () => {
+  ({ AddSourceList } = await import("./add-source-list.tsx"));
+});
+
+function withEarly(element: React.ReactElement, developmentSources: boolean): React.ReactElement {
+  return React.createElement(EarlyFeaturesProvider, {
+    flags: { chat: false, developmentSources, deviceSources: false }, children: element,
+  });
+}
+function renderWithEarly(element: React.ReactElement): string {
+  return renderToStaticMarkup(withEarly(element, true));
+}
 
 Object.assign(globalThis, { React });
 
@@ -161,7 +173,6 @@ test("Add labels only the same-way variants a person can see", async (t) => {
   const root = createRoot(container);
   t.after(async () => {
     await React.act(async () => root.unmount());
-    setDeveloperMode(false);
     for (const key of Object.keys(globals)) {
       if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
       else Reflect.deleteProperty(globalThis, key);
@@ -193,11 +204,10 @@ test("Add labels only the same-way variants a person can see", async (t) => {
           const row = (key: string) => container.querySelector(`[data-testid="add-source-row-${key}"]`);
           const copy = (extra: string | undefined) => `Acme, from your signed-in browser${extra ? `, ${extra}` : ""}`;
           dom.window.history.replaceState(null, "", `?source_q=${query}`);
-          // biome-ignore lint/performance/noAwaitInLoops: Each case uses the same mounted picker and developer-mode store.
+          // biome-ignore lint/performance/noAwaitInLoops: Each case uses the same mounted picker.
           await React.act(async () => {
-            setDeveloperMode(developerMode);
-            root.render(React.createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
-              React.createElement(AddSourceList, { key: label, model: picker, query })));
+            root.render(withEarly(React.createElement(AppRouterContext.Provider, { value: { refresh: () => undefined } as never },
+              React.createElement(AddSourceList, { key: label, model: picker, query })), developerMode));
           });
           const first = row("acme-alpha");
           assert.equal(first?.getAttribute("aria-label"), copy(secondShown ? names.firstExtra : undefined), label);
@@ -218,7 +228,7 @@ test("Add labels only the same-way variants a person can see", async (t) => {
 });
 
 test("a matching active search still offers Clear search", () => {
-  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "Amazon" }));
+  const html = renderWithEarly(React.createElement(AddSourceList, { model, query: "Amazon" }));
   assert.match(html, /add-source-list/);
   assert.match(html, />Clear search</);
 });
@@ -232,9 +242,16 @@ test("a search with no matches hides connected services and shows the empty mess
 test("service rows show method and existing account count with an explicit add action", () => {
   const html = renderToStaticMarkup(React.createElement(AddSourceList, { model, query: "" }));
   assert.match(html, />Sign in</);
-  assert.match(html, />2 accounts connected</);
+   assert.match(html, /href="\/data-sources\?source_connector=chase"[^>]*>2 accounts connected<\/a>/);
   assert.match(html, /href="\/data-sources\/add\/chase"[^>]*>Add another account</);
   assert.doesNotMatch(html, />Clear search</);
+
+test("a complete single account links directly; an incomplete account read shows no count", () => {
+  const input = { catalog: [chase], catalogTransientlyUnavailable: false, existingConnectionIds: { chase: ["saved account"] }, lifecycleFor: (entry: typeof chase) => installed(entry.connectorKey) };
+  const render = (existingAccountsUnavailable: boolean) => renderToStaticMarkup(React.createElement(AddSourceList, { model: buildAddSourceList({ ...input, existingAccountsUnavailable }), query: "" }));
+  assert.match(render(false), /href="\/data-sources\/chase\?connection_id=saved%20account"[^>]*>1 account connected<\/a>/);
+  assert.doesNotMatch(render(true), /\d+ accounts? connected/);
+});
 });
 
 test("a catalog of blocked services shows their reasons and available actions", () => {
@@ -262,7 +279,7 @@ test("a catalog of blocked services shows their reasons and available actions", 
     existingConnectionIds: {},
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
-  const render = (query: string) => renderToStaticMarkup(
+  const render = (query: string) => renderWithEarly(
     React.createElement(
       AppRouterContext.Provider,
       { value: { refresh: () => undefined } as never },
@@ -300,7 +317,7 @@ test("browsing hides a blocked-only service until it is searched for", () => {
     existingConnectionIds: { chase: ["first"] },
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
-  const render = (query: string) => renderToStaticMarkup(
+  const render = (query: string) => renderWithEarly(
     React.createElement(
       AppRouterContext.Provider,
       { value: { refresh: () => undefined } as never },
@@ -347,7 +364,7 @@ test("one data source shows each way as its own row, with no second choice to ma
     existingConnectionIds: { "anthropic-live": ["live-account"], "anthropic-export": ["export-account"] },
     lifecycleFor: (entry) => installed(entry.connectorKey),
   });
-  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: choices, query: "" }));
+  const html = renderWithEarly(React.createElement(AddSourceList, { model: choices, query: "" }));
   assert.doesNotMatch(html, /[12] connected/u);
   assert.doesNotMatch(html, /<details|<summary/u);
   assert.doesNotMatch(html, /How do you want to copy|Recommended/u);
@@ -409,7 +426,7 @@ test("a service with two unavailable ways stays grouped under Unavailable here",
       { ...way, connectorKey: "archive-export", way: { title: "Export", summary: "" }, block: { checkAgain: false, links: [], message: "Export not available" } },
     ],
   };
-  const html = renderToStaticMarkup(React.createElement(AddSourceList, { model: unavailable, query: "" }));
+  const html = renderWithEarly(React.createElement(AddSourceList, { model: unavailable, query: "" }));
   assert.equal((html.match(/>Example Archive</gu) ?? []).length, 2);
   assert.match(html, /Unavailable here/);
   assert.match(html, /Browser not available/);
@@ -424,11 +441,11 @@ test("one result states once whether it can be added: its method or its reason, 
   const addable = { ...computer, connectorKey: "claude-code", displayName: "Claude Code", block: null, action: { href: "/data-sources/add/claude-code", label: "Set up on your computer" } };
   const stuck = { ...computer, connectorKey: "local-tool", displayName: "Local tool", action: null, block: { checkAgain: false, links: [], message: "Local tool is still in testing here." } };
   const rowsOf = (html: string) => html.split(/<li\b/u).slice(1).filter((chunk) => chunk.includes('data-testid="add-source-row-'));
-  const stuckOnly = renderToStaticMarkup(React.createElement(AddSourceList, { model: { ...model, rows: [], blocked: [stuck] }, query: "" }));
+  const stuckOnly = renderWithEarly(React.createElement(AddSourceList, { model: { ...model, rows: [], blocked: [stuck] }, query: "" }));
   const [stuckRow] = rowsOf(stuckOnly);
   assert.ok(stuckRow?.includes("Local tool is still in testing here."));
   assert.equal(stuckRow?.includes("Set up on your computer"), false);
-  const withAddable = renderToStaticMarkup(React.createElement(AddSourceList, { model: { ...model, rows: [addable], blocked: [] }, query: "" }));
+  const withAddable = renderWithEarly(React.createElement(AddSourceList, { model: { ...model, rows: [addable], blocked: [] }, query: "" }));
   const [addableRow] = rowsOf(withAddable);
   assert.ok(addableRow?.includes("Set up on your computer"));
   assert.equal(withAddable.includes("Unavailable here"), false);

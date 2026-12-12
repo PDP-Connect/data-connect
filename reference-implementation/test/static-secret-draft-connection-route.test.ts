@@ -390,7 +390,7 @@ test("owner creates an invisible draft, captures onto it, and it stays hidden un
       assert.equal(created.body.connector_id, "gmail");
       assert.equal(created.body.status, "draft");
       assert.equal(created.body.credential_kind, "app_password");
-      assert.equal(created.body.display_name, "Gmail - owner@example.com");
+      assert.equal(created.body.display_name, "Gmail · owner@example.com");
       assert.equal(nextStepOf(created.body).kind, "capture_static_secret_credential");
       const connectionId = requireString(created.body.connection_id, "created.body.connection_id");
 

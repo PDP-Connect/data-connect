@@ -4,7 +4,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
-import { isAskEnabled } from "@/lib/ask/ask-flag.ts";
+import { EARLY_FEATURES_OFF } from "./lib/early-feature-flags.ts";
+import { EarlyFeaturesProvider } from "./lib/early-features-context.tsx";
+import { readEarlyFeatures } from "./lib/ref-client.ts";
 import { AskNavProvider } from "./components/ask-nav.tsx";
 import { DashboardPaletteProvider } from "./components/dashboard-palette-provider.tsx";
 import { LiveProvider } from "./components/live-provider.tsx";
@@ -39,19 +41,22 @@ export default async function DashboardLayout({ children }: { children: ReactNod
   if (!isDashboardEnabled()) {
     notFound();
   }
-  const [{ payload: ownerAccountAnswer, scope: accountScope }, dates] = await Promise.all([
+  const [{ payload: ownerAccountAnswer, scope: accountScope }, dates, earlyFlags] = await Promise.all([
     readDashboardOwnerAccount(),
     readPersonDateSettings(),
+    readEarlyFeatures(),
   ]);
   return (
     <PersonDateProvider settings={dates}>
     <DashboardPaletteProvider>
-      <AskNavProvider enabled={isAskEnabled()}>
+      <EarlyFeaturesProvider flags={earlyFlags ?? EARLY_FEATURES_OFF}>
+      <AskNavProvider enabled={earlyFlags?.chat === true}>
         <OwnerAccountScopeBoundary answer={ownerAccountAnswer} scope={accountScope}>
           <LiveProvider mintAction={mintLiveChannelAction}>{children}</LiveProvider>
           <PasswordWindowScrim />
         </OwnerAccountScopeBoundary>
       </AskNavProvider>
+      </EarlyFeaturesProvider>
     </DashboardPaletteProvider>
     </PersonDateProvider>
   );

@@ -968,7 +968,9 @@ test("both multi-source Allow controls follow the app, accounts, chosen types, d
       .replace(/<details\b[\s\S]*?<\/details>/gu, "").replace(/<[^>]*>/gu, " ");
     const expected = [client.client_display.name, approvalLabels.duration,
       approvalDuration("continuous", final ? frozen.expires_at : null), approvalLabels.after, approvalCopies("This app"),
-      approvalLabels.read, "Spotify", "Personal", "Saved tracks",
+      // #1769: the initial page's one source list is "Choose data sources" (types under each source);
+      // the final reviewed page still heads that list with approvalLabels.read ("What it can read").
+      final ? approvalLabels.read : "Choose data sources", "Spotify", "Personal", "Saved tracks",
       "Fields: Artist", "1 specific record", "Jan\u00a01,\u00a02026", "Work", "Playlists"];
     let previous = -1;
     for (const fact of expected) {

@@ -20,7 +20,7 @@ import { isThisDeviceHost } from "../this-device-host.ts";
 import { APPROVAL_CONFIRMATION_FIELD } from "../approval-confirmation.ts";
 import { APPROVAL_SOURCE_STAND_IN } from "../../vendor/brand-react/src/approval-marks.ts";
 import { knownRedirectHost } from "../../lib/app-access.ts";
-import { countOfWords, formatCount, joinList } from "@pdpp/display/plain-words";
+import { countOfWords } from "@pdpp/display/plain-words";
 import { archivesForConnectionBindings, labelsForConnectionBindings, type AccountBinding } from "../account-labels.ts";
 import { isGrantableArchivedEntry } from "../recovered-fragment.ts";
 import {
@@ -77,8 +77,9 @@ import {
   approvalSourceMatchWords,
   approvalSourceSearchFrom,
   approvalSourceWords,
-  approvalTypeCount,
   approvalTypeCountWords,
+  approvalTypePreview,
+  dataSourceIcon,
   compareApprovalSources,
   groupApprovalSources,
 } from "../../vendor/display/src/identity/approval-sources.ts";
@@ -1255,7 +1256,6 @@ function ownerFacingConnectorLabel(label: string | null | undefined, fallbackKey
 /** Builds the consent route lookup from the same manifest and binding reads as the picker. */
 export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): ConsentSourceNameLookup {
   return async ({ connectorId, connectionId, matchSourceDeclaration, sourceKind, consentSourceName }, ownerSubjectId) => {
-    if (consentSourceName && !connectionId) return consentSourceName;
     const declares = (candidate: { source_declaration?: unknown } | null | undefined): boolean => {
       const declared = (candidate?.source_declaration as { source?: { id?: string; kind?: string } } | undefined)?.source;
       return declared?.id === connectorId && (!sourceKind || declared.kind === sourceKind);
@@ -1280,10 +1280,10 @@ export function createConsentSourceNameLookup(caps: ConsentPickerCapabilities): 
           manifest = match.manifest;
         }
       } catch {
-        return null;
+        return consentSourceName ?? null;
       }
     }
-    if (!manifest) return null;
+    if (!manifest) return consentSourceName ?? null;
 
     if (manifest.connector_id) displayConnectorId = caps.canonicalConnectorKey(manifest.connector_id) || manifest.connector_id;
     const connectorKey = ownerFacingConnectorKey(displayConnectorId, caps);
@@ -1398,13 +1398,7 @@ function buildStreamPreview(streams: Array<{ name: string; description: string |
   if (labels.length === 0) {
     return "";
   }
-  const MAX_SHOWN = 4;
-  if (labels.length <= MAX_SHOWN) {
-    return joinList(labels, "en-US");
-  }
-  const shown = labels.slice(0, MAX_SHOWN);
-  const remaining = labels.length - shown.length;
-  return joinList([...shown, `${formatCount(remaining, "en-US")} more`], "en-US");
+  return approvalTypePreview(labels, "en-US");
 }
 
 export async function listHostedMcpPickerRows(
@@ -1569,9 +1563,25 @@ interface ConsentSummarySource {
 }
 
 function renderConsentSourceMark(iconSvg: string | null | undefined): string {
-  return iconSvg
-    ? `<img class="hosted-ui-consent-source-mark" alt="" src="data:image/svg+xml;base64,${Buffer.from(iconSvg).toString("base64")}" />`
+  const icon = dataSourceIcon({ iconSvg });
+  return icon
+    ? `<img class="hosted-ui-consent-source-mark" alt="" src="data:image/svg+xml;base64,${Buffer.from(icon.svg).toString("base64")}" />`
     : `<span class="hosted-ui-consent-source-mark" aria-hidden="true" data-approval-source-stand-in><svg viewBox="${APPROVAL_SOURCE_STAND_IN.viewBox}"><path d="${APPROVAL_SOURCE_STAND_IN.path}" fill="currentColor"/></svg></span>`;
+}
+
+function renderConsentTypeRows(streams: StreamItem[], display: ConsentDeclarationDisplay | undefined, ui: ConsentUiRenderer, live: boolean): string {
+  return streams.map(stream => {
+    const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);
+    const showFieldLimit = fieldLimit || (live && stream.fields?.length);
+    const recordLimit = approvalSelectionLimits({ resources: stream.resources ?? null });
+    const dateLimit = approvalSelectionLimits({ time_constraint: stream.time_constraint ?? stream.time_range ?? null });
+    const limits = [
+      showFieldLimit ? `<p class="pdpp-caption" data-approval-field-limit>${ui.escapeHtml(fieldLimit)}</p>` : "",
+      recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
+      dateLimit ? `<p class="pdpp-caption" data-approval-date-limit>${ui.escapeHtml(dateLimit)}</p>` : "",
+    ].join("");
+    return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><div><div data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
+  }).join("");
 }
 
 function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRenderer, live = false, note = live ? "" : approvalReviewNote): string {
@@ -1580,18 +1590,7 @@ function renderConsentKinds(sources: ConsentSummarySource[], ui: ConsentUiRender
     const account = line ?? (servicePrefix && name.startsWith(servicePrefix) ? name.slice(servicePrefix.length) : null);
     const source = account && !line ? service || name : name;
     const mark = renderConsentSourceMark(iconSvg);
-    const types = streams.map(stream => {
-      const fieldLimit = approvalSelectionLimits({ fields: stream.fields ?? null }, display?.fieldCounts?.[stream.name]);
-      const showFieldLimit = fieldLimit || (live && stream.fields?.length);
-      const recordLimit = approvalSelectionLimits({ resources: stream.resources ?? null });
-      const dateLimit = approvalSelectionLimits({ time_constraint: stream.time_constraint ?? stream.time_range ?? null });
-      const limits = [
-        showFieldLimit ? `<p class="pdpp-caption" data-approval-field-limit>${ui.escapeHtml(fieldLimit)}</p>` : "",
-        recordLimit ? `<p class="pdpp-caption">${ui.escapeHtml(recordLimit)}</p>` : "",
-        dateLimit ? `<p class="pdpp-caption" data-approval-date-limit>${ui.escapeHtml(dateLimit)}</p>` : "",
-      ].join("");
-      return `<div class="hosted-ui-consent-source" data-approval-type="${ui.escapeHtml(stream.name)}"><span class="hosted-ui-reviewed-check" aria-hidden="true">✓</span><div><div data-authorship="manifest"><bdi>${ui.escapeHtml(consentStreamLabel(stream.name, display))}</bdi></div>${limits}</div></div>`;
-    }).join("");
+    const types = renderConsentTypeRows(streams, display, ui, live);
     const breadth = display?.allStreamsCount === streams.length ? renderConsentBreadth(display, ui) : "";
     return `<div class="hosted-ui-consent-account-group"${index === undefined ? "" : ` data-approval-source="${index}"`}><div class="hosted-ui-consent-source"${evidence ?? ""}>${mark}<div><bdi>${ui.escapeHtml(source)}</bdi>${account ? `<span class="hosted-ui-consent-account"><bdi>${ui.escapeHtml(account)}</bdi></span>` : ""}</div></div>${breadth}${types}</div>`;
   }).join("");
@@ -1674,7 +1673,11 @@ const REQUEST_ALLOW_FORM_ID = "hosted-ui-request-allow";
  * `formId` is the form Allow submits: the tick is a field of that form, and the script finds Allow through it.
  */
 function renderApprovalTick(formId: string): string {
-  return `<label class="hosted-ui-source-toggle" data-approval-foot="confirmation"><input form="${formId}" type="checkbox" name="${APPROVAL_CONFIRMATION_FIELD}" value="1" required /> ${approvalConfirmation}</label>
+  // Grey tracks the tick without scripts via :has on the bar (the common ancestor of tick and Allow);
+  // the :disabled rule covers the script-set state, including a batch Allow outside the form element
+  // (form= at renderBatchConsentHtml), which form-scoped disabled styling misses. No static disabled.
+  return `<style>[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) button[form="${formId}"][data-variant="primary"],[data-approval-bar]:has(input[name="${APPROVAL_CONFIRMATION_FIELD}"][form="${formId}"]:not(:checked)) #${formId} button[data-variant="primary"],[data-approval-bar] button[data-variant="primary"]:disabled{opacity:0.55}</style>` +
+  `<label class="hosted-ui-source-toggle" data-approval-foot="confirmation"><input form="${formId}" type="checkbox" name="${APPROVAL_CONFIRMATION_FIELD}" value="1" required /> ${approvalConfirmation}</label>
 <script>
 (() => {
   // The buttons come after this line in the page, so wire up once it has been read.
@@ -2481,6 +2484,12 @@ function buildBatchSourceCards(
           )}" data-record-count="${streams.length}" /><span><bdi>${ui.escapeHtml(rowLabel)}</bdi></span></label>`
         : "";
       const selectionDetails = selectionFormId ? buildSourceNarrowingControls(card, ui, selectionFormId) : "";
+      // The one list a person can change: the types are named visibly under the
+      // source card (not only inside "Choose types of data"), carrying the
+      // data-approval-source/type hooks the live-count script reads.
+      const visibleTypes = selectionFormId
+        ? `<div class="hosted-ui-consent-account-group" data-approval-source="${card.index}">${card.consentDisplay?.allStreamsCount === streams.length ? renderConsentBreadth(card.consentDisplay, ui) : ""}${renderConsentTypeRows(streams, card.consentDisplay, ui, true)}</div>`
+        : "";
       // MANIFEST: the requested streams, named/described by the manifest.
       const manifestBlock = renderAuthorshipBlock(
         "manifest",
@@ -2513,11 +2522,11 @@ function buildBatchSourceCards(
         ariaLabel: `Source ${card.index + 1}`,
         children: `<h3 class="pdpp-title"><bdi>${ui.escapeHtml(
           rowLabel
-        )}</bdi></h3>${clientPurposeBlock}${clientClaimsBlock}${manifestBlock}${protocolBlock}${selectionDetails}`,
+        )}</bdi></h3>${clientPurposeBlock}${clientClaimsBlock}${selectionFormId ? "" : manifestBlock}${protocolBlock}${selectionDetails}`,
         surface: "human",
       });
       return selectionFormId
-        ? `<div class="hosted-ui-consent-source-row" data-hosted-consent-source>${sourceCheckbox}<details class="hosted-ui-details hosted-ui-consent-source-details"><summary>Choose types of data</summary>${details}</details></div>`
+        ? `<div class="hosted-ui-consent-source-row" data-hosted-consent-source>${sourceCheckbox}${visibleTypes}<details class="hosted-ui-details hosted-ui-consent-source-details"><summary>Choose types of data</summary>${details}</details></div>`
         : `<details class="hosted-ui-details hosted-ui-consent-source-details"><summary><bdi>${ui.escapeHtml(
             rowLabel
           )}</bdi></summary>${details}</details>`;
@@ -2589,12 +2598,6 @@ function buildSourceNarrowingControls(card: PendingConsentCard, ui: ConsentUiRen
 ${choiceMarker}${streamRows}</details>`;
 }
 
-const APPROVE_ALL_SUPPRESSION_LABELS: Record<string, string> = {
-  continuous_all_streams: "a source requests continuous access to all types of data",
-  sensitive_no_time_bound: "a sensitive source has no time bound",
-  three_or_more_sensitive_sources: "three or more sources are sensitive",
-};
-
 function buildPerSourceConfirmForm(
   requestUri: string,
   reviewRevision: string | null | undefined,
@@ -2637,6 +2640,7 @@ function buildBatchConsentSummaryScript(): string {
     const posted = new FormData(form);
     let count = 0;
     let shownSources = 0;
+    // Each group is the visible type list under one source card in "Choose data sources".
     for (const group of document.querySelectorAll("[data-approval-source]")) {
       const index = group.dataset.approvalSource;
       const included = posted.getAll("approved_source_indexes").includes(index);
@@ -2897,17 +2901,6 @@ function renderBatchConsentHtml(
   const clientDisplay = buildConsentClientDisplay(client, ui);
   const cards = Array.isArray(pending.cards) ? pending.cards : [];
   const csrfHidden = csrfToken ? [{ name: csrfFieldName, value: csrfToken }] : [];
-  const approveAllSuppressed = pending.approveAllGate?.approve_all_suppressed === true;
-  const suppressionReasons = Array.isArray(pending.approveAllGate?.suppression_reasons)
-    ? pending.approveAllGate.suppression_reasons
-    : [];
-  const suppressionNote = approveAllSuppressed
-    ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">Per-source confirmation required</span><span class="hosted-ui-warning-body"><bdi>${ui.escapeHtml(
-        `This request is too broad for a single approve-all (${suppressionReasons
-          .map((reason) => APPROVE_ALL_SUPPRESSION_LABELS[reason] || reason)
-          .join("; ")}). Confirm each source individually below.`
-      )}</bdi></span></div>`
-    : "";
   const broadWarning = pending.softCapWarning
     ? `<div class="hosted-ui-warning" role="note"><span class="hosted-ui-warning-title">Broad setup</span><span class="hosted-ui-warning-body">This request is at or above the reference warning threshold.</span></div>`
     : "";
@@ -2953,7 +2946,9 @@ function renderBatchConsentHtml(
     ? `<section class="hosted-ui-batch-sources" aria-label="Data sources">
         <h2 class="pdpp-title">Choose data sources</h2>
         <p class="pdpp-caption">${approvalPickerNote}</p>
+        ${cards.length ? `<p class="pdpp-caption" data-approval-source-count>${ui.escapeHtml(approvalSourceCount(cards.length))}</p>` : ""}
         ${perSourceForm}${sourceCards}
+        <p data-hosted-consent-summary hidden>Nothing selected yet.</p>
       </section>`
     : "";
   const batchDetails = [
@@ -2980,7 +2975,6 @@ function renderBatchConsentHtml(
     overCapWarning,
     broadWarning,
     buildBatchRiskHeader(pending.cumulativeRisk, ui),
-    suppressionNote,
     hasReviewedDecision ? sourceCards : "",
   ]
     .filter(Boolean)
@@ -2991,7 +2985,7 @@ function renderBatchConsentHtml(
       identity: [renderSingleConsentIdentity(clientDisplay, ui, renderPurposeLines(clientDisplay, cards.map(card => ({ ...card, declared: true })), ui), pending.returnHost), renderConsentCode(pending, clientDisplay, ui)].join("\n"),
       duration,
       after: renderAfterYouAllow(copies, renderFinalHeldDataDisclosure(consentSentenceName(clientDisplay), ui)),
-      read: [sourceSelection, renderConsentKinds(sources, ui, Boolean(sourceFormId))].join("\n"),
+      read: [sourceSelection, sourceFormId ? "" : renderConsentKinds(sources, ui)].join("\n"),
     }),
     renderConsentPolicyLinks(clientDisplay, ui),
     renderApprovalFoot({
@@ -3775,8 +3769,9 @@ export async function renderHostedMcpSourceSelection(
             ? `<div class="hosted-ui-service-head" data-hosted-mcp-service-head data-service="${ui.escapeHtml(row.connectorId)}">${renderConsentSourceMark(row.icon?.svg)}<span><bdi>${ui.escapeHtml(row.connectorTypeLabel)}</bdi></span><span class="pdpp-caption">${ui.escapeHtml(approvalSourceCount(serviceAccounts))}</span></div>`
             : "";
           const offered = Array.isArray(row.streams) ? row.streams.length : 0;
+          const typeCount = countOfWords(0, offered, approvalTypeCountWords.forms, "en-US", approvalTypeCountWords.tail);
           const countBlock = offered > 0
-            ? `<span class="hosted-ui-option-meta" id="${summaryId}" data-hosted-mcp-type-count><bdi>${ui.escapeHtml(approvalTypeCount(0, offered))}</bdi></span>`
+            ? `<span class="hosted-ui-option-meta" id="${summaryId}" data-hosted-mcp-type-count><bdi>${ui.escapeHtml(typeCount)}</bdi></span>`
             : "";
           const sourceKey = ui.escapeHtml(row.sourceKey);
           const sourceDisabled = !Array.isArray(row.streams) || row.streams.length === 0;
@@ -3836,6 +3831,7 @@ export async function renderHostedMcpSourceSelection(
                   ${sourceKindBlock}
                 </span>
               </label>
+              <span class="pdpp-caption" data-hosted-mcp-native-details>Choose data</span>
               <span class="hosted-ui-disclosure" role="button" tabindex="0" aria-expanded="false" aria-label="${ui.escapeHtml(disclosureLabel)}" data-hosted-mcp-disclosure>
                 <span class="hosted-ui-disclosure-label" aria-hidden="true">Choose data</span>
                 <svg class="hosted-ui-disclosure-chevron" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" focusable="false"><path d="M3 1 L7 5 L3 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -4025,6 +4021,13 @@ export async function renderHostedMcpSourceSelection(
   flex: 1 1 auto;
   min-width: 0;
 }
+[data-hosted-mcp-picker-form]:not([data-hosted-mcp-picker-enhanced]) :is(.hosted-ui-picker-filter, .hosted-ui-picker-toolbar, [data-hosted-mcp-disclosure]),
+[data-hosted-mcp-picker-enhanced] [data-hosted-mcp-native-details] {
+  display: none;
+}
+.hosted-ui-option-source[open] .hosted-ui-option-preview {
+  display: none;
+}
 .hosted-ui-option-preview {
   display: block;
   font-size: 0.75rem;
@@ -4050,22 +4053,48 @@ export async function renderHostedMcpSourceSelection(
   border: 0;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode {
-  gap: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode-option {
+  /* The hidden radio is placed against its own choice, so it scrolls with the terms instead of staying where the
+     page put it; otherwise focusing or pressing it lands under the pinned bar. */
+  position: relative;
   align-items: center;
-  padding-block: 0;
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.hosted-ui-picker-duration .hosted-ui-access-mode-option:has(input:checked) {
+  border-color: var(--primary, currentColor);
+  background: var(--accent, transparent);
+}
+.hosted-ui-picker-duration .hosted-ui-access-mode-option:has(input:focus-visible) {
+  outline: 2px solid var(--ring, currentColor);
+  outline-offset: 2px;
 }
 .hosted-ui-picker-duration .hosted-ui-access-mode-option input {
+  position: absolute;
+  opacity: 0;
+  margin: 0;
+}
+.hosted-ui-picker-duration .hosted-ui-custom-length {
+  display: contents;
+}
+.hosted-ui-picker-scroll dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 0.75rem;
+  row-gap: 0.25rem;
+}
+.hosted-ui-picker-scroll dt,
+.hosted-ui-picker-scroll dd {
   margin: 0;
 }
 ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${id}"]:checked) [data-length-for="${id}"] { display: inline; }`).join("\n")}
-.hosted-ui-picker-duration .hosted-ui-custom-length {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 0.75rem;
-}
 [data-hosted-mcp-picker-form]:has(input[name="grant_duration"][value="${HOSTED_MCP_CUSTOM_GRANT_DURATION_ID}"]:not(:checked)) .hosted-ui-end-date {
   display: none;
 }
@@ -4710,6 +4739,7 @@ ${GRANT_DURATION_IDS.map((id) => `[data-hosted-mcp-picker-form]:has(input[name="
   for (const source of sources) {
     syncSource(source);
   }
+  form.setAttribute("data-hosted-mcp-picker-enhanced", "");
   refreshDecision();
 })();
 </script>`

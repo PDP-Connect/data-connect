@@ -42,10 +42,12 @@ interface Listed {
   signInName: string | null;
   state: string;
   storageBytes: number | null;
+  storageMeasuredAt?: string | null;
 }
 interface Listing {
   people: Listed[];
   serverStorageBytes?: number | null;
+  serverMeasuredAt?: string | null;
   countedWithoutPerson?: boolean;
   uncountedWithoutSource?: boolean;
 }
@@ -62,7 +64,11 @@ async function listing(cookie: string, view = ""): Promise<{ raw: string; body: 
   const raw = await response.text();
   return { raw, body: JSON.parse(raw) as Listing };
 }
-const FIGURE_FIELDS = /storageBytes|serverStorageBytes|countedWithoutPerson|uncountedWithoutSource/u;
+const FIGURE_FIELDS = /storageBytes|storageMeasuredAt|serverStorageBytes|serverMeasuredAt|countedWithoutPerson|uncountedWithoutSource/u;
+
+function assertMeasurementDate(value: unknown, field: string): void {
+  assert.ok(value === null || (typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value), `${field} must be an ISO timestamp or null: ${String(value)}`);
+}
 
 function deleteSource(person: { subject: string }, connectorInstanceId: string) {
   return issueOwnerToken(person.subject, { clientId: "pdpp_cli" }).then((token) =>
@@ -383,7 +389,11 @@ test("an admin gets each person's total and the server's total, and nothing fine
 
   await rebuildRetainedSize();
   const { raw, body } = await listing(A.sessionCookie);
-  assert.deepEqual(Object.keys(body).sort(), ["countedWithoutPerson", "invites", "people", "serverStorageBytes", "uncountedWithoutSource"]);
+  assert.deepEqual(Object.keys(body).sort(), ["countedWithoutPerson", "invites", "people", "serverMeasuredAt", "serverStorageBytes", "uncountedWithoutSource"]);
+  assertMeasurementDate(body.serverMeasuredAt, "serverMeasuredAt");
+  assertMeasurementDate(entryOf(body, a.signInName)?.storageMeasuredAt, "A.storageMeasuredAt");
+  assertMeasurementDate(entryOf(body, b.signInName)?.storageMeasuredAt, "B.storageMeasuredAt");
+  assert.equal(entryOf(body, "cam-empty")?.storageMeasuredAt, undefined, "nothing was measured for the empty account");
   const aBytes = bytesOf(body, a.signInName);
   const bBytes = bytesOf(body, b.signInName);
   assert.ok(typeof aBytes === "number" && aBytes > 0);
@@ -526,6 +536,8 @@ test("when the last source that uses a file is deleted, the total drops by the f
   // source stops using it (a stream reset does that; here its binding row is removed). Deleting the empty source
   // drops the file's last binding: both stores reclaim the file and take it off the source that stored it.
   const { A, B } = world.people;
+  // Arrange this source here even if the earlier roster assertion did not finish.
+  await addSource(B, "cin_people_b_empty");
   const lonely = Buffer.from("kept only by the second source");
   assert.equal((await uploadAs(B, B.connectionId, "attach_b_lonely", lonely)).status, 200);
   assert.equal((await uploadAs(B, "cin_people_b_empty", "attach_b_lonely_2", lonely)).status, 200);

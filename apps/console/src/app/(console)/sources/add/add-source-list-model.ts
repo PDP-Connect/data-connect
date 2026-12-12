@@ -11,7 +11,7 @@ import type { ConnectorInstallLifecycle } from "../../lib/connector-install-pres
 import { connectorInstallHostBlock, connectorLifecycleLookupKey, connectorLookupKey, isUninstallableCatalogEntry } from "../../lib/connector-install-presentation.ts";
 import { browserBoundWithStoredCredentials, sourceSetupCardModel, type SourceSetupCardModel } from "../../lib/source-setup-presentation.ts";
 
-import { filterCatalogForDevelopmentVisibility } from "../../lib/source-setup-development.ts";
+import { filterCatalogForDevelopmentVisibility, isConnectorTierShownInAdd } from "../../lib/source-setup-development.ts";
 import { addSourceBlockCopy, addWayWords, browserSetupBlock, type AddSourceBlock, type AddSourceBlockKind, type SetupLink } from "./connect-copy.ts";
 import { compareNames } from "@pdpp/display/plain-words";
 
@@ -20,6 +20,8 @@ export type SetupGroup = "sign-in" | "key" | "file" | "unspecified" | "computer"
 
 export interface AddSourceRow {
   readonly accountCount: number;
+  readonly accountHref?: string;
+  readonly hasKnownAccounts?: boolean;
   readonly action: SetupLink | null;
   readonly block: AddSourceBlock | null;
   /** The name as supplied by the selected catalog entry. */
@@ -207,8 +209,9 @@ const SETUP_METHOD: Readonly<Record<Exclude<SetupGroup, "key">, string | null>> 
 
 function setupMethod(entry: ConnectorCatalogEntry): string | null {
   const group = setupGroup(entry);
-  // A way whose declared kind is a key says so, even when it also asks for something else (an account id).
-  if (group === "key") return addWayWords(entry.declaresKey === true);
+  // The declared credential kind alone decides the words, here as on the connect
+  // page: a key beside another value (an account id) still reads "Enter a key".
+  if (group === "key") return addWayWords(entry.credentialKind);
   return SETUP_METHOD[group];
 }
 
@@ -248,6 +251,16 @@ function wayRank(row: AddSourceRow): number {
 /** The page of a data source the person already has (also where "You already have ..." links). */
 export function existingSourceHref(connectorKey: string, connectionId: string): string {
   return `/data-sources/${encodeURIComponent(connectorKey)}?connection_id=${encodeURIComponent(connectionId)}`;
+}
+
+/** The same owner-scoped exact snapshot supplies the count and destination. */
+function existingAccountsHref(accounts: readonly (readonly [string, string])[]): string | undefined {
+  const first = accounts[0];
+  if (!first) return undefined;
+  if (accounts.length === 1) return existingSourceHref(first[1], first[0]);
+  const query = new URLSearchParams();
+  for (const key of new Set(accounts.map(([, connectorKey]) => connectorKey))) query.append("source_connector", key);
+  return `/data-sources?${query.toString()}`;
 }
 
 /** Names in A to Z order, ignoring case and reading numbers as numbers ("Library 2" before "Library 10"). */
@@ -330,7 +343,8 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
       ? [...serviceAccounts?.entries() ?? []].filter(([, key]) => key === entry.connectorKey)
       : [...serviceAccounts?.entries() ?? []];
     const firstAccount = ownAccounts[0];
-    const accountCount = ownAccounts.length;
+    const accountCount = input.existingAccountsUnavailable ? 0 : ownAccounts.length;
+    const accountHref = accountCount > 0 ? existingAccountsHref(ownAccounts) : undefined;
     const method = setupMethod(entry);
     const group = setupGroup(entry);
     const way = describeWay(entry, group);
@@ -339,12 +353,14 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
     const collisionTitle = (byVisibleName.get(visibleNameKey(displayName))?.size ?? 0) > 1 ? way?.title ?? method : null;
     const action = block
       ? firstAccount && {
-        href: accountCount > 1 ? "/data-sources" : existingSourceHref(firstAccount[1], firstAccount[0]),
+         href: accountHref ?? existingSourceHref(firstAccount[1], firstAccount[0]),
         label: ADD_SOURCE_COPY.viewAccounts,
       }
       : { href: addSourceHref(entry.connectorKey), label: firstAccount ? ADD_SOURCE_COPY.addAnother : (method ?? ADD_SOURCE_COPY.openSetup) };
     const row: AddSourceRow = {
       accountCount,
+      ...(accountHref ? { accountHref } : {}),
+      hasKnownAccounts: ownAccounts.length > 0,
       action: action ?? null,
       block,
       catalogLabel: dataSourceServiceName({ display_name: entry.displayName }, entry.connectorKey),
@@ -368,10 +384,13 @@ export function buildAddSourceList(input: AddSourceListInput): AddSourceListMode
   for (const [identity, serviceAccounts] of accounts) {
     if (groups.has(identity)) continue;
     const [firstId, connectorKey] = serviceAccounts.entries().next().value!;
-    const accountCount = serviceAccounts.size;
+    const accountCount = input.existingAccountsUnavailable ? 0 : serviceAccounts.size;
+    const accountHref = accountCount > 0 ? existingAccountsHref([...serviceAccounts]) : undefined;
     rows.push({
       accountCount,
-      action: { href: accountCount > 1 ? "/data-sources" : existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
+      ...(accountHref ? { accountHref } : {}),
+      hasKnownAccounts: true,
+      action: { href: accountHref ?? existingSourceHref(connectorKey, firstId), label: ADD_SOURCE_COPY.viewAccounts },
       block: null,
       connectorKey,
       displayName: formatConnectorNameForDisplay({ displayName: input.uncataloguedNames?.[connectorKey] ?? connectorKey, connectorId: connectorKey }),
@@ -414,9 +433,14 @@ export function searchAddSourceList(model: AddSourceListModel, query: string, de
   const methodMatches = (row: AddSourceRow) => row.group === "file"
     ? needle.length >= 2 && ["file", "import", "csv"].some((keyword) => keyword.startsWith(needle))
     : row.method?.toLowerCase().includes(needle);
-  const shown = (row: AddSourceRow) => row.accountCount > 0 || developerMode || row.publicTier !== "development";
+  const offer = (row: AddSourceRow) => isConnectorTierShownInAdd(row.publicTier, developerMode);
+  const shown = (row: AddSourceRow) => row.hasKnownAccounts || row.accountCount > 0 || offer(row);
   const matchingRows = (candidates: readonly AddSourceRow[]) => candidates.filter((row) => shown(row) && (rank(row) > 0 || methodMatches(row)))
-    .sort((a, b) => rank(b) - rank(a));
+    .sort((a, b) => rank(b) - rank(a))
+    // Keep access to existing accounts, but don't offer a new Early connection with the switch off.
+    .map((row) => offer(row) ? row : {
+      ...row, action: row.accountHref ? { href: row.accountHref, label: ADD_SOURCE_COPY.viewAccounts } : null,
+    });
   const rows = matchingRows(model.rows);
   const blocked = matchingRows(model.blocked);
   if (needle && rows.length === 0 && blocked.length === 0) return { kind: "no-match", query: query.trim() };

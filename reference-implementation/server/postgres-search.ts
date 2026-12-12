@@ -12,9 +12,10 @@
  */
 
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
+import { semanticScopeByteBounds, SEMANTIC_KEY_CONFLICT_TARGET } from "./postgres-semantic-key-index.ts";
 import type { PostgresTransactionClient } from "./postgres-storage.ts";
 import {
-  isPostgresSemanticGlobalHnswUsable,
+  isPostgresSemanticInstanceHnswUsable,
   isPostgresSemanticIterativeScanSupported,
   isPostgresSemanticVectorEmbedding,
   postgresBulkQuery,
@@ -23,6 +24,31 @@ import {
 } from "./postgres-storage.ts";
 import { sumCountRows } from "./search-index-counts.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
+import { requireSystemScope, type SystemScope } from "./person-scope.ts";
+
+export { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
+
+export const POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL = `WITH ann AS MATERIALIZED (
+           SELECT connector_id, connector_instance_id, scope_key, record_key,
+                  (embedding::vector(384) <=> $3::vector(384))::float8 AS distance
+             FROM semantic_search_blob
+            WHERE connector_instance_id = $1
+              AND vector_dims(embedding) = 384
+            ORDER BY embedding::vector(384) <=> $3::vector(384)
+            LIMIT $4
+         ), scoped AS (
+           SELECT connector_id, connector_instance_id, scope_key, record_key, distance
+             FROM ann
+            WHERE scope_key COLLATE "C" = ANY($2::text[])
+            ORDER BY distance ASC, connector_id ASC, scope_key ASC, record_key ASC
+            LIMIT $5
+         )
+         SELECT FALSE AS is_probe, connector_id, connector_instance_id, scope_key, record_key, distance,
+                NULL::bigint AS candidates_scanned
+           FROM scoped
+          UNION ALL
+         SELECT TRUE AS is_probe, NULL, NULL, NULL, NULL, NULL,
+                (SELECT COUNT(*) FROM ann)::bigint`;
 
 type SearchEnvironment = NodeJS.ProcessEnv;
 
@@ -796,11 +822,27 @@ export async function postgresLexicalSearch({
   return result.rows;
 }
 
-function semanticScopeLikePattern(stream: string): string {
-  const scopePrefix = `[${JSON.stringify(stream)},`;
-  const escapedPrefix = scopePrefix.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
-  return `${escapedPrefix}%`;
-}
+export const POSTGRES_SEMANTIC_EXACT_DELETE_SQL = `WITH RECURSIVE stream_scopes(scope_key) AS (
+  (SELECT scope_key
+     FROM semantic_search_blob
+    WHERE connector_instance_id = $1
+      AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3
+    ORDER BY scope_key COLLATE "C" LIMIT 1)
+  UNION ALL
+  SELECT next_scope.scope_key FROM stream_scopes prior
+  CROSS JOIN LATERAL (
+    SELECT scope_key FROM semantic_search_blob
+     WHERE connector_instance_id = $1
+       AND scope_key COLLATE "C" < $3
+       AND scope_key COLLATE "C" > prior.scope_key COLLATE "C"
+     ORDER BY scope_key COLLATE "C" LIMIT 1
+  ) next_scope
+)
+DELETE FROM semantic_search_blob
+ WHERE connector_instance_id = $1
+   AND scope_key COLLATE "C" = ANY(ARRAY(SELECT scope_key FROM stream_scopes))
+   AND record_key COLLATE "C" = ANY($4::text[])
+   AND scope_key COLLATE "C" <> ALL($5::text[])`;
 
 export interface SemanticIndexCandidate {
   scope_key: string;
@@ -837,8 +879,7 @@ export async function postgresSemanticIndexCandidatesPage({
   client?: PostgresTransactionClient;
 }): Promise<SemanticIndexCandidate[]> {
   const query = client ? client.query.bind(client) : postgresQuery;
-  const lower = `${JSON.stringify([stream]).slice(0, -1)},`;
-  const upper = `${lower.slice(0, -1)}-`;
+  const [lower, upper] = semanticScopeByteBounds(stream);
   const result = await query(
     `WITH page AS MATERIALIZED (
        SELECT scope_key, record_key, input_identity, xmin::text AS index_version
@@ -876,7 +917,7 @@ export async function postgresSemanticDeleteCandidatesWithClient(
     `DELETE FROM semantic_search_blob b
      USING unnest($3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[])
        AS c(scope_key, record_key, input_identity, index_version, version)
-     WHERE b.connector_instance_id = $1 AND b.scope_key = c.scope_key AND b.record_key = c.record_key
+     WHERE b.connector_instance_id = $1 AND b.scope_key COLLATE "C" = c.scope_key AND b.record_key COLLATE "C" = c.record_key
        AND b.xmin::text = c.index_version
        AND b.input_identity IS NOT DISTINCT FROM c.input_identity
        AND (SELECT r.version FROM records r
@@ -901,8 +942,8 @@ export async function postgresSemanticIndexDelete({
   recordKey,
 }: RecordScope) {
   await postgresQuery(
-    "DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\' AND record_key = $3",
-    [connectorInstanceId, semanticScopeLikePattern(stream), recordKey]
+    POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
+    [connectorInstanceId, ...semanticScopeByteBounds(stream), [recordKey], []]
   );
 }
 
@@ -911,10 +952,10 @@ export async function postgresSemanticIndexDeleteByConnectorStream({
   connectorInstanceId = defaultConnectorInstanceId(connectorId),
   stream,
 }: ConnectorStreamScope) {
-  await postgresQuery("DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\'", [
-    connectorInstanceId,
-    semanticScopeLikePattern(stream),
-  ]);
+  await postgresQuery(
+    'DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3',
+    [connectorInstanceId, ...semanticScopeByteBounds(stream)]
+  );
   await postgresQuery("DELETE FROM semantic_search_meta WHERE connector_instance_id = $1 AND stream = $2", [
     connectorInstanceId,
     stream,
@@ -993,11 +1034,19 @@ export async function postgresCountSemanticIndexByScope({
   const result = await postgresQuery(
     `SELECT COUNT(*) AS n
      FROM semantic_search_blob
-     WHERE connector_id = $1 AND connector_instance_id = $2 AND scope_key = $3`,
+     WHERE connector_id = $1 AND connector_instance_id = $2 AND scope_key COLLATE "C" = $3`,
     [connectorId, connectorInstanceId, scopeKey]
   );
   return Number(result.rows[0]?.n || 0);
 }
+
+/** Exported so the plan test explains this exact statement. */
+export const POSTGRES_EXISTING_SEMANTIC_KEYS_SQL = `SELECT scope_key, record_key
+     FROM semantic_search_blob
+     WHERE connector_id = $1
+       AND connector_instance_id = $2
+       AND scope_key COLLATE "C" = ANY($3)
+       AND record_key COLLATE "C" = ANY($4)`;
 
 /**
  * Existing semantic keys for a BOUNDED set of record keys — one rebuild page.
@@ -1037,12 +1086,7 @@ export async function postgresListExistingSemanticKeysForRecords({
   // prefix form saturated Postgres and starved concurrent ingest, which
   // surfaced to connectors as `fetch failed`.
   const result = await postgresQuery(
-    `SELECT scope_key, record_key
-     FROM semantic_search_blob
-     WHERE connector_id = $1
-       AND connector_instance_id = $2
-       AND scope_key = ANY($3)
-       AND record_key = ANY($4)`,
+    POSTGRES_EXISTING_SEMANTIC_KEYS_SQL,
     [connectorId, connectorInstanceId, [...scopeKeys], [...recordKeys]]
   );
   return new Set(
@@ -1069,8 +1113,8 @@ export async function postgresListExistingSemanticIdentitiesForRecords({
        FROM semantic_search_blob
       WHERE connector_id = $1
         AND connector_instance_id = $2
-        AND scope_key = ANY($3)
-        AND record_key = ANY($4)`,
+        AND scope_key COLLATE "C" = ANY($3)
+        AND record_key COLLATE "C" = ANY($4)`,
     [connectorId, connectorInstanceId, [...scopeKeys], [...recordKeys]]
   );
   return new Map(
@@ -1148,7 +1192,7 @@ async function insertSemanticRows(
      SELECT rows.connector_id, rows.connector_instance_id, rows.scope_key, rows.record_key, rows.embedding::${vectorMode ? "vector" : "jsonb"}, rows.input_identity
      FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[])
        AS rows(connector_id, connector_instance_id, scope_key, record_key, embedding, input_identity)
-     ON CONFLICT (connector_instance_id, scope_key, record_key) DO UPDATE
+     ON CONFLICT ${SEMANTIC_KEY_CONFLICT_TARGET} DO UPDATE
        SET embedding = EXCLUDED.embedding, input_identity = EXCLUDED.input_identity
        WHERE semantic_search_blob.embedding IS DISTINCT FROM EXCLUDED.embedding
           OR semantic_search_blob.input_identity IS DISTINCT FROM EXCLUDED.input_identity`,
@@ -1232,7 +1276,7 @@ export async function postgresSemanticIndexInsertManyGuarded({
       AND r.record_key = rows.record_key
       AND r.version = rows.version
       AND r.deleted = FALSE
-     ON CONFLICT (connector_instance_id, scope_key, record_key) DO UPDATE
+     ON CONFLICT ${SEMANTIC_KEY_CONFLICT_TARGET} DO UPDATE
        SET embedding = EXCLUDED.embedding, input_identity = EXCLUDED.input_identity
        WHERE semantic_search_blob.input_identity IS DISTINCT FROM EXCLUDED.input_identity`,
     [
@@ -1298,25 +1342,55 @@ export async function postgresSemanticIndexPublishWithClient(
   const rows = semanticInsertManyRows(connectorId, connectorInstanceId, entries);
   for (const entry of retained) {
     const current = await client.query(
-      "SELECT 1 FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key = $2 AND record_key = $3 AND input_identity = $4",
+      'SELECT 1 FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key COLLATE "C" = $2 AND record_key COLLATE "C" = $3 AND input_identity = $4',
       [connectorInstanceId, entry.scopeKey, recordKey, entry.inputIdentity]
     );
     if (!current.rowCount) throw new Error("semantic retained input changed before publication");
   }
   await client.query(
-    `DELETE FROM semantic_search_blob
-     WHERE connector_instance_id = $1
-       AND scope_key LIKE $2 ESCAPE '\\'
-       AND record_key = $3
-       AND scope_key <> ALL($4::text[])`,
+    POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
     [
       connectorInstanceId,
-      semanticScopeLikePattern(stream),
-      recordKey,
+      ...semanticScopeByteBounds(stream),
+      [recordKey],
       expectedScopeKeys ?? [...rows.map((row) => row.scopeKey), ...retained.map((row) => row.scopeKey)],
     ]
   );
   await insertSemanticRows(rows, (sql, params) => client.query(sql, params as unknown[]));
+}
+
+/**
+ * Caller owns the connector-instance and manifest publication transaction fences.
+ * The exact current tombstones from the locked read feed both derived deletes.
+ */
+export async function postgresDeleteCurrentDerivedRows(
+  system: SystemScope,
+  client: PostgresTransactionClient,
+  connectorInstanceId: string,
+  stream: string,
+  candidates: readonly { recordKey: string; version: number }[]
+): Promise<void> {
+  requireSystemScope(system);
+  if (!candidates.length) return;
+  const current = await client.query<{ record_key: string }>(
+    `SELECT r.record_key FROM records r
+       JOIN unnest($3::text[], $4::bigint[]) AS planned(record_key, version)
+         ON planned.record_key = r.record_key AND planned.version = r.version
+      WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.deleted = TRUE
+      ORDER BY r.record_key
+      FOR UPDATE OF r`,
+    [connectorInstanceId, stream, candidates.map(row => row.recordKey), candidates.map(row => row.version)]
+  );
+  const keys = current.rows.map(row => row.record_key);
+  if (!keys.length) return;
+  await client.query(
+    "DELETE FROM lexical_search_index WHERE connector_instance_id = $1 AND stream = $2 AND record_key = ANY($3::text[])",
+    [connectorInstanceId, stream, keys]
+  );
+  await client.query(
+    POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
+    [connectorInstanceId, ...semanticScopeByteBounds(stream), keys, []]
+  );
 }
 
 /** Postgres client-scoped semantic delete — see `postgresSemanticIndexPublishWithClient`'s header. */
@@ -1325,8 +1399,8 @@ export async function postgresSemanticIndexDeleteWithClient(
   { connectorInstanceId, stream, recordKey }: { connectorInstanceId: string; stream: string; recordKey: string }
 ): Promise<void> {
   await client.query(
-    "DELETE FROM semantic_search_blob WHERE connector_instance_id = $1 AND scope_key LIKE $2 ESCAPE '\\' AND record_key = $3",
-    [connectorInstanceId, semanticScopeLikePattern(stream), recordKey]
+    POSTGRES_SEMANTIC_EXACT_DELETE_SQL,
+    [connectorInstanceId, ...semanticScopeByteBounds(stream), [recordKey], []]
   );
 }
 
@@ -1367,6 +1441,61 @@ export async function postgresSemanticRecordsPage({
   return result.rows;
 }
 
+export interface SemanticStartupProof {
+  version: string;
+  dirtyRevision: string;
+  metaRowVersion: string;
+  needsFullCheck: boolean;
+  verifiedVersion: string | null;
+  verifiedDirtyRevision: string | null;
+  fieldsFingerprint: string;
+  modelId: string;
+  dimensions: number;
+  distanceMetric: string;
+}
+
+export async function postgresReadSemanticStartupProof(
+  connectorInstanceId: string, stream: string
+): Promise<SemanticStartupProof | null> {
+  const result = await postgresQuery(
+    `SELECT v.max_version::text AS "version", COALESCE(d.revision, 0)::text AS "dirtyRevision",
+            m.xmin::text AS "metaRowVersion", COALESCE(d.needs_full_check, 0) <> 0 AS "needsFullCheck",
+            m.verified_through_version::text AS "verifiedVersion",
+            m.verified_dirty_revision::text AS "verifiedDirtyRevision",
+            m.fields_fingerprint AS "fieldsFingerprint", m.model_id AS "modelId",
+            m.dimensions, m.distance_metric AS "distanceMetric"
+       FROM semantic_search_meta m
+       JOIN version_counter v USING (connector_instance_id, stream)
+       LEFT JOIN search_index_dirty d USING (connector_instance_id, stream)
+      WHERE m.connector_instance_id = $1 AND m.stream = $2
+        AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress p
+                        WHERE p.connector_instance_id = $1 AND p.stream = $2)`,
+    [connectorInstanceId, stream]
+  );
+  return (result.rows[0] as SemanticStartupProof | undefined) ?? null;
+}
+
+/** The caller holds the instance writer fence. All derived mutations replace the meta row's MVCC version. */
+export async function postgresPublishSemanticStartupProof(
+  client: PostgresTransactionClient, connectorInstanceId: string, stream: string, proof: SemanticStartupProof
+): Promise<boolean> {
+  const result = await client.query(
+    `UPDATE semantic_search_meta m
+        SET verified_through_version = v.max_version, verified_dirty_revision = COALESCE(d.revision, 0)
+       FROM version_counter v
+       LEFT JOIN search_index_dirty d USING (connector_instance_id, stream)
+      WHERE m.connector_instance_id = $1 AND m.stream = $2
+        AND v.connector_instance_id = $1 AND v.stream = $2
+        AND v.max_version = $3::bigint AND COALESCE(d.revision, 0) = $4::bigint
+        AND m.xmin::text = $5
+        AND (COALESCE(d.needs_full_check, 0) <> 0) = $6
+        AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress p
+                        WHERE p.connector_instance_id = $1 AND p.stream = $2)`,
+    [connectorInstanceId, stream, proof.version, proof.dirtyRevision, proof.metaRowVersion, proof.needsFullCheck]
+  );
+  return (result.rowCount ?? 0) === 1;
+}
+
 export async function postgresGetSemanticMeta({
   connectorInstanceId,
   stream,
@@ -1398,6 +1527,8 @@ export async function postgresUpsertSemanticMeta({
            model_id = EXCLUDED.model_id,
            dimensions = EXCLUDED.dimensions,
            distance_metric = EXCLUDED.distance_metric,
+           verified_through_version = NULL,
+           verified_dirty_revision = NULL,
            updated_at = EXCLUDED.updated_at`,
     [
       connectorInstanceId,
@@ -1412,6 +1543,13 @@ export async function postgresUpsertSemanticMeta({
   );
 }
 
+export interface SemanticIngestProof {
+  verifiedVersion: string;
+  verifiedDirtyRevision: string;
+  scopeVersion: string;
+  scopeDirtyRevision: string;
+}
+
 /** Client-scoped variant — see `postgresLexicalIndexPublishWithClient`'s header. */
 export async function postgresUpsertSemanticMetaWithClient(
   client: PostgresTransactionClient,
@@ -1423,10 +1561,21 @@ export async function postgresUpsertSemanticMetaWithClient(
     modelId,
     dimensions,
     distanceMetric,
-  }: ConnectorStreamScope & { dimensions: number; distanceMetric: string; fieldsFingerprint: string; modelId: string }
+    startupProof,
+  }: ConnectorStreamScope & {
+    dimensions: number; distanceMetric: string; fieldsFingerprint: string; modelId: string;
+    startupProof?: SemanticIngestProof | undefined;
+  }
 ): Promise<void> {
   await client.query(
-    `INSERT INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+    `WITH carry AS (
+       SELECT $9::bigint AS proof_version, $10::bigint AS proof_dirty_revision
+         FROM version_counter v JOIN search_index_dirty d USING (connector_instance_id, stream)
+        WHERE v.connector_instance_id = $1 AND v.stream = $3
+          AND v.max_version = $11::bigint AND d.revision = $12::bigint AND d.needs_full_check = 0
+          AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress p WHERE p.connector_instance_id = $1 AND p.stream = $3)
+     )
+     INSERT INTO semantic_search_meta(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
@@ -1434,6 +1583,14 @@ export async function postgresUpsertSemanticMetaWithClient(
            model_id = EXCLUDED.model_id,
            dimensions = EXCLUDED.dimensions,
            distance_metric = EXCLUDED.distance_metric,
+           verified_through_version = CASE WHEN
+             (semantic_search_meta.fields_fingerprint, semantic_search_meta.model_id, semantic_search_meta.dimensions, semantic_search_meta.distance_metric) =
+             (EXCLUDED.fields_fingerprint, EXCLUDED.model_id, EXCLUDED.dimensions, EXCLUDED.distance_metric)
+             THEN (SELECT proof_version FROM carry) ELSE NULL END,
+           verified_dirty_revision = CASE WHEN
+             (semantic_search_meta.fields_fingerprint, semantic_search_meta.model_id, semantic_search_meta.dimensions, semantic_search_meta.distance_metric) =
+             (EXCLUDED.fields_fingerprint, EXCLUDED.model_id, EXCLUDED.dimensions, EXCLUDED.distance_metric)
+             THEN (SELECT proof_dirty_revision FROM carry) ELSE NULL END,
            updated_at = EXCLUDED.updated_at`,
     [
       connectorInstanceId,
@@ -1444,6 +1601,10 @@ export async function postgresUpsertSemanticMetaWithClient(
       dimensions,
       distanceMetric,
       new Date().toISOString(),
+      startupProof?.verifiedVersion ?? null,
+      startupProof?.verifiedDirtyRevision ?? null,
+      startupProof?.scopeVersion ?? null,
+      startupProof?.scopeDirtyRevision ?? null,
     ]
   );
 }
@@ -1486,7 +1647,11 @@ export async function postgresUpsertSemanticProgress({
   modelId: string;
 }) {
   await postgresQuery(
-    `INSERT INTO semantic_search_backfill_progress(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
+    `WITH invalidated AS (
+       UPDATE semantic_search_meta SET verified_through_version = NULL, verified_dirty_revision = NULL
+        WHERE connector_instance_id = $1 AND stream = $3
+     )
+     INSERT INTO semantic_search_backfill_progress(connector_instance_id, connector_id, stream, fields_fingerprint, model_id, dimensions, distance_metric, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (connector_instance_id, stream) DO UPDATE
        SET connector_id = EXCLUDED.connector_id,
@@ -1665,7 +1830,7 @@ async function postgresSemanticSearchVector({
       return [];
     }
     params.push(recordKeys);
-    recordClause = `AND record_key = ANY($${params.length}::text[])`;
+    recordClause = `AND record_key COLLATE "C" = ANY($${params.length}::text[])`;
   }
   const broadProductionSearch = dims === 384 && !Array.isArray(recordKeys);
   const retainedEstimate = broadProductionSearch
@@ -1687,7 +1852,7 @@ async function postgresSemanticSearchVector({
     broadProductionSearch &&
     retainedEstimate !== null &&
     retainedEstimate > postgresSemanticExactMaxRows() &&
-    (await isPostgresSemanticGlobalHnswUsable());
+    (await isPostgresSemanticInstanceHnswUsable(connectorInstanceId));
   const candidateLimit = useCandidateWindow ? postgresSemanticCandidateLimit(boundedLimit) : boundedLimit;
   // The HNSW default ef_search (40) would silently cap a larger overscan;
   // clamp to pgvector's [1, 1000] GUC range. Integer-validated above via
@@ -1697,7 +1862,7 @@ async function postgresSemanticSearchVector({
               (embedding::vector(${dims}) <=> $3::vector(${dims}))::float8 AS distance
        FROM semantic_search_blob
        WHERE connector_instance_id = $1
-         AND scope_key = ANY($2::text[])
+         AND scope_key COLLATE "C" = ANY($2::text[])
          AND vector_dims(embedding) = ${dims}
          ${recordClause}
        ORDER BY embedding::vector(${dims}) <=> $3::vector(${dims})
@@ -1720,28 +1885,10 @@ async function postgresSemanticSearchVector({
       // filtering leaves NO rows at all, and a per-row column would then have
       // nowhere to live and would read as "nothing was truncated" — exactly
       // backwards. The probe row is tagged and stripped below.
+      // Bind the concrete instance while PostgreSQL is proving the partial predicate.
+      await client.query("SET LOCAL plan_cache_mode = force_custom_plan");
       const windowed = await client.query(
-        `WITH ann AS MATERIALIZED (
-           SELECT connector_id, connector_instance_id, scope_key, record_key,
-                  (embedding::vector(${dims}) <=> $3::vector(${dims}))::float8 AS distance
-             FROM semantic_search_blob
-            WHERE connector_instance_id = $1
-              AND vector_dims(embedding) = ${dims}
-            ORDER BY embedding::vector(${dims}) <=> $3::vector(${dims})
-            LIMIT $4
-         ), scoped AS (
-           SELECT connector_id, connector_instance_id, scope_key, record_key, distance
-             FROM ann
-            WHERE scope_key = ANY($2::text[])
-            ORDER BY distance ASC, connector_id ASC, scope_key ASC, record_key ASC
-            LIMIT $5
-         )
-         SELECT FALSE AS is_probe, connector_id, connector_instance_id, scope_key, record_key, distance,
-                NULL::bigint AS candidates_scanned
-           FROM scoped
-          UNION ALL
-         SELECT TRUE AS is_probe, NULL, NULL, NULL, NULL, NULL,
-                (SELECT COUNT(*) FROM ann)::bigint`,
+        POSTGRES_SEMANTIC_CANDIDATE_WINDOW_SQL,
         [connectorInstanceId, scopeKeys, params[2], candidateLimit, boundedLimit]
       );
       const probeRow = windowed.rows.find((row) => row.is_probe === true);
@@ -1797,13 +1944,13 @@ export async function postgresSemanticSearch({
       return [];
     }
     params.push(recordKeys);
-    recordClause = `AND record_key = ANY($${params.length}::text[])`;
+    recordClause = `AND record_key COLLATE "C" = ANY($${params.length}::text[])`;
   }
   const result = await postgresQuery(
     `SELECT connector_id, connector_instance_id, scope_key, record_key, embedding
      FROM semantic_search_blob
      WHERE connector_instance_id = $1
-       AND scope_key = ANY($2::text[])
+       AND scope_key COLLATE "C" = ANY($2::text[])
        ${recordClause}
      LIMIT $3`,
     params

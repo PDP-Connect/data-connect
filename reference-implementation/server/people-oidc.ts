@@ -4,6 +4,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createRemoteJWKSet, customFetch, jwtVerify, type JWTVerifyGetKey } from "jose";
 import { DEFAULT_GROUPS_CLAIM, type GroupsEvidence, readServiceGroups } from "./people-admission.ts";
+import { lookup as dnsLookup } from "node:dns/promises";
+import { fetch as undiciFetch } from "undici";
+import { createPinnedDispatcher, type DnsLookupAll, resolveAllowedAddresses } from "./ssrf-guard.ts";
 import { createCredentialCipherFromEnv } from "./stores/credential-encryption.ts";
 
 const SIGNATURE_ALGORITHMS = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"];
@@ -76,6 +79,8 @@ export interface OidcIdentity {
 	name: string | null;
 	/** What shows under the name in People: the service's email, else its username. */
 	contact: string | null;
+	/** The service's `picture` claim: an https URL for this person's picture, or null when it sent none usable. */
+	picture?: string | null;
 	/**
 	 * The groups the service sent for this person, read once at the exchange under the claim name in force when the
 	 * sign-in began (see `readServiceGroups`). Absent: not known (the service's userinfo answer was needed and failed).
@@ -100,12 +105,27 @@ function claimText(value: unknown): string | null {
 	return text.length >= 1 && text.length <= MAX_CLAIM_LENGTH ? text : null;
 }
 
-/** The name and contact a sign-in service gave for a person, from the claims of its ID token. */
-export function profileFromClaims(claims: Record<string, unknown>): Pick<OidcIdentity, "contact" | "email" | "name"> {
+/** The service's `picture` claim when it is a usable https URL (no credentials, fragment, space or backslash). */
+function pictureUrl(value: unknown): string | null {
+	if (typeof value !== "string" || value.length > 2048) return null;
+	try {
+		return httpsUrl(value).href;
+	} catch {
+		return null;
+	}
+}
+
+/** The name, contact and picture a sign-in service gave for a person, from the claims of its ID token. */
+export function profileFromClaims(claims: Record<string, unknown>): Pick<OidcIdentity, "contact" | "email" | "name" | "picture"> {
 	const email = claimText(claims.email);
 	const username = claimText(claims.preferred_username);
 	const name = [claimText(claims.name), username, email].find((candidate) => candidate !== null && candidate.toLowerCase() !== PLACEHOLDER_NAME);
-	return { email: typeof claims.email === "string" ? claims.email : null, name: name ?? null, contact: email ?? username };
+	return {
+		email: typeof claims.email === "string" ? claims.email : null,
+		name: name ?? null,
+		contact: email ?? username,
+		picture: pictureUrl(claims.picture),
+	};
 }
 
 /** A provider's subject: 1 to 255 characters, all ASCII and none a NUL. */
@@ -125,6 +145,86 @@ function httpsUrl(value: unknown): URL {
 	const url = new URL(value);
 	if (url.protocol !== "https:" || url.username || url.password) throw new Error("Invalid HTTPS URL");
 	return url;
+}
+
+/** A person's picture as fetched from their sign-in service: the bytes and the image type they proved to be. */
+export interface ServicePicture {
+	bytes: Buffer;
+	contentType: "image/png" | "image/jpeg" | "image/webp";
+}
+
+/** The largest picture kept from a service. Larger answers are not used. */
+export const MAX_PICTURE_BYTES = 1024 * 1024;
+
+type PictureResponse = Pick<Response, "body" | "headers" | "ok" | "status">;
+export interface FetchServicePictureOptions {
+	dnsLookupImpl?: DnsLookupAll;
+	fetchImpl?: (input: Parameters<typeof undiciFetch>[0], init?: Parameters<typeof undiciFetch>[1]) => Promise<PictureResponse>;
+}
+
+// undici's Response and the DOM Response differ only in iterator typings that this code never touches.
+const defaultPictureFetch = undiciFetch as unknown as NonNullable<FetchServicePictureOptions["fetchImpl"]>;
+
+/** The image type the bytes themselves prove, or null when they are none of png, jpeg or webp. */
+function sniffPictureType(bytes: Buffer): ServicePicture["contentType"] | null {
+	if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+	if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+	if (bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+	return null;
+}
+
+/**
+ * Fetch a person's picture from the URL their service sent, or null when it cannot be kept: not https, a host
+ * resolving to anything but a global-unicast address (the same SSRF rule as the CIMD fetch: resolve, refuse
+ * private/loopback, then pin the connection to the validated addresses so DNS cannot rebind), a redirect, a
+ * non-image or oversize answer, or any failure. Never throws: a picture must not block sign-in.
+ */
+export async function fetchServicePicture(
+	picture: string,
+	{ dnsLookupImpl = async (hostname, options) => dnsLookup(hostname, options), fetchImpl = defaultPictureFetch }: FetchServicePictureOptions = {},
+): Promise<ServicePicture | null> {
+	let dispatcher: ReturnType<typeof createPinnedDispatcher> | null = null;
+	try {
+		const url = httpsUrl(picture);
+		const resolved = await resolveAllowedAddresses(url.hostname, { dnsLookupImpl });
+		if (!resolved.ok) return null;
+		dispatcher = createPinnedDispatcher(resolved.addresses);
+		const res = await fetchImpl(url.href, {
+			dispatcher,
+			headers: { Accept: "image/png, image/jpeg, image/webp" },
+			redirect: "manual",
+			signal: AbortSignal.timeout(REQUEST_MS),
+		});
+		if (!res.ok || !res.body) {
+			await res.body?.cancel().catch(() => undefined);
+			return null;
+		}
+		const declared = (res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+		if (declared !== "image/png" && declared !== "image/jpeg" && declared !== "image/webp") {
+			await res.body.cancel().catch(() => undefined);
+			return null;
+		}
+		const reader = res.body.getReader();
+		const chunks: Uint8Array[] = [];
+		let size = 0;
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			size += value.byteLength;
+			if (size > MAX_PICTURE_BYTES) {
+				await reader.cancel().catch(() => undefined);
+				return null;
+			}
+			chunks.push(value);
+		}
+		const bytes = Buffer.concat(chunks);
+		const contentType = sniffPictureType(bytes);
+		return contentType !== null && contentType === declared ? { bytes, contentType } : null;
+	} catch {
+		return null;
+	} finally {
+		dispatcher?.close().catch(() => undefined);
+	}
 }
 
 export function isOidcIssuer(value: string): boolean {
@@ -233,7 +333,11 @@ export async function startOidc(
 		params.set("prompt", "login");
 		params.set("max_age", "0");
 	} else if (signIn === "choose-account") {
-		params.set("prompt", "select_account");
+		// Some providers (Keycloak) do not support select_account and silently reuse
+		// their session, so the person can never switch. Ask for the account choice
+		// only where discovery says it is supported; otherwise show the sign-in form.
+		const prompts = metadata.prompt_values_supported;
+		params.set("prompt", Array.isArray(prompts) && prompts.includes("select_account") ? "select_account" : "login");
 	}
 	for (const [key, value] of params) authorization.searchParams.set(key, value);
 
@@ -287,7 +391,11 @@ export async function startOidc(
 			// Userinfo asked and not answered: what the groups are is not known, so this sign-in says nothing about them.
 			const groups: GroupsEvidence | undefined = askUserinfo && fromUserinfo === undefined
 				? undefined : { claim: groupsClaim, groups: readServiceGroups(groupsClaim, payload, fromUserinfo) };
-			return { issuer: client.issuer, subject: payload.sub, ...profileFromClaims(payload), email, ...(groups ? { groups } : {}) };
+			const profile = profileFromClaims(payload);
+			// A picture the ID token did not carry may ride the userinfo answer already fetched for groups; never fetch
+			// userinfo for the picture alone.
+			if (!profile.picture && fromUserinfo) profile.picture = profileFromClaims(fromUserinfo).picture ?? null;
+			return { issuer: client.issuer, subject: payload.sub, ...profile, email, ...(groups ? { groups } : {}) };
 		},
 	};
 }

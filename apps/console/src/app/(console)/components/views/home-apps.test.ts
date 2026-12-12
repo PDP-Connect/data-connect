@@ -158,6 +158,23 @@ test("only the first row in Needs you has a filled button", () => {
   assert.deepEqual(reviews.map(filled), [true, false, false]);
 });
 
+test("a real Home need takes precedence over the optional Add action after skipping setup", () => {
+  const data = buildHomeViewModel({ ...buildDemoInputs("calm", HREFS), language: "en-US" });
+  data.firstRun = false;
+  data.noSources = true;
+  data.needsVisible = true;
+  data.needs = [{
+    actionHref: "/apps/approval", actionLabel: "Review", detail: null, href: "/apps/approval",
+    iconId: "sample", id: "sample", kind: "source", name: "Sample", syncNote: null,
+  }];
+  const html = renderToStaticMarkup(React.createElement(StandingOverview, { language: "en-US", data }));
+  const add = html.match(/<a[^>]*>Add a data source<\/a>/)?.[0];
+  const review = html.match(/<a[^>]*>Review<\/a>/)?.[0];
+  assert.ok(add && review);
+  assert.ok(add.includes(buttonClass({ tone: "outlined" })));
+  assert.ok(review.includes(buttonClass({ tone: "filled" })));
+});
+
 test("while something needs the person Home shows one summary line, not a second sources list", () => {
   const data = buildHomeViewModel({ ...(buildDemoInputs("calm", HREFS)), language: "en-US" });
   data.needsVisible = true;

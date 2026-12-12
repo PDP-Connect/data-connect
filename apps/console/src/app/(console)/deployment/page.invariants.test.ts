@@ -18,7 +18,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const PAGE_FILE = `${HERE}../server-checks/page.tsx`;
+const PAGE_FILE = `${HERE}../settings/troubleshooting/page.tsx`;
 
 const CONNECT_AGENT_CARD_RE = /ConnectAgentCard/;
 
@@ -30,18 +30,18 @@ test("deployment page does not repeat the connect-an-AI-app card", async () => {
   assert.doesNotMatch(src, CONNECT_AGENT_CARD_RE);
 });
 
-test("deployment page leaves the sibling links to For developers and goes back through it", async () => {
-  // The pages for someone who runs a server are listed once, on /settings/developers.
+test("Troubleshooting leaves the sibling links to For developers and goes back through Settings", async () => {
+  // The pages for someone who runs a server are listed once, on /settings/for-developers; Troubleshooting is under This server.
   const src = await readFile(PAGE_FILE, "utf8");
   assert.doesNotMatch(src, /href="\/server-checks\/access-for-scripts-and-tools"/);
-  assert.match(src, /developersTrail\(\{ label: "Server checks" \}\)/);
+  assert.match(src, /settingsTrail\("Troubleshooting"\)/);
 });
 
 test("server page leads with reachability and folds diagnostics under Details", async () => {
   const src = await readFile(PAGE_FILE, "utf8");
   // Brief settings-pages, decision 2: plain server status comes before the checks and technical details.
   // Settings repair brief, decision 1: reachability comes from the browser-side address check.
-  assert.ok(src.includes('title="Server checks"'));
+  assert.ok(src.includes('title="Troubleshooting"'));
   assert.doesNotMatch(src, /The server is reachable/);
   assert.match(src, /<ServerChecks[^>]+inputs=\{extractReadinessInputs\(report\)\} \/>/);
   assert.doesNotMatch(src, /<details/);

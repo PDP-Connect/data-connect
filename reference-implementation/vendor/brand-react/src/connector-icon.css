@@ -17,6 +17,22 @@
     border-radius: 25%;
   }
 
+  .pdpp-connector-icon--subject,
+  .pdpp-connector-icon--list {
+    border-radius: 26%;
+    box-shadow: var(--shadow-tile);
+  }
+
+  .pdpp-connector-icon--subject {
+    width: 40px;
+    height: 40px;
+  }
+
+  .pdpp-connector-icon--list {
+    width: 28px;
+    height: 28px;
+  }
+
   /* Artwork that reaches its viewBox edge is drawn whole; the tile still clips. */
   .pdpp-connector-icon > svg {
     width: 60%;

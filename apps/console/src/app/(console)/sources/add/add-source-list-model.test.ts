@@ -95,6 +95,29 @@ test("the picker says a key when the way’s declared kind is a key or token, ev
   }
 });
 
+test("a package that is not installed yet is named from its declared credential kind", () => {
+  // The fresh-install catalog carries the declaration with the package, so Steam
+  // reads "Enter a key" there as it does once registered, and a sign-in-details
+  // service keeps its own words.
+  for (const [kind, label] of [["api_key", "Enter a key"], ["personal_access_token", "Enter a key"], ["username_password", "Enter your sign-in details"]] as const) {
+    const packages = [freshPackage("key-service", {
+      bindings: { network: { required: true } },
+      credential_kind: kind,
+      setup_modality: "static_secret",
+    })];
+    const catalog = buildOwnerConnectorCatalog([], [], packages);
+    const lifecycle = buildConnectorInstallLifecycleByConnector(packages, []);
+    const model = buildAddSourceList({
+      catalog,
+      existingAccountsUnavailable: false,
+      catalogTransientlyUnavailable: false,
+      existingConnectionIds: {},
+      lifecycleFor: (entry) => lifecycle[entry.connectorKey] ?? null,
+    });
+    assert.equal(model.rows[0]?.method, label, kind);
+  }
+});
+
 // Design 6A: an existing service keeps an account action beside its setup verdict.
 test("an added service that cannot take a second account is still a row, and opens its own page", () => {
   const model = build({ amazon: ["cin_a"], whoop: ["cin_w"] });
@@ -290,7 +313,7 @@ test("standard search distinguishes a blocked service from an unknown service", 
   assert.equal(blocked.blocked[0]?.displayName, "WHOOP");
   assert.ok(blocked.blocked[0]?.block?.message);
   assert.deepEqual(searchAddSourceList(model, "zzz"), { kind: "no-match", query: "zzz" });
-  const hit = searchAddSourceList(model, "ama");
+  const hit = searchAddSourceList(model, "ama", true);
   assert.equal(hit.kind, "rows");
   assert.deepEqual(searchAddSourceList(model, "  ").kind, "rows");
 });
@@ -343,8 +366,8 @@ test("a saved account for a service that cannot be added remains searchable and 
   }
 });
 
-test("an addable match remains searchable for a normal owner", () => {
-  const result = searchAddSourceList(build(), "ama");
+test("an addable preview match remains searchable for a normal owner with Early features on", () => {
+  const result = searchAddSourceList(build(), "ama", true);
   assert.equal(result.kind, "rows");
   if (result.kind === "rows") {
     assert.equal(result.rows[0]?.connectorKey, amazon.connectorKey);
@@ -472,7 +495,7 @@ test("the picker keeps every matching block and names its setup method", () => {
   const blocked = { ...whoop, displayName: "Test blocked A" };
   const archive = { ...appleHealth, connectorKey: "archive", displayName: "Test blocked B", disposition: "manual_upload_pending" } as const;
   const usable = { ...amazon, displayName: "Test ready" };
-  const result = searchAddSourceList(build({}, [blocked, archive, usable]), "test");
+  const result = searchAddSourceList(build({}, [blocked, archive, usable]), "test", true);
   assert.equal(result.kind, "rows");
   assert.equal(result.rows[0]?.method, "Sign in");
   assert.deepEqual(result.blocked.map((row) => [row.displayName, row.method]), [
@@ -487,6 +510,24 @@ test("the picker counts existing accounts across aliases and labels the add path
   assert.deepEqual(model.rows[0]?.action, { href: "/data-sources/add/apple-health", label: "Add another account" });
 });
 
+test("Add offers a new preview only when Early features is on", () => {
+  const preview = { ...chase, publicTier: "preview" as const };
+  const model = build({}, [preview]);
+  assert.equal(searchAddSourceList(model, "chase").kind, "no-match");
+  const shown = searchAddSourceList(model, "chase", true);
+  assert.equal(shown.kind, "rows");
+  if (shown.kind === "rows") {
+    assert.equal(shown.rows[0]?.connectorKey, preview.connectorKey);
+    assert.equal(shown.rows[0]?.action?.href, "/data-sources/add/chase");
+  }
+  const saved = searchAddSourceList(build({ chase: ["cin_saved"] }, [preview]), "chase");
+  assert.equal(saved.kind, "rows");
+  if (saved.kind === "rows") {
+    assert.equal(saved.rows[0]?.action?.label, "View accounts");
+    assert.match(saved.rows[0]?.action?.href ?? "", /connection_id=cin_saved/);
+  }
+});
+
 test("development tier is absent from ordinary search and named in Developer mode", () => {
   const model = build({}, [{ ...whoop, publicTier: "development", displayName: "A test service" }]);
   assert.deepEqual(searchAddSourceList(model, "a test"), { kind: "no-match", query: "a test" });
@@ -498,7 +539,7 @@ test("development tier is absent from ordinary search and named in Developer mod
 test("View accounts opens the account list when more than one account is saved", () => {
   const model = build({ whoop: ["cin_a", "cin_b"] }, [whoop]);
   assert.equal(model.rows[0]?.accountCount, 2);
-  assert.deepEqual(model.rows[0]?.action, { href: "/data-sources", label: "View accounts" });
+  assert.deepEqual(model.rows[0]?.action, { href: "/data-sources?source_connector=whoop", label: "View accounts" });
 });
 
 test("known missing key storage blocks a key service before its package downloads", () => {
@@ -545,7 +586,7 @@ test("missing secure storage blocks a browser service that requires saved sign-i
 
 test("saved development sources remain visible when they match search", () => {
   const model = build({ whoop: ["cin_w"] }, [{ ...whoop, publicTier: "development" }, amazon]);
-  const result = searchAddSourceList(model, "amazon");
+  const result = searchAddSourceList(model, "amazon", true);
   assert.equal(result.kind, "rows");
   if (result.kind === "rows") assert.deepEqual(result.rows.map(row => row.displayName), ["Amazon"]);
   const saved = searchAddSourceList(model, "whoop");
@@ -563,7 +604,7 @@ test("search uses the service and way labels shown in the grouped list", () => {
   const original = build();
   const [first] = original.rows;
   assert.ok(first);
-  const row = { ...first, displayName: "Browser setup", serviceName: "Acme", way: { title: "Full export", summary: "Copy an archive" } };
+  const row = { ...first, publicTier: "supported" as const, displayName: "Browser setup", serviceName: "Acme", way: { title: "Full export", summary: "Copy an archive" } };
   const model = { ...original, rows: [row], blocked: [] };
   for (const query of ["Acme", "full export", "Browser setup"]) {
     const result = searchAddSourceList(model, query);

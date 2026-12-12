@@ -41,6 +41,8 @@ import { APP, appFiles, filledButtonScreens, filledButtons, PATTERNS, pages, SRC
 /** Pages no kind draws, and why. */
 const EXEMPT: Record<string, string> = {
   "(console)/connect/static-secret/[connectorId]/status/[connectionId]/page.tsx": "redirect",
+  "(console)/server-checks/page.tsx": "redirect to Settings > Troubleshooting",
+  "(console)/settings/technical/page.tsx": "redirect to Settings > Troubleshooting",
   "(console)/stream-playground/page.tsx": "developer playground for the remote browser surface",
   "(console)/sync-history/[runId]/stream/page.tsx": "live remote browser of a running sync: a full-bleed tool surface",
   "(console)/apps/request/page.tsx": "operator workbench with several forms, not a person's task",

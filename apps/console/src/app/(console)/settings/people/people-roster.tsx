@@ -22,7 +22,8 @@ import { Button } from "../../components/button.tsx";
 import { CopyField } from "../../components/copy-field.tsx";
 import { CHANGE_NOT_SAVED, HELP_LINK_FAILED, helpActionLabel, helpLinkAddressGone, linkMadeSentence } from "../sign-in-help/sign-in-help-words.ts";
 import { ListPage } from "../../components/page-kinds.tsx";
-import { spaceWords } from "../space-used-words.ts";
+import { PersonMark } from "../../components/person-mark.tsx";
+import { spaceUsedWords } from "../space-used-words.ts";
 import { type HelpSignInResult, type PeopleActionResult, type PeopleChange, type PeopleRosterModel, rosterOrder, signInWay } from "./people-model.ts";
 import styles from "./people-roster.module.css";
 import { personDate } from "../../history/day-cut.ts";
@@ -51,15 +52,16 @@ export function confirmationWords(change: Confirmation["change"], name: string):
     : `Their data sources stop syncing, and their apps, scripts and devices lose access now. Their data here is deleted in ${PERSON_REMOVAL_RETENTION_DAYS} days. Until then you can bring them back.`;
 }
 
-const nameParts = /\s+/;
-
-function initials(name: string) {
-  return name
-    .split(nameParts)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("");
+export function PersonAvatar({ person }: { person: Pick<RosterPerson, "hasPicture" | "id" | "name"> }) {
+  return (
+    <PersonMark
+      hasPicture={person.hasPicture}
+      initialsClassName={styles.avatar}
+      name={person.name}
+      personId={person.id}
+      pictureClassName={styles.avatarPicture}
+    />
+  );
 }
 
 /** The line under a name: how the person is known at sign-in, the service's email then the sign-in name, each once. */
@@ -93,15 +95,9 @@ function WaysAndSpace({ person, service, removalDate }: { person: RosterPerson; 
           {removalLine ? <p>{removalLine}</p> : null}
         </div>
       ) : null}
-      {/* No figure until every one of the person's data sources has been measured: a blank, never a partial number or a waiting word. The empty cell keeps the grid. */}
       <p className={styles.space}>
-        {person.storageBytes === null ? null : (
-          <>
-            {/* The column heading names the figure on a desktop; a phone has no heading, so the figure says it. Nothing stored reads alone. */}
-            {person.storageBytes > 0 ? <span className="sr-only max-sm:not-sr-only">Space used: </span> : null}
-            {spaceWords(person.storageBytes)}
-          </>
-        )}
+        {person.storageBytes === null || person.storageBytes > 0 ? <span className="sr-only max-sm:not-sr-only">Space used: </span> : null}
+        {spaceUsedWords(person.storageBytes, person.storageMeasuredAt)}
       </p>
     </div>
   );
@@ -274,9 +270,7 @@ export function PeopleRoster({ roster, inviteAction, inviteOffered, changePerson
           {rosterOrder(roster.people).map((person) => (
             <li className={styles.person} data-state={person.state} key={person.id}>
               <div className={styles.identity}>
-                <span aria-hidden="true" className={styles.avatar}>
-                  {initials(person.name)}
-                </span>
+                <PersonAvatar person={person} />
                 <div className={styles.nameBlock}>
                   <p className={styles.name}>
                     {person.name}

@@ -290,10 +290,10 @@ test("row 12 words an automatic retry; the row adds no button, and the server’
   const answer = sourceStatusWords(fixture(12), { now: NOW });
   assert.deepEqual(answer, { row: 12, words: "Trying again on its own · last synced 2 hours ago", tone: "plain", action: null, needsYou: false });
 });
-test("row 13 words a stop DataConnect could not name, with the step", () => assertRow(13, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
+test("row 13 words a stop DataConnect could not name, with the step", () => assertRow(13, "The last sync stopped. DataConnect couldn’t tell why.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
 test("row 14 words missing optional data", () => assertRow(14, "Some optional data is missing · last synced 2 hours ago", "plain"));
 test("row 15 words stuck records", () => assertRow(15, "Some records are stuck · last synced 2 hours ago", "plain"));
-test("row 16 words another degraded result", () => assertRow(16, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
+test("row 16 words another degraded result", () => assertRow(16, "The last sync stopped. DataConnect couldn’t tell why.", "plain", { kind: "sync_now", label: "Try again", filled: true }));
 test("row 17 words an old copy of a source that is checked only on request", () => assertRow(17, "Last synced 2 hours ago. DataConnect checks Example source only when you ask.", "plain", { kind: "sync_now", label: "Sync now", filled: false }));
 test("row 17 says a refresh is due only when a schedule is on", () => {
   const due = { ...fixture(17), schedule: automaticSchedule };
@@ -361,7 +361,7 @@ test("row 8 chooses words from each owner action surface and preserves its CTA",
   const cases = [
     ["browser_session", "Needs you to sign in again"],
     ["stored_credential", "Needs its saved sign-in details updated"],
-    ["provider_interaction", "The last sync stopped and DataConnect doesn’t know why. Your records are kept."],
+    ["provider_interaction", "The last sync stopped. DataConnect couldn’t tell why."],
     ["local_device", "Needs attention on your device"],
     ["runtime_retry", "Needs you"],
   ] as const;
@@ -458,11 +458,11 @@ test("first matching row wins for overlapping evidence", () => {
 });
 
 test("relative time and old dates have the required human forms and omit missing time", () => {
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-24T12:05:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-24T10:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-23T12:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-12T12:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
-  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: null }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-24T12:05:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped. DataConnect couldn’t tell why.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-24T10:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped. DataConnect couldn’t tell why.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-23T12:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped. DataConnect couldn’t tell why.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: "2026-11-12T12:00:00Z" }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped. DataConnect couldn’t tell why.");
+  assert.equal(sourceStatusWords(source({ connection_health: health({ last_success_at: null }), owner_state: { ...healthyState, resolver: "system_degraded" }, rendered_verdict: verdict("Missing data") }), { now: NOW }).words, "The last sync stopped. DataConnect couldn’t tell why.");
 });
 
 test("source page sentences use the same row and named slots for page-owned facts", () => {
@@ -470,7 +470,7 @@ test("source page sentences use the same row and named slots for page-owned fact
   assert.deepEqual(sentence(fixture(3)), { text: "Disconnected. Your records are kept.", slot: null });
   assert.deepEqual(sentence(fixture(5)), { text: "DataConnect couldn’t confirm that any Example source records were saved.", slot: "what_you_can_do" });
   assert.deepEqual(sentence(fixture(8)), { text: "Example source needs you to sign in again.", slot: null });
-  assert.deepEqual(sentence(fixture(13)), { text: "The last sync stopped and DataConnect doesn’t know why. Your records are kept.", slot: null });
+  assert.deepEqual(sentence(fixture(13)), { text: "The last sync stopped. DataConnect couldn’t tell why.", slot: null });
   assert.deepEqual(sentence(fixture(14)), { text: "Some optional data is missing. Last synced 2 hours ago.", slot: null });
   assert.deepEqual(sentence(fixture(22)), { text: "Nothing imported yet. Add an export to copy your records.", slot: null });
 });
@@ -574,10 +574,10 @@ test("only the sole unmeasured-completeness maintainer cause gets the plain sync
   assert.equal(words.action, null);
   assert.equal(sourceStateSentence(base, { now: NOW, name: "Northwind" }).text, "Synced 2 hours ago.");
   for (const actions of [[{ ...unmeasured, cta: "Fix the copy" }], [{ ...unmeasured, terminal: true }], [unmeasured, requiredAction()]]) {
-    assert.ok((sourceStateSentence({ ...base, rendered_verdict: verdict("Not measured", actions) }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped and DataConnect doesn’t know why. Your records are kept."));
+    assert.ok((sourceStateSentence({ ...base, rendered_verdict: verdict("Not measured", actions) }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped. DataConnect couldn’t tell why."));
   }
-  assert.ok((sourceStateSentence({ ...base, last_run: { run_id: "failed", status: "failed", event_count: 0, failure_reason: "failed", first_at: SUCCESS, last_at: SUCCESS, started_at: SUCCESS, finished_at: SUCCESS } }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped and DataConnect doesn’t know why. Your records are kept."));
-  assert.ok((sourceStateSentence({ ...base, connection_health: health({ last_success_at: null }) }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped and DataConnect doesn’t know why. Your records are kept."));
+  assert.ok((sourceStateSentence({ ...base, last_run: { run_id: "failed", status: "failed", event_count: 0, failure_reason: "failed", first_at: SUCCESS, last_at: SUCCESS, started_at: SUCCESS, finished_at: SUCCESS } }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped. DataConnect couldn’t tell why."));
+  assert.ok((sourceStateSentence({ ...base, connection_health: health({ last_success_at: null }) }, { now: NOW, name: "Northwind" }).text).includes("The last sync stopped. DataConnect couldn’t tell why."));
 });
 
 test("retired setup visibility is authoritative despite leftover measurement evidence", () => {
@@ -672,7 +672,7 @@ test("a rejected saved username and password agrees with first sync: sign in aga
 test("only a fault in DataConnect’s own program keeps the maintainers sentence", () => {
   const result = sourceStatusWords(source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "connector_protocol_violation"), rendered_verdict: verdict("Can’t collect", [maintainerAction]) }), { now: NOW });
   assert.equal(result.row, 13);
-  assert.equal(result.words, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
+  assert.equal(result.words, "The last sync stopped. DataConnect couldn’t tell why.");
 });
 
 test("a sign-in that expired is the person’s step even when the server blames the program", () => {
@@ -741,7 +741,7 @@ test("a partial sync with a known cause reads it when the server says only that 
 test("an enabled schedule alone does not establish that a failed sync will be retried", () => {
   const unknown = source({ connector_display_name: "Steam", owner_state: blockedByMaintainer, last_run: failedRun(null, "connector_protocol_violation"), rendered_verdict: verdict("Can’t collect", [maintainerAction]) });
   const without = sourceStateSentence({ ...unknown, schedule: null }, { now: NOW, name: "Steam" }).text;
-  assert.equal(without, "The last sync stopped and DataConnect doesn’t know why. Your records are kept.");
+  assert.equal(without, "The last sync stopped. DataConnect couldn’t tell why.");
   const withSchedule = sourceStateSentence({ ...unknown, schedule: automaticSchedule }, { now: NOW, name: "Steam" }).text;
   assert.equal(withSchedule, without);
   assert.deepEqual(sourceStatusWords(unknown, { now: NOW }).action, { kind: "sync_now", label: "Try again", filled: true });
@@ -1238,7 +1238,7 @@ test("a run cut off by the app closing says how to finish, never 'doesn’t know
     assert.equal(sourceStatusWords(src, options).words, line);
     assert.equal(sourceStateSentence(src, options).text, line);
   }
-  assert.match(sourceStateSentence(source(base), options).text, /doesn’t know why/);
+  assert.match(sourceStateSentence(source(base), options).text, /couldn’t tell why/);
 });
 
 test("a run cut off by the app closing names no step the page does not offer", () => {
@@ -1329,6 +1329,59 @@ test("a source that reports a refused sign-in, with its own prefix on the code, 
   const row = sourceStatusWords(failedAfterSource(JELLYFIN_FAILURE), { now: NOW });
   assert.equal(row.action?.label, "Sign in again");
   assert.equal(row.needsYou, true);
+});
+
+test("a rejected credential before any completed run reads as wrong details; after one, as a new sign-in", () => {
+  const expired = { code: "session_expired", message: "Jellyfin ended the session", origin: null, retryable: false };
+  const neverCompleted = failedAfterSource(expired, {
+    connector_display_name: "Jellyfin",
+    source_binding_kind: "static_secret",
+    connection_health: health({ last_success_at: null }),
+    last_successful_run: null,
+    total_records: 0,
+  });
+  const first = sourceStatusWords(neverCompleted, { now: NOW, credentialKind: "username_password" });
+  // A needs-reauth stop does not say the details were refused, only that the sign-in did not work.
+  assert.equal(first.words, "Jellyfin couldn’t sign in with the username and password.");
+  assert.deepEqual(first.action, { kind: "repair_sign_in", label: "Check and try again", filled: true });
+  const refusedFirst = failedAfterSource(JELLYFIN_FAILURE, {
+    connector_display_name: "Jellyfin",
+    source_binding_kind: "static_secret",
+    connection_health: health({ last_success_at: null }),
+    last_successful_run: null,
+    total_records: 0,
+  });
+  assert.equal(sourceStatusWords(refusedFirst, { now: NOW, credentialKind: "username_password" }).words, "Jellyfin didn’t accept the sign-in.");
+  // The same rejection after an earlier successful run keeps the sign-in-again words.
+  const workedBefore = failedAfterSource(expired, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret" });
+  const later = sourceStatusWords(workedBefore, { now: NOW, credentialKind: "username_password" });
+  assert.equal(later.words, "Jellyfin asked for a new sign-in.");
+  assert.deepEqual(later.action, { kind: "repair_sign_in", label: "Sign in again", filled: true });
+});
+
+test("a first sync whose saved sign-in details were not found keeps its own words", () => {
+  const missing = { code: "static_secret_credential_unavailable", message: "no saved secret", origin: null, retryable: false };
+  const neverCompleted = failedAfterSource(missing, {
+    connector_display_name: "Jellyfin",
+    source_binding_kind: "static_secret",
+    connection_health: health({ last_success_at: null }),
+    last_successful_run: null,
+    total_records: 0,
+  });
+  const row = sourceStatusWords(neverCompleted, { now: NOW, credentialKind: "username_password" });
+  assert.doesNotMatch(row.words, /didn’t accept|couldn’t sign in with/);
+});
+
+test("a first sync that copied records before its sign-in ended is not worded as wrong details", () => {
+  const expired = { code: "session_expired", message: "Jellyfin ended the session", origin: null, retryable: false };
+  const copied = failedAfterSource(expired, {
+    connector_display_name: "Jellyfin",
+    source_binding_kind: "static_secret",
+    connection_health: health({ last_success_at: null }),
+    last_successful_run: null,
+    total_records: 12,
+  });
+  assert.doesNotMatch(sourceStatusWords(copied, { now: NOW, credentialKind: "username_password" }).words, /couldn’t sign in with|didn’t accept the sign-in/);
 });
 
 test("a source that cannot tell a refused sign-in from a check to finish shows Sign in again, not a password claim", () => {
@@ -1469,27 +1522,27 @@ test("a blocked stop with a retry armed hides only the row’s own button; the m
   for (const trigger_kind of ["scheduled", "manual"]) assert.equal(blocked(trigger_kind).action, null, trigger_kind);
 });
 
-test("a reason the source gave and DataConnect does not recognise is called that, and is labelled in the details", () => {
+test("an unrecognised stop uses the plain fallback and keeps the bounded code in technical details", () => {
   const given = { code: "some_new_source_code", retryable: false };
   const answer = sourceAnswer(failedAfterSource(given), { now: NOW });
-  assert.match(answer.sentence.text, /^The last sync stopped\. DataConnect doesn’t recognise the reason this data source gave\./);
-  assert.doesNotMatch(answer.sentence.text, /know why|some_new_source_code/);
+  assert.equal(answer.sentence.text, "The last sync stopped. DataConnect couldn’t tell why.");
+  assert.doesNotMatch(answer.sentence.text, /some_new_source_code/);
   assert.equal(unrecognisedStopReason(failedAfterSource(given)), "some_new_source_code");
   // An identifier-shaped message is still free text: it is a reason given, but never shown.
   assert.equal(unrecognisedStopReason(failedAfterSource({ message: "some_new_source_code", retryable: false })), null);
   // Free text is a reason too, so the sentence is the same, but it is never shown: only a bounded identifier is.
   const prose = { message: "the upstream said: boom-7731 for jane@example.test", retryable: false };
-  assert.match(sourceAnswer(failedAfterSource(prose), { now: NOW }).sentence.text, /recognise the reason/);
+  assert.equal(sourceAnswer(failedAfterSource(prose), { now: NOW }).sentence.text, "The last sync stopped. DataConnect couldn’t tell why.");
   assert.equal(unrecognisedStopReason(failedAfterSource(prose)), null);
   assert.equal(unrecognisedStopReason(failedAfterSource({ code: "Has Spaces And Caps", message: "x".repeat(200) })), null);
   assert.equal(unrecognisedStopReason(failedAfterSource({ code: "a".repeat(81) })), null);
   assert.equal(resolveSyncCause({ reason: "connector_reported_failed", connector_error: given }, "Example").sentence, UNRECOGNISED_REASON_STOP);
 });
 
-test("'doesn’t know why' is for a stop with no reason at all", () => {
+test("a stop with no reason uses the same plain sentence as an unrecognised reason", () => {
   for (const connector_error of [null, undefined, {}, { code: null, message: "  " }]) {
     const answer = sourceAnswer(failedAfterSource(connector_error), { now: NOW });
-    assert.match(answer.sentence.text, /doesn’t know why/);
+    assert.equal(answer.sentence.text, "The last sync stopped. DataConnect couldn’t tell why.");
     assert.equal(unrecognisedStopReason(failedAfterSource(connector_error)), null);
   }
 });

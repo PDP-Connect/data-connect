@@ -40,7 +40,7 @@ test("Privacy opens with the approved overview and one closed keyboard disclosur
 test("Privacy scopes encrypted storage to a confirmed built-in desktop server", () => {
   const document = render(true);
   const where = document.querySelector("#where")?.textContent ?? "";
-  assert.ok(where.includes("The built-in desktop server stores your records in an encrypted database"));
+  assert.ok(where.includes("DataConnect stores your records in an encrypted database on the computer it runs on."));
   for (const words of ["If you use", "If your server"]) {
     assert.equal(where.includes(words), false);
   }

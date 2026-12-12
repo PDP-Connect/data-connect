@@ -12,13 +12,14 @@ import { OwnerPasswordSetting } from "../owner-password-setting.tsx"
 import { ProviderLinkSetting } from "../provider-link-setting.tsx"
 import { ProviderPasswordSetting } from "../provider-password-setting.tsx"
 import { loadOwnerSessionInventory } from "../owner-sessions-data.ts"
-import { settingsPracticeFor } from "../settings-host.ts"
+import { isManagedDesktopHost, settingsPracticeFor } from "../settings-host.ts"
+import { technicalPasswordNote } from "../technical/technical-words.ts"
 import { SignedInSessions } from "../signed-in-sessions.tsx"
 import { loadSignInHelp } from "../sign-in-help/sign-in-help-data.ts"
 import { SignInHelpSetting } from "../sign-in-help/sign-in-help-setting.tsx"
 import { settingsTrail } from "../settings-trail.ts"
 import { TurnOnServerSignIn } from "../turn-on-server-sign-in.tsx"
-import { saveYourName } from "../your-name-actions.ts"
+import { saveYourName, restoreServiceName } from "../your-name-actions.ts"
 import { loadYourName } from "../your-name-data.ts"
 import { YourNameSetting } from "../your-name-setting.tsx"
 
@@ -49,10 +50,18 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
   return (
     <RecordroomShellWithPalette gateOwnerAccount={ownerSessions.enabled || ownerSessions.isAdmin}>
       <ThingPage title="My sign-in" trail={settingsTrail("My sign-in")}>
+        <p>{technicalPasswordNote(isManagedDesktopHost(practice))}</p>
         {yourName !== undefined ? (
           // The textbox's own label says "Your name"; a heading over it would print it twice.
           <RowGroup id="your-name">
-            <YourNameSetting name={yourName} save={saveYourName} />
+            <YourNameSetting
+              name={yourName.name}
+              nameSource={yourName.nameSource}
+              save={saveYourName}
+              serviceLabel={yourName.serviceLabel}
+              serviceName={yourName.serviceName}
+              restoreServiceName={restoreServiceName}
+            />
           </RowGroup>
         ) : null}
         {ownerPasswordState?.source ? (
@@ -85,7 +94,7 @@ export default async function SignInPage({ searchParams }: { searchParams?: Prom
           </RowGroup>
         ) : null}
         {ownerSessions.enabled ? (
-          <RowGroup label="Signed-in devices">
+          <RowGroup id="signed-in-devices" label="Signed-in devices">
             <SignedInSessions practice={!!practice} sessions={ownerSessions.sessions} />
           </RowGroup>
         ) : ownerSessions.isAdmin ? (

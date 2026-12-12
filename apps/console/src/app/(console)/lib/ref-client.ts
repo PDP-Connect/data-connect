@@ -20,6 +20,7 @@ import { redirectToOwnerLogin } from "./login-redirect.ts";
 import { getAsInternalUrl, referenceFetch, ReferenceServerUnreachableError, withOwnerSessionCookie } from "./owner-token.ts";
 import { isCredentialRefusal, refErrorCode } from "./static-secret-refusal.ts";
 import { verifyDashboardSession } from "./verify-session.ts";
+export { readEarlyFeatures, saveEarlyFeature } from "./app-config-client.ts";
 import { viewerOwnsRun } from "./viewer-owns-run.ts";
 import type { SameWifiPauseReason } from "./same-wifi-paused.ts";
 import type { AppAccess, RemoveAppAccessInput, RemoveAppAccessResult } from "pdpp-reference-implementation/app-access";
@@ -1853,6 +1854,12 @@ export async function listRuns(opts: ListQuery = {}): Promise<ListResponse<RunSu
     "/_ref/runs",
     opts as Record<string, string | number | undefined>
   )) as ListResponse<RunSummary>;
+}
+
+export async function scheduledOwnerWaitConnections(connectionIds: readonly string[]): Promise<readonly string[]> {
+  if (!connectionIds.length) return [];
+  const result = await refFetch("/_ref/sync-history/scheduled-waits", { connections: connectionIds.join(",") }) as { connection_ids?: unknown };
+  return Array.isArray(result.connection_ids) ? result.connection_ids.filter((value): value is string => typeof value === "string") : [];
 }
 
 export async function getWebPushConfig(): Promise<WebPushConfig> {

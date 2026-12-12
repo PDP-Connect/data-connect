@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * When the viewer tells the server its size. The remote browser is resized by every post, so a phone must post
- * once at start and again only on a real orientation change: the address bar sliding away or the keyboard opening
- * changes the height, not the shape of the phone, and must not move the remote screen. The size sent when the
- * session was opened is only an estimate (the whole window, before the page's own bar takes its share), so the
- * first measured size of the picture may correct it.
+ * Post on real stage width or orientation changes. A phone address-bar collapse that only changes its height
+ * in the same orientation must not move the remote screen. The size sent when the session opened
+ * is only an estimate (the whole window, before the viewer lays out its bar).
+ * The first picture measurement may correct this estimate.
+ * Keyboard suppression remains separate.
  */
 import type { StreamViewerCommand } from "@opendatalabs/remote-surface/client";
 
@@ -45,7 +45,7 @@ export function decideViewportPost({
   if (!force && keyboardResizeSuppress) {
     return { action: "suppress", reason: "keyboard-resize" };
   }
-  if (!force && mobile && previous && !previousIsEstimate && isLandscape(previous) === isLandscape(next)) {
+  if (!force && mobile && previous && !previousIsEstimate && previous.width === next.width && isLandscape(previous) === isLandscape(next)) {
     return { action: "suppress", reason: "same-orientation" };
   }
   if (!force && controlCommand?.type === "viewport.hold") {

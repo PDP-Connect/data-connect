@@ -70,6 +70,26 @@ interface FunctionInfo {
 	sessionCapable: boolean;
 }
 
+/**
+ * Local and imported names when a dynamic import is destructured on the spot,
+ * `const { a, b: c } = await import("x")`; null for any other shape (a rest
+ * element, a nested pattern, a kept namespace), which the caller treats as the whole module.
+ */
+function destructuredImportNames(call: ts.CallExpression): [string, string][] | null {
+	const awaited = call.parent;
+	if (!(awaited && ts.isAwaitExpression(awaited))) return null;
+	const declaration = awaited.parent;
+	if (!(declaration && ts.isVariableDeclaration(declaration) && ts.isObjectBindingPattern(declaration.name))) return null;
+	const names: [string, string][] = [];
+	for (const element of declaration.name.elements) {
+		if (element.dotDotDotToken || !ts.isIdentifier(element.name)) return null;
+		const imported = element.propertyName ?? element.name;
+		if (!ts.isIdentifier(imported)) return null;
+		names.push([element.name.text, imported.text]);
+	}
+	return names.length > 0 ? names : null;
+}
+
 /** One argument of a call: its path text when it is a string, template or module constant; or the parameter it passes on. */
 interface CallArg {
 	readonly text: string | null;
@@ -431,8 +451,12 @@ export class ForwardAnalyzer {
 				if (callee.kind === ts.SyntaxKind.ImportKeyword) {
 					const spec = node.arguments[0];
 					const target = spec && ts.isStringLiteralLike(spec) ? this.resolveImport(file, spec.text) : null;
-					if (target) {
-						// A literal dynamic import is followed like a namespace import: every function in the file is reachable.
+					const named = target ? destructuredImportNames(node) : null;
+					if (target && named) {
+						// `const { a, b: c } = await import("x")` takes only the named functions, like a static named import.
+						for (const [local, imported] of named) info.imports.set(local, { from: target, name: imported });
+					} else if (target) {
+						// Any other literal dynamic import is followed like a namespace import: every function in the file is reachable.
 						info.namespaces.set(`import:${target}`, target);
 						into.refs.add(`import:${target}`);
 					} else into.holes.push("a dynamic import() the walk does not follow");

@@ -320,8 +320,8 @@ test("the run’s typed reason wins over a stale status reason and over text tha
   assert.notEqual(typed.note, staleOnly.note);
   // Free text from the connector that names a typed-only code cannot stand in for it.
   const spoof = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: "authentication_error", message: "authentication_error" } });
-  // The connector did give a reason, and the table has no words for it: the page says that, not that nothing is known.
-  assert.equal(spoof.note, "The last sync stopped. DataConnect doesn’t recognise the reason this data source gave.");
+  // The connector gave a code the table has no words for: the page says what the source status says.
+  assert.equal(spoof.note, "The last sync stopped. DataConnect couldn’t tell why.");
   // A connector failure with a message and no code gets the same answer the source status gives it.
   const messageOnly = firstSyncOutcome(failed, "Amazon", { ...noCounts, failureReason: "connector_reported_failed", connectorError: "The export page did not load" });
   assert.equal(messageOnly.note, spoof.note);
@@ -348,6 +348,23 @@ test("a rejected saved key says key and what to check; a rejected password says 
     // The heading names the cause, not the stage ("Nothing was copied"); the note is what to check, said once.
     assert.equal(outcome.title, title);
     assert.equal(outcome.note, note);
+  }
+});
+
+test("a wrong password on the very first add reads as wrong details, not a new sign-in", () => {
+  const jellyfin = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "username_password" } };
+  // Both shapes the failed first sign-in arrives in. Only the connector's own
+  // refusal says "didn't accept"; a needs-reauth stop claims no cause.
+  for (const [facts, title] of [
+    [{ ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message: "jellyfin_auth_failed", retryable: false } }, "Jellyfin didn’t accept the sign-in."],
+    [{ ...noCounts, failureReason: "session_expired" }, "Jellyfin couldn’t sign in with the username and password."],
+  ] as const) {
+    const outcome = firstSyncOutcome(jellyfin, "Jellyfin", facts);
+    assert.equal(outcome.title, title);
+    assert.equal(outcome.note, "Check the username and password.");
+    // Back to the filled form for this connection, not a fresh sign-in.
+    assert.deepEqual(outcome.primary, { href: "/connect/static-secret/amazon?connection_id=conn_1", label: "Check and try again" });
+    assert.doesNotMatch(`${outcome.title} ${outcome.note}`, /asked for a new sign-in|Sign in again/);
   }
 });
 
@@ -737,7 +754,7 @@ test("a draft that has its credential asks the server before it offers Try again
   assert.equal(mayOfferRetry({ ...draft, status: "active" }), true);
   const refused = firstSyncOutcome(draft, "Amazon", { ...noCounts, manualStart: { admitted: false, reason: "connector_install_invalid", until: null } });
   assert.equal("action" in (refused.primary ?? {}) && (refused.primary as { action?: string }).action === "retry", false, "no Try again");
-  assert.match(refused.note ?? "", /DataConnect couldn’t verify the installed files for Amazon\. Amazon needs to be installed again before it can sync\./);
+  assert.match(refused.note ?? "", /DataConnect couldn’t check Amazon’s files, so it can’t sync\. Install it again\./);
   const asked = firstSyncOutcome(draft, "Amazon", { ...noCounts, manualStart: { admitted: true } });
   assert.deepEqual(asked.primary, { action: "retry", label: "Try again" });
 });
@@ -746,9 +763,10 @@ test("a repair the stop needs stays the one button, and an install that must be 
   const rejected = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
   const withRefusal = (reason: string) => firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: false, reason, until: null } });
   const invalid = withRefusal("connector_install_invalid");
-  assert.match(String((invalid.primary as { label?: string }).label), /key/i, "the key repair stays");
+  assert.equal((invalid.primary as { label?: string }).label, "Check and try again", "the key repair stays the one button");
+  assert.match(String((invalid.primary as { href?: string }).href), /static-secret/, "the repair opens the key form");
   assert.match(`${invalid.title} ${invalid.note}`, /didn’t accept (that|the) key/, "the cause stays on the page");
-  assert.match(invalid.note ?? "", /DataConnect couldn’t verify the installed files for Amazon\. Amazon needs to be installed again before it can sync\./);
+  assert.match(invalid.note ?? "", /DataConnect couldn’t check Amazon’s files, so it can’t sync\. Install it again\./);
   assert.equal("action" in (invalid.primary ?? {}), false, "no sync is offered");
   // A cooldown is not an install problem: the repair does not start a sync, and its note stays as it was.
   const cooling = withRefusal("provider_pressure_cooldown");
@@ -759,7 +777,7 @@ test("a repair the stop needs stays the one button, and an install that must be 
 test("an install the server will not run says so on a failed first sync, in the current words, with no retry", () => {
   const facts = (reason: string): FirstSyncFacts => ({ ...noCounts, manualStart: { admitted: false, reason, until: null } });
   const invalid = firstSyncOutcome(failed, "Amazon", facts("connector_install_invalid"));
-  assert.match(invalid.note ?? "", /DataConnect couldn’t verify the installed files for Amazon\. Amazon needs to be installed again before it can sync\./);
+  assert.match(invalid.note ?? "", /DataConnect couldn’t check Amazon’s files, so it can’t sync\. Install it again\./);
   assert.equal("action" in (invalid.primary ?? {}) && (invalid.primary as { action?: string }).action === "retry", false, "no retry");
   const missing = firstSyncOutcome(failed, "Amazon", facts("connector_not_installed"));
   assert.match(missing.note ?? "", /Amazon needs to be installed again before it can sync\./);

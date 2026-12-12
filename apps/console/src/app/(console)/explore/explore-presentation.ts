@@ -9,7 +9,7 @@ import type { ExplorerFeedEntry } from "@pdpp/operator-ui/components/views/explo
 import type { ExplorerConnectionFacet } from "@pdpp/operator-ui/components/views/records-explorer-view";
 import { descriptorHasMore, type SetDescriptor } from "@pdpp/operator-ui/explore/set-descriptor";
 import { DEFAULT_LANGUAGE, personDate } from "../history/day-cut.ts";
-import { NO_NAME_FALLBACK } from "../lib/connection-display-name.ts";
+import { connectionDisplayName, NO_NAME_FALLBACK } from "../lib/connection-display-name.ts";
 import { midSentenceKind } from "../lib/source-record-label.ts";
 import { declaredRecordDateTime, recordCalendarDay, writtenRecordDay, type ViewerTimeZone } from "./record-calendar-day.ts";
 import type { SourceStreamGroup } from "./explore-facet-groups.ts";
@@ -426,11 +426,13 @@ export function exploreSourceName(entry: Partial<Pick<ExplorerFeedEntry, "connec
   return connection && connection !== NO_NAME_FALLBACK ? connection : entry.sourceName?.trim() || "Data source";
 }
 
-export function exploreAccountLabel(connectionDisplayName: string | null | undefined, connectorId: string): string | undefined {
-  const name = connectionDisplayName?.replace(/\s+/g, " ").trim();
+export function exploreAccountLabel(savedName: string | null | undefined, connectorId: string): string | undefined {
+  const name = savedName?.replace(/\s+/g, " ").trim();
   if (!name) return undefined;
   const connector = exploreKindLabel(connectorId).toLowerCase();
-  return name.toLowerCase() === connector ? undefined : name;
+  // The shared joined-label helper decides the form: a saved hyphen join reads
+  // with a middle dot here as on every other page.
+  return name.toLowerCase() === connector ? undefined : connectionDisplayName(name, exploreKindLabel(connectorId), connectorId);
 }
 
 /**

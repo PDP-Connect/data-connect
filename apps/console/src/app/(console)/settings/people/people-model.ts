@@ -24,10 +24,13 @@ const person = z.object({
   name: z.string(),
   signInName: z.string().nullable(),
   signInContact: z.string().nullable(),
+  /** A picture from their sign-in service is stored; the roster shows it instead of initials. */
+  hasPicture: z.boolean().optional(),
   signInMethod: z.string(),
   role: z.enum(["admin", "person"]),
   state: z.enum(["active", "paused", "being removed"]),
   storageBytes: z.number().nonnegative().nullable(),
+  storageMeasuredAt: z.string().optional(),
   /** R26: the service this person signs in through now; the service they joined through by the rule, by the name it had then, and when; whether they have left its groups. */
   signInService: z.string().nullable().optional(),
   joinedThroughService: z.object({ service: z.string(), at: z.string() }).nullable().optional(),
@@ -85,9 +88,10 @@ export { signInWay } from "pdpp-reference-implementation/sign-in-service-words";
  */
 export const peopleStorage = z.object({
   serverStorageBytes: z.number().nonnegative().nullable().optional(),
+  serverMeasuredAt: z.string().optional(),
   countedWithoutPerson: z.boolean().optional(),
   uncountedWithoutSource: z.boolean().optional(),
-  people: z.array(person.pick({ id: true, name: true, storageBytes: true })),
+  people: z.array(person.pick({ id: true, name: true, storageBytes: true, storageMeasuredAt: true })),
 });
 
 export type PeopleStorageModel = z.infer<typeof peopleStorage>;
@@ -98,6 +102,8 @@ export type PeopleActionResult = { ok: true } | { ok: false; message: string };
 export const firstInviteState = z.object({
   /** The admin's name as people see it; null until they choose one. */
   displayName: z.string().nullable().default(null),
+  /** The sign-in service's name for the admin, to prefill while they have no name of their own. */
+  serviceName: z.string().nullable().default(null),
   invitingAllowed: z.boolean(),
   hasOutsideAddress: z.boolean(),
   signInName: z.string().nullable(),

@@ -33,3 +33,24 @@ test("source: needs-you permits delegates, unrelated expressions, and comments",
     assert.deepEqual(rule.violations(snippet, file), [], snippet);
   }
 });
+
+test("source: British spelling in person-facing text fails, American spelling passes", () => {
+  for (const snippet of [
+    "const text = 'We do not recognise this colour.';",
+    "const text = 'Organise your behaviour.';",
+    "const text = 'Ask them to authorise it.';",
+    "const text = 'That source is unrecognised.';",
+  ]) {
+    assert.notEqual(rule.violations(snippet, file).length, 0, snippet);
+  }
+  const jsx = rule.violations("const view = <p>We do not recognise this.</p>;", `${file}x`);
+  assert.notEqual(jsx.length, 0, "JSX text");
+  for (const snippet of [
+    "const text = 'We do not recognize this color.';",
+    "const text = 'Organize your behavior.';",
+    "const label = unrecognisedStopReason;",
+    "// recognise colour behaviour",
+  ]) {
+    assert.deepEqual(rule.violations(snippet, file), [], snippet);
+  }
+});

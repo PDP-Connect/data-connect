@@ -4,8 +4,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { revalidatePath } from "next/cache";
-import { updateConnector } from "../../lib/connector-install-client.ts";
-import { requireDashboardAccess } from "../../lib/dashboard-access.ts";
 
 export type InstallConnectorForSourceResult = { ok: true } | { ok: false; message: string };
 
@@ -22,6 +20,10 @@ export async function installConnectorForSourceAction(
   connectorKey: string,
   routeId: string
 ): Promise<InstallConnectorForSourceResult> {
+  // Loaded here, not at the top: the install prompt imports this file, and Home renders that prompt
+  // through Sync now; the server modules below must not load where Home renders outside Next (tests).
+  const { updateConnector } = await import("../../lib/connector-install-client.ts");
+  const { requireDashboardAccess } = await import("../../lib/dashboard-access.ts");
   await requireDashboardAccess(`/data-sources/${encodeURIComponent(routeId)}`);
   const key = connectorKey.trim();
   if (!key) {

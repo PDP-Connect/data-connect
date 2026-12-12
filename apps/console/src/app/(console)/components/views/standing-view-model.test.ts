@@ -5,6 +5,8 @@ import { setupAttemptVisibility } from "../../lib/setup-attempt-visibility.ts";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime.js";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
@@ -25,7 +27,7 @@ import { joinHuman } from "../../lib/join-human.ts";
 import { buildDemoInputs, type DemoScenario } from "./standing-demo-data.ts";
 import { homeActivityLine } from "./home-activity.ts";
 import { newRecordsBadge } from "./home-copy.ts";
-import { StandingOverview } from "./standing-overview.tsx";
+import { NeedsBlock, StandingOverview } from "./standing-overview.tsx";
 import {
   APPS_NOT_READ,
   buildHomeViewModel,
@@ -1193,6 +1195,13 @@ test("a failed source in Needs you says what happens next, with the same cause s
   assert.equal(need.status?.words, "Steam was not available.");
   assert.equal(need.actionLabel, "Try again");
   assert.equal(data.needs.length, 1);
+  const noop = () => undefined;
+  const router = { refresh: noop } as NonNullable<React.ContextType<typeof AppRouterContext>>;
+  const html = renderToStaticMarkup(React.createElement(AppRouterContext.Provider, { value: router },
+    React.createElement(NeedsBlock, { data })));
+  const { document } = new JSDOM(html).window;
+  assert.equal(document.querySelector('button[aria-label="Try again for Steam"]')?.textContent, "Try again");
+  assert.ok(![...document.querySelectorAll("a")].some((link) => link.textContent?.trim() === "Try again"));
 });
 
 // Risk: Home offered Update to an invited member, whose press the server refuses (Dot, #1479; the design lead's ruling 13).
@@ -1507,9 +1516,9 @@ test("Home omits a saved caption only when its inventory proves a single live ac
     { ...base({ sourcePage: { hasMore, kind: "ok", sources } }), language: "en-US" },
   );
   assert.equal(model([office], false).dataSources[0]?.name, "Parcel service");
-  assert.equal(model([office], true).dataSources[0]?.name, "Parcel service - Office");
+  assert.equal(model([office], true).dataSources[0]?.name, "Parcel service · Office");
   assert.deepEqual(new Set(model([office, other], false).dataSources.map(row => row.name)),
-    new Set(["Parcel service - Home", "Parcel service - Office"]));
+    new Set(["Parcel service · Home", "Parcel service · Office"]));
 });
 
 test("Home distinguishes collector accounts in the same Needs you group", () => {
@@ -1521,7 +1530,7 @@ test("Home distinguishes collector accounts in the same Needs you group", () => 
       source_kind: "local_device",
     }));
   const data = buildHomeViewModel({ ...(base({ sourcePage: { hasMore: false, kind: "ok", sources } })), language: "en-US" });
-  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service - Laptop and Parcel service - Office|Parcel service - Office and Parcel service - Laptop/);
+  assert.match(data.needs.find((need) => need.kind === "group")?.detail ?? "", /Parcel service · Laptop and Parcel service · Office|Parcel service · Office and Parcel service · Laptop/);
 });
 
 test("the sources summary counts only what was read, and drops what it cannot back", () => {
@@ -1659,7 +1668,7 @@ test("a need from 3 days ago leads Home as a row, and the quiet line stays away"
 test("needs from 20 and 95 days ago fold into one quiet line with the right count, linking to the Data sources list", () => {
   const home = homeOf([needSince(ago(3), "Library"), needSince(ago(20), "Orders"), needSince(ago(95), "Photos")]);
   assert.deepEqual(home.needs.map((need) => need.name), ["Library"], "only this week’s need is a row");
-  assert.deepEqual(home.olderNeeds, [{ href: "/sources", line: "2 data sources have been waiting more than a week" }]);
+  assert.deepEqual(home.olderNeeds, [{ href: "/sources#older-source-needs", line: "2 data sources have been waiting more than a week" }]);
 
   const onlyOld = homeOf([needSince(ago(95), "Photos")]);
   assert.equal(onlyOld.needsVisible, false, "no recent need: Needs you is not shown");
@@ -1673,7 +1682,7 @@ test("a need is recent for exactly seven days, and a request is dated by when it
   const home = homeOf([needSince(ago(20), "Orders")], { approvals: [approval("a-new", "Atlas", ago(1)), approval("a-old", "Northstar", ago(10))] });
   assert.deepEqual(home.needs.map((need) => need.kind), ["approval"]);
   assert.deepEqual(home.olderNeeds, [
-    { href: "/sources", line: "1 data source has been waiting more than a week" },
+    { href: "/sources#older-source-needs", line: "1 data source has been waiting more than a week" },
     { href: "/apps", line: "1 request has been waiting more than a week" },
   ], "one line per kind, each linking to the page that lists that kind, so the request can be reached");
   const requestOnly = homeOf([], { approvals: [approval("a-old", "Northstar", ago(10))] });
@@ -1875,5 +1884,24 @@ test("Home offers Update for a stop only an update fixes to an admin, and to nob
     const model = home(permission);
     assert.equal(model.needs.find((need) => need.name === "Steam"), undefined, `not under Needs you: ${JSON.stringify(permission)}`);
     assert.doesNotMatch(JSON.stringify(model), /"actionLabel":"Update"/);
+  }
+});
+
+// Risk: Home's empty state showed the server-checks headline and its link to a
+// member, who cannot act on either; an omitted permission must mean no.
+test("Home's empty state shows the server-checks headline only to an admin", () => {
+  const headline = "A server check needs attention";
+  const render = (permission: { viewerCanSeeServerChecks?: boolean }) => renderToStaticMarkup(React.createElement(StandingOverview, {
+    language: "en-US",
+    data: buildHomeViewModel({ ...(base({ serverChecksHeadline: headline })), language: "en-US", ...permission }),
+  }));
+  const admin = render({ viewerCanSeeServerChecks: true });
+  assert.match(admin, /A server check needs attention/);
+  assert.match(admin, /Check server status/);
+  for (const permission of [{ viewerCanSeeServerChecks: false }, {}]) {
+    const member = render(permission);
+    assert.doesNotMatch(member, /A server check needs attention/, JSON.stringify(permission));
+    assert.doesNotMatch(member, /Check server status/, JSON.stringify(permission));
+    assert.match(member, /No data sources yet/, JSON.stringify(permission));
   }
 });

@@ -40,6 +40,8 @@ import {
 import { archivedSourceName, dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { StopCopying } from "../../connect/status/[connectionId]/stop-copying.tsx";
 import { lastSuccessfulSync, overdueScheduleSentence } from "../../lib/schedule-words.ts";
+import { connectionsThatAlwaysWait } from "../../schedules/owner-waits.ts";
+import { WaitRecommendation } from "../../schedules/wait-recommendation.tsx";
 import { scheduleSentence } from "../../connect/status/[connectionId]/first-sync-outcome.ts";
 import { listConnectionsByConnector } from "../../lib/ref-client.ts";
 import { CopyButton } from "@pdpp/operator-ui/components/copy-button";
@@ -76,7 +78,7 @@ import {
   syncActionIdleLabel,
 } from "../../lib/connection-evidence.ts";
 import { isBrowserSessionBoundConnection } from "../../lib/connection-modality.ts";
-import { connectorInstallKey, isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
+import { CONNECTOR_INSTALL_INVALID_CODE, connectorInstallKey, isConnectorNotInstalled } from "../../lib/connector-implementation.ts";
 import { connectorRunSummaryId, isActiveConnectorRunSummaryStatus } from "../../lib/connector-run-summary-status.ts";
 import { getReferencePublicOrigin, ReferenceServerUnreachableError } from "../../lib/owner-token.ts";
 import { isRevokedConnection } from "../../lib/records-list-classification.ts";
@@ -112,12 +114,15 @@ import {
 import { gapReasonSentence, gapSentence } from "../../lib/gap-reason-sentence.ts";
 import { gapDetailSentences, shareKindsSaid } from "../../lib/not-copied-words.ts";
 import { setAsideGaps } from "../../lib/run-gaps.ts";
-import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { DEVICE_STEPS_LABEL, UNMEASURED_CAVEAT, type SourceStatusAction, activePendingCodeRunId, canStartSync as sourceCanStartSync, manifestCredentialKind, manualStartWithheld, sourceStateSentence, sourceStatusWords, sourceNeverConnected, stopNeedsUpdate, unrecognisedStopReason } from "../../lib/source-status-words.ts";
+import { PendingRunCode } from "../../syncs/[runId]/pending-run-code.tsx";
 import { resolveSyncCause } from "../../lib/sync-cause.ts";
-import { connectorInstanceIdForConnection, resolveConnectionForRecordsRoute } from "../connection-route.ts";
+import { connectorInstanceIdForConnection } from "../connection-id.ts";
+import { resolveConnectionForRecordsRoute } from "../connection-route.ts";
 import { findManifestForConnectorId } from "../lib/relationships.ts";
 import { readConnectorUpdates } from "../connector-updates-read.ts";
 import { readAddSourceCatalog } from "../add/add-source-catalog-read.ts";
+import { earlyConnectorNotice } from "../../lib/source-setup-development.ts";
 import { readUpdateReadyFor } from "../update-ready-for.ts";
 import { readSourceDefinition } from "./source-definition.ts";
 import { definitionOriginNote } from "../../lib/connector-definition.ts";
@@ -882,6 +887,9 @@ export function ConnectorPageView({
   // A revoked or never-set-up source has no sync to unblock, so the install
   // prompt only shows where installing lets the next run start.
   const installPromptShown = connectorNotInstalled && !revoked && !setupFailed;
+  // Installed files DataConnect could not check: the source's own page says so in its main body and offers the
+  // same reinstall action the Data sources list offers, not only a line under Technical details.
+  const installedFilesInvalid = source.manual_start?.admitted === false && source.manual_start.reason === CONNECTOR_INSTALL_INVALID_CODE && !revoked && !setupFailed;
   // Pause is offered only on a connection that is actually collecting. A
   // draft/revoked/already-paused row has nothing to pause, and the route would
   // answer `connector_instance_not_active` anyway.
@@ -976,7 +984,8 @@ export function ConnectorPageView({
   const runningRunId = running ? overview.lastRun?.run_id ?? null : null;
   // The header draws the button only when nothing above it takes the place: a run going hides it, so the Manage list keeps its own.
   const headerDrawsSetUpAgain = pageStatusAction?.kind === "set_up_again" && interruptedExportHref === null && !hasDeviceLocalRemediation && !running;
-  const headerAction = interruptedExportHref ? (
+  const codeRunId = activePendingCodeRunId(answerSource);
+  const ordinaryHeaderAction = interruptedExportHref ? (
     <Link className={buttonClass({ tone: "outlined" })} href={interruptedExportHref}>Add the export again to finish</Link>
   ) : (
           hasDeviceLocalRemediation ? deviceStepsAvailable ? <DeviceSteps panelTargetId="source-device-steps">
@@ -999,6 +1008,9 @@ export function ConnectorPageView({
             statusAction: pageStatusAction,
           })
   );
+  const headerAction = codeRunId ? <Suspense fallback={ordinaryHeaderAction}>
+    <PendingRunCode connectionId={connectorInstanceId ?? connectionId} fallback={ordinaryHeaderAction} runId={codeRunId} />
+  </Suspense> : ordinaryHeaderAction;
 
   // A device membership list does not prove how many accounts exist. Keep the saved account under the service title.
   const header = archived
@@ -1008,7 +1020,8 @@ export function ConnectorPageView({
       <ThingPage
         count={neverConnected ? undefined : visibleTotal}
         sourceHeading={{ under: header.account }}
-        mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} />}
+        intro={earlyConnectorNotice(serviceName, manifest.capabilities?.public_listing?.tier)}
+        mark={<ConnectorMark connectorId={connectorId} icon={manifest.icon} name={displayName} tileSize="subject" />}
         state={
           <>
             <SourceStateSentenceText connectionId={connectionId} sentence={stateSentence} status={sourceStatus} />
@@ -1016,10 +1029,12 @@ export function ConnectorPageView({
           </>
         }
         technicalFold={gapDetails.length > 0 ? <ul data-testid="gap-details">{gapDetails.map((sentence) => <li key={sentence}>{sentence}</li>)}</ul> : undefined}
+        technicalFoldLabel="What went wrong"
         technical={`/data-sources/${encodeURIComponent(connectionId)}/technical${practiceState ? `?demo=${encodeURIComponent(practiceState)}` : ""}`}
         title={header.title}
         trail={navTrail("/data-sources", { label: header.title })}
       >
+      {installedFilesInvalid ? <ConnectorInstallPrompt connectorKey={installKey} displayName={serviceName} installedFilesInvalid routeId={connectionId} variant="notice" /> : null}
       {originNote ? <p className="rr-g-second" data-testid="definition-origin" role="note">{originNote}</p> : null}
       {!neverConnected ? otherAccounts : null}
 
@@ -1049,6 +1064,9 @@ export function ConnectorPageView({
           ) : null}
           <SourceManage neverConnected={neverConnected}>
       {!neverConnected && !archived && !oneTime ? <ScheduleSummary asLink displayName={serviceName} lastSuccessfulAt={lastSuccessfulSync(source)} overdueStatedAbove={stateSentence.overdueScheduleStated === true} connectorImplementation={source.connector_implementation} schedule={schedule} scheduleError={model.scheduleError} sourceInstances={sourceInstances} now={renderedAt} disconnected={revoked} paused={paused} showDeviceLink={sourceStatus.action?.kind !== "view_device"} person={{ language, zone }} /> : null}
+      {!practiceState && !neverConnected && !archived && !oneTime && schedule?.enabled && connectorInstanceId ? <Suspense fallback={null}>
+        <SourceWaitRecommendation connectorId={connectorId} connectionId={connectorInstanceId} displayName={displayName} />
+      </Suspense> : null}
             {!archived && !neverConnected && recentRuns.length > 0 && runningSyncs.length === 0 ? <Row name="Recent syncs" href="/sync-history" /> : null}
             {!neverConnected ? <RenameConnection
               connectionId={renameSelector}
@@ -1142,6 +1160,11 @@ function SourceRecords({ action, children, language, model, now, zone }: { actio
     {emptyLine ? <p className="rr-g-second" data-testid="empty-kinds">{emptyLine}</p> : null}
     {children}
   </RowGroup>;
+}
+
+async function SourceWaitRecommendation(props: { connectorId: string; connectionId: string; displayName: string }) {
+  const waits = await connectionsThatAlwaysWait([props.connectionId]);
+  return waits.has(props.connectionId) ? <WaitRecommendation {...props} /> : null;
 }
 
 async function OtherAccounts({ connectionId, connectorInstanceId, connectorId }: { connectionId: string; connectorInstanceId: string | null; connectorId: string }) {
@@ -1242,7 +1265,7 @@ export function SourceTechnicalDetails({ model, now, dangerError, dangerMessage,
               {unrecognisedReason || recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? (
                 <details className="mt-4 border-t border-border pt-3" data-testid="sync-details">
                   <summary className="cursor-pointer text-sm text-muted-foreground">Sync details</summary>
-                  {unrecognisedReason ? <p className="rr-g-second" data-testid="unrecognised-reason">Reason this data source gave: <code className="break-words font-mono">{unrecognisedReason}</code></p> : null}
+                  {unrecognisedReason ? <p className="rr-g-second" data-testid="unrecognized-reason">Reason this data source gave: <code className="break-words font-mono">{unrecognisedReason}</code></p> : null}
                   {recentRuns.some((sync) => sync.failure_reason || typeof sync.event_count === "number") ? <ul className="mt-2 flex flex-col gap-2">
                     {recentRuns.filter((sync) => sync.failure_reason || typeof sync.event_count === "number").map((sync) => (
                       <li className="text-sm" key={sync.run_id}>
@@ -1428,7 +1451,7 @@ function renderConnectorHeaderAction({
     return <form action={resumeSetupConnectionAction}><input name="connection_id" type="hidden" value={routeConnectionId} /><PendingButton type="submit" tone={statusAction.filled ? "filled" : "outlined"} pendingLabel="Working…">{statusAction.label}</PendingButton></form>;
   }
   if (statusAction?.kind === "install") {
-    return <ConnectorInstallPrompt actionLabel={statusAction.label} connectorKey={installKey} displayName={displayName} routeId={connectionId ?? connectorId} variant="inline" />;
+    return <ConnectorInstallPrompt actionLabel={statusAction.label} actionTone={statusAction.filled ? "filled" : "outlined"} connectorKey={installKey} displayName={displayName} routeId={connectionId ?? connectorId} variant="inline" />;
   }
   if (statusAction?.kind === "view_device") {
     const device = sourceInstances[0];

@@ -557,9 +557,11 @@ export function RemoteAccessSetting({
               )
             ) : view.passwordMissing || !platformConfirmed ? null : (
               <div className="grid gap-4">
-                <p className="rr-g-text-body text-muted-foreground">
-                  Choose whether to use DataConnect from your phone or with {assistantName ?? "an app"}.
-                </p>
+                {assistantName ? null : (
+                  <p className="rr-g-text-body text-muted-foreground">
+                    Choose whether to use DataConnect from your phone or with an app.
+                  </p>
+                )}
                 {view.guidance ? (
                   <p className="rr-g-text-body" role="status">
                     {view.guidance}

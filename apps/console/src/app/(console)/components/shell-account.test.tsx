@@ -125,14 +125,26 @@ test("a page the server drew from its own read of the session stays drawn while 
 test("the account menu shows the signed-in person's name", async () => {
   mount(async () => Response.json(mayaAnswer));
   await flush();
-  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Maya", "Maya"]);
+  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.querySelector("[data-account-name]")?.textContent), ["Maya", "Maya"]);
+  assert.deepEqual([...(host?.querySelectorAll("summary [data-person-initials]") ?? [])].map(mark => mark.textContent), ["M", "M"]);
+});
+
+test("the account menu shows the signed-in person's picture when one is stored", async () => {
+  mount(async () => Response.json({ ...mayaAnswer, personId: "maya", hasPicture: true }));
+  await flush();
+  const imgs = [...(host?.querySelectorAll("summary img") ?? [])];
+  assert.equal(imgs.length, 2);
+  assert.ok(imgs.every((img) => img.getAttribute("alt") === "Maya" && img.getAttribute("src") === "/owner/people/maya/picture"));
+  await act(async () => imgs.forEach(img => img.dispatchEvent(new window.Event("error"))));
+  assert.equal(host?.querySelectorAll("summary img").length, 0);
+  assert.deepEqual([...(host?.querySelectorAll("summary [data-person-initials]") ?? [])].map(mark => mark.textContent), ["M", "M"]);
 });
 
 test("the account menu reads Account for a signed-in person who has not chosen a name", async () => {
   mount(async () => Response.json({ ...mayaAnswer, name: null }));
   await flush();
   assert.match(host?.textContent ?? "", /Home content/);
-  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Account", "Account"]);
+  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.querySelector("[data-account-name]")?.textContent), ["Account", "Account"]);
 });
 
 test("a signed-in browser with no CSRF cookie starts from no answer and reaches its account without reloading", async () => {
@@ -530,7 +542,7 @@ test("a new name asked for while a read is on its way is read again after that r
   await act(async () => replies.shift()?.(Response.json(mayaAnswer)));
   assert.equal(replies.length, 1, "the asked-for read starts once the earlier one ends");
   await act(async () => replies.shift()?.(Response.json({ ...mayaAnswer, name: "Maya Lopez" })));
-  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.textContent), ["Maya Lopez", "Maya Lopez"]);
+  assert.deepEqual([...(host?.querySelectorAll("summary") ?? [])].map(summary => summary.querySelector("[data-account-name]")?.textContent), ["Maya Lopez", "Maya Lopez"]);
   assert.equal(replies.length, 0);
 });
 
@@ -566,11 +578,12 @@ for (const [name, shown] of [
     await flush();
     const summary = host?.querySelector('aside[aria-label="Mobile account"] summary');
     assert.ok(summary, "the account control is drawn");
-    assert.equal(summary.textContent, shown);
+    const text = summary.querySelector("[data-account-name]")?.textContent;
+    assert.equal(text, shown);
     // Cut or not, the control is still named by the whole name.
     const label = summary.querySelector("[aria-label]")?.getAttribute("aria-label");
-    assert.equal(label ?? summary.textContent, name);
-    assert.doesNotMatch(summary.textContent ?? "", /[….]/u);
+    assert.equal(label ?? text, name);
+    assert.doesNotMatch(text ?? "", /[….]/u);
   });
 }
 
@@ -581,7 +594,7 @@ test("the header name follows the window: whole when wide, first name once narro
     Object.defineProperty(win.HTMLElement.prototype, "scrollWidth", { configurable: true, get() { return (this.textContent?.length ?? 0) * 10; } });
   });
   await flush();
-  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary')?.textContent;
+  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary [data-account-name]')?.textContent;
   assert.equal(shown(), "Maya Rivera", "the whole name fits in 200 px");
   const resizeTo = async (width: number) => {
     room = width;
@@ -602,7 +615,7 @@ test("the header name is measured again when a font arrives after first paint", 
     Object.defineProperty(win.document, "fonts", { configurable: true, value: { ready: new Promise<void>(resolve => { fontsArrived = resolve; }) } });
   });
   await flush();
-  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary')?.textContent;
+  const shown = () => host?.querySelector('aside[aria-label="Mobile account"] summary [data-account-name]')?.textContent;
   assert.equal(shown(), "Maya", "in the fallback font the whole name (110 px) does not fit in 100 px");
   pixelsACharacter = 8; // the real font is narrower: the whole name is 88 px
   await act(async () => { fontsArrived(); });

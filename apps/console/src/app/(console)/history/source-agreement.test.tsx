@@ -49,10 +49,10 @@ for(const state of AGREEMENT_STATES) { test(`five places agree: ${state}`,async(
  if(homeRow?.status) { assert.equal(text(<SourceStatusText status={homeRow.status} />),status.words); }
  assert.ok(page.length>0);
  assert.ok(text(history).includes(status.words.replace(/\.$/,"")),"history must print the present short words (a failed day that already says the same cause prints it once)");
- // The run's own sentence says "It could not finish. DataConnect doesn’t know why." once; the source's longer line for the same
+ // The run's own sentence says "It could not finish. DataConnect couldn’t tell why." once; the source's longer line for the same
  // unknown cause is not printed beside it (the page's one next step follows). Every other state prints the present short words.
  const syncText=text(sync);
- const saysUnknownOnce=/It could not finish\. DataConnect doesn’t know why\./.test(syncText) && /doesn’t know why/.test(status.words);
+ const saysUnknownOnce=/It could not finish\. DataConnect couldn’t tell why\./.test(syncText) && /couldn’t tell why/.test(status.words);
  assert.ok(syncText.includes(status.words) || saysUnknownOnce,"sync page must print the present short words");
  if(state.startsWith("device")) {
   assert.ok(status.words.startsWith("The computer that holds this data (Practice computer) could not send 4,959 records"),status.words);

@@ -34,13 +34,13 @@ export function StorageFigures({ storage }: { storage: PeopleStorageModel }) {
     <ListPage title="Storage">
       {storage.serverStorageBytes === undefined ? null : (
         <RowGroup>
-          <Row label="server-total" name="Server total" time={spaceUsedWords(storage.serverStorageBytes)} />
+          <Row label="server-total" name="Server total" time={spaceUsedWords(storage.serverStorageBytes, storage.serverMeasuredAt)} />
           {unownedNote ? <p className="text-muted-foreground" data-note="unowned-storage">{unownedNote}</p> : null}
         </RowGroup>
       )}
       <RowGroup label="Space used by each person">
         {storage.people.map((person) => (
-          <Row key={person.id} label="person" name={person.name} time={spaceUsedWords(person.storageBytes)} />
+          <Row key={person.id} label="person" name={person.name} time={spaceUsedWords(person.storageBytes, person.storageMeasuredAt)} />
         ))}
       </RowGroup>
       {storage.people.length > 1 ? (

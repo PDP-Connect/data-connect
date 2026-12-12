@@ -21,6 +21,7 @@ export const BROWSER_TROUBLE = {
 /** Every sentence the sign-in helper itself writes about a browser it cannot use. */
 const AUTHORED_SENTENCES = [
   COULDNT_REACH_BROWSER,
+  LOST_BROWSER_MEANS,
   ...Object.values(BROWSER_TROUBLE),
   "Opening the browser…",
   ...Object.values(STREAM_REACH_MESSAGE),

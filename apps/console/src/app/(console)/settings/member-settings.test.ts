@@ -19,7 +19,7 @@ mock.module("server-only", { namedExports: {} })
 mock.module("next/navigation", {
   namedExports: {
     notFound: () => { throw new Error("NEXT_NOT_FOUND") },
-    redirect: () => { throw new Error("NEXT_REDIRECT") },
+    redirect: (url: string) => { throw new Error(`NEXT_REDIRECT ${url}`) },
     unstable_rethrow: () => {},
     usePathname: () => "/settings",
     useRouter: () => ({ refresh: () => {} }),
@@ -68,7 +68,9 @@ widget("./desktop-pairing-setting.tsx", "DesktopPairingSetting", "desktop-pairin
 widget("./signed-in-sessions.tsx", "SignedInSessions", "owner-sessions")
 widget("./owner-password-setting.tsx", "OwnerPasswordSetting", "owner-password")
 widget("./desktop-settings-setting.tsx", "DesktopSettingsSetting", "desktop-settings")
-widget("./developer-mode-setting.tsx", "DeveloperModeSetting", "developer-mode")
+mock.module(new URL("../lib/app-config-client.ts", import.meta.url).href, {
+  namedExports: { readEarlyFeatures: async () => ({ chat: false, developmentSources: false, deviceSources: true }) },
+});
 mock.module(new URL("../deployment/tokens/token-data.ts", import.meta.url).href, {
   namedExports: { loadTokenGroups: async () => [] },
 })
@@ -100,12 +102,20 @@ test("a member’s Settings has no Updates group; the admin’s keeps it", async
   assert.match(adminHtml, /See the latest version/)
 })
 
+test("desktop pairing is in Settings only for the admin", async () => {
+  const member = await settings(false)
+  assert.doesNotMatch(member, /data-widget="desktop-pairing"/)
+  assert.match(member, /My sign-in/)
+  const adminHtml = await settings(true)
+  assert.match(adminHtml, /data-widget="desktop-pairing"/)
+})
+
 test("Remote access and the server’s own check pages are not there for a member", async () => {
   const { default: RemoteAccess } = await import("./remote-access/page.tsx")
   await assert.rejects(as(false, () => RemoteAccess({})), /NEXT_NOT_FOUND/)
   await as(true, () => RemoteAccess({}))
   for (const path of [
-    "../server-checks/page.tsx",
+    "./troubleshooting/page.tsx",
     "../server-checks/technical/page.tsx",
     "../server-checks/sign-in-apps-for-data-sources/page.tsx",
     "../server-checks/access-for-scripts-and-tools/technical/page.tsx",
@@ -127,34 +137,33 @@ test("a member keeps Access for scripts and tools, without the link to the serve
 
 test("a member’s Settings has no Data source updates row and a For developers line that promises no server checks", async () => {
   const member = await settings(false)
-  assert.doesNotMatch(member, /Data source updates/)
+  assert.doesNotMatch(member, /href="\/settings\/data-source-updates"/u)
   assert.match(member, /For developers/)
-  assert.match(member, /Tokens, webhooks and early features/)
-  assert.doesNotMatch(member, /server checks/)
+  assert.match(member, /More developer settings/)
+  assert.doesNotMatch(member, /Troubleshooting/)
   const adminHtml = await settings(true)
-  assert.match(adminHtml, /Data source updates/)
-  assert.match(adminHtml, /Tokens, webhooks, server checks and early features/)
+  assert.match(adminHtml, /href="\/settings\/data-source-updates"/u)
+  assert.match(adminHtml, /Troubleshooting/)
 })
 
 test("the For developers page gives a member their own tokens, webhooks and devices, and no server-wide rows", async () => {
   const { default: Page } = await import("./for-developers/page.tsx")
   const member = await as(false, async () => renderToStaticMarkup(await Page()))
-  assert.doesNotMatch(member, /Server checks/)
+  assert.doesNotMatch(member, /Troubleshooting/)
   assert.doesNotMatch(member, /Sign-in apps for data sources/)
   assert.match(member, /Webhooks/)
   assert.match(member, /Collectors on your devices/)
   const adminHtml = await as(true, async () => renderToStaticMarkup(await Page()))
-  assert.match(adminHtml, /Server checks/)
+  assert.doesNotMatch(adminHtml, /Troubleshooting/)
   assert.match(adminHtml, /Sign-in apps for data sources/)
 })
 
-test("Technical details for Settings shows a member no remote-access settings", async () => {
-  const { default: Page } = await import("./technical/page.tsx")
-  const member = await as(false, async () => renderToStaticMarkup(await Page()))
-  assert.doesNotMatch(member, /data-widget="remote-access"/)
-  assert.match(member, /Versions/)
-  const adminHtml = await as(true, async () => renderToStaticMarkup(await Page()))
-  assert.match(adminHtml, /data-widget="remote-access"/)
+test("Troubleshooting is not there for a member, and the old Technical details address keeps its query values", async () => {
+  const { default: Page } = await import("./troubleshooting/page.tsx")
+  await assert.rejects(as(false, () => Page({ searchParams: Promise.resolve({}) })), /NEXT_NOT_FOUND/)
+  const { default: Legacy } = await import("./technical/page.tsx")
+  await assert.rejects(Legacy({ searchParams: Promise.resolve({ demo: "a", notice: "b", other: "c" }) }), /NEXT_REDIRECT \/settings\/troubleshooting\?demo=a&notice=b$/)
+  await assert.rejects(Legacy({}), /NEXT_REDIRECT \/settings\/troubleshooting$/)
 })
 
 test("the data source updates page is not there for a member", async () => {

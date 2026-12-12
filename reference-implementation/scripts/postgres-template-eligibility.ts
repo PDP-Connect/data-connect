@@ -365,12 +365,15 @@ export const POSTGRES_TEMPLATE_COLD_REQUIRED_FILES: readonly string[] = [
   "test/postgres-derived-index-maintenance.test.ts",
   "test/postgres-hnsw-postlisten.test.ts",
   "test/postgres-run-history-index-maintenance.test.ts",
+  "test/postgres-semantic-startup-proof.test.ts",
   // Boots the real server entry point and the storage bootstrap on an unmarked, empty database.
   "test/postgres-process-role-guard.test.ts",
   "test/postgres-orphan-blob-reclaim.test.ts",
   "test/postgres-record-index-bootstrap.test.ts",
   "test/postgres-record-index-idempotency-oracle.test.ts",
   "test/postgres-record-index-repair-oracle.test.ts",
+  // Rebuilds the semantic table into its legacy key layout, then reruns the cutover and bootstrap.
+  "test/postgres-semantic-c-key-cutover.test.ts",
   "test/postgres-semantic-pgvector.test.ts",
   // Verifies scope-index bootstrap identity and replacement of a bad definition.
   "test/postgres-semantic-scope-index-idempotence.test.ts",

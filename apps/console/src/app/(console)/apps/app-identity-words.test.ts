@@ -77,10 +77,10 @@ test("a saved app’s page says what was checked and whether a registered return
     appIdentityDescription({ verifiedHost: null, place: null, grouped: false, returnsToVerifiedOrigin: false, ...over });
   assert.equal(page({ verifiedHost: "notes.example" }), "DataConnect checked this app’s details at notes.example.");
   assert.equal(page({ verifiedHost: "notes.example", registeredReturnHost: "return.example.test" }),
-    "DataConnect checked this app’s details at notes.example. After you approve, it goes back to return.example.test.");
-  assert.equal(page({ place: "notes.example" }), "This app gave its own name. After you approve, it goes back to notes.example. If you don’t recognize it, remove its access.");
-  assert.equal(page({ place: "this computer" }), "This app gave its own name. After you approve, it goes back to an address on this computer. If you don’t recognize it, remove its access.");
-  assert.equal(page({ place: "notes.example", nameGiven: false }), "This app gave no name. After you approve, it goes back to notes.example. If you don’t recognize it, remove its access.");
+    "DataConnect checked this app’s details at notes.example. When you approved it, it went back to return.example.test.");
+  assert.equal(page({ place: "notes.example" }), "This app gave its own name. When you approved it, it went back to notes.example. If you don’t recognize it, remove its access.");
+  assert.equal(page({ place: "this computer" }), "This app gave its own name. When you approved it, it went back to an address on this computer. If you don’t recognize it, remove its access.");
+  assert.equal(page({ place: "notes.example", nameGiven: false }), "This app gave no name. When you approved it, it went back to notes.example. If you don’t recognize it, remove its access.");
   assert.equal(page({ nameGiven: false }), "This app gave no name and no address. If you don’t recognize it, remove its access.");
   assert.equal(page({ place: null }), "This app gave its own name and no address. If you don’t recognize it, remove its access.");
   for (const text of [page({ verifiedHost: "a.example" }), page({ place: "this computer" }), page({ place: "a.example" }), page({})]) {

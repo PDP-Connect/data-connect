@@ -151,10 +151,13 @@ export function missingRowReason(reason: string | null | undefined): string {
 /**
  * What a "Not copied this time" row says under its name: what was set aside, else the cause recorded for this kind,
  * unless the sync's own sentence (`said`) already gave it. A kind with no recorded cause says DataConnect does not know
- * why, except on a sync that did not finish: its sentence above is the one place the run's cause is said.
+ * why, except on a failed sync: its sentence above is the one place the run's cause is said. On a stopped sync a named
+ * kind keeps the cause recorded for it before the stop; only the aggregate "records" row (no kind) carries no second
+ * reason, because the sentence above already says what happened to the run as a whole.
  */
-export function notCopiedRowSecond(outcome: OneSyncModel["outcome"], row: { reason?: string | null | undefined }, setAside: string | null, said: string | null): string | undefined {
+export function notCopiedRowSecond(outcome: OneSyncModel["outcome"], row: { kind?: string | null | undefined; reason?: string | null | undefined }, setAside: string | null, said: string | null): string | undefined {
   if (setAside !== null) return setAside;
+  if (outcome === "stopped" && !row.kind) return undefined;
   if (row.reason) return row.reason === said ? undefined : row.reason;
   return outcome === "failed" ? undefined : missingRowReason(row.reason);
 }

@@ -50,6 +50,14 @@
   background: var(--muted);
   border-radius: 50%;
 }
+.avatarPicture {
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  object-fit: cover;
+  background: var(--muted);
+  border-radius: 50%;
+}
 .nameBlock {
   min-width: 0;
 }

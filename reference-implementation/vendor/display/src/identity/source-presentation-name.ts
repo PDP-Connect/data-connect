@@ -15,6 +15,33 @@ export interface SourcePresentationName {
   under: string | null;
 }
 
+/** The parts of a joined account label: "Cedar Studio - scene-account" and its middle-dot form name the same two parts. */
+export function accountLabelParts(account: string): string[] {
+  return account.split(/\s+(?:·|-)\s+/u).map(part => part.trim()).filter(Boolean);
+}
+
+/**
+ * The shortest account label that still tells this source apart from its siblings
+ * of the same service. Both parts of a joined label ("Cedar Studio · scene-account")
+ * appear only when neither part alone tells two apart; otherwise the shorter form.
+ * A label with no join is itself.
+ */
+export function shortestAccountLabel(account: string, siblingAccounts: readonly string[] = []): string {
+  const parts = accountLabelParts(account);
+  if (parts.length < 2) return account.trim();
+  const siblings = siblingAccounts.map(accountLabelParts).filter(other => other.length > 0);
+  const distinguishes = (candidate: string, partIndex: number): boolean =>
+    !siblings.some(other => other[partIndex]?.toLowerCase() === candidate.toLowerCase()
+      && other.join(" · ").toLowerCase() !== parts.join(" · ").toLowerCase());
+  // The account itself (the last part) is the shorter form a person reads for;
+  // the first part (an organization or workspace) serves when the account repeats.
+  const last = parts[parts.length - 1]!;
+  if (distinguishes(last, parts.length - 1)) return last;
+  const first = parts[0]!;
+  if (parts.length === 2 && distinguishes(first, 0)) return first;
+  return parts.join(" · ");
+}
+
 /** Name a source without manufacturing an account from the device, internal id, or date. */
 export function sourcePresentationName(
   source: SourcePresentationInput,
@@ -22,7 +49,13 @@ export function sourcePresentationName(
   formatDate: (date: string) => string = () => "",
 ): SourcePresentationName {
   const title = source.service.trim() || "Data source";
-  const account = source.account?.trim() || null;
+  const stated = source.account?.trim() || null;
+  const account = stated
+    ? shortestAccountLabel(stated, siblings
+      .filter(other => other.id !== source.id && other.serviceId === source.serviceId)
+      .map(other => other.account?.trim() ?? "")
+      .filter(Boolean))
+    : null;
   const needsDate = !account && siblings.some(other =>
     other.id !== source.id && other.serviceId === source.serviceId && !other.account?.trim());
   const date = needsDate && source.connectedAt && Number.isFinite(Date.parse(source.connectedAt))

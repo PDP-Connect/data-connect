@@ -62,7 +62,8 @@ test("ConnectorMark keeps the first-letter fallback for an unknown connector ID"
     createElement(ConnectorMark, { connectorId: "unknown-connector", name: "Example Source" })
   );
   assert.equal(markup.includes("<svg"), false);
-  assert.ok(markup.includes('data-initials="E"'));
+  assert.match(markup, /pdpp-monogram[^>]*>E<\/span>/u);
+  assert.match(markup, /pdpp-connector-icon--list/u);
 });
 
 test("preserves first-party registry aliases without borrowing brands from unrelated URLs", () => {

@@ -36,7 +36,7 @@
   { "number": 35, "view": "Password and signed-in devices", "path": "/settings/password-and-sign-in", "scene": "settings-password-desktop" },
   { "number": 36, "view": "Remote access off", "path": "/settings/remote-access", "scene": "settings-default" },
   { "number": 37, "view": "Settings for developers", "path": "/settings", "scene": "settings-password-desktop" },
-  { "number": 38, "view": "Settings technical details", "path": "/settings/technical", "scene": "settings-sections" },
+  { "number": 38, "view": "Settings troubleshooting", "path": "/settings/troubleshooting", "scene": "settings-sections" },
   { "number": 39, "view": "Consent picker with one unticked source", "path": "/consent", "scenePath": "/oauth/authorize?{picker:p}", "scene": "approval-picker-one-unchecked" },
   { "number": 40, "view": "Consent picker with 34 data sources", "path": "/consent", "scenePath": "/oauth/authorize?{picker:p}", "scene": "approval-picker-large" },
   { "number": 41, "view": "Hosted review for a specific request from an app with a verified domain", "path": "/consent?request_uri={request:reviewed}", "scene": "approval-review-verified-domain" },

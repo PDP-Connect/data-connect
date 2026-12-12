@@ -362,15 +362,15 @@ test("the technical page labels a reason the data source gave and DataConnect do
   const failed = { ...model.source.last_run!, status: "failed", failure_reason: null, terminal_reason: "connector_reported_failed", connector_error: { code: "some_new_source_code", retryable: false } };
   const withReason = { ...model, source: { ...model.source, last_run: failed } };
   const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model: withReason, now: NOW.toISOString() })));
-  const line = dom.window.document.querySelector('details[data-testid="sync-details"] [data-testid="unrecognised-reason"]');
+  const line = dom.window.document.querySelector('details[data-testid="sync-details"] [data-testid="unrecognized-reason"]');
   assert.equal(line?.textContent, "Reason this data source gave: some_new_source_code");
   const none = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
-  assert.equal(none.window.document.querySelector('[data-testid="unrecognised-reason"]'), null);
+  assert.equal(none.window.document.querySelector('[data-testid="unrecognized-reason"]'), null);
   // Free text from the data source is never rendered, only a bounded identifier.
   const prose = { ...model, source: { ...model.source, last_run: { ...failed, connector_error: { message: "the upstream said: boom-7731 for jane@example.test", retryable: false } } } };
   const html = renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model: prose, now: NOW.toISOString() }));
   assert.doesNotMatch(html, /boom-7731|jane@example|upstream said/);
-  assert.equal(new JSDOM(html).window.document.querySelector('[data-testid="unrecognised-reason"]'), null);
+  assert.equal(new JSDOM(html).window.document.querySelector('[data-testid="unrecognized-reason"]'), null);
 });
 
 // Second step of the row's "Update": the source's own page says why it stopped and holds the one control that runs the update.
@@ -492,15 +492,19 @@ test("the technical page says a cooldown’s time in the person’s own language
   assert.equal(dom.window.document.querySelector('[data-testid="cooldown-detail"]')?.textContent, "DataConnect can sync it again in 20 Minuten.");
 });
 
-test("an install the server will not run is worded on the technical page: what stopped this attempt and what to do, with no Sync now", async (t) => {
+test("an install the server will not run is worded on the technical page, and unverified files are said in the source page's main body with the reinstall button, with no Sync now", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: NOW });
   const { SourceTechnicalDetails } = await import("./source-page.tsx");
-  for (const [reason, expected] of [["connector_install_invalid", /DataConnect couldn’t verify the installed files for .+\. .+ needs to be installed again before it can sync\./], ["connector_not_installed", /needs to be installed again before it can sync\./]] as const) {
+  for (const [reason, expected] of [["connector_install_invalid", /DataConnect couldn’t check .+’s files, so it can’t sync\. Install it again\./], ["connector_not_installed", /needs to be installed again before it can sync\./]] as const) {
     const model = coolingModel({ admitted: false, reason, until: null });
     const dom = new JSDOM(renderToStaticMarkup(createElement(SourceTechnicalDetails, { language: "en-US", model, now: NOW.toISOString() })));
     assert.match(dom.window.document.querySelector('[data-testid="reinstall-detail"]')?.textContent ?? "", expected, reason);
     const page = await renderModelPage(model);
     assert.deepEqual(page.manualStarts.filter((label) => label !== "Force run anyway"), [], `${reason}: no Sync now`);
+    if (reason === "connector_install_invalid") {
+      assert.match(page.text, expected, "the main body says the files could not be checked");
+      assert.equal([...page.document.querySelectorAll("button")].filter((node) => node.textContent?.trim() === "Reinstall").length, 1, "one button that reinstalls it");
+    }
   }
 });
 
@@ -512,6 +516,25 @@ async function renderModelPage(model: ReturnType<typeof buildRecoveryDemoModel>)
   const resumes = [...document.querySelectorAll("button, a")].filter((node) => /^Resume/.test(node.textContent?.trim() ?? "")).length;
   return { document, manualStarts, resumes, text: document.body.textContent ?? "" };
 }
+
+test("the source page shows one Early sentence under the name only for a known early tier", async () => {
+  const base = buildRecoveryDemoModel(16, false);
+  for (const tier of ["supported", "preview", "development", undefined] as const) {
+    const model = {
+      ...base,
+      manifest: {
+        ...base.manifest,
+        display_name: "Example Source",
+        capabilities: { ...base.manifest.capabilities, public_listing: tier === undefined ? {} : { tier } },
+      },
+    };
+    const { document } = await renderModelPage(model);
+    const notices = [...document.querySelectorAll("header .rr-g-page__intro")]
+      .filter((node) => node.textContent?.includes("is an early data source."));
+    assert.equal(notices.length, tier === "preview" || tier === "development" ? 1 : 0);
+    if (notices[0]) assert.equal(notices[0].textContent, "Example Source is an early data source. It may stop working.");
+  }
+});
 
 // A failure back-off schedules the next automatic attempt; the server still admits a manual start, so the page keeps its Sync now.
 // Only the server's own refusal (`manual_start`, here a provider-pressure cooldown) hides it.
@@ -926,7 +949,7 @@ test("real-data shapes never expose raw errors or actionless waiting states", as
   assert.doesNotMatch(visibleOutsideDetails(raw), /offset=|refusing_to_advance|machine_failure/);
   assert.match(visibleOutsideDetails(raw), /Not copied: messages/);
   const waiting = await renderDemo("waiting-unknown");
-  assert.match(visibleOutsideDetails(waiting), /The last sync stopped and DataConnect doesn’t know why/);
+  assert.match(visibleOutsideDetails(waiting), /The last sync stopped\. DataConnect couldn’t tell why/);
   assert.ok([...waiting.window.document.querySelectorAll("button")].some((node) => node.textContent === "Try again"));
   const code = await renderDemo("waiting-for-code");
   assert.match(visibleOutsideDetails(code), /Northwind is waiting for a security code\./);
@@ -1413,6 +1436,11 @@ test("a set-aside item is worded once, in the Details fold, and ordinary gaps ha
   model.latestKnownGaps = [setAside];
   const page = await sourcePage(model);
   const main = page.window.document;
+  const footerControls = [...main.querySelectorAll(".rr-g-page__foot a, .rr-g-page__foot summary")];
+  const technical = footerControls.filter((node) => node.textContent?.trim() === "Technical details");
+  assert.equal(technical.length, 1, "one Technical details control even when failure notes are present");
+  assert.equal(technical[0]?.tagName, "A");
+  assert.equal(main.querySelector("[data-testid=gap-details]")?.closest("details")?.querySelector("summary")?.textContent, "What went wrong");
   assert.doesNotMatch(visibleOutsideDetails(page), /could not be copied\./, "not in the main area");
   assert.doesNotMatch(main.body.textContent ?? "", new RegExp(`${GONE_WORDS.source}|quarantined|not_retriable`));
   assert.deepEqual(detailSentences(page), ["1 message could not be copied."]);

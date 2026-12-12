@@ -9,7 +9,24 @@
 import { dataSourceServiceName } from "@pdpp/display/data-source-service-name";
 import { adminName } from "pdpp-reference-implementation/forgot-password-words";
 import type { ConnectorReadinessReason } from "../../lib/connector-readiness-contract.ts";
+import { declaresKey } from "../../lib/credential-setup-kind.ts";
 import { type DataHome, dataHomePhrase } from "./data-home.ts";
+
+/** Who is reading a page that tells a person whom to ask. */
+export type AskReader = "member" | "admin" | "unknown";
+
+/**
+ * The one sentence that tells a person whom to ask, decided by who is reading:
+ * a member is told to ask an admin, an admin reads no such sentence, and only a
+ * page that cannot know who is reading says to ask whoever else runs the server.
+ */
+export function askSentence(reader: AskReader): string {
+  switch (reader) {
+    case "member": return `Ask ${adminName()}.`;
+    case "admin": return "";
+    case "unknown": return "If someone else runs this server, ask them.";
+  }
+}
 
 export const connectHeading = (name: string): string => `Connect ${name}`;
 
@@ -43,7 +60,6 @@ export const signInCopy = {
     `If ${name} asks you to sign in or enter a code, do it in the browser.`,
   storage: (name: string, home: DataHome) =>
     `DataConnect saves your password encrypted ${home === "desktop" ? "on the computer running DataConnect" : dataHomePhrase(home)} so it can sign in to ${name} again.`,
-  detailsStep: "Enter your sign-in details",
   signInStep: (name: string) => `Sign in to ${name}`,
   saveSignIn: "Save my sign-in so DataConnect can sign in again without me",
   button: connectHeading,
@@ -55,21 +71,27 @@ export const keyCopy = {
   storage: (name: string, home: DataHome) =>
     `Your key is stored encrypted ${dataHomePhrase(home)}. It is sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in keys yet.",
-  storageNotReadyNext: "Whoever runs this server needs to turn it on.",
+  storageNotReadyNext: askSentence("unknown"),
   getKey: "Get your key",
   pasteKey: "Paste it here",
   button: connectHeading,
 } as const;
 
 export const savedSignInCopy = {
-  picker: signInCopy.detailsStep,
+  picker: "Enter your sign-in details",
   storage: (name: string, home: DataHome) =>
     `Your sign-in details are stored encrypted ${dataHomePhrase(home)}. They are sent only to ${name}.`,
   storageNotReady: "This server is not set up to store sign-in details yet.",
 } as const;
 
-/** The one name for how a data source is added: a declared key says so, even beside another value; any other way is sign-in details. */
-export const addWayWords = (declaresKey: boolean): string => declaresKey ? keyCopy.picker : savedSignInCopy.picker;
+/**
+ * The one name for how a data source is added, decided from the connector's own
+ * declared credential kind: a declared key or token says so, even beside another
+ * value; any other declared kind (or no declaration) is sign-in details. Every
+ * page that names the way in calls this; no page keeps its own copy of the rule.
+ */
+export const addWayWords = (credentialKind: string | null | undefined): string =>
+  credentialKind && declaresKey(credentialKind) ? keyCopy.picker : savedSignInCopy.picker;
 
 export const fileCopy = {
   lead: (name: string) => `DataConnect does not sign in to ${name}. You download an export from ${name} and give the file to DataConnect.`,
@@ -190,7 +212,7 @@ export const keyStorageSetupGuide = "https://github.com/PDP-Connect/data-connect
 const chooseAnother = { href: "/data-sources/add", label: "Choose another data source" } as const;
 
 /** Whoever is not an admin cannot change the server: they are told whom to ask, and shown no setup steps. */
-export const askAnAdmin = `Ask ${adminName()}.`;
+export const askAnAdmin = askSentence("member");
 
 /**
  * `youRunThisServer` is the server's own answer about the person asking; anything but a confirmed `true`

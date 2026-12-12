@@ -55,10 +55,12 @@ type FrameProps = {
   /** The href of this page's "Technical details" page, drawn as the foot. */
   technical?: string | undefined;
   /**
-   * Technical details that live on this page (ids, raw answers nobody acts on), folded at the foot
-   * under "Technical details". The only place a page may fold anything (GRAMMAR.md 7).
+   * Secondary details that live on this page rather than on the linked Technical details page.
+   * The only place a page may fold anything (GRAMMAR.md 7).
    */
   technicalFold?: ReactNode;
+  /** Name the in-page disclosure separately when it answers a different question. */
+  technicalFoldLabel?: string;
   /** A List's groups of rows as data, drawn with the shared row before `children`. */
   rows?: readonly ListGroupData[];
   /** The page's element id, for in-page links. */
@@ -118,7 +120,7 @@ function SourceNameBreaks({ value }: { value: string }) {
     <span key={`${index}:${part}`}>{part}{/[@.]$/u.test(part) ? <wbr /> : null}</span>);
 }
 
-function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, id, wide, fill, rows, children }: FrameProps) {
+function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, state, action, submit, stickySubmit, submitPinned = true, technical, technicalFold, technicalFoldLabel = "Technical details", id, wide, fill, rows, children }: FrameProps) {
   const hasBody = Boolean(children || rows?.length);
   const content = (
     <>
@@ -144,7 +146,7 @@ function PageFrame({ kind, title, sourceHeading, trail, mark, intro, count, stat
   const foot = technical || technicalFold ? (
     <footer className="rr-g-page__foot">
       {technical ? <TechnicalDetailsLink href={technical} /> : null}
-      {technicalFold ? <TechnicalDisclosure label="Technical details">{technicalFold}</TechnicalDisclosure> : null}
+      {technicalFold ? <TechnicalDisclosure label={technicalFoldLabel}>{technicalFold}</TechnicalDisclosure> : null}
     </footer>
   ) : null;
   const bar = Boolean(stickySubmit && submit);

@@ -14,7 +14,7 @@ import { buildHomeViewModel } from "../components/views/standing-view-model.ts";
 import { syncPractice } from "./practice.ts";
 test("expired sign-in nested beneath generic run failure keeps its known action",()=>{
   const cause=resolveSyncCause({reason:"connector_reported_failed",connector_error:{code:"service_session_inactive",cause_chain:[{message:"The authenticated session is no longer active."}]}},"Northwind");
-  assert.deepEqual(cause,{sentence:"Northwind asked for a new sign-in.",action:"Sign in again",known:true,needsPerson:true});
+  assert.deepEqual(cause,{sentence:"Northwind asked for a new sign-in.",action:"Sign in again",known:true,needsPerson:true,newSignInAsked:true});
   assert.equal(resolveSyncCause({reason:"unknown",error:"machine_failure_code=123"},"Northwind").known,false);
 });
 test("same failed-sync evidence gives every current surface the history cause and action",()=>{
@@ -39,7 +39,7 @@ test("same failed-sync evidence gives every current surface the history cause an
     ["connector_exit_without_done","The sync stopped before it reported a result.",null],
     ["stream_collection_failed","DataConnect could not copy some records from Northwind.","Try again"],
     ["venmo_login_incomplete_after_submit","The sign-in wasn’t finished.","Try again"],
-    ["unknown","The last sync stopped and DataConnect doesn’t know why. Your records are kept.","Try again"],
+    ["unknown","The last sync stopped. DataConnect couldn’t tell why.","Try again"],
   ] as const) {
     const shared={...source,display_name:"Northwind",connector_display_name:"Northwind",last_run:{...source.last_run!,status:"failed",failure_reason:reason},owner_state:{...source.owner_state!,resolver:"system_degraded" as const}};
     const history=resolveSyncCause({reason},"Northwind");

@@ -29,6 +29,7 @@ import {
   approvalLabels,
   approvalPickerNeedsSource,
   approvalSummaryWords,
+  approvalTypeCount,
 } from "@pdpp/display";
 
 import { canonicalConnectorKey } from "../server/connector-key.ts";
@@ -133,6 +134,32 @@ before(async () => {
   browser = await chromium.launch();
 });
 after(() => browser.close());
+
+test("the phone picker remains usable before the enhancement script runs", async () => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { height: 844, width: 390 } });
+  try {
+    const page = await context.newPage();
+    await page.route("https://picker.test/**", (route) => route.fulfill({ body: html, contentType: "text/html" }));
+    await page.goto("https://picker.test/oauth/authorize/mcp-package");
+    const row = page.locator("[data-hosted-mcp-source]").first();
+    const offered = await row.locator("[data-hosted-mcp-stream-checkbox]").count();
+    assert.equal(await row.locator("[data-hosted-mcp-type-count]").innerText(), approvalTypeCount(0, offered), "nothing is ticked before the script runs, and the count says so");
+    const source = row.locator("[data-hosted-mcp-source-checkbox]");
+    assert.equal(await source.isEnabled(), true);
+    assert.equal(await source.isChecked(), false);
+    assert.equal(await row.locator("[data-hosted-mcp-disclosure]").isVisible(), false);
+    const disclosure = row.locator("[data-hosted-mcp-native-details]");
+    assert.equal(await disclosure.isVisible(), true);
+    await disclosure.click();
+    await source.check();
+    const stream = row.locator("[data-hosted-mcp-stream-checkbox]").first();
+    await stream.check();
+    assert.equal(await stream.isChecked(), true);
+    assert.equal(await page.locator("[data-length-for]:visible").count(), 1, "chosen access duration is still shown");
+  } finally {
+    await context.close();
+  }
+});
 
 /** The moment the page believes it is, and the person's time zone, so a date in the bar can be checked. */
 const NOW = Date.parse("2026-12-03T12:00:00Z");
@@ -269,6 +296,8 @@ async function barFacts(page: Page) {
       innerHeight,
       fixed,
       barAtWindowBottom: Math.abs(box.bottom - innerHeight) <= 1,
+      // Where each part of the page sits, so a failure says what pushed the bar off the bottom.
+      layout: [...bar.parentElement.children].map((part) => { const b = part.getBoundingClientRect(); return \`\${part.className || part.tagName} \${Math.round(b.top)}..\${Math.round(b.bottom)}\`; }).concat(\`scroll \${document.documentElement.scrollHeight} at \${Math.round(scrollY)}\`),
       wholePage: document.documentElement.scrollHeight > innerHeight,
       summary: bar.querySelector("[data-approval-summary]").textContent.trim(),
       reached: (() => {
@@ -282,6 +311,7 @@ async function barFacts(page: Page) {
     fixed: string[];
     height: number;
     innerHeight: number;
+    layout: string[];
     reached: { allow: boolean; deny: boolean; summary: boolean };
     state: string;
     summary: string;
@@ -297,7 +327,7 @@ for (const size of SIZES) {
       const facts = await barFacts(page);
       assert.ok(facts.height * 3 <= facts.innerHeight, `the bar is ${facts.height}px of a ${facts.innerHeight}px window`);
       assert.equal(facts.state, "pinned");
-      assert.equal(facts.barAtWindowBottom, true, "a pinned bar sits at the bottom of the window");
+      assert.equal(facts.barAtWindowBottom, true, `a pinned bar sits at the bottom of the window: ${facts.layout.join("; ")}`);
       assert.deepEqual(facts.reached, { allow: true, deny: true, summary: true });
     } finally {
       await close(page);

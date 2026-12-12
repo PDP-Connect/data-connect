@@ -189,6 +189,7 @@ export const INSTALL_WIDE: Readonly<Record<string, string>> = {
   pairwise_identity_root_keys: "pairwise identifier root keys",
   pairwise_trusted_client_sectors: "trusted app sectors",
   postgres_derived_index_maintenance_receipts: "PostgreSQL index maintenance log",
+  postgres_relation_key_probe_memory: "relationship index check that timed out, kept across restarts; install-wide, no person data",
   provider_app_config: "provider app credentials the install uses",
   semantic_hnsw_index_build: "PostgreSQL vector index build state",
   source_webhook_events:

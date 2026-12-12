@@ -9,11 +9,19 @@ import iconCorpus from "./connector-icons/sanitized-assets.json" with { type: "j
 
 type CorpusEntry = (typeof iconCorpus.entries)[number];
 
+export const LETTER_TILE_KIND = "letter-tile";
+
+export function connectorLetterTile(background?: string | null): ConnectorIconLike {
+  const backgroundColor = hexColorOrNull(background);
+  return { kind: LETTER_TILE_KIND, ...(backgroundColor ? { backgroundColor } : {}) };
+}
+
 /** Validate an SVG mark at the shared display boundary. */
 export function validatedConnectorIcon(
   icon: ConnectorIconLike | null | undefined,
   declaredBackground?: string | null
 ): ConnectorIconLike | null {
+  if (icon?.kind === LETTER_TILE_KIND) return connectorLetterTile(icon.backgroundColor ?? declaredBackground);
   if (icon?.kind !== "inline_svg" || typeof icon.svg !== "string") {
     return null;
   }

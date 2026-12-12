@@ -19,10 +19,8 @@ import {
   type StreamHealth,
   streamHealth,
 } from "../../../../lib/rs-client.ts";
-import {
-  connectorInstanceIdForConnection,
-  resolveConnectionForRecordsRoute,
-} from "../../../../sources/connection-route.ts";
+import { connectorInstanceIdForConnection } from "../../../../sources/connection-id.ts";
+import { resolveConnectionForRecordsRoute } from "../../../../sources/connection-route.ts";
 import { readHealthIconCatalog } from "../../../../sources/[connector]/[stream]/health/health-icon-read.ts";
 import { connectionDisplayName } from "../../../../lib/connection-display-name.ts";
 import { findManifestForConnectorId } from "../../../../sources/lib/relationships.ts";

@@ -84,7 +84,7 @@ test("a connection is removed on its own, and the others stay", async () => {
   assert.equal(screen.getAllByRole("button", { name: /More actions for Allowed/ }).length, 14, "each connection has its own remove control");
   fireEvent.click(screen.getAllByRole("button", { name: /More actions for Allowed/ })[3]!);
   fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Claude: Allowed/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Remove Claude" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove approval" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, ["cli_3"]);
 });
@@ -118,7 +118,7 @@ test("an approval is one line: when it was allowed, how many data sources, and w
 test("a group that returns to a verified address says so quietly, and Remove all is not the first control", async () => {
   render(React.createElement(AppPage, { app: nextToVerified }));
   const text = document.body.textContent ?? "";
-  assert.match(text, /After you approve, it goes back to claude\.ai\./);
+  assert.match(text, /When you approved it, it went back to claude\.ai\./);
   assert.doesNotMatch(text, /couldn’t confirm who runs this app|If you don’t recognize it/);
   assert.doesNotMatch(text, /Another app also calls itself/);
   const removeAll = screen.getByRole("button", { name: "Remove all" });
@@ -190,7 +190,7 @@ test("Codex loopback sign-ins stay unconfirmed, apart from other paths and verif
   assert.equal(screen.getAllByRole("button", { name: /More actions for Allowed/ }).length, 8);
   fireEvent.click(screen.getAllByRole("button", { name: /More actions for Allowed/ })[0]!);
   fireEvent.click(await screen.findByRole("menuitem", { name: /Remove Codex: Allowed/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Remove Codex" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Remove approval" }));
   await waitFor(() => assert.equal(calls.length, 1));
   assert.deepEqual(calls[0]?.client_ids, [local.connections?.[0]?.clientId]);
   assert.equal(screen.getAllByRole("button", { name: /More actions for Allowed/ }).length, 7);
@@ -478,7 +478,7 @@ async function failRemovalOf(message: string, reason?: "partial" | "unknown") {
 
 test("a failed removal says why only when known, never prints raw failure text, and keeps Try again", async () => {
   await failRemovalOf("fixture failure: internal request detail");
-  assert.ok(screen.getByText("DataConnect doesn’t know why."));
+  assert.ok(screen.getByText("DataConnect couldn’t tell why."));
   assert.equal(screen.queryByText(/fixture failure|internal request detail/), null, "no raw error text");
   failRemoval = false;
   await React.act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
@@ -489,13 +489,13 @@ test("a failed removal says why only when known, never prints raw failure text, 
 test("a partial removal receipt says some access is still in place", async () => {
   await failRemovalOf("Some access could not be removed. Try again.", "partial");
   assert.ok(screen.getByText("Some of this access is still in place."));
-  assert.equal(screen.queryByText("DataConnect doesn’t know why."), null);
+  assert.equal(screen.queryByText("DataConnect couldn’t tell why."), null);
   assert.ok(screen.getByRole("button", { name: "Try again" }));
 });
 
 test("failure text alone does not count as a partial receipt", async () => {
   await failRemovalOf("Some access could not be removed. Try again.", "unknown");
-  assert.ok(screen.getByText("DataConnect doesn’t know why."));
+  assert.ok(screen.getByText("DataConnect couldn’t tell why."));
   assert.equal(screen.queryByText("Some of this access is still in place."), null);
 });
 

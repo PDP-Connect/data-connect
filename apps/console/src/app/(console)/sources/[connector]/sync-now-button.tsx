@@ -86,6 +86,7 @@ export function SyncNowButton({
   const [repair, setRepair] = useState<{ connectorKey: string; installedFilesInvalid: boolean } | null>(null);
   const running = initialRunning;
   const busy = running || isPending;
+  const buttonTone = variant === "default" ? "filled" : variant === "destructive" ? "danger" : "outlined";
   const syncToastScopeId = connectionId ?? connectorId;
   const toastRunHref = syncRunHref(toast?.runId);
   let buttonLabel = idleLabel;
@@ -181,22 +182,10 @@ export function SyncNowButton({
   // content beneath it (it reserved no space).
   return (
     <div className={row ? "rr-g-stack" : "inline-flex min-w-0 max-w-full flex-col items-start gap-1"}>
-      {row ? (
-        <Row disabled={busy} label="sync-now" name={buttonLabel} onClick={handleClick} second={row.second} />
-      ) : (
-        <Button
-          aria-label={`${buttonLabel} for ${displayName}`}
-          disabled={busy}
-          onClick={handleClick}
-          title={title}
-          tone={variant === "default" ? "filled" : variant === "destructive" ? "danger" : "outlined"}
-        >
-          {buttonLabel}
-        </Button>
-      )}
       {repair ? (
         <div className="w-[18rem] min-w-0 max-w-full">
           <ConnectorInstallPrompt
+            actionTone={row || buttonTone === "danger" ? "outlined" : buttonTone}
             connectorKey={repair.connectorKey}
             displayName={displayName}
             installedFilesInvalid={repair.installedFilesInvalid}
@@ -206,7 +195,19 @@ export function SyncNowButton({
             variant="inline"
           />
         </div>
-      ) : null}
+      ) : row ? (
+        <Row disabled={busy} label="sync-now" name={buttonLabel} onClick={handleClick} second={row.second} />
+      ) : (
+        <Button
+          aria-label={`${buttonLabel} for ${displayName}`}
+          disabled={busy}
+          onClick={handleClick}
+          title={title}
+          tone={buttonTone}
+        >
+          {buttonLabel}
+        </Button>
+      )}
       {toast ? (
         <span
           aria-live="polite"

@@ -89,7 +89,7 @@ import {
 } from "./connector-manifest-write-fence.ts";
 import { markConnectorSummaryEvidenceDirty } from "./connector-summary-read-model.ts";
 import { OWNER_AUTH_DEFAULT_SUBJECT_ID } from "./owner-auth.ts";
-import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope } from "./person-scope.ts";
+import { type PersonScope, requirePersonScope, requireSystemScope, type SystemScope, systemScope } from "./person-scope.ts";
 import { validateReadQueryKeys } from "./read-query-params.ts";
 import {
   postgresDeleteAllRecords,
@@ -1839,6 +1839,9 @@ export async function ingestRecords(
   }
 }
 
+// Index maintenance runs for whichever connection wrote the batch, not for a signed-in person.
+const DERIVED_DELETE_SCOPE = systemScope("delete derived search rows for a connection's deleted records");
+
 /**
  * Runs each changed record's derived index maintenance. A failure is
  * deliberately NOT surfaced back onto `batch.outcomes`: those outcomes were
@@ -1857,7 +1860,34 @@ async function runDeferredRecordIndexes(
 ): Promise<void> {
   const connectorId = connectorIdForStorageTarget(storageTarget);
   const connectorInstanceId = resolveStorageConnectorInstanceId(storageTarget, connectorId);
-  for (const { record, version } of batch.changedRecords) {
+  // Group neighboring delete work before each upsert. Do not reorder upserts
+  // or move them past deletes: the ordered lane can also carry a startup proof.
+  type Work = Array<(typeof batch.changedRecords)[number]>;
+  const units: Work[] = [];
+  const pendingDeletes = new Map<string, Work>();
+  const flushDeletes = () => {
+    for (const chunk of pendingDeletes.values()) units.push(chunk);
+    pendingDeletes.clear();
+  };
+  for (const entry of batch.changedRecords) {
+    if (!isPostgresStorageBackend() || entry.record.op !== "delete" || !Number.isSafeInteger(entry.version)) {
+      flushDeletes();
+      units.push([entry]);
+      continue;
+    }
+    const stream = entry.record.stream;
+    const chunk = pendingDeletes.get(stream) ?? [];
+    chunk.push(entry);
+    if (chunk.length >= 500) {
+      units.push(chunk);
+      pendingDeletes.delete(stream);
+    } else {
+      pendingDeletes.set(stream, chunk);
+    }
+  }
+  flushDeletes();
+  for (const unit of units) {
+    const { record, version } = unit[0]!;
     const { stream } = record;
     // Storage-lifecycle fence (server/storage-generation.ts), re-checked per
     // record: if storage closed/reinitialized partway through this batch's
@@ -1874,10 +1904,28 @@ async function runDeferredRecordIndexes(
     }
     try {
       // biome-ignore lint/performance/noAwaitInLoops: One connector instance's derived index repairs are intentionally ordered.
-      await withIndexWork(
-        () => maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration),
-        scheduledGeneration
-      );
+      await withIndexWork(async () => {
+        if (unit.length === 1) {
+          return maintainRecordIndexesWithinPermit(storageTarget, record, version, {}, scheduledGeneration);
+        }
+        const { postgresDeleteCurrentDerivedRows } = await import("./postgres-search.ts");
+        const candidates = unit.map(({ record: item, version: plannedVersion }) => {
+          const recordKey = encodeKey(item.key);
+          maybeRecordIndexFault("after-lexical-index", { connectorId, connectorInstanceId, finalInputIndex: null, recordKey, stream });
+          maybeRecordIndexFault("after-semantic-index", { connectorId, connectorInstanceId, finalInputIndex: null, recordKey, stream });
+          return { recordKey, version: plannedVersion };
+        });
+        for (const candidate of candidates) {
+          await maybeIndexPublishPhase("before-publish-transaction", {
+            connectorInstanceId, expectedVersion: candidate.version, op: "delete", recordKey: candidate.recordKey, stream,
+          });
+        }
+        return withPostgresTransaction(async (client) => {
+          assertCurrentStorageGeneration(scheduledGeneration);
+          await lockConnectorManifestPublication(client, connectorId);
+          await postgresDeleteCurrentDerivedRows(DERIVED_DELETE_SCOPE, client, connectorInstanceId, stream, candidates);
+        }, { lockConnectorInstanceId: connectorInstanceId });
+      }, scheduledGeneration);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (isCurrentStorageGeneration(scheduledGeneration)) {
@@ -2932,15 +2980,52 @@ async function maintainRecordIndexesWithinPermit(
         assertCurrentStorageGeneration(generation);
         // Match repair's instance -> publication -> derived DML order, including deletes.
         await lockConnectorManifestPublication(client, connectorId);
-        const current = await client.query<{ version: string | number; deleted: boolean }>(
-          `SELECT version, deleted FROM records
-          WHERE connector_instance_id = $1 AND stream = $2 AND record_key = $3
-          FOR UPDATE`,
-          [connectorInstanceId, stream, recordKey]
+        // Reuse the existing locked read to capture an exact next prefix.
+        // The ordered lane can publish that prefix even if later, distinct
+        // canonical records committed already; startup still sees their debt.
+        const current = await client.query<{
+          version: string;
+          deleted: boolean;
+          verifiedVersion: string | null;
+          verifiedDirtyRevision: string | null;
+          scopeVersion: string | null;
+          scopeDirtyRevision: string | null;
+        }>(
+          `SELECT r.version::text AS version, r.deleted, carry.*
+             FROM records r
+             LEFT JOIN LATERAL (
+               SELECT r.version::text AS "verifiedVersion",
+                      (m.verified_dirty_revision + 1)::text AS "verifiedDirtyRevision",
+                      v.max_version::text AS "scopeVersion", d.revision::text AS "scopeDirtyRevision"
+                 FROM semantic_search_meta m
+                 JOIN version_counter v USING (connector_instance_id, stream)
+                 JOIN search_index_dirty d USING (connector_instance_id, stream)
+                WHERE $4::boolean AND m.connector_instance_id = r.connector_instance_id AND m.stream = r.stream
+                  AND m.verified_through_version = r.version - 1
+                  AND m.verified_dirty_revision >= 0 AND m.verified_dirty_revision < d.revision
+                  AND v.max_version >= r.version AND d.needs_full_check = 0
+                  AND d.revision - m.verified_dirty_revision = v.max_version - m.verified_through_version
+                  AND NOT EXISTS (SELECT 1 FROM semantic_search_backfill_progress s
+                                  WHERE s.connector_instance_id = r.connector_instance_id AND s.stream = r.stream)
+                FOR UPDATE OF m
+             ) carry ON TRUE
+            WHERE r.connector_instance_id = $1 AND r.stream = $2 AND r.record_key = $3
+            FOR UPDATE OF r`,
+          [connectorInstanceId, stream, recordKey, op !== "delete" && !!computedSemantic && Number.isSafeInteger(expectedVersion)]
         );
-        if (!isRecordStillCurrent(current.rows[0], expectedVersion, op)) {
+        const selected = current.rows[0];
+        if (!isRecordStillCurrent(selected, expectedVersion, op)) {
           return;
         }
+        const startupProof = selected?.verifiedVersion === String(expectedVersion) &&
+          selected.verifiedDirtyRevision !== null && selected.scopeVersion !== null && selected.scopeDirtyRevision !== null
+          ? {
+              verifiedVersion: selected.verifiedVersion,
+              verifiedDirtyRevision: selected.verifiedDirtyRevision,
+              scopeVersion: selected.scopeVersion,
+              scopeDirtyRevision: selected.scopeDirtyRevision,
+            }
+          : undefined;
         if (op === "delete") {
           await lexicalModule.applyLexicalDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
           await semanticModule.applySemanticDeleteWithClient(client, { connectorInstanceId, recordKey, stream });
@@ -2962,6 +3047,7 @@ async function maintainRecordIndexesWithinPermit(
             connectorInstanceId,
             recordKey,
             stream,
+            startupProof,
           });
         }
       },

@@ -160,16 +160,16 @@ test("a remote browser hides controls for this computer", async () => {
 
 test("settings keeps the required section order and leaves the developer pages to For developers", async () => {
   const html = await render(true)
-  const order = ["Remote access", "My sign-in", "Notifications", "Updates", "Server", "For developers", "This computer", "About"]
-  // Brief settings-pages, decision 1: these sections stay in this order; Desktop remains host-gated.
+  const order = ["Your account", "This server", "For developers", "This computer", "About"]
   const positions = order.map((label) => html.indexOf(label))
   assert.ok(positions.every((position) => position >= 0))
   assert.deepEqual(positions, [...positions].sort((left, right) => left - right))
-  assert.match(html, /href="\/settings\/for-developers"[\s\S]*?For developers/)
-  // Tokens, webhooks, sign-in apps, collectors and server checks are one row away, not on this page.
-  for (const gone of ["/server-checks/access-for-scripts-and-tools", "/webhooks", "/device-exporters", "Access for scripts and tools", 'id="developer-mode"']) {
-    assert.ok(!html.includes(gone), gone)
+  for (const href of ["/settings/for-developers", "/server-checks/access-for-scripts-and-tools", "/webhooks"]) {
+    assert.ok(html.includes(`href="${href}"`), href)
   }
+  assert.doesNotMatch(html, /id="developer-mode"/u)
+  // With the early features unread here, the device collectors stay hidden.
+  assert.doesNotMatch(html, /href="\/device-exporters"/u)
 })
 
 test("only an admin can open the server sign-in settings and Storage", async () => {
@@ -183,9 +183,10 @@ test("only an admin can open the server sign-in settings and Storage", async () 
   assert.doesNotMatch(member, /href="\/settings\/storage"/)
 })
 
-test("the Experimental data sources switch lives on For developers, not on Settings", async () => {
+test("the Early features switches live on Settings, and For developers links to them", async () => {
   const settings = readFileSync(new URL("./page.tsx", import.meta.url), "utf8")
   const developers = readFileSync(new URL("./for-developers/page.tsx", import.meta.url), "utf8")
-  assert.ok(!settings.includes("DeveloperModeSetting"))
-  assert.ok(developers.includes("<DeveloperModeSetting />"))
+  assert.ok(settings.includes("<EarlyFeatureRows"))
+  assert.ok(!developers.includes("<EarlyFeatureRows"))
+  assert.ok(developers.includes('href="/settings#early-features"'))
 })

@@ -143,13 +143,14 @@ test("the table uses the same update and uninstall actions as before, and Settin
   assert.match(settings, /href="\/settings\/data-source-updates"/);
 });
 
-// Design "Data source packages": the link sits in a section about data sources near the top of Settings.
-test("Settings carries the one-line link in a Data sources section above Remote access", async () => {
+// The admin's Updates action is in This server, after Remote access.
+test("Settings carries the only Updates link in This server after Remote access", async () => {
   const settings = await readFile(new URL("../page.tsx", import.meta.url), "utf8");
-  const section = settings.indexOf('<RowGroup label="Updates">');
-  const link = settings.indexOf('name="Data source updates"');
-  assert.ok(section > 0 && link > section, "the link is inside the Data sources section");
-  assert.ok(settings.indexOf('name="Remote access"') < link, "Updates follows Remote access");
+  const group = settings.split(/<RowGroup label="This server"[^>]*>/u)[1]?.split("</RowGroup>")[0];
+  assert.ok(group);
+  const link = group.indexOf('href="/settings/data-source-updates" name="Updates"');
+  const remote = group.indexOf('name="Remote access"');
+  assert.ok(remote >= 0 && link > remote, "Updates follows Remote access inside This server");
   assert.equal((settings.match(/href="\/settings\/data-source-updates"/g) ?? []).length, 1);
 });
 

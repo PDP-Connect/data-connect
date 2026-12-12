@@ -20,12 +20,22 @@ export type SaveYourNameResult = { ok: true } | { ok: false; message: string }
 export async function saveYourName(name: string): Promise<SaveYourNameResult> {
   await requireDashboardAccess(MY_SIGN_IN_PATH)
   if (typeof name !== "string") return { ok: false, message: YOUR_NAME_SAVE_FAILED }
+  return postOwnName("/owner/me/name", { name })
+}
+
+/** Goes back to the sign-in service's name for the signed-in person; the request names no person. */
+export async function restoreServiceName(): Promise<SaveYourNameResult> {
+  await requireDashboardAccess(MY_SIGN_IN_PATH)
+  return postOwnName("/owner/me/name/use-service", {})
+}
+
+async function postOwnName(path: string, body: Record<string, unknown>): Promise<SaveYourNameResult> {
   let response: Response
   try {
     response = await fetch(
-      `${getAsInternalUrl()}/owner/me/name`,
+      `${getAsInternalUrl()}${path}`,
       await withOwnerSessionCookie({
-        body: JSON.stringify({ name }),
+        body: JSON.stringify(body),
         cache: "no-store",
         headers: { Accept: "application/json", "Content-Type": "application/json" },
         method: "POST",
@@ -40,7 +50,7 @@ export async function saveYourName(name: string): Promise<SaveYourNameResult> {
     revalidatePath(MY_SIGN_IN_PATH)
     return { ok: true }
   }
-  const body = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null
-  const message = body?.error?.message
+  const answer = (await response.json().catch(() => null)) as { error?: { message?: unknown } } | null
+  const message = answer?.error?.message
   return { ok: false, message: typeof message === "string" ? message : YOUR_NAME_SAVE_FAILED }
 }

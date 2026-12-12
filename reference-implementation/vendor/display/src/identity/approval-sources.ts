@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { countOfWords, countWords } from "../text/plain-words.ts";
+import { countOfWords, countWords, formatCount, joinList } from "../text/plain-words.ts";
 
 /**
  * How the two approval pages (the one the server draws and the one the console
@@ -77,6 +77,40 @@ export const approvalSourceMatchWords = { forms: { one: "data source matches", o
 /** "2 of 34 data sources match": what a search leaves showing. */
 export function approvalSourceMatches(shown: number, offered: number, language = "en-US"): string {
   return countOfWords(shown, offered, approvalSourceMatchWords.forms, language, approvalSourceMatchWords.tail);
+}
+
+/**
+ * The types a closed chooser row names: up to four, then "and 1 more" / "and N more".
+ * An opened row shows the count alone, because the types are listed beneath it, so
+ * callers draw this only while the row is closed.
+ */
+export function approvalTypePreview(labels: readonly string[], language = "en-US"): string {
+  const named = labels.map(label => label.trim()).filter(Boolean);
+  if (named.length <= 4) return joinList(named, language);
+  return joinList([...named.slice(0, 4), `${formatCount(named.length - 4, language)} more`], language);
+}
+
+export interface DataSourceIcon {
+  readonly svg: string;
+  readonly kind?: string | null | undefined;
+  readonly color?: string | null | undefined;
+  readonly backgroundColor?: string | null | undefined;
+}
+
+/**
+ * The one data-source icon both approval pages draw: the source's own declared
+ * glyph, however the caller received it (a manifest icon object on the console,
+ * a bare svg string on the server-drawn pages). Null means the source declared
+ * no icon and the caller draws its stand-in.
+ */
+export function dataSourceIcon(input: {
+  readonly icon?: { readonly svg?: string | null | undefined; readonly kind?: string | null | undefined; readonly color?: string | null | undefined; readonly backgroundColor?: string | null | undefined } | null | undefined;
+  readonly iconSvg?: string | null | undefined;
+}): DataSourceIcon | null {
+  const svg = (typeof input.icon?.svg === "string" && input.icon.svg.trim() ? input.icon.svg : null)
+    ?? (typeof input.iconSvg === "string" && input.iconSvg.trim() ? input.iconSvg : null);
+  if (!svg) return null;
+  return { svg, kind: input.icon?.kind, color: input.icon?.color, backgroundColor: input.icon?.backgroundColor };
 }
 
 export function approvalSourceSearchFrom(reviewing: boolean): number {

@@ -93,16 +93,12 @@ test("at zero the code and link are gone and the panel says to make a new one", 
   assert.doesNotMatch(html, />Copy</)
 })
 
-test("the settings page shows the section whenever owner sessions are shown", async () => {
+test("the settings page shows the section whenever owner sessions are shown to an admin", async () => {
   const page = await readFile(`${HERE}page.tsx`, "utf8")
-  const sessions = page.indexOf("{ownerSessions.enabled ? (")
-  const pairing = page.indexOf("<DesktopPairingSetting", page.indexOf('label="Access and alerts"'))
-  assert.ok(sessions >= 0 && pairing > sessions)
-  const gate = page.slice(page.lastIndexOf("{ownerSessions.enabled ? (", pairing), pairing)
-  assert.match(gate, /ownerSessions\.enabled/)
-  assert.match(page, /<DesktopPairingSetting \/>/)
-  // Brief settings-pages, decision 1: desktop pairing stays within the Sign-in section.
-  assert.match(page, /label="Access and alerts"[\s\S]*?<DesktopPairingSetting/)
+  const serverGroup = page.split(/<RowGroup label="This server"[^>]*>/u)[1]?.split("</RowGroup>")[0]
+  assert.ok(serverGroup, "pairing is in the administrator’s server section")
+  assert.match(page, /canManageServer \? \(\s*<RowGroup label="This server"/u)
+  assert.match(serverGroup, /ownerSessions\.enabled \? \(practice \? <DesktopPairingSetting practice \/> : <DesktopPairingSetting \/>\)/u)
 })
 
 test("the pairing action stays a server-only module and the setting a client module", async () => {

@@ -115,7 +115,10 @@ test("a connector_not_installed refusal reads as plain copy with an Install acti
     assert.ok(prompt, "the inline install prompt renders after the refusal");
     assert.match(prompt.textContent ?? "", /Chase needs to be installed again before it can sync\./);
     assert.doesNotMatch(container.textContent ?? "", /reference server rejected|reference fixture|verified install/);
-    button(container, "Reinstall");
+    const reinstall = button(container, "Reinstall");
+    assert.equal(reinstall.getAttribute("data-tone"), "filled", "repair takes over the selected action");
+    assert.equal(container.querySelector('button[aria-label="Refresh now for Chase"]'), null,
+      "don't offer a second Sync action while this source cannot sync");
     assert.equal(installCalls.length, 0, "nothing installs until the owner presses Install");
   });
 });
@@ -143,6 +146,20 @@ test("Install calls the owner install action with the connector key and shows a 
       null,
       "a successful install removes the inline not-installed prompt even if this component is preserved"
     );
+  });
+});
+
+test("a secondary sync offers a secondary repair, not a new primary action", async () => {
+  runResult = {
+    connector_id: "chase",
+    message: "This data source isn’t installed on this server yet, so it can’t sync.",
+    ok: false,
+    reason: "connector_not_installed",
+  };
+  await mounted({ variant: "outline" }, async container => {
+    await act(async () => button(container, "Refresh now").click());
+    assert.equal(button(container, "Reinstall").getAttribute("data-tone"), "outlined");
+    assert.equal(container.querySelector('button[aria-label="Refresh now for Chase"]'), null);
   });
 });
 
@@ -196,7 +213,7 @@ test("the sync refusal shows a verification reason beside Reinstall", async () =
   await mounted({}, async (container) => {
     await act(async () => button(container, "Refresh now").click());
     const prompt = container.querySelector('[data-testid="connector-not-installed-inline"]');
-    assert.match(prompt?.textContent ?? "", /DataConnect couldn’t verify the installed files for Chase\./);
+    assert.match(prompt?.textContent ?? "", /DataConnect couldn’t check Chase’s files, so it can’t sync\. Install it again\./);
     assert.doesNotMatch(prompt?.textContent ?? "", /Internal diagnostic/);
     button(container, "Reinstall");
   });

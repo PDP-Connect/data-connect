@@ -3,7 +3,7 @@
 
 import { ConnectorIcon, type ConnectorIconLike } from "@pdpp/brand-react";
 import { createElement, type CSSProperties, type ReactNode } from "react";
-import { connectorMarkLetter, resolveConnectorIcon, resolveSourceIcon } from "../lib/resolve-connector-icon.ts";
+import { connectorMarkLetter, LETTER_TILE_KIND, resolveConnectorIcon, resolveSourceIcon } from "../lib/resolve-connector-icon.ts";
 
 const TEXT_SPACING_CLASSES = { after: "mr-2", around: "mx-1" } as const;
 
@@ -53,20 +53,32 @@ export function ConnectorMark({
   icon,
   name,
   fallback,
+  tileSize,
 }: {
   /** Space between this mark and adjacent inline text; geometry belongs to the renderer. */
   spacing?: keyof typeof TEXT_SPACING_CLASSES;
   icon?: ConnectorIconLike | null;
   name: string;
   fallback?: ReactNode;
+  tileSize?: "subject" | "list";
 } & ({ connectorId: string; sourceId?: never } | { sourceId: string; connectorId?: never })) {
+  const finish = tileSize ?? (spacing ? undefined : "list");
+  const className = [spacing ? TEXT_SPACING_CLASSES[spacing] : undefined, finish ? `pdpp-connector-icon--${finish}` : undefined].filter(Boolean).join(" ");
   const resolvedIcon = sourceId === undefined ? resolveConnectorIcon(connectorId, icon) : resolveSourceIcon(sourceId, icon);
   if (!resolvedIcon && fallback !== undefined) return fallback;
-  if (resolvedIcon && !resolvedIcon.backgroundColor && isSingleColorConnectorIcon(resolvedIcon)) {
+  if (!resolvedIcon || resolvedIcon.kind === LETTER_TILE_KIND) {
+    return createElement("span", {
+      "aria-hidden": true,
+      className: ["pdpp-connector-icon", className].filter(Boolean).join(" "),
+      style: { backgroundColor: resolvedIcon?.backgroundColor ?? "var(--foreground)", color: "var(--background)" },
+    }, createElement("span", { className: "pdpp-monogram", style: { backgroundColor: "transparent", color: "inherit" } },
+      connectorMarkLetter(name).toLocaleUpperCase()));
+  }
+  if (!resolvedIcon.backgroundColor && isSingleColorConnectorIcon(resolvedIcon)) {
     const mask = `url("data:image/svg+xml,${encodeURIComponent(resolvedIcon.svg ?? "")}")`;
     return createElement("span", {
       "aria-hidden": true,
-      className: ["pdpp-connector-icon", "bg-foreground", spacing ? TEXT_SPACING_CLASSES[spacing] : undefined]
+      className: ["pdpp-connector-icon", "bg-foreground", className]
         .filter(Boolean)
         .join(" "),
       style: {
@@ -82,8 +94,8 @@ export function ConnectorMark({
     });
   }
   return createElement(ConnectorIcon, {
-    className: spacing ? TEXT_SPACING_CLASSES[spacing] : undefined,
+    className: className || undefined,
     icon: resolvedIcon,
-    name: resolvedIcon ? name : connectorMarkLetter(name),
+    name,
   });
 }

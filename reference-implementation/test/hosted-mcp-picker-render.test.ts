@@ -480,8 +480,7 @@ test("picker row meta never repeats a URL-shaped connector id as the technical k
   for (const meta of metas) {
     assert.equal(meta.includes("https"), false, "row meta must not echo a registry URL");
     assert.equal(meta.includes("/connectors/"), false, "row meta must not echo a registry URL path");
-    // server-consent.md item 2: "data types" is replaced by "types of data".
-    assert.match(meta, /\d+ types? of data/, "row meta still summarizes the count of data the owner holds");
+    assert.match(meta, /^0 of \d+ types? of data$/, "row meta counts selected types out of all offered, not held records");
     assert.equal(/\bstreams?\b/.test(meta), false, '"stream" is a protocol noun, not owner-facing copy');
   }
 });
@@ -926,12 +925,16 @@ test("source choices render as plain rows, with monospace reserved for Details",
   assert.doesNotMatch(html, /\.hosted-ui-option-preview\s*\{[^}]*font-family:\s*var\(--font-mono\)/);
 });
 
-test("the duration control renders as plain rows with touch-sized options", () => {
-  // PAGE-RULES 3 and 7: this control uses hairline rows and 44px touch targets.
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode\s*\{[^}]*border:\s*0;[^}]*border-bottom:\s*1px solid var\(--border\);[^}]*background:\s*transparent;/);
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode-legend\s*\{[^}]*text-transform:\s*none;/);
-  assert.doesNotMatch(HOSTED_UI_CSS, /\.hosted-ui-access-mode-legend\s*\{[^}]*text-transform:\s*uppercase/);
-  assert.match(HOSTED_UI_CSS, /\.hosted-ui-access-mode-option\s*\{[^}]*min-height:\s*44px/);
+test("the duration control renders as a row of chips over a real radio group", async () => {
+  const html = await renderPicker();
+  // Chips like the console, but still radios: no-script use and accessibility keep the group.
+  assert.match(html, /\.hosted-ui-picker-duration \.hosted-ui-access-mode \{[^}]*display: flex;[^}]*flex-wrap: wrap;/);
+  assert.match(html, /\.hosted-ui-picker-duration \.hosted-ui-access-mode-option \{[^}]*border-radius: 999px;/);
+  assert.match(html, /\.hosted-ui-access-mode-option:has\(input:checked\)/);
+  assert.match(html, /\.hosted-ui-access-mode-option:has\(input:focus-visible\)/);
+  assert.equal((html.match(/<input type="radio" name="grant_duration"/g) ?? []).length, 5);
+  // An opened chooser row gives the count alone: the type preview hides while open.
+  assert.match(html, /\.hosted-ui-option-source\[open\] \.hosted-ui-option-preview \{\s*display: none;/);
 });
 
 // ── The H1 names the requester and the verb; the URL is not headline material ──

@@ -81,6 +81,33 @@ test("inside the Archived group an entry is its service, then its account after 
   assert.equal(archivedEntryName("GitHub", "scene-account"), "GitHub · scene-account");
 });
 
+test("a saved hyphen join reads with a middle dot, in the shorter form unless both parts tell two apart", () => {
+  const github = { connector_id: "github", connector_display_name: "GitHub" };
+  // One account: the shorter form, never the three-part hyphen join.
+  assert.equal(
+    sourceConnectionDisplayName({ ...github, connection_id: "a", display_name: "GitHub - Cedar Studio - scene-account" }, "Cedar Studio - scene-account"),
+    "GitHub · scene-account",
+  );
+  assert.equal(
+    sourceConnectionDisplayName({ connector_id: "amazon", connector_display_name: "Amazon", connection_id: "b", display_name: "Amazon - family@example.com" }, "family@example.com"),
+    "Amazon · family@example.com",
+  );
+  // Both parts are needed only when each part alone also names another account.
+  const rows = [
+    { ...github, connection_id: "a", display_name: "GitHub - Cedar Studio - scene-account" },
+    { ...github, connection_id: "b", display_name: "GitHub - Cedar Studio - other-account" },
+    { ...github, connection_id: "c", display_name: "GitHub - Other Studio - scene-account" },
+  ];
+  const names = connectionPresentationNames(rows);
+  assert.equal(names.get("a")?.line, "GitHub · Cedar Studio · scene-account");
+  assert.equal(names.get("b")?.line, "GitHub · other-account");
+  assert.equal(names.get("c")?.line, "GitHub · Other Studio");
+  // A list with room keeps the account on its own second line, shortened the same way.
+  const labels = sourceAccountLabels(rows);
+  assert.equal(labels.get("a"), "Cedar Studio · scene-account");
+  assert.equal(labels.get("b"), "other-account");
+});
+
 test("only a complete inventory with one proven live account gives a bare service name", () => {
   const one = { connection_id: "a", connector_id: "parcel", state: "live" } as const;
   const archived = { connection_id: "old", connector_id: "parcel", state: "not_live" } as const;

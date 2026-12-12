@@ -73,7 +73,7 @@ test("after a successful check the account menu shows the saved name without a r
             </aside>
             <BeforeInviteCheck
               passwordSet
-              state={{ displayName: "", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+              state={{ displayName: "", hasOutsideAddress: false, invitingAllowed: false, serviceName: null, signInName: "sam" }}
               title="Before you invite someone"
             />
           </OwnerAccountProvider>
@@ -145,7 +145,7 @@ test("a Continue that answers while the menu's earlier read is still out gets a 
             </aside>
             <BeforeInviteCheck
               passwordSet
-              state={{ displayName: "", hasOutsideAddress: false, invitingAllowed: false, signInName: "sam" }}
+              state={{ displayName: "", hasOutsideAddress: false, invitingAllowed: false, serviceName: null, signInName: "sam" }}
               title="Before you invite someone"
             />
           </OwnerAccountProvider>

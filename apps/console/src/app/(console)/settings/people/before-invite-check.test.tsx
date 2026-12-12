@@ -36,6 +36,7 @@ async function render(props: {
         passwordSet={props.passwordSet}
         state={{
           displayName: props.displayName ?? null,
+          serviceName: null,
           invitingAllowed: props.invitingAllowed,
           hasOutsideAddress: false,
           signInName: props.signInName,

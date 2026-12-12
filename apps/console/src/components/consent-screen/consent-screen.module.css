@@ -710,6 +710,7 @@
 .chevron[data-open=true] { transform: rotate(45deg); }
 .sourceHead { align-items: flex-start; cursor: default; }
 .sourceLabel .sourceCount { grid-column: 2; white-space: normal; margin: 0; }
+.sourcePreview { grid-column: 2; color: var(--muted-foreground); font-size: var(--approval-meta-size); line-height: var(--leading-second); overflow-wrap: anywhere; }
 .streamList { border-left: var(--scale-1) solid var(--border); margin-left: 38px; padding-left: var(--scale-16); }
 .streamList[hidden] { display: none; }
 /* Before the page's scripts run, nothing can open a list of types of data, yet Allow posts every type of a ticked

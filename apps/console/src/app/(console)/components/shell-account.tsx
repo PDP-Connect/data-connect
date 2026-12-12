@@ -13,6 +13,7 @@ import styles from "./shell-account.module.css";
 import { BoundedLoading } from "./bounded-loading.tsx";
 import { Button, buttonClass } from "./button.tsx";
 import { FailureNotice } from "./failure-notice.tsx";
+import { PersonMark } from "./person-mark.tsx";
 
 const SIGN_OUT_SIGNAL = "pdpp.owner.signOut";
 type AccountScope = { kind: "open" | "signed"; preferencesScope: string };
@@ -69,6 +70,8 @@ function rememberedExploreScope(): string | null {
 
 function sameAccount(a: OwnerAccount, b: OwnerAccount): boolean {
   return a.name === b.name && a.csrfToken === b.csrfToken && a.preferencesScope === b.preferencesScope
+    && (a.csrfToken === null ? null : a.personId ?? null) === (b.csrfToken === null ? null : b.personId ?? null)
+    && (a.csrfToken === null ? false : a.hasPicture ?? false) === (b.csrfToken === null ? false : b.hasPicture ?? false)
     && (a.csrfToken === null ? null : a.sessionRef ?? null) === (b.csrfToken === null ? null : b.sessionRef ?? null);
 }
 
@@ -93,7 +96,10 @@ function parseOwnerAccount(value: unknown): OwnerAccount | null {
   // it is not a session change: the payload is not an account this page can use.
   if (!preferencesScope) return null;
   const sessionRef = typeof account.sessionRef === "string" && /^[A-Za-z0-9_-]+$/u.test(account.sessionRef) ? account.sessionRef : null;
-  return { name, csrfToken: account.csrfToken, preferencesScope, sessionRef };
+  const rawPersonId = account.personId ?? account.id;
+  const personId = typeof rawPersonId === "string" && rawPersonId ? rawPersonId : null;
+  const hasPicture = account.hasPicture === true;
+  return { name, csrfToken: account.csrfToken, preferencesScope, sessionRef, personId, hasPicture };
 }
 
 export function OwnerAccountProvider({ children, onSessionChange }: { children: ReactNode; onSessionChange?: () => void }) {
@@ -416,8 +422,9 @@ function FittedName({ name, className }: { name: string; className: string | und
     return () => window.removeEventListener("resize", remeasure);
   }, []);
   const first = /^\S+/u.exec(name.trim())?.[0] ?? name;
-  return <span aria-label={firstOnly ? name : undefined} className={className} ref={element}>{firstOnly ? first : name}</span>;
+  return <span aria-label={firstOnly ? name : undefined} className={className} data-account-name="" ref={element}>{firstOnly ? first : name}</span>;
 }
+
 
 function AccountDetails({ account, header = false }: { account: OwnerAccount; header?: boolean }) {
   const name = account.name ?? UNNAMED_ACCOUNT_LABEL;
@@ -427,6 +434,13 @@ function AccountDetails({ account, header = false }: { account: OwnerAccount; he
   // The scene checks allow this fold, and only this one, outside Technical details (e2e/scenes/checks.ts).
   return <details className={header ? `${styles.account} ${styles.headerAccount}` : styles.account} data-account-menu="">
     <summary className={header ? `${styles.summary} ${styles.headerSummary}` : styles.summary}>
+      <PersonMark
+        hasPicture={account.hasPicture}
+        initialsClassName={styles.avatar}
+        name={name}
+        personId={account.personId}
+        pictureClassName={styles.avatarPicture}
+      />
       <FittedName className={styles.name} key={name} name={name} />
     </summary>
     <div className={styles.menu}><LogoutForm account={account} /></div>

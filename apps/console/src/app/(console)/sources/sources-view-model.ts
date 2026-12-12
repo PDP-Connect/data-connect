@@ -62,7 +62,8 @@ import type {
   RefSchedule,
 } from "../lib/ref-client.ts";
 import { scheduleEnabled, scheduleIntervalSeconds } from "../lib/schedule-evidence.ts";
-import { formatSourceRowSchedule } from "../lib/schedule-words.ts";
+import { formatSourceRowSchedule, isScheduled, lastSuccessfulSync, overdueScheduleSentence } from "../lib/schedule-words.ts";
+import { isRecentNeed, needingSince } from "../components/views/home-recent.ts";
 import {
   isArchivedSource,
   isRevokedConnector,
@@ -216,6 +217,8 @@ export interface SourceInstanceView {
   setupFailed: boolean;
   /** A setup that is still waiting for the person to finish it: the list shows it as "Setup unfinished". */
   setupUnfinished: boolean;
+  /** First run failed, no run ever completed, and no records are held. */
+  neverCompletedRun?: boolean;
   /** What the person must do, for grouping the "Needs you" lines the way Home does. */
   needKind: NeedKind;
   /** The last run ended in failure, so "stopped" is known and not guessed. */
@@ -245,6 +248,8 @@ export interface SourceInstanceView {
   statusWords: SourceStatusWords;
   /** The schedule label used by the compact list. */
   scheduleLabel: string;
+  /** Wire-backed grouping and age facts; older fixtures may omit them. */
+  listSync?: { at: string | null; scheduled: boolean; overdue: boolean; olderNeed: boolean };
   /** The record count as shown in the list's Records column. */
   recordsLabel: string;
   /** Stream manifest rows for the passport table. */
@@ -677,6 +682,9 @@ export function toSourceInstanceView(
   const sourceScope = sourceScopeForSummary(summary, revoked);
   const archived = isArchivedSource(summary);
   const setupFailed = isSetupFailedSource(summary);
+  const neverCompletedRun =
+    !revoked && !archived && summary.status !== "paused" &&
+    summary.last_run?.status === "failed" && !summary.last_successful_run && recordTotal.count === 0;
   // Modality is persisted server authority. A missing heartbeat must not
   // resurrect remote Sync controls for a local-device connection.
   const isLocalDevicePush = summary.source_kind === "local_device";
@@ -731,6 +739,12 @@ export function toSourceInstanceView(
   const status = actionability.renderedStatus;
   const { fusedStatus } = actionability;
 
+  const listNeed = needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow });
+  const lastSyncAt = lastSuccessfulSync(summary);
+  const scheduled = summary.schedule?.effective_mode !== "paused" && !summary.schedule?.ineligibility_reason && isScheduled(summary.schedule);
+  const listNow = options.now ?? new Date();
+  const overdue = scheduled && overdueScheduleSentence(service, summary.schedule, listNow, lastSyncAt, { language, zone: options.zone ?? options.offset ?? 0 }) !== null;
+  const olderNeed = statusWordsNow.needsYou && !isRecentNeed(needingSince(summary, listNeed), listNow.getTime());
   const streamsByName = new Map<string, StreamManifestEntry | undefined>();
   if (manifest?.streams) {
     for (const stream of manifest.streams) {
@@ -818,8 +832,11 @@ export function toSourceInstanceView(
     fusedStatus,
     setupFailed,
     // A first sync that ran (and found nothing, or could not be verified) is a result, not an unfinished setup.
-    setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
-    needKind: needKind({ actionSurface: sourceActionSurface(summary), source: summary, status: statusWordsNow }),
+    // A first sync that failed before anything was ever copied has not set the source up either: it is listed
+    // under "Setup unfinished", not counted as an account that needs you.
+    setupUnfinished: !setupFailed && ((isSetupInProgressSource(summary) && !summary.last_run) || neverCompletedRun),
+    neverCompletedRun,
+    needKind: listNeed,
     lastRunFailed: summary.last_run?.status === "failed",
     // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.
     rowTitle: archived || options.singleton ? displayName : kind,
@@ -831,6 +848,7 @@ export function toSourceInstanceView(
     status,
     statusWords: statusWordsNow,
     scheduleLabel: formatSourceRowSchedule(summary.schedule),
+    listSync: { at: lastSyncAt, scheduled, overdue, olderNeed },
     recordsLabel: formatSourceRowRecords(recordsAmount, recordTotal.state, language),
     streams,
     totalRecords: recordsAmount,
@@ -943,6 +961,36 @@ export function toSourcesView(
   return summaries.map(summary => toSourceInstanceView(summary, {
     ...viewOptions, accountLabel: labels.get(summary.connection_id), singleton: singletons.has(summary.connection_id),
   }));
+}
+
+export type SourceListSort = "name" | "last-synced";
+
+/** Only live list rows enter the status groups or compete with the page's Add action. */
+export function isActiveSourceListRow(instance: SourceInstanceView): boolean {
+  return !instance.setupFailed && !instance.setupUnfinished && !instance.archived && !instance.revoked;
+}
+
+/** Source-list order: needs before running, then manual, scheduled and device-fed. */
+export function groupSourcesForList(instances: readonly SourceInstanceView[], sort: SourceListSort) {
+  const groups = { needs: [] as SourceInstanceView[], running: [] as SourceInstanceView[], manual: [] as SourceInstanceView[], scheduled: [] as SourceInstanceView[], device: [] as SourceInstanceView[] };
+  for (const instance of instances) {
+    const key = instance.statusWords.needsYou ? "needs" : instance.isRunning ? "running" :
+      instance.isLocalDevicePush ? "device" : instance.listSync?.scheduled ? "scheduled" : "manual";
+    groups[key].push(instance);
+  }
+  const name = (a: SourceInstanceView, b: SourceInstanceView) => compareNames(a.displayName, b.displayName);
+  const at = (item: SourceInstanceView) => {
+    const value = Date.parse(item.listSync?.at ?? "");
+    return Number.isFinite(value) ? value : null;
+  };
+  const newest = (a: SourceInstanceView, b: SourceInstanceView) =>
+    (at(b) ?? -Infinity) - (at(a) ?? -Infinity) || name(a, b);
+  groups.needs.sort(name);
+  groups.running.sort(name);
+  groups.manual.sort((a, b) => (at(a) ?? -Infinity) - (at(b) ?? -Infinity) || name(a, b));
+  groups.scheduled.sort((a, b) => Number(b.listSync?.overdue ?? false) - Number(a.listSync?.overdue ?? false) || (sort === "last-synced" ? newest(a, b) : name(a, b)));
+  groups.device.sort(name);
+  return groups;
 }
 
 export function orderSourcesForList(instances: readonly SourceInstanceView[]): SourceInstanceView[] {

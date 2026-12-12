@@ -29,7 +29,6 @@ import { LiveStatusStrip } from "./live-provider.tsx";
 import { OwnerAccountGate, OwnerAccountProvider, ShellAccountDrawerAction, ShellAccountFooter, ShellAccountHeader } from "./shell-account.tsx";
 
 interface RecordroomShellWithPaletteProps {
-  build?: string;
   children: ReactNode;
   /** An error or not-found page is drawn without waiting on the owner account read: it must always show. */
   gateOwnerAccount?: boolean;
@@ -37,13 +36,12 @@ interface RecordroomShellWithPaletteProps {
   showLiveStatus?: boolean;
 }
 
-export function RecordroomShellWithPalette({ build, children, gateOwnerAccount = true, showLiveStatus = true }: RecordroomShellWithPaletteProps) {
+export function RecordroomShellWithPalette({ children, gateOwnerAccount = true, showLiveStatus = true }: RecordroomShellWithPaletteProps) {
   const { toggle } = useCommandPalette();
   const extraNavItems = useAskNavItems();
   return <OwnerAccountProvider>
     <RecordroomShell
       {...(extraNavItems ? { extraNavItems } : {})}
-      build={build}
       footerSlot={<ShellAccountFooter />}
       mobileDrawerSlot={<ShellAccountDrawerAction />}
       mobileHeaderSlot={<ShellAccountHeader />}

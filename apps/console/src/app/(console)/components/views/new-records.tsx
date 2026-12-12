@@ -99,11 +99,21 @@ function carriedSourceName(entry: ExplorerFeedEntry): string | null {
   return name && name !== NO_NAME_FALLBACK ? name : null;
 }
 
+/** The source and its account, once: an account label that already carries the joined name is not joined again. */
+function joinedAccountName(entry: ExplorerFeedEntry): string {
+  const account = entry.accountLabel?.trim();
+  if (!account) return entry.sourceName ?? "";
+  return entry.sourceName && account !== entry.sourceName && !account.startsWith(`${entry.sourceName} · `)
+    ? `${entry.sourceName} · ${account}` : account;
+}
+
 /** Who "and N more from …" names: the source's plain name, with the account beside it only when the person has two of that source. Null when no name is known; the line then says only "and N more". */
 function moreFromName(sources: HistorySource[], entry: ExplorerFeedEntry, twice: boolean): string | null {
-  if (entry.sourceName) return twice ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") : entry.sourceName;
-  const known = entry.connectionId !== undefined && sources.some((source) => source.id === entry.connectionId);
-  return known ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : carriedSourceName(entry);
+  if (entry.sourceName) return twice ? joinedAccountName(entry) : entry.sourceName;
+  const known = sources.find((source) => source.id === entry.connectionId);
+  if (!known) return carriedSourceName(entry);
+  // readSourceName is the shared account label ("Gmail · account"); a sole account is named plainly.
+  return twice ? readSourceName(sources, entry.connectionId ?? null, entry.connectorId) : known.serviceName ?? readSourceName(sources, entry.connectionId ?? null, entry.connectorId);
 }
 
 function homeRecordTimeLabel(value: string, offset: number | null, timeZone: string | undefined, now: number, language: string): string | null {
@@ -133,7 +143,7 @@ export function NewRecords({ entries, failed, hiddenKinds = [], language, now, s
   const rows = homeRecordRows(entries, offset, hiddenKinds, timeZone);
   // The account is named beside the source only for a source the person has twice.
   const twice = new Set(sources.filter((source, index) => sources.findIndex(other => other.connector === source.connector) !== index).map(source => source.connector));
-  const accountFor = (entry: ExplorerFeedEntry) => twice.has(entry.connectorId) ? [entry.sourceName, entry.accountLabel].filter(Boolean).join(" · ") || undefined : carriedSourceName(entry);
+  const accountFor = (entry: ExplorerFeedEntry) => twice.has(entry.connectorId) ? joinedAccountName(entry) || undefined : carriedSourceName(entry);
   let content: ReactNode;
   if (failed) {
     content = <EmptyRows note="Couldn’t load new records." add={{ label: "Try again", href: "/" }} />;
