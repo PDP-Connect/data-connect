@@ -1,0 +1,149 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+// The published connector catalog, in the small shape the page needs, and what it means for the wall of services.
+// The catalog lists connectors; the wall shows services. Pure: no DOM and no fetch, so the build, the browser, the
+// Worker and the refresh script all read the catalog the same way.
+
+import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
+
+export type Tier = "supported" | "preview" | "development";
+
+/** How a service shows on the wall: a person can add it today, or it is still being built. */
+export type WallTier = "offered" | "development";
+
+export interface CatalogEntry {
+  /** The connector key, hyphens made underscores to match the wall's ids. */
+  readonly key: string;
+  readonly name: string;
+  readonly tier: Tier;
+}
+
+export interface Catalog {
+  readonly generated_at: string;
+  readonly source_commit: string;
+  readonly connectors: readonly CatalogEntry[];
+}
+
+/** The part of a wall area the catalog is matched against: ids and names only, so it can travel to the browser. */
+export interface WallArea {
+  readonly sources: readonly { readonly id: string; readonly name: string }[];
+}
+
+export interface WallExtra {
+  readonly key: string;
+  readonly name: string;
+  readonly tier: WallTier;
+}
+
+export interface WallState {
+  /** Every wall service's tier, by its id. */
+  readonly tiers: Readonly<Record<string, WallTier>>;
+  /** Services in the catalog the wall does not know yet. */
+  readonly extras: readonly WallExtra[];
+  readonly counts: Readonly<Record<WallTier, number>>;
+}
+
+const TIERS: readonly Tier[] = ["supported", "preview", "development"];
+
+/** The catalog writes keys with hyphens; the wall and its marks use underscores. The one place they meet. */
+export const normaliseKey = (key: string): string => key.replace(/-/g, "_");
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+function text(value: unknown, what: string): string {
+  if (typeof value !== "string" || value === "") throw new Error(`catalog: ${what} is not a string`);
+  return value;
+}
+
+function tier(value: unknown, what: string): Tier {
+  if (!TIERS.includes(value as Tier)) throw new Error(`catalog: ${what} has unknown tier ${JSON.stringify(value)}`);
+  return value as Tier;
+}
+
+function build(raw: unknown, entry: (item: Record<string, unknown>, index: number) => CatalogEntry): Catalog {
+  if (!isRecord(raw) || !Array.isArray(raw.connectors)) throw new Error("catalog: no connectors list");
+  const connectors = raw.connectors.map((item: unknown, index) => {
+    if (!isRecord(item)) throw new Error(`catalog: connector ${index} is not an object`);
+    return entry(item, index);
+  });
+  return {
+    connectors: [...connectors].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
+    generated_at: text(raw.generated_at, "generated_at"),
+    source_commit: text(raw.source_commit, "source_commit"),
+  };
+}
+
+/** The registry's catalog, checked and cut down to what the page needs. Throws on a shape it does not know. */
+export function trimCatalog(raw: unknown): Catalog {
+  return build(raw, (item, index) => ({
+    key: normaliseKey(text(item.connector_key, `connector ${index} key`)),
+    name: text(item.display_name, `connector ${index} name`),
+    tier: tier(item.tier, `connector ${index}`),
+  }));
+}
+
+/** A catalog already in the page's shape (public/catalog.json, or the Worker's answer), checked. */
+export function readCatalog(raw: unknown): Catalog {
+  return build(raw, (item, index) => ({
+    key: normaliseKey(text(item.key, `connector ${index} key`)),
+    name: text(item.name, `connector ${index} name`),
+    tier: tier(item.tier, `connector ${index}`),
+  }));
+}
+
+const RANK: Readonly<Record<Tier, number>> = { development: 2, preview: 1, supported: 0 };
+const best = (a: Tier | undefined, b: Tier): Tier => (a === undefined || RANK[b] < RANK[a] ? b : a);
+/** Offered exactly when the app's Add page offers it to a person who has not turned on early features. */
+const wallTier = (value: Tier | undefined): WallTier => (value !== undefined && isConnectorTierShownInAdd(value, false) ? "offered" : "development");
+
+/** A connector's name without its way of collecting: "Oura (Browser Sign-In)" is Oura. */
+export const serviceName = (name: string): string => name.replace(/\s*\([^)]*\)/g, "").trim();
+
+/**
+ * What the catalog says about each service on the wall. A service takes the best tier of its connectors; it is
+ * offered when the app's own rule (isConnectorTierShownInAdd, early features off) offers that tier, which today means
+ * supported only, never preview; a wall service the catalog lacks is in development. A connector neither on the wall
+ * nor in sameService is matched by name to a wall service (another way to collect it), else it is an extra service.
+ */
+export function wallState(catalog: Catalog, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>): WallState {
+  const ids = areas.flatMap((area) => area.sources.map((source) => source.id));
+  const byName = new Map(areas.flatMap((area) => area.sources.map((source) => [source.name.toLowerCase(), source.id] as const)));
+  const found = new Map<string, Tier>();
+  const extras = new Map<string, { key: string; name: string; tier: Tier }>();
+  for (const connector of catalog.connectors) {
+    const id = ids.includes(connector.key) ? connector.key : sameService[connector.key] ?? byName.get(serviceName(connector.name).toLowerCase());
+    if (id !== undefined && ids.includes(id)) {
+      found.set(id, best(found.get(id), connector.tier));
+      continue;
+    }
+    const name = serviceName(connector.name) || connector.name;
+    const extra = extras.get(name.toLowerCase());
+    extras.set(name.toLowerCase(), extra ? { ...extra, tier: best(extra.tier, connector.tier) } : { key: connector.key, name, tier: connector.tier });
+  }
+  const tiers: Record<string, WallTier> = Object.fromEntries(ids.map((id) => [id, wallTier(found.get(id))]));
+  const extraList = [...extras.values()].map((extra) => ({ key: extra.key, name: extra.name, tier: wallTier(extra.tier) }));
+  const all = [...Object.values(tiers), ...extraList.map((extra) => extra.tier)];
+  return {
+    counts: { development: all.filter((value) => value === "development").length, offered: all.filter((value) => value === "offered").length },
+    extras: extraList,
+    tiers,
+  };
+}
+
+/** Whether a fetched catalog may replace the built one: never an older one. */
+export function isNewer(live: Catalog, built: { readonly generated_at: string }): boolean {
+  const at = Date.parse(live.generated_at);
+  const was = Date.parse(built.generated_at);
+  return Number.isNaN(was) || (!Number.isNaN(at) && at >= was);
+}
+
+/** The time between one chip and the next, so the whole wall fills in `duration` however many chips it has. */
+export const fillStep = (total: number, duration: number): number => (total > 1 ? duration / (total - 1) : 0);
+
+/** The legend's counts when the first `shown` chips (document order) are in. */
+export function countsAt(tiers: readonly WallTier[], shown: number): Record<WallTier, number> {
+  const counts: Record<WallTier, number> = { development: 0, offered: 0 };
+  for (const value of tiers.slice(0, Math.max(0, shown))) counts[value] += 1;
+  return counts;
+}

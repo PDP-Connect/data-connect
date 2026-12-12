@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - apps/console
+  - apps/site
   - reference-implementation
   - reference-implementation/vendor/*
 

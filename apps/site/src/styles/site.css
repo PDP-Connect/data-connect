@@ -1,0 +1,1921 @@
+/*
+ * Copyright The PDP-Connect Contributors
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The site's own layout. Reads only tokens from site-tokens.css and the app. Phone first; the console's
+   breakpoints 560 and 860, plus 1100 and 1280. Words sit on paper. One painting runs through the page: it is
+   the ground of every .site-paint panel and the ink of every .site-ink word. All movement is at the end of
+   this file, and none of it runs for a visitor who asked for reduced motion. */
+
+.site-page {
+  overflow-x: clip;
+  color: var(--foreground);
+  font-size: var(--site-body);
+  line-height: var(--text-body--line-height);
+}
+
+.site-page a:focus-visible,
+.site-page button:focus-visible {
+  outline: none;
+  box-shadow: var(--shadow-focus);
+}
+
+/* ---------------------------------------------------------------- Top bar */
+
+.site-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scale-8);
+  min-height: var(--site-bar-height);
+  padding-inline: max(var(--site-gutter), calc((var(--site-full) - var(--site-width-wide)) / 2 + var(--site-gutter)));
+  background: var(--site-glass);
+  -webkit-backdrop-filter: var(--site-blur);
+  backdrop-filter: var(--site-blur);
+}
+
+.site-bar::after {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: var(--site-hair);
+  background: var(--site-glass-line);
+  content: "";
+}
+
+.site-bar__home {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-10);
+  min-height: var(--site-tap);
+  color: var(--foreground);
+  font-weight: var(--site-h2--weight);
+  letter-spacing: var(--text-heading--letter-spacing);
+  text-decoration: none;
+}
+
+.site-bar__mark {
+  width: var(--scale-24);
+  height: var(--scale-24);
+}
+
+.site-bar__mark-tile {
+  fill: var(--foreground);
+}
+
+.site-bar__mark-glyph {
+  fill: var(--background);
+}
+
+.site-bar__links {
+  display: none;
+  gap: var(--scale-4);
+}
+
+.site-bar__link,
+.site-bar__github {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-8);
+  min-height: var(--site-cta-height-small);
+  padding-inline: var(--scale-12);
+  border-radius: var(--radius-pill);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+  font-weight: var(--weight-label);
+  text-decoration: none;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.site-bar__link:hover,
+.site-bar__github:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.site-bar__acts {
+  display: flex;
+  align-items: center;
+  gap: var(--scale-8);
+}
+
+.site-bar__github {
+  display: none;
+}
+
+/* Light or dark, by the visitor's own hand. The glyph shown is the theme a press leads to. */
+.site-bar__theme {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--site-cta-height-small);
+  height: var(--site-cta-height-small);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.2s;
+}
+
+.site-bar__theme:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.site-theme__glyph {
+  width: var(--scale-18);
+  height: var(--scale-18);
+}
+
+html[data-theme="dark"] .site-theme__glyph[data-for="light"],
+html:not([data-theme="dark"]) .site-theme__glyph[data-for="dark"],
+html[data-theme="dark"] .site-window__shot[data-shot="light"],
+html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
+  display: none;
+}
+
+.site-github {
+  flex: none;
+  width: var(--scale-18);
+  height: var(--scale-18);
+  fill: currentcolor;
+}
+
+/* ---------------------------------------------------------------- Actions */
+
+/* The main buttons are the app's button (buttonVariants in page.tsx); these rules set their size only. The app's
+   button styles load again in a later stylesheet, so the page's scope gives these the weight to win. */
+.site-page .site-cta {
+  gap: var(--scale-10);
+  min-height: var(--site-cta-height);
+  padding-inline: var(--scale-24);
+  font-size: var(--site-body);
+}
+
+.site-page .site-cta--small {
+  min-height: var(--site-cta-height-small);
+  padding-inline: var(--scale-16);
+  font-size: var(--site-small);
+}
+
+.site-more {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-8);
+  min-height: var(--site-tap);
+  color: var(--foreground);
+  font-weight: var(--weight-label);
+  text-decoration: underline;
+  text-decoration-color: var(--site-glass-line);
+  text-underline-offset: var(--scale-6);
+  transition: text-decoration-color 0.2s;
+}
+
+.site-more::after {
+  content: "\2192";
+  transition: translate 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.site-more:hover {
+  text-decoration-color: currentcolor;
+}
+
+.site-more:hover::after {
+  translate: var(--scale-4) 0;
+}
+
+.site-inline {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: var(--scale-4);
+}
+
+.site-inline:hover {
+  text-decoration-color: currentcolor;
+}
+
+/* ---------------------------------------------------------------- Type */
+
+.site-display {
+  font-size: var(--site-display);
+  line-height: var(--site-display--line-height);
+  font-weight: var(--site-display--weight);
+  letter-spacing: var(--site-display--letter-spacing);
+  text-wrap: balance;
+}
+
+.site-display--close {
+  max-width: var(--site-measure-close);
+  font-size: var(--site-display-close);
+}
+
+.site-h2 {
+  max-width: var(--site-measure-h2);
+  font-size: var(--site-h2);
+  line-height: var(--site-h2--line-height);
+  font-weight: var(--site-h2--weight);
+  letter-spacing: var(--site-h2--letter-spacing);
+  text-wrap: balance;
+}
+
+.site-lede {
+  max-width: var(--site-measure);
+  color: var(--muted-foreground);
+  font-size: var(--site-lede);
+  line-height: var(--site-lede--line-height);
+  text-wrap: pretty;
+}
+
+/* A dab of the painting, then a few plain words. */
+.site-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-10);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+  font-weight: var(--weight-label);
+}
+
+.site-kicker::before {
+  flex: none;
+  width: var(--site-dab-width);
+  height: var(--site-dab-height);
+  border-radius: var(--radius-pill);
+  background-color: var(--site-ink-fallback);
+  background-image: var(--site-ink-image);
+  background-position: var(--site-dab-at, 30% 60%);
+  background-size: var(--site-ink-size);
+  content: "";
+}
+
+/* Words filled with the painting. The colour beneath shows until the picture loads, or if it never does. */
+.site-ink {
+  margin-block: calc(var(--site-ink-pad) * -1);
+  padding-block: var(--site-ink-pad);
+  background-color: var(--site-ink-fallback);
+  background-image: var(--site-ink-image);
+  background-position: 0% 30%;
+  background-size: var(--site-ink-size);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.site-display .site-ink {
+  display: block;
+  background-position: 50% 25%;
+  background-size: var(--site-ink-size-display);
+  filter: saturate(var(--site-ink-colour));
+}
+
+@media (forced-colors: active) {
+  .site-ink {
+    background: none;
+    color: CanvasText;
+    -webkit-text-fill-color: currentcolor;
+  }
+}
+
+/* ---------------------------------------------------------------- The painting */
+
+.site-paint {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background-color: var(--site-paint-fallback);
+  background-image: var(--site-paint, var(--site-paint-image));
+  background-position: center;
+  background-size: cover;
+  border-radius: var(--site-radius-paint);
+}
+
+.site-paint[data-paint="sage"] { --site-paint: var(--site-paint-image-2); }
+.site-paint[data-paint="dusk"] { --site-paint: var(--site-paint-image-3); }
+.site-paint[data-paint="clay"] { --site-paint: var(--site-paint-image-4); }
+
+.site-paint > :not(.site-paint__canvas) {
+  position: relative;
+  z-index: 1;
+}
+
+/* The moving copy of the painting. It fades in over the still one once it has a picture to draw. */
+.site-paint__canvas {
+  position: absolute;
+  inset: 0;
+  width: var(--site-full);
+  height: var(--site-full);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.4s ease;
+}
+
+.site-paint__canvas[data-ready="true"] {
+  opacity: 1;
+}
+
+.site-frame {
+  margin: 0;
+  overflow: hidden;
+  background: var(--site-frame-fill);
+  border: var(--site-frame-border);
+  border-radius: var(--site-frame-radius);
+  box-shadow: var(--site-shadow-float);
+}
+
+/* ---------------------------------------------------------------- Opening */
+
+.site-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--scale-40);
+  max-width: var(--site-width-wide);
+  margin-inline: auto;
+  padding: var(--scale-40) var(--site-gutter) 0;
+}
+
+.site-open__text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  max-width: var(--site-width);
+  text-align: center;
+}
+
+.site-open__lede {
+  max-width: var(--site-measure-wide);
+  margin-top: var(--scale-20);
+  text-wrap: balance;
+}
+
+.site-open__acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--scale-12);
+  margin-top: var(--scale-32);
+}
+
+.site-open__note {
+  margin-top: var(--scale-16);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+}
+
+.site-open__picture {
+  width: var(--site-full);
+  margin: 0;
+  padding: var(--site-stage-inset);
+}
+
+/* ---------------------------------------------------------------- The stage: tiles, threads, one card */
+
+/* Each grid here has one column as wide as its box, never as wide as its content. Left to size itself, Safari
+   makes the column as wide as the row of tabs, and the card runs past the painting. */
+.site-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-16);
+}
+
+.site-stage__field {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--scale-16);
+}
+
+.site-stage__threads {
+  display: none;
+}
+
+/* On a phone the tiles are two rows above the card, and the ones in use come first. */
+.site-stage__tiles {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--scale-10);
+  height: calc(var(--site-tile-band) * 2 + var(--scale-10) + var(--scale-8));
+  padding: var(--scale-4);
+  overflow: hidden;
+}
+
+.site-tile {
+  flex: none;
+  width: var(--site-tile-band);
+  height: var(--site-tile-band);
+}
+
+.site-tile[data-awake="true"] {
+  order: -1;
+}
+
+.site-tile__body {
+  display: block;
+  width: var(--site-full);
+  height: var(--site-full);
+  overflow: hidden;
+  border-radius: var(--site-radius-tile);
+  background: var(--card);
+  box-shadow: var(--site-shadow-tile);
+  filter: saturate(var(--site-tile-rest-colour));
+  opacity: var(--site-tile-rest);
+  transition: filter 0.6s, opacity 0.6s, scale 0.6s cubic-bezier(0.3, 1.5, 0.5, 1), box-shadow 0.6s;
+}
+
+.site-tile[data-awake="true"] .site-tile__body {
+  box-shadow: var(--site-shadow-awake);
+  filter: none;
+  opacity: 1;
+}
+
+.site-tile .pdpp-connector-icon {
+  width: var(--site-full);
+  height: var(--site-full);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.site-stage__card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: var(--site-full);
+  max-width: var(--site-stage-card);
+  background: var(--site-frame-fill);
+  border-radius: var(--site-radius-card);
+  box-shadow: var(--site-shadow-float);
+}
+
+/* Every moment sits in the same cell, so the card is as tall as the tallest and never jumps. */
+.site-stage__moment {
+  grid-area: 1 / 1;
+  min-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0s 0.3s;
+}
+
+.site-stage__moment[data-active="true"] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.4s ease 0.1s;
+}
+
+.site-stage__tabs {
+  display: flex;
+  gap: var(--scale-2);
+  width: fit-content;
+  max-width: var(--site-full);
+  margin-inline: auto;
+  padding: var(--scale-4);
+  overflow-x: auto;
+  border: var(--site-hair) solid var(--site-glass-line);
+  border-radius: var(--radius-pill);
+  background: var(--site-glass);
+  -webkit-backdrop-filter: var(--site-blur);
+  backdrop-filter: var(--site-blur);
+  scrollbar-width: none;
+}
+
+.site-stage__tab {
+  position: relative;
+  flex: none;
+  min-height: var(--site-cta-height-small);
+  padding-inline: var(--scale-14);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--site-small);
+  font-weight: var(--weight-label);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.3s;
+}
+
+.site-stage__tab:hover {
+  color: var(--foreground);
+}
+
+.site-stage__tab[aria-selected="true"] {
+  background: var(--card);
+  box-shadow: var(--site-shadow-tile);
+  color: var(--foreground);
+}
+
+/* A line under the tab's word fills while its moment shows. */
+.site-stage__progress {
+  display: none;
+  position: absolute;
+  inset-inline: var(--scale-14);
+  bottom: var(--scale-6);
+  height: var(--scale-2);
+  border-radius: var(--radius-pill);
+  background: var(--foreground);
+  transform-origin: left;
+}
+
+/* ---------------------------------------------------------------- One moment: who, the question, the answer, the proof */
+
+.site-moment {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scale-14);
+  height: var(--site-full);
+  padding: var(--scale-20);
+  text-align: left;
+}
+
+.site-moment__who {
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+}
+
+.site-moment__ask {
+  align-self: flex-end;
+  max-width: var(--site-bubble-share);
+  padding: var(--scale-8) var(--scale-14);
+  border-radius: var(--site-radius-bubble) var(--site-radius-bubble) var(--scale-4) var(--site-radius-bubble);
+  background: var(--muted);
+  font-size: var(--site-small);
+}
+
+.site-moment__message {
+  font-size: var(--site-moment);
+  line-height: var(--site-moment--line-height);
+  font-weight: var(--weight-name);
+  letter-spacing: var(--site-moment--letter-spacing);
+  text-wrap: pretty;
+}
+
+.site-proof {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  list-style: none;
+}
+
+.site-proof__row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--scale-10);
+  padding-block: var(--scale-8);
+  border-top: var(--site-frame-border);
+  font-size: var(--site-small);
+}
+
+/* The rows are the proof of the sentence above them, so a narrow card gives a row a second line before it cuts. */
+.site-proof__text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  text-wrap: pretty;
+}
+
+.site-proof__when {
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.site-moment .pdpp-connector-icon {
+  width: var(--scale-22);
+  height: var(--scale-22);
+}
+
+/* Sleep by night. The sentence above carries the finding; the bars only show it. */
+.site-nights {
+  margin: 0;
+}
+
+.site-nights__bars {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--scale-4);
+  height: var(--site-bars-height);
+}
+
+.site-nights__bar {
+  flex: 1;
+  height: calc((var(--hours) - 5) / 3.4 * var(--site-full));
+  border-radius: var(--scale-4) var(--scale-4) var(--scale-1) var(--scale-1);
+  background: var(--border-strong);
+  transform-origin: bottom;
+}
+
+.site-nights__bar[data-late="true"] {
+  background-color: var(--site-ink-fallback);
+  background-image: var(--site-ink-image);
+  background-position: 70% 20%;
+  background-size: var(--site-ink-size);
+}
+
+.site-nights__key {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--scale-12);
+  margin-top: var(--scale-8);
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+}
+
+.site-nights__late {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-6);
+}
+
+.site-nights__late::before {
+  width: var(--site-dot);
+  height: var(--site-dot);
+  border-radius: var(--scale-2);
+  background-color: var(--site-ink-fallback);
+  background-image: var(--site-ink-image);
+  background-position: 70% 20%;
+  background-size: var(--site-ink-size);
+  content: "";
+}
+
+.site-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--scale-12);
+  padding-top: var(--scale-12);
+  border-top: var(--site-frame-border);
+}
+
+.site-stats__item {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--scale-2);
+}
+
+.site-stats__figure {
+  width: fit-content;
+  margin-inline: 0;
+  font-size: var(--site-figure);
+  line-height: var(--site-display--line-height);
+  font-weight: var(--site-display--weight);
+  letter-spacing: var(--site-h2--letter-spacing);
+  font-variant-numeric: tabular-nums;
+}
+
+.site-stats__unit {
+  display: flex;
+  align-items: center;
+  gap: var(--scale-6);
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+}
+
+.site-stats__unit .pdpp-connector-icon {
+  width: var(--scale-16);
+  height: var(--scale-16);
+}
+
+/* Where the answer came from: overlapping marks, then the names. Kept to the foot of the card. */
+.site-from {
+  display: flex;
+  align-items: center;
+  gap: var(--scale-10);
+  margin-top: auto;
+  padding-top: var(--scale-12);
+  border-top: var(--site-frame-border);
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+}
+
+.site-from__marks {
+  display: inline-flex;
+  flex: none;
+}
+
+.site-from__mark {
+  display: inline-grid;
+  border-radius: var(--radius-control);
+  box-shadow: 0 0 0 var(--scale-2) var(--site-frame-fill);
+}
+
+.site-from__mark + .site-from__mark {
+  margin-left: calc(var(--scale-6) * -1);
+}
+
+/* ---------------------------------------------------------------- Sections */
+
+.site-section {
+  max-width: var(--site-width);
+  margin-inline: auto;
+  padding: var(--section-gap) var(--site-gutter) 0;
+  scroll-margin-top: var(--site-bar-height);
+}
+
+.site-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--scale-16);
+}
+
+.site-head--centre {
+  justify-items: center;
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------- Sources, by the part of life they hold */
+
+.site-areas {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-12);
+  margin-top: var(--scale-40);
+  list-style: none;
+}
+
+.site-area {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--scale-20);
+  border: var(--site-frame-border);
+  border-radius: var(--site-radius-card);
+  background: var(--card);
+  transition: translate 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.35s, border-color 0.35s;
+}
+
+.site-area:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-raised);
+  translate: 0 calc(var(--scale-2) * -1);
+}
+
+.site-area__title {
+  font-size: var(--text-heading);
+  line-height: var(--text-heading--line-height);
+  font-weight: var(--site-h2--weight);
+  letter-spacing: var(--text-heading--letter-spacing);
+}
+
+.site-area__line {
+  margin-top: var(--scale-4);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+}
+
+.site-area__sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--scale-6);
+  margin-top: var(--scale-16);
+  list-style: none;
+}
+
+.site-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-6);
+  padding: var(--scale-4) var(--scale-10) var(--scale-4) var(--scale-4);
+  border: var(--site-frame-border);
+  border-radius: var(--scale-10);
+  background: var(--background);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  white-space: nowrap;
+}
+
+.site-chip .pdpp-connector-icon {
+  width: var(--scale-22);
+  height: var(--scale-22);
+}
+
+/* A service still being built keeps its place and shape, drawn quieter, after the ones a person can add today. */
+.site-chip[data-tier="development"] {
+  order: 1;
+  border-style: dashed;
+  border-color: var(--site-chip-dev-line);
+  background: transparent;
+  color: var(--muted-foreground);
+}
+
+.site-chip[data-tier="development"] .pdpp-connector-icon,
+.site-chip[data-tier="development"] .site-chip__letter {
+  opacity: var(--site-chip-dev-mark);
+  filter: saturate(var(--site-chip-dev-saturation));
+}
+
+.site-chip[data-tier="offered"] .site-chip__status {
+  display: none;
+}
+
+/* A service the page was built without: its first letter for a mark. */
+.site-chip__letter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--scale-22);
+  height: var(--scale-22);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--foreground);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+}
+
+.site-area[hidden] {
+  display: none;
+}
+
+/* The legend above the wall: the two looks of a chip, with how many of each. */
+.site-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--scale-6) var(--scale-20);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+  font-weight: var(--weight-label);
+}
+
+.site-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-8);
+}
+
+.site-legend__swatch {
+  flex: none;
+  width: var(--site-swatch-width);
+  height: var(--site-swatch-height);
+  border: var(--site-hair) solid var(--muted-foreground);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+}
+
+.site-legend__swatch[data-tier="development"] {
+  border-style: dashed;
+  border-color: var(--site-chip-dev-line);
+  background: transparent;
+}
+
+.site-count {
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+.site-area--more {
+  justify-content: space-between;
+  border-color: transparent;
+  background-color: var(--site-paint-fallback);
+  background-image: var(--site-paint-image-4);
+  background-position: 20% 80%;
+  background-size: cover;
+}
+
+.site-area--more .site-area__line {
+  color: var(--foreground);
+}
+
+.site-area--more .site-more {
+  margin-top: var(--scale-16);
+}
+
+/* ---------------------------------------------------------------- The app, in its own window */
+
+.site-window {
+  margin: var(--scale-40) 0 0;
+  padding: var(--site-stage-inset) var(--site-stage-inset) 0;
+}
+
+.site-window__frame {
+  overflow: hidden;
+  border: var(--site-frame-border);
+  border-bottom: 0;
+  border-radius: var(--site-frame-radius) var(--site-frame-radius) 0 0;
+  background: var(--card);
+  box-shadow: var(--site-shadow-float);
+}
+
+.site-window__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--scale-6);
+  height: var(--scale-32);
+  padding-inline: var(--scale-12);
+  border-bottom: var(--site-frame-border);
+  background: var(--muted);
+}
+
+.site-window__bar span {
+  width: var(--site-dot);
+  height: var(--site-dot);
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+}
+
+/* On a narrow screen the picture is wider than its window, so the words in it stay readable. */
+.site-window__shot {
+  display: block;
+  width: var(--site-shot-width);
+  max-width: none;
+  height: auto;
+}
+
+/* The pictures share one cell; the chosen page's picture shows. */
+.site-window__shots {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.site-window__shots .site-window__shot {
+  grid-area: 1 / 1;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease, visibility 0s 0.3s;
+}
+
+.site-app:has(input[value="0"]:checked) .site-window__shot[data-n="0"],
+.site-app:has(input[value="1"]:checked) .site-window__shot[data-n="1"],
+.site-app:has(input[value="2"]:checked) .site-window__shot[data-n="2"] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.45s ease;
+}
+
+/* A caption under the window that is also the way to that page. The chosen one carries a line of the painting. */
+.site-views {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-8);
+  min-width: 0;
+  margin: var(--scale-32) 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.site-view {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-6);
+  align-content: start;
+  padding: var(--scale-16) 0 var(--scale-8);
+  border-top: var(--site-hair) solid var(--border-strong);
+  color: var(--muted-foreground);
+  cursor: pointer;
+  transition: color 0.2s;
+}
+
+.site-view::before {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(var(--site-hair) * -1);
+  height: var(--scale-3);
+  border-radius: var(--radius-pill);
+  background-color: var(--site-ink-fallback);
+  background-image: var(--site-ink-image);
+  background-position: 30% 60%;
+  background-size: var(--site-ink-size);
+  content: "";
+  scale: 0 1;
+  transform-origin: left;
+  transition: scale 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.site-view:has(:checked) {
+  color: var(--foreground);
+}
+
+.site-view:has(:checked)::before {
+  scale: 1 1;
+}
+
+.site-view:has(:focus-visible) {
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-focus);
+}
+
+.site-view__title {
+  color: var(--foreground);
+  font-size: var(--text-heading);
+  line-height: var(--text-heading--line-height);
+  font-weight: var(--site-h2--weight);
+  letter-spacing: var(--text-heading--letter-spacing);
+}
+
+.site-view__body {
+  font-size: var(--site-small);
+  text-wrap: pretty;
+}
+
+.site-view:hover .site-view__body {
+  color: var(--foreground);
+}
+
+.site-fact__title,
+.site-step__title {
+  font-size: var(--text-heading);
+  line-height: var(--text-heading--line-height);
+  font-weight: var(--site-h2--weight);
+  letter-spacing: var(--text-heading--letter-spacing);
+}
+
+.site-fact__body,
+.site-step__body {
+  margin-top: var(--scale-6);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+  text-wrap: pretty;
+}
+
+/* ---------------------------------------------------------------- Use it with */
+
+/* The AI apps, as rows: who they are for on the left, their marks on the right. No boxes, so a short row is not a hole. */
+.site-clients {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: var(--scale-40);
+}
+
+.site-clients__group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-20);
+  padding-block: var(--scale-24);
+  border-top: var(--site-hair) solid var(--border-strong);
+}
+
+.site-clients__title {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-4);
+  font-size: var(--text-heading);
+  line-height: var(--text-heading--line-height);
+  font-weight: var(--site-h2--weight);
+  letter-spacing: var(--text-heading--letter-spacing);
+}
+
+.site-clients__line {
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+  font-weight: var(--weight-plain);
+  letter-spacing: 0;
+}
+
+.site-clients__apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--scale-20) var(--scale-4);
+  margin: 0;
+}
+
+/* One AI app: its mark as a tile, the way the opening shows a service, and its name beneath. */
+.site-client {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--scale-10);
+  width: var(--site-client-width);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  text-align: center;
+}
+
+.site-client__mark {
+  display: block;
+  width: var(--site-client-tile);
+  height: var(--site-client-tile);
+  overflow: hidden;
+  border-radius: var(--site-radius-tile);
+  background: var(--card);
+  box-shadow: var(--shadow-raised);
+  transition: translate 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.3s;
+}
+
+.site-client:hover .site-client__mark {
+  box-shadow: var(--shadow-overlay);
+  translate: 0 calc(var(--scale-2) * -1);
+}
+
+.site-client__mark .pdpp-connector-icon {
+  width: var(--site-full);
+  height: var(--site-full);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* An official picture of a mark, where the mark is not usable as SVG. A bare one gets room; a one-colour one
+   turns light at night, as the app's own one-colour marks do. */
+.site-client__picture {
+  display: block;
+  width: var(--site-full);
+  height: var(--site-full);
+  object-fit: contain;
+}
+
+.site-client__picture[data-bare="true"] {
+  padding: var(--site-client-pad);
+}
+
+html[data-theme="dark"] .site-client__picture[data-ink="true"] {
+  filter: invert(1);
+}
+
+/* ---------------------------------------------------------------- Three steps, and the third one shown */
+
+.site-how {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-40);
+  margin-top: var(--scale-48);
+}
+
+.site-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-32);
+  list-style: none;
+}
+
+.site-step {
+  display: grid;
+  grid-template-columns: var(--site-step-column) minmax(0, 1fr);
+  align-items: start;
+}
+
+.site-step__number {
+  grid-row: span 2;
+  width: fit-content;
+  background-size: var(--site-ink-size-number);
+  font-size: var(--site-step-number);
+  line-height: var(--site-display--line-height);
+  font-weight: var(--site-display--weight);
+  letter-spacing: var(--site-display--letter-spacing);
+}
+
+.site-step:nth-child(2) .site-step__number { background-position: 50% 60%; }
+.site-step:nth-child(3) .site-step__number { background-position: 100% 40%; }
+
+.site-how__picture {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  margin: 0;
+  padding: var(--scale-24) var(--scale-16);
+}
+
+/* The app's Connect page, in small: the address, then what to press in the AI app you picked. */
+.site-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: var(--site-full);
+  max-width: var(--site-add-width);
+  padding: var(--scale-20);
+}
+
+.site-add__label {
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+}
+
+.site-add__address,
+.site-add__command {
+  margin-top: var(--scale-8);
+  padding: var(--scale-10) var(--scale-12);
+  overflow-x: auto;
+  border: var(--site-frame-border);
+  border-radius: var(--scale-10);
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+/* On a phone the four apps sit two by two, so none is hidden off the side. */
+.site-add__apps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--scale-2);
+  min-width: 0;
+  margin: var(--scale-20) 0 0;
+  padding: var(--scale-4);
+  border: var(--site-hair) solid var(--site-glass-line);
+  border-radius: var(--site-radius-bubble);
+  background: var(--muted);
+}
+
+.site-add__app {
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--site-cta-height-small);
+  padding-inline: var(--scale-12);
+  border-radius: var(--site-radius-bubble);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+  font-weight: var(--weight-label);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.2s, background-color 0.3s;
+}
+
+.site-add__app:hover {
+  color: var(--foreground);
+}
+
+.site-add__app:has(:checked) {
+  background: var(--card);
+  box-shadow: var(--site-shadow-tile);
+  color: var(--foreground);
+}
+
+.site-add__app:has(:focus-visible) {
+  box-shadow: var(--shadow-focus);
+}
+
+/* Every app's steps sit in one cell, so the card is as tall as the longest and never jumps. */
+.site-add__panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: var(--scale-20);
+}
+
+.site-add__panel {
+  grid-area: 1 / 1;
+  min-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s ease, visibility 0s 0.25s;
+}
+
+.site-add:has(input[value="0"]:checked) .site-add__panel[data-n="0"],
+.site-add:has(input[value="1"]:checked) .site-add__panel[data-n="1"],
+.site-add:has(input[value="2"]:checked) .site-add__panel[data-n="2"],
+.site-add:has(input[value="3"]:checked) .site-add__panel[data-n="3"] {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.35s ease 0.05s;
+}
+
+.site-add__steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-12);
+  list-style: none;
+  counter-reset: add;
+}
+
+.site-add__step {
+  display: grid;
+  grid-template-columns: var(--scale-24) minmax(0, 1fr);
+  gap: var(--scale-12);
+  font-size: var(--site-small);
+  text-wrap: pretty;
+  counter-increment: add;
+}
+
+.site-add__step::before {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--scale-24);
+  height: var(--scale-24);
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  content: counter(add);
+}
+
+.site-add__command {
+  margin-top: var(--scale-12);
+}
+
+/* The app's own caveat for an assistant, said once under its steps. */
+.site-add__note {
+  margin-top: var(--scale-12);
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+  line-height: var(--text-small--line-height);
+}
+
+.site-add__help {
+  margin-top: var(--scale-8);
+  font-size: var(--site-small);
+}
+
+/* ---------------------------------------------------------------- Your own server: the painting at night */
+
+.site-band,
+.site-close {
+  width: min(calc(var(--site-full) - 2 * var(--site-gutter)), calc(var(--site-width-wide) - 2 * var(--site-gutter)));
+  margin: var(--section-gap) auto 0;
+  color: var(--foreground);
+  scroll-margin-top: var(--site-bar-height);
+}
+
+.site-band__inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-32);
+  padding: var(--scale-40) var(--scale-20);
+}
+
+.site-band__text {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--scale-16);
+}
+
+.site-band .site-kicker,
+.site-band .site-lede {
+  color: var(--foreground);
+}
+
+.site-band__links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--scale-4) var(--scale-20);
+}
+
+.site-band__also {
+  font-size: var(--site-small);
+}
+
+.site-terminal {
+  min-width: 0;
+  overflow: hidden;
+  border: var(--site-hair) solid var(--site-glass-line);
+  border-radius: var(--site-frame-radius);
+  background: var(--background);
+  box-shadow: var(--site-shadow-float);
+}
+
+.site-terminal__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scale-12);
+  padding: var(--scale-8) var(--scale-8) var(--scale-8) var(--scale-16);
+  border-bottom: var(--site-hair) solid var(--site-glass-line);
+}
+
+.site-terminal__name {
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+}
+
+.site-terminal__copy {
+  min-width: var(--scale-72);
+  min-height: var(--scale-32);
+  padding-inline: var(--scale-12);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+  cursor: pointer;
+  transition: background-color 0.2s;
+}
+
+.site-terminal__copy:hover {
+  background: var(--muted);
+}
+
+.site-terminal__code {
+  margin: 0;
+  padding: var(--scale-16);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--site-code);
+  line-height: var(--site-code--line-height);
+}
+
+.site-terminal__line {
+  display: block;
+  white-space: pre;
+}
+
+.site-terminal__line[data-first="true"]::before {
+  color: var(--muted-foreground);
+  content: "$ ";
+}
+
+.site-terminal__line[data-first="false"] {
+  color: var(--muted-foreground);
+}
+
+/* ---------------------------------------------------------------- The basics: four plain facts and the approval as a picture */
+
+.site-trust {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-40);
+}
+
+.site-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--scale-24);
+  margin-top: var(--scale-32);
+  list-style: none;
+}
+
+.site-fact {
+  padding-top: var(--scale-16);
+  border-top: var(--site-hair) solid var(--border-strong);
+}
+
+.site-trust__picture {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  margin: 0;
+  padding: var(--scale-24) var(--scale-16);
+}
+
+.site-approval {
+  width: var(--site-full);
+  max-width: var(--site-stage-card);
+  padding: var(--scale-20) var(--scale-12) var(--scale-16);
+}
+
+.site-approval__title {
+  font-size: var(--text-heading);
+  line-height: var(--text-heading--line-height);
+  font-weight: var(--site-h2--weight);
+  text-wrap: balance;
+}
+
+.site-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scale-10);
+}
+
+.site-tick__box {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--scale-18);
+  height: var(--scale-18);
+  border: var(--site-hair) solid var(--muted-foreground);
+  border-radius: var(--scale-4);
+}
+
+.site-tick[data-on="true"] .site-tick__box {
+  border-color: var(--foreground);
+  background: var(--foreground);
+  color: var(--background);
+}
+
+.site-tick__check {
+  width: var(--scale-14);
+  height: var(--scale-14);
+}
+
+.site-approval__limit {
+  margin-top: var(--scale-8);
+  color: var(--foreground);
+  font-size: var(--site-small);
+  text-decoration: underline;
+}
+
+/* ---------------------------------------------------------------- Closing and footer */
+
+.site-close__inner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  padding: var(--scale-64) var(--scale-20);
+  text-align: center;
+}
+
+.site-footer {
+  max-width: var(--site-width);
+  margin: var(--scale-64) auto 0;
+  padding: 0 var(--site-gutter) var(--scale-48);
+  color: var(--muted-foreground);
+  font-size: var(--site-small);
+}
+
+.site-footer__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scale-12) var(--scale-32);
+}
+
+.site-footer__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--scale-4) var(--scale-24);
+}
+
+.site-footer__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--site-tap);
+  color: var(--muted-foreground);
+  text-decoration: none;
+  transition: color 0.2s;
+}
+
+.site-footer__link:hover {
+  color: var(--foreground);
+}
+
+.site-footer__legal {
+  margin-top: var(--scale-24);
+  padding-top: var(--scale-24);
+  border-top: var(--site-frame-border);
+  font-size: var(--text-small);
+}
+
+/* ---------------------------------------------------------------- 560 and up */
+
+@media (min-width: 560px) {
+  .site-bar {
+    gap: var(--scale-16);
+  }
+
+  .site-bar__github {
+    display: inline-flex;
+  }
+
+  .site-moment {
+    gap: var(--scale-16);
+    padding: var(--scale-24);
+  }
+
+  .site-areas {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--scale-16);
+  }
+
+  .site-area {
+    padding: var(--scale-24);
+  }
+
+  .site-how__picture {
+    padding: var(--scale-48) var(--scale-32);
+  }
+
+  .site-add {
+    padding: var(--scale-24);
+  }
+
+  .site-add__apps {
+    display: flex;
+    border-radius: var(--radius-pill);
+  }
+
+  .site-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--scale-32);
+  }
+
+  .site-trust__picture {
+    padding: var(--scale-48) var(--scale-32);
+  }
+
+  .site-band__inner {
+    padding: var(--scale-56) var(--scale-40);
+  }
+
+  .site-close__inner {
+    padding: var(--scale-96) var(--scale-40);
+  }
+
+  .site-approval {
+    padding: var(--scale-24) var(--scale-20) var(--scale-20);
+  }
+}
+
+/* ---------------------------------------------------------------- 860 and up */
+
+@media (min-width: 860px) {
+  .site-bar__links {
+    display: flex;
+  }
+
+  .site-open {
+    padding-top: var(--scale-48);
+  }
+
+  .site-areas {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-top: var(--scale-56);
+  }
+
+  .site-window {
+    margin-top: var(--scale-56);
+    padding: var(--scale-56) var(--scale-56) 0;
+  }
+
+  .site-window__bar {
+    height: var(--scale-40);
+    padding-inline: var(--scale-16);
+  }
+
+  .site-views {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--scale-32);
+    margin-top: var(--scale-40);
+  }
+
+  .site-clients {
+    margin-top: var(--scale-56);
+  }
+
+  .site-clients__group {
+    grid-template-columns: var(--site-clients-label) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--scale-32);
+  }
+
+  .site-how {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: center;
+    gap: var(--scale-64);
+    margin-top: var(--scale-80);
+  }
+
+  .site-steps {
+    gap: var(--scale-40);
+  }
+
+  .site-band__inner {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: center;
+    gap: var(--scale-56);
+    padding: var(--scale-80) var(--scale-56);
+  }
+
+  .site-terminal__code {
+    padding: var(--scale-20) var(--scale-24);
+  }
+
+  .site-trust {
+    grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
+    align-items: center;
+    gap: var(--scale-64);
+  }
+
+  .site-close__inner {
+    padding: var(--scale-128) var(--scale-56);
+  }
+}
+
+/* ---------------------------------------------------------------- 1100 and up: the tiles rest around the card */
+
+@media (min-width: 1100px) {
+  .site-stage {
+    gap: var(--scale-8);
+  }
+
+  .site-stage__field {
+    place-items: center;
+    min-height: var(--site-stage-height);
+    padding-block: var(--scale-24);
+  }
+
+  .site-stage__threads {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: var(--site-full);
+    height: var(--site-full);
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .site-stage__thread {
+    fill: none;
+    stroke: var(--site-thread);
+    stroke-linecap: round;
+    stroke-width: var(--site-thread-width);
+  }
+
+  .site-stage__tiles {
+    position: absolute;
+    inset: 0;
+    display: block;
+    height: auto;
+    padding: 0;
+    overflow: visible;
+  }
+
+  .site-tile {
+    position: absolute;
+    top: calc(var(--y) * 1%);
+    /* Spread from the middle, so on a narrower stage the inner tiles clear the card. */
+    left: clamp(var(--site-tile-edge), calc(50% + (var(--x) - 50) * var(--site-tile-spread) * 1%), calc(var(--site-full) - var(--site-tile-edge)));
+    translate: -50% -50%;
+  }
+
+  .site-tile[data-size="0"] { width: var(--site-tile-0); height: var(--site-tile-0); }
+  .site-tile[data-size="1"] { width: var(--site-tile-1); height: var(--site-tile-1); }
+  .site-tile[data-size="2"] { width: var(--site-tile-2); height: var(--site-tile-2); }
+
+  .site-tile[data-size="0"] .site-tile__body { opacity: var(--site-tile-rest-far); }
+  .site-tile[data-size="2"] .site-tile__body { opacity: var(--site-tile-rest-near); }
+
+  .site-tile[data-awake="true"] .site-tile__body {
+    opacity: 1;
+    scale: 1.16;
+  }
+
+  .site-stage__card {
+    width: min(var(--site-stage-card), var(--site-stage-card-share));
+  }
+
+  .site-moment {
+    padding: var(--scale-32);
+  }
+}
+
+@media (min-width: 1280px) {
+  /* Wide enough for the headline on one line. */
+  .site-display .site-ink {
+    display: inline;
+  }
+
+  .site-window {
+    padding: var(--scale-64) var(--scale-64) 0;
+  }
+
+  .site-band__inner {
+    padding: var(--scale-96) var(--scale-80);
+    gap: var(--scale-80);
+  }
+}
+
+/* ---------------------------------------------------------------- Movement
+   Three kinds, each with one job. Arrival: the opening rises once. Attention: in the stage, tiles wake, threads
+   draw and the card's lines follow each other, so the eye goes source, thread, answer. Progress: on a browser
+   that can tie an animation to scrolling, each block settles into place as it comes into view. */
+
+@keyframes site-rise {
+  from { opacity: 0; translate: 0 var(--site-rise); }
+}
+
+@keyframes site-settle {
+  from { opacity: 0; translate: 0 var(--scale-10); }
+}
+
+@keyframes site-ink {
+  to { background-position: 100% 70%; }
+}
+
+@keyframes site-draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+
+@keyframes site-progress {
+  from { scale: 0 1; }
+  to { scale: 1 1; }
+}
+
+@keyframes site-drift {
+  to { translate: 0 var(--site-drift); }
+}
+
+@keyframes site-grow {
+  from { scale: 1 0; }
+}
+
+@keyframes site-window {
+  from { opacity: 0.4; scale: 0.94; translate: 0 var(--scale-48); }
+}
+
+@keyframes site-line {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .site-open__text > *,
+  .site-open__picture {
+    animation: site-rise 1s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .site-open__text > :nth-child(2) { animation-delay: 0.07s; }
+  .site-open__text > :nth-child(3) { animation-delay: 0.14s; }
+  .site-open__text > :nth-child(4) { animation-delay: 0.21s; }
+  .site-open__text > :nth-child(5) { animation-delay: 0.28s; }
+  .site-open__picture { animation-delay: 0.36s; }
+
+  .site-display .site-ink {
+    animation: site-ink 14s ease-in-out infinite alternate;
+  }
+
+  .site-stage__thread {
+    stroke-dasharray: 1;
+    animation: site-draw 0.9s cubic-bezier(0.6, 0, 0.2, 1) 0.15s both;
+  }
+
+  .site-stage__progress {
+    display: block;
+    animation: site-progress var(--site-moment-time) linear both;
+  }
+
+  /* Reading stops the clock: over the card or the tabs, with the keyboard inside, or with the stage off screen. */
+  .site-stage[data-on-screen="false"] .site-stage__progress,
+  .site-stage:has(.site-stage__card:hover, .site-stage__tabs:hover, :focus-visible) .site-stage__progress {
+    animation-play-state: paused;
+  }
+
+  .site-stage__moment[data-active="true"] .site-moment > * {
+    animation: site-settle 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+
+  .site-stage__moment[data-active="true"] .site-moment > :nth-child(1) { animation-delay: 0.1s; }
+  .site-stage__moment[data-active="true"] .site-moment > :nth-child(2) { animation-delay: 0.18s; }
+  .site-stage__moment[data-active="true"] .site-moment > :nth-child(3) { animation-delay: 0.3s; }
+  .site-stage__moment[data-active="true"] .site-moment > :nth-child(4) { animation-delay: 0.45s; }
+  .site-stage__moment[data-active="true"] .site-moment > :nth-child(5) { animation-delay: 0.55s; }
+
+  .site-stage__moment[data-active="true"] .site-nights__bar {
+    animation: site-grow 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    animation-delay: calc(0.45s + var(--n) * 0.03s);
+  }
+
+  @media (min-width: 1100px) {
+    .site-tile__body {
+      animation: site-drift calc(5s + var(--drift) * 0.6s) ease-in-out calc(var(--drift) * -1.3s) infinite alternate;
+    }
+
+    .site-tile[data-awake="true"] .site-tile__body {
+      animation-play-state: paused;
+    }
+  }
+
+  /* The wall fills in once as it arrives. Only live-catalog.tsx sets data-fill, so with no script nothing hides. */
+  .site-areas[data-fill="wait"] .site-chip:not([data-in]) {
+    opacity: 0;
+    translate: 0 var(--site-chip-rise);
+  }
+
+  .site-areas[data-fill] .site-chip {
+    transition: opacity var(--site-chip-in) ease-out, translate var(--site-chip-in) cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .site-chip[data-fresh] {
+    animation: site-line var(--site-chip-in) ease-out both;
+  }
+
+  @supports (animation-timeline: view()) {
+    .site-bar::after {
+      animation: site-line linear both;
+      animation-timeline: scroll(root);
+      animation-range: 0 var(--site-bar-fade);
+    }
+
+    .site-head,
+    .site-area,
+    .site-views,
+    .site-clients__group,
+    .site-step,
+    .site-how__picture,
+    .site-band__text,
+    .site-terminal,
+    .site-fact,
+    .site-trust__picture,
+    .site-close__inner {
+      animation: site-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 24%;
+    }
+
+    .site-window__frame {
+      transform-origin: bottom;
+      animation: site-window linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 38%;
+    }
+  }
+}
