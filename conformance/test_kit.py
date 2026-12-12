@@ -2,13 +2,18 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
 from shlex import quote
 import shutil
+import signal
+import socket
 import subprocess
+import sys
 import tempfile
+from threading import Thread
 import unittest
 
 KIT = Path(__file__).resolve().parent
@@ -169,6 +174,131 @@ esac
                 self.assertEqual(result.returncode, 0, result.stderr)
                 launch = json.loads((self.out / "launch-up.json").read_text())
                 self.assertEqual(launch["env"]["RS_URL"], f"http://{host}:31002")
+
+
+class ForeignResourceHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *_):
+        pass
+
+
+@unittest.skipUnless(sys.platform == "linux", "launcher checks Linux listeners")
+class LauncherTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        self.launch = root / "conformance/launch"
+        self.launch.parent.mkdir()
+        shutil.copy2(KIT / "launch", self.launch)
+        (root / "node_modules").mkdir()
+        (root / "reference-implementation/server").mkdir(parents=True)
+        (root / "reference-implementation/server/index.ts").touch()
+        self.bin = root / "bin"
+        self.bin.mkdir()
+        self.state = root / "state"
+        self.state.mkdir()
+
+    def run_launcher(self, *, verb="restart", foreign_port=None, resource_status=200, exit_after_resource=False):
+        with socket.socket() as authorization, socket.socket() as resource:
+            authorization.bind(("127.0.0.1", 0))
+            resource.bind(("127.0.0.1", 0))
+            as_port = authorization.getsockname()[1]
+            rs_port = foreign_port or resource.getsockname()[1]
+        (self.state / "launch.env").write_text(
+            f"AS_PORT={as_port}\nRS_PORT={rs_port}\nOWNER_PASSWORD=fixture-password\n"
+        )
+        node = self.bin / "node"
+        node.write_text(f"""#!{sys.executable}
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+from select import select
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        is_resource = self.server.server_port == {rs_port}
+        self.send_response({resource_status} if is_resource else 200)
+        self.end_headers()
+        metadata = {{"issuer": "http://127.0.0.1:{as_port}"}}
+        if is_resource and {resource_status} == 200:
+            metadata = {{"resource": "http://localhost:{rs_port}", "authorization_servers": [metadata["issuer"]]}}
+        self.wfile.write(json.dumps(metadata).encode())
+
+servers = [HTTPServer(("127.0.0.1", {as_port}), Handler)]
+if {foreign_port is None}:
+    servers.append(HTTPServer(("127.0.0.1", {rs_port}), Handler))
+while True:
+    for server in select(servers, [], [])[0]:
+        server.handle_request()
+        if {exit_after_resource} and server.server_port == {rs_port}:
+            raise SystemExit
+""")
+        node.chmod(0o755)
+        if exit_after_resource:
+            # Give curl the child's real response, then make the exit observable
+            # before the launcher can consume that response.
+            curl = self.bin / "curl"
+            curl.write_text(f"""#!/usr/bin/env bash
+{quote(shutil.which("curl"))} "$@"
+status=$?
+if [[ "${{@: -1}}" == */.well-known/oauth-protected-resource && "$status" == 0 ]]; then
+  pid=$(cat {quote(str(self.state / "server.pid"))})
+  while kill -0 "$pid" 2>/dev/null; do sleep 0.01; done
+fi
+exit "$status"
+""")
+            curl.chmod(0o755)
+        self.addCleanup(self.stop_fixture)
+        return subprocess.run(
+            [str(self.launch), verb, "--state", str(self.state)],
+            env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"},
+            capture_output=True, text=True, timeout=10,
+        )
+
+    def stop_fixture(self):
+        pidfile = self.state / "server.pid"
+        if pidfile.exists():
+            try:
+                os.killpg(int(pidfile.read_text()), signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+    def test_reused_state_refuses_foreign_resource_listener(self):
+        with HTTPServer(("127.0.0.1", 0), ForeignResourceHandler) as foreign:
+            thread = Thread(target=foreign.serve_forever)
+            thread.start()
+            try:
+                port = foreign.server_port
+                result = self.run_launcher(verb="up", foreign_port=port)
+                self.assertNotIn("ready after", result.stderr)
+                self.assertEqual(result.returncode, 70, result.stderr)
+                self.assertIn(f"port {port}", result.stderr)
+                self.assertEqual(result.stdout, "")
+            finally:
+                foreign.shutdown()
+                thread.join()
+
+    def test_refuses_child_that_exits_after_binding(self):
+        result = self.run_launcher(exit_after_resource=True)
+        self.assertEqual(result.returncode, 70, result.stderr)
+        self.assertIn("server exited", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_rejects_resource_http_error(self):
+        result = self.run_launcher(resource_status=503)
+        self.assertEqual(result.returncode, 70, result.stderr)
+        self.assertIn("protected resource discovery", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_accepts_child_owned_discovery(self):
+        result = self.run_launcher()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ready = json.loads(result.stdout)
+        self.assertEqual(ready["state"], "ready")
+        self.assertEqual(ready["servingInstance"], "pid:" + (self.state / "server.pid").read_text().strip())
 
 
 if __name__ == "__main__":

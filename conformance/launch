@@ -20,7 +20,8 @@
 # Nothing here reads or writes any other DataConnect instance, and no source account is used: data arrives only from
 # --fixtures, through the product's ordinary owner routes (POST /connectors, POST /v1/ingest/:stream).
 #
-# Needs: node >= 24.15 on PATH, the repository installed (`pnpm install --frozen-lockfile`), curl, python3, setsid.
+# Needs: Linux /proc, node >= 24.15 on PATH, the repository installed
+# (`pnpm install --frozen-lockfile`), curl, python3, setsid.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -82,8 +83,101 @@ load_env() { [[ -f "$envfile" ]] || die "no instance state in $state; run up fir
 
 pid_alive() { [[ -f "$state/server.pid" ]] && kill -0 "$(cat "$state/server.pid")" 2> /dev/null; }
 
+# The single server process binds both ports. Compare kernel listener inodes
+# with its open descriptors. Exit 1 while waiting for a bind, 2 on failure.
+check_listeners() {
+  python3 -I - "$1" "$AS_PORT" "$RS_PORT" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+pid, *ports = map(int, sys.argv[1:])
+process = Path(f"/proc/{pid}")
+
+def fail(message):
+    print(f"launch: {message}", file=sys.stderr)
+    sys.exit(2)
+
+def socket_links():
+    # Descriptors can close while being enumerated.
+    for fd in (process / "fd").iterdir():
+        try:
+            yield os.readlink(fd)
+        except FileNotFoundError:
+            continue
+
+try:
+    listening = {port: set() for port in ports}
+    for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
+        try:
+            stream = table.open()
+        except FileNotFoundError:
+            if table.name != "tcp6":
+                raise
+            continue
+        with stream:
+            next(stream)
+            for line in stream:
+                fields = line.split()
+                port = int(fields[1].rsplit(":", 1)[1], 16)
+                if fields[3] == "0A" and port in listening:  # TCP_LISTEN
+                    listening[port].add(f"socket:[{fields[9]}]")
+    owned = set(socket_links()) if process.exists() else set()
+    for port, sockets in listening.items():
+        if sockets - owned:
+            fail(f"port {port} has a listener outside the started server (PID {pid})")
+    status = (process / "stat").read_text().rsplit(")", 1)[1].split()[0]
+    if status in {"Z", "X"}:
+        fail("the server exited during start")
+except FileNotFoundError as error:
+    if not process.exists():
+        fail("the server exited during start")
+    fail(f"could not verify listener ownership: {error}")
+except OSError as error:
+    fail(f"could not verify listener ownership: {error}")
+
+sys.exit(0 if all(listening.values()) else 1)
+PY
+}
+
+require_listeners() {
+  local status=0
+  check_listeners "$1" || status=$?
+  case "$status" in
+    0) kill -0 "$1" 2>/dev/null || die "the server exited during start" ;;
+    1) die "the server stopped listening on ports $AS_PORT and $RS_PORT during start" ;;
+    *) exit 70 ;;
+  esac
+}
+
+probe_resource_discovery() {
+  local reply
+  reply=$(curl --disable --noproxy '*' -fsS --max-time 2 --write-out '\n%{http_code}' \
+    "http://127.0.0.1:$RS_PORT/.well-known/oauth-protected-resource") || return 1
+  [[ "${reply##*$'\n'}" == 200 ]] || return 1
+  python3 -I -c '
+import json, sys
+as_port, rs_port = sys.argv[1:]
+
+def origins(port):
+    return {f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")}
+
+try:
+    metadata = json.load(sys.stdin)
+    resource = metadata["resource"]
+    issuers = metadata["authorization_servers"]
+    valid = isinstance(resource, str) and resource in origins(rs_port) and isinstance(issuers, list) and any(
+        isinstance(issuer, str) and issuer in origins(as_port) for issuer in issuers
+    )
+except (ValueError, KeyError, TypeError):
+    valid = False
+sys.exit(0 if valid else 1)
+' "$AS_PORT" "$RS_PORT" <<< "${reply%$'\n'*}"
+}
+
 start_server() {
   load_env
+  [[ -r /proc/net/tcp ]] || die "Linux /proc is required to verify listener ownership"
   mkdir -p "$state/data"
   [[ -f "$ri/server/index.ts" ]] || die "no reference-implementation/server/index.ts under $repo"
   [[ -d "$repo/node_modules" ]] || die "the repository is not installed; run: pnpm install --frozen-lockfile"
@@ -97,15 +191,20 @@ start_server() {
       PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=local \
       node --import tsx server/index.ts >> "$state/server.log" 2>&1 < /dev/null
   ) &
-  echo $! > "$state/server.pid"
-  local i
+  local pid=$! i status
+  echo "$pid" > "$state/server.pid"
+  trap 'stop_server' EXIT
   for i in $(seq 1 240); do
-    if curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:$AS_PORT/.well-known/oauth-authorization-server" &&
-       curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$RS_PORT/.well-known/oauth-protected-resource"; then
+    status=0
+    check_listeners "$pid" || status=$?
+    (( status < 2 )) || { tail -40 "$state/server.log" >&2; exit 70; }
+    if (( status == 0 )) &&
+       curl --disable --noproxy '*' -fs -o /dev/null --max-time 2 "http://127.0.0.1:$AS_PORT/.well-known/oauth-authorization-server"; then
+      probe_resource_discovery || die "port $RS_PORT did not return the expected protected resource discovery document"
+      require_listeners "$pid"
       log "ready after $((i / 2)) s"
       return 0
     fi
-    pid_alive || { tail -40 "$state/server.log" >&2; die "the server exited during start"; }
     sleep 0.5
   done
   tail -40 "$state/server.log" >&2
@@ -226,7 +325,9 @@ case "$verb" in
     mint_owner_token
     load_env
     [[ -z "$fixtures" ]] || load_fixtures "$fixtures"
-    ready_object ;;
+    require_listeners "$(cat "$state/server.pid")"
+    ready_object
+    trap - EXIT ;;
   env)
     load_env
     python3 -I - "$envfile" <<'PY'
@@ -240,7 +341,8 @@ PY
     load_env
     if (( hard )); then stop_server KILL; else stop_server TERM; fi
     start_server
-    ready_object ;;
+    ready_object
+    trap - EXIT ;;
   reset)
     stop_server TERM
     # Keep the old store beside the state for inspection; a fresh one is made on the next up.

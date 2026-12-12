@@ -24,22 +24,30 @@ conformance/run.sh --out /abs/empty/dir --suite /path/to/pdpp/packages/conforman
 ```
 
 `--suite` is a PDPP checkout at `PDPP_SUITE_COMMIT` with `pnpm install --frozen-lockfile --filter
-@pdpp/conformance-suite...` done. The checkout’s product files must match `PDPP_PRODUCT_COMMIT`. `run.sh` installs their dependencies on first use. The
-run needs Python 3 with PyYAML. After installing, the run needs no account or network and touches no other
-DataConnect instance. `launch up` starts
+@pdpp/conformance-suite...` done. The checkout’s product files must match `PDPP_PRODUCT_COMMIT`. `run.sh` installs
+their dependencies on first use. The run needs Linux with `/proc` and Python 3 with PyYAML. After installing, the
+run needs no account or network and touches no other DataConnect instance. `launch up` starts
 `reference-implementation/server/index.ts` on loopback ports with a fresh SQLite store under the run directory, an
 owner password the launcher generates, and the fixture records only.
 
-Check out the kit commit named in [MEASURED.md](MEASURED.md). The runner refuses tracked changes and
-untracked files under `conformance/`, including ignored files, before starting a fixture. It also refuses symlinks
-that escape either checkout and verifies each installed dependency manifest against its workspace lockfile.
-`build-provenance.json` records the kit, product and suite commits and SHA-256 digests of both workspaces' lockfiles
-and installed dependency manifests. Keep the output outside `conformance/`.
+Check out the kit commit named in [MEASURED.md](MEASURED.md). The `run.sh` wrapper records the kit checkout's HEAD
+and requires a clean `conformance/` tree, including ignored and untracked files. It requires the suite checkout to
+be clean at `PDPP_SUITE_COMMIT` and compares tracked product files outside `conformance/` with `PDPP_PRODUCT_COMMIT`.
+It checks that the wrapper, input checker, pin file and suite package path resolve without symlinks. Its input
+checker refuses symlinks that leave either checkout, checks both installed lockfiles against their workspace
+lockfiles, and checks installed dependency names, versions and workspace links against the installed lockfiles.
+`build-provenance.json` records the three commits and SHA-256 digests of the workspace and installed lockfiles.
+Keep the output outside `conformance/`.
+
+The compatibility runner compares the launcher's reported build with the kit HEAD recorded by `run.sh`. When
+the suite loads the compatibility target, that target compares the per-run configuration's `kitCommit` with the
+kit checkout's HEAD. These are the kit identity comparisons for the generic HTTP assessment and admissions
+check that the pinned suite runs.
 
 The launcher readiness output lists credential variable names in `env.credentialVariableNames`. The runner reads
 the values privately for the fixture run and discards the temporary target config after use.
 
-Run the kit tests with `python3 -I conformance/test_kit.py`. They use synthetic credentials and a fixture launcher.
+Run the kit tests with `python3 -I conformance/test_kit.py`. They use synthetic credentials and disposable fixture servers.
 
 ## The deployed entry
 
