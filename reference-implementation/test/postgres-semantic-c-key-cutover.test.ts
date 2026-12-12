@@ -24,6 +24,21 @@ const oldNames = ["idx_pg_semantic_search_scope_c", "semantic_search_blob_pkey"]
 const plan = async (client: pg.Client, sql: string, args: unknown[]) => JSON.stringify(
   (await client.query(`EXPLAIN (FORMAT JSON) ${sql}`, args)).rows[0]
 );
+/** Every "Index Cond" in a JSON plan, unescaped, so a quote inside a literal cannot cut one short. */
+const indexConds = (explain: string): string[] => {
+  const conds: string[] = [];
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) node.forEach(walk);
+    else if (node && typeof node === "object") {
+      for (const [field, value] of Object.entries(node)) {
+        if (field === "Index Cond" && typeof value === "string") conds.push(value);
+        else walk(value);
+      }
+    }
+  };
+  walk(JSON.parse(explain));
+  return conds;
+};
 
 test("semantic C keys: fresh bootstrap, busy legacy cutover, reboot, uniqueness and query plans", {
   skip: url ? false : "PDPP_TEST_POSTGRES_URL unset",
@@ -72,12 +87,30 @@ test("semantic C keys: fresh bootstrap, busy legacy cutover, reboot, uniqueness 
     await writer.query("BEGIN");
     await writer.query("LOCK TABLE semantic_search_blob IN ROW EXCLUSIVE MODE");
     try {
-      assert.equal(await migratePostgresSemanticCKeys(client), "lock-busy");
+      let pauses = 0;
+      const busy = await migratePostgresSemanticCKeys(client, { swapAttempts: 3, swapPause: async () => { pauses += 1; } });
+      assert.deepEqual({ busy, pauses }, { busy: "lock-busy", pauses: 2 });
       assert.deepEqual((await names(client)).map(r => r.name), [...oldNames, SEMANTIC_C_KEY_INDEX].sort());
     } finally {
       await writer.query("ROLLBACK");
     }
-    assert.equal(await migratePostgresSemanticCKeys(client), "converted");
+    // A writer that ends while the swap is retrying does not cost the run: the next try converts.
+    // The default pause runs on the session, so a bootstrap's cancel can reach it; the writer ends there.
+    await writer.query("BEGIN");
+    await writer.query("LOCK TABLE semantic_search_blob IN ROW EXCLUSIVE MODE");
+    const sleeps: string[] = [];
+    const pausing = Object.assign(Object.create(client), {
+      query: async (text: unknown, ...rest: unknown[]) => {
+        if (typeof text === "string" && text.includes("pg_sleep")) {
+          sleeps.push(text);
+          await writer.query("ROLLBACK");
+          return client.query("SELECT 1");
+        }
+        return Reflect.apply(client.query, client, [text, ...rest]);
+      },
+    }) as typeof client;
+    assert.equal(await migratePostgresSemanticCKeys(pausing, { swapAttempts: 3 }), "converted");
+    assert.deepEqual(sleeps, ["SELECT pg_sleep(5)"]);
     const converted = await names(client);
     assert.deepEqual(converted.map(r => r.name), [SEMANTIC_C_KEY_INDEX]);
     assert.equal(await migratePostgresSemanticCKeys(client), "unchanged");
@@ -106,17 +139,18 @@ test("semantic C keys: fresh bootstrap, busy legacy cutover, reboot, uniqueness 
       ORDER BY scope_key COLLATE "C", record_key COLLATE "C" LIMIT 500`;
     const rangeDelete = `DELETE FROM semantic_search_blob WHERE connector_instance_id = $1
       AND scope_key COLLATE "C" >= $2 AND scope_key COLLATE "C" < $3`;
-    for (const [sql, args] of [
-      [point, ["inst", [key], ["a-b"]]],
-      [repair, ["inst", lower, upper, key, "Ab"]],
-      [POSTGRES_SEMANTIC_EXACT_DELETE_SQL, ["inst", lower, upper, ["a-b"], []]],
-      [rangeDelete, ["inst", lower, upper]],
+    // The columns use a non-C collation, so the byte-ordered index can serve these conditions only
+    // through their explicit C collation. EXPLAIN on PostgreSQL 18 prints them without COLLATE.
+    const scopeAndRecord = /connector_instance_id.*scope_key.*record_key/;
+    for (const [sql, args, indexCond] of [
+      [point, ["inst", [key], ["a-b"]], scopeAndRecord],
+      [repair, ["inst", lower, upper, key, "Ab"], /connector_instance_id.*ROW\([^)]*scope_key[^)]*record_key/],
+      [POSTGRES_SEMANTIC_EXACT_DELETE_SQL, ["inst", lower, upper, ["a-b"], []], scopeAndRecord],
+      [rangeDelete, ["inst", lower, upper], /connector_instance_id.*scope_key/],
     ] as const) {
       const explain = await plan(client, sql, [...args]);
       assert.match(explain, new RegExp(`"Index Name":"${SEMANTIC_C_KEY_INDEX}"`));
-      // The columns use a non-C collation, so the byte-ordered index can serve these conditions only
-      // through their explicit C collation. EXPLAIN on PostgreSQL 18 prints them without COLLATE.
-      assert.match(explain, /"Index Cond":"[^"]*connector_instance_id[^"]*scope_key/);
+      assert.ok(indexConds(explain).some((cond) => indexCond.test(cond)), `no Index Cond matches ${indexCond}: ${explain}`);
     }
     assert.match(await plan(client, upsert, [key, "a-b"]),
       new RegExp(`"Conflict Arbiter Indexes":\\["${SEMANTIC_C_KEY_INDEX}"\\]`));

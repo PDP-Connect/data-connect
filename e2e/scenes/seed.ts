@@ -740,7 +740,7 @@ export async function seedScene(scene: Scene, stack: Stack, adminContext: Browse
         await page.goto(`${stack.baseUrl}/settings`, { waitUntil: "networkidle" })
         const feature = page.getByRole("switch", { name: step.enableEarlyFeature })
         if ((await feature.getAttribute("aria-checked")) !== "true") await feature.click()
-        // The switch saves on the server; wait until it reads back on before the scene goes on.
+        // The switch shows on only after the server saved it; wait for that before the scene goes on.
         await page.getByRole("switch", { checked: true, name: step.enableEarlyFeature }).waitFor()
       } finally {
         await page.close()
