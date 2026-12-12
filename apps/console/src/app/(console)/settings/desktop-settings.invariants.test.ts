@@ -15,6 +15,21 @@ const SETTING_FILE = `${HERE}desktop-settings-setting.tsx`
 // desktop-settings-setting.behavior.test.ts; which sections each host shows
 // by settings-sections.test.ts.
 
+test("Settings links to desktop and recovery details instead of embedding their forms", async () => {
+  const index = await readFile(new URL("./page.tsx", import.meta.url), "utf8")
+  const computer = await readFile(new URL("./this-computer/page.tsx", import.meta.url), "utf8")
+  const recovery = await readFile(new URL("./recovery-code/page.tsx", import.meta.url), "utf8")
+  assert.match(index, /\/settings\/this-computer[^\n]+second=\{desktopSummary\}/)
+  assert.match(index, /\/settings\/recovery-code[^\n]+name="Recovery code"/)
+  assert.match(index, /name="Updates"/, "landed Updates stays in Settings")
+  assert.doesNotMatch(index, /<QuitDesktop|<RecoveryKeySetting|<DesktopSettingsSetting/)
+  assert.match(computer, /<QuitDesktop/)
+  assert.match(computer, /<DesktopSettingsSetting/)
+  assert.match(recovery, /<RecoveryKeySetting/)
+  assert.match(computer, /requireAdminConsolePage\(pagePath\)/)
+  assert.match(recovery, /requireAdminConsolePage\(pagePath\)/)
+})
+
 test("no Tauri invoke() call remains anywhere in this file", async () => {
   const setting = await readFile(SETTING_FILE, "utf8")
 

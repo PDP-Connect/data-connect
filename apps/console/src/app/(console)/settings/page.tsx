@@ -12,21 +12,17 @@ import { hasValidDesktopWindowProofCookie } from "../lib/owner-credential-client
 import { RemoteAccessRow } from "./remote-access-row.tsx"
 import { isManagedDesktopHost, settingsPracticeFor } from "./settings-host.ts"
 import { NotificationsRow } from "./notifications-row.tsx"
+import { loadAppConfigAction } from "./desktop-settings-actions.ts"
 import { AppearanceSetting } from "./appearance-setting.tsx"
 import { loadSettingsSummary } from "./settings-summary-data.ts"
-import { QuitDesktop } from "./quit-desktop.tsx"
-import { readRunningSyncs } from "./quit-desktop-actions.ts"
 import { AboutSection } from "./about-section.tsx"
 import { EarlyFeatureRows } from "./early-feature-rows.tsx"
 import { readEarlyFeatures } from "../lib/ref-client.ts"
-import { DesktopSettingsPractice } from "./desktop-settings-practice.tsx"
-import { DesktopSettingsSetting } from "./desktop-settings-setting.tsx"
 import { loadOwnerPasswordSet, loadOwnerPasswordState } from "./owner-password-data.ts"
 import { loadOwnerSessionInventory } from "./owner-sessions-data.ts"
 import { signedInDevices } from "./signed-in-model.ts"
 import { readPersonLanguage } from "../history/server-day.ts"
 import { isInvitedPerson } from "./invited-person.ts"
-import { RecoveryKeySetting } from "./recovery-key-setting.tsx"
 import { TurnOnServerSignIn } from "./turn-on-server-sign-in.tsx"
 import { SCRIPT_ACCESS_LABEL } from "../deployment/tokens/script-access-label.ts"
 
@@ -51,6 +47,12 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
   const canManageServer = !isInvitedPerson(ownerSessions)
   const flags = await readEarlyFeatures()
   const ownerPasswordSource = ownerPasswordState?.source
+  const showDesktopSettings = managedDesktopHost && inDesktopApp && canManageServer
+  const desktopQuery = practice && demo ? `?${new URLSearchParams({ demo })}` : ""
+  const desktopConfig = showDesktopSettings && !practice ? await loadAppConfigAction().catch(() => null) : null
+  const desktopSummary = practice || desktopConfig
+    ? desktopConfig?.closeToTray === false ? "Quits when the window is closed" : "Keeps running when the window is closed"
+    : "Could not check what happens when the window closes"
 
   const signedIn = ownerSessions.enabled ? signedInDevices(ownerSessions.sessions.length, await readPersonLanguage()) : null
   const signedInDevicesHref = practice && demo
@@ -80,6 +82,10 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
             <Row href="/settings/data-source-updates" name="Updates" second={updates === null ? "Could not check" : updates ? `${updates} available` : `DataConnect ${identity.version} · all up to date`} />
 
             <Row href="/settings/troubleshooting" name="Troubleshooting" second="Check server health and find what went wrong." />
+            {showDesktopSettings ? <>
+              <Row href={`/settings/this-computer${desktopQuery}`} name="This computer" second={desktopSummary} />
+              <Row href={`/settings/recovery-code${desktopQuery}`} name="Recovery code" />
+            </> : null}
           </RowGroup>
         ) : null}
         <EarlyFeatureRows canManage={canManageServer && !practice} saved={flags} />
@@ -91,15 +97,6 @@ export default async function SettingsPage({ searchParams }: { searchParams?: Pr
           {flags?.deviceSources ? <Row href="/device-exporters" name="Collectors on your devices · Early" /> : null}
           <Row href="/settings/for-developers" name="More developer settings" />
         </RowGroup>
-        {managedDesktopHost && inDesktopApp && canManageServer ? (
-          <RowGroup label="This computer" note="Control how DataConnect starts on the computer that runs it.">
-            <QuitDesktop readRunning={readRunningSyncs} />
-            {practice ? <DesktopSettingsPractice /> : <DesktopSettingsSetting />}
-            <Row name="Recovery code">
-              {practice ? <RecoveryKeySetting passwordSource={ownerPasswordSource} practice practiceState={practice.recoveryState} /> : <RecoveryKeySetting passwordSource={ownerPasswordSource} severalPeople={ownerPasswordState?.severalPeople === true} />}
-            </Row>
-          </RowGroup>
-        ) : null}
         <AboutSection />
       </ListPage>
     </RecordroomShellWithPalette>
