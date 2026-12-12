@@ -1342,7 +1342,7 @@ test("a rejected credential before any completed run reads as wrong details; aft
   });
   const first = sourceStatusWords(neverCompleted, { now: NOW, credentialKind: "username_password" });
   // A needs-reauth stop does not say the details were refused, only that the sign-in did not work.
-  assert.equal(first.words, "Jellyfin couldn’t sign in with that username or password.");
+  assert.equal(first.words, "Jellyfin couldn’t sign in with the username and password.");
   assert.deepEqual(first.action, { kind: "repair_sign_in", label: "Check and try again", filled: true });
   const refusedFirst = failedAfterSource(JELLYFIN_FAILURE, {
     connector_display_name: "Jellyfin",
@@ -1351,7 +1351,7 @@ test("a rejected credential before any completed run reads as wrong details; aft
     last_successful_run: null,
     total_records: 0,
   });
-  assert.equal(sourceStatusWords(refusedFirst, { now: NOW, credentialKind: "username_password" }).words, "Jellyfin didn’t accept that username or password.");
+  assert.equal(sourceStatusWords(refusedFirst, { now: NOW, credentialKind: "username_password" }).words, "Jellyfin didn’t accept the sign-in.");
   // The same rejection after an earlier successful run keeps the sign-in-again words.
   const workedBefore = failedAfterSource(expired, { connector_display_name: "Jellyfin", source_binding_kind: "static_secret" });
   const later = sourceStatusWords(workedBefore, { now: NOW, credentialKind: "username_password" });
@@ -1381,7 +1381,7 @@ test("a first sync that copied records before its sign-in ended is not worded as
     last_successful_run: null,
     total_records: 12,
   });
-  assert.doesNotMatch(sourceStatusWords(copied, { now: NOW, credentialKind: "username_password" }).words, /couldn’t sign in with|didn’t accept that/);
+  assert.doesNotMatch(sourceStatusWords(copied, { now: NOW, credentialKind: "username_password" }).words, /couldn’t sign in with|didn’t accept the sign-in/);
 });
 
 test("a source that cannot tell a refused sign-in from a check to finish shows Sign in again, not a password claim", () => {

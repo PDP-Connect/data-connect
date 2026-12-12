@@ -1244,8 +1244,9 @@ export const firstSyncWords = {
  * that worked before and later lost its sign-in is asked for a new one. A connection
  * that has never completed a run was never signed in: the details just entered did
  * not work, named with the form's own fields, and the action returns to that filled
- * form. Only a refusal the service reported says it "didn't accept" them; any other
- * sign-in stop says only that the sign-in did not work.
+ * form. Only a refusal the service reported says it "didn't accept" them, in the
+ * existing rejectedKey / rejectedSignIn words; a plain ask for a new sign-in says
+ * only that the sign-in did not work.
  */
 export function rejectedCredentialWords(
   name: string | null,
@@ -1257,9 +1258,12 @@ export function rejectedCredentialWords(
   if (everCompleted) {
     return { sentence: `${subject} asked for a new sign-in.`, action: firstSyncWords.signInAgain };
   }
-  const details = credentialKind === "username_password" ? "that username or password" : credentialKind ? "that key" : "those details";
-  const sentence = rejected ? `${subject} didn’t accept ${details}.` : `${subject} couldn’t sign in with ${details}.`;
-  return { sentence, action: firstSyncWords.checkAndTryAgain };
+  const isKey = credentialKind !== "username_password";
+  if (rejected) {
+    return { sentence: isKey ? firstSyncWords.rejectedKey(name) : firstSyncWords.rejectedSignIn(name), action: firstSyncWords.checkAndTryAgain };
+  }
+  const details = isKey ? "the key" : "the username and password";
+  return { sentence: `${subject} couldn’t sign in with ${details}.`, action: firstSyncWords.checkAndTryAgain };
 }
 export function sourcesNeedsLabel(count: number | null): string {
   return count === null ? NEEDS_YOU : `${NEEDS_YOU} · ${formatCount(count, DEFAULT_LANGUAGE)}`;

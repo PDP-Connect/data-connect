@@ -341,8 +341,8 @@ test("a structured service error survives a generic terminal reason without expo
 
 test("a rejected saved key says key and what to check; a rejected password says password", () => {
   for (const [credential_kind, title, note] of [
-    ["api_key", "Amazon didn’t accept that key.", "Check that all of the key was copied and that it has not expired."],
-    ["username_password", "Amazon didn’t accept that username or password.", "Check the username and password."],
+    ["api_key", "Amazon didn’t accept the key.", "Check that all of the key was copied and that it has not expired."],
+    ["username_password", "Amazon didn’t accept the sign-in.", "Check the username and password."],
   ] as const) {
     const outcome = firstSyncOutcome({ ...failed, setup_kind: "static_secret", credential: { ...presentCredential, credential_kind } }, "Amazon", { ...noCounts, failureReason: "credential_rejected" });
     // The heading names the cause, not the stage ("Nothing was copied"); the note is what to check, said once.
@@ -356,8 +356,8 @@ test("a wrong password on the very first add reads as wrong details, not a new s
   // Both shapes the failed first sign-in arrives in. Only the connector's own
   // refusal says "didn't accept"; a needs-reauth stop claims no cause.
   for (const [facts, title] of [
-    [{ ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message: "jellyfin_auth_failed", retryable: false } }, "Jellyfin didn’t accept that username or password."],
-    [{ ...noCounts, failureReason: "session_expired" }, "Jellyfin couldn’t sign in with that username or password."],
+    [{ ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message: "jellyfin_auth_failed", retryable: false } }, "Jellyfin didn’t accept the sign-in."],
+    [{ ...noCounts, failureReason: "session_expired" }, "Jellyfin couldn’t sign in with the username and password."],
   ] as const) {
     const outcome = firstSyncOutcome(jellyfin, "Jellyfin", facts);
     assert.equal(outcome.title, title);
