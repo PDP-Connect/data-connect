@@ -13,8 +13,8 @@ family case (it needs a family adapter: `authorization`, `tokens`, `resources`) 
 `TargetAdapter` members). Today's CLI reads a thin kit only through the generic HTTP target
 (`src/targets/http-target.ts`), which supplies no family, no grant (no `issueEndpoint`, no preprovisioned grant),
 no fixture hook and no lifecycle deployment. The kit mints no client grant (grants come only from the deployed
-authorization-code entry, ROLE-MAP.md, which the suite cannot drive yet). The shim adds only config: the AS URL, the introspection credential,
-the owner token and the owner-read scope parameter. Legacy cases were classified by the adapter members their test
+authorization-code entry, ROLE-MAP.md, which the suite cannot drive yet). Superseded prediction: the shim would supply an introspection
+credential. The measured kit supplies the AS URL, owner token and owner-read scope only. Legacy cases were classified by the adapter members their test
 file reads (a regex over `src/tests/*.ts`; 250 of 478 legacy case ids are built at run time and matched no file).
 
 | Role | Family-only records | Legacy: needs a grant or selection | Legacy: needs a fixture hook | Legacy: config only | Legacy: file not found | Statement slots | Excluded / other party |

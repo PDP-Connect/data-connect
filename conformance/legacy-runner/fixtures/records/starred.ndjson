@@ -1,0 +1,2 @@
+{"type": "RECORD", "stream": "starred", "key": "star_1", "data": {"id": "star_1", "full_name": "other/one", "description": "starred one", "language": "Rust", "stargazers_count": 100, "starred_at": "2026-01-10T00:00:00Z"}, "emitted_at": "2026-03-01T00:00:00Z"}
+{"type": "RECORD", "stream": "starred", "key": "star_2", "data": {"id": "star_2", "full_name": "other/two", "description": "starred two", "language": "Python", "stargazers_count": 200, "starred_at": "2026-01-20T00:00:00Z"}, "emitted_at": "2026-03-01T00:00:00Z"}

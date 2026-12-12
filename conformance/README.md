@@ -3,7 +3,8 @@
 This directory lets the PDPP conformance suite (`PDP-Connect/pdpp`, `packages/conformance-suite`) assess DataConnect's
 authorization server and resource server. It follows the suite's thin adapter contract (ADAPTER-CONTRACT.md at the
 commit in `suite.env`): the kit holds only what DataConnect's team must supply, and the suite sends every request,
-drives every page, captures every answer and decides every result. There is no TypeScript here.
+drives supported pages, captures every answer and decides every result. The pinned suite needs a compatibility
+runner in [legacy-runner/](legacy-runner/) to load this kit.
 
 | File | Contract category | What it holds |
 | --- | --- | --- |
@@ -19,7 +20,7 @@ drives every page, captures every answer and decides every result. There is no T
 ## Run it
 
 ```sh
-conformance/run.sh --out /abs/empty/dir --suite /path/to/pdpp/packages/conformance-suite --shim /path/to/shim
+conformance/run.sh --out /abs/empty/dir --suite /path/to/pdpp/packages/conformance-suite
 ```
 
 `--suite` is a PDPP checkout at `PDPP_SUITE_COMMIT` with `pnpm install --frozen-lockfile --filter
@@ -28,8 +29,9 @@ run needs no account, no network after installing, and touches no other DataConn
 `reference-implementation/server/index.ts` on loopback ports with a fresh SQLite store under the run directory, an
 owner password the launcher generates, and the fixture records only.
 
-`--shim` is needed until the suite reads a thin kit itself (gap G1). The stand-in runner used for `MEASURED.md` is
-not part of this kit; its four files are described in `MEASURED.md`.
+Check out the kit commit named in [MEASURED.md](MEASURED.md). The runner refuses tracked changes and
+untracked files under `conformance/`, including ignored files, before starting a fixture. It records the kit,
+product and suite commits in `build-provenance.json`. Keep the output outside `conformance/`.
 
 ## The deployed entry
 
