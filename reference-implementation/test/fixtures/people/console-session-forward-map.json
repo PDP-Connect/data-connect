@@ -1128,6 +1128,7 @@
 			"AS GET /_ref/runs/:runId",
 			"AS GET /_ref/runs/:runId/timeline",
 			"AS GET /_ref/server-address",
+			"AS GET /_ref/sync-history/scheduled-waits",
 			"AS GET /owner/login",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
@@ -1334,6 +1335,7 @@
 			"AS GET /_ref/connector-manifests",
 			"AS GET /_ref/connectors",
 			"AS GET /_ref/device-exporters/source-instances",
+			"AS GET /_ref/sync-history/scheduled-waits",
 			"AS GET /owner/session",
 			"AS GET /owner/sessions",
 			"AS POST /owner/logout"

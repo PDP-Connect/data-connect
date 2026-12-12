@@ -24,6 +24,7 @@ import {
 } from "./postgres-storage.ts";
 import { sumCountRows } from "./search-index-counts.ts";
 import { makeDefaultAccountConnectorInstanceId } from "./stores/connector-instance-store.ts";
+import { requireSystemScope, type SystemScope } from "./person-scope.ts";
 
 export { semanticScopeByteBounds } from "./postgres-semantic-key-index.ts";
 
@@ -1039,6 +1040,14 @@ export async function postgresCountSemanticIndexByScope({
   return Number(result.rows[0]?.n || 0);
 }
 
+/** Exported so the plan test explains this exact statement. */
+export const POSTGRES_EXISTING_SEMANTIC_KEYS_SQL = `SELECT scope_key, record_key
+     FROM semantic_search_blob
+     WHERE connector_id = $1
+       AND connector_instance_id = $2
+       AND scope_key COLLATE "C" = ANY($3)
+       AND record_key COLLATE "C" = ANY($4)`;
+
 /**
  * Existing semantic keys for a BOUNDED set of record keys — one rebuild page.
  *
@@ -1077,12 +1086,7 @@ export async function postgresListExistingSemanticKeysForRecords({
   // prefix form saturated Postgres and starved concurrent ingest, which
   // surfaced to connectors as `fetch failed`.
   const result = await postgresQuery(
-    `SELECT scope_key, record_key
-     FROM semantic_search_blob
-     WHERE connector_id = $1
-       AND connector_instance_id = $2
-       AND scope_key COLLATE "C" = ANY($3)
-       AND record_key COLLATE "C" = ANY($4)`,
+    POSTGRES_EXISTING_SEMANTIC_KEYS_SQL,
     [connectorId, connectorInstanceId, [...scopeKeys], [...recordKeys]]
   );
   return new Set(
@@ -1360,11 +1364,13 @@ export async function postgresSemanticIndexPublishWithClient(
  * The exact current tombstones from the locked read feed both derived deletes.
  */
 export async function postgresDeleteCurrentDerivedRows(
+  system: SystemScope,
   client: PostgresTransactionClient,
   connectorInstanceId: string,
   stream: string,
   candidates: readonly { recordKey: string; version: number }[]
 ): Promise<void> {
+  requireSystemScope(system);
   if (!candidates.length) return;
   const current = await client.query<{ record_key: string }>(
     `SELECT r.record_key FROM records r

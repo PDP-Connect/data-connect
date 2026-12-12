@@ -8,7 +8,9 @@ import { personScopeFromCheckedSubject } from "../server/person-scope.ts";
 
 function fixture() {
   const db = new DatabaseSync(":memory:");
-  db.exec(`CREATE TABLE connector_instances (connector_instance_id TEXT PRIMARY KEY, owner_subject_id TEXT);
+  db.exec(`CREATE TABLE people (person_id TEXT PRIMARY KEY);
+    INSERT INTO people VALUES ('a'), ('b');
+    CREATE TABLE connector_instances (connector_instance_id TEXT PRIMARY KEY, owner_subject_id TEXT);
     CREATE TABLE run_history (id INTEGER PRIMARY KEY, connector_instance_id TEXT, run_id TEXT, trigger_kind TEXT, started_at TEXT, completed_at TEXT);
     CREATE TABLE spine_events (connector_instance_id TEXT, run_id TEXT, event_type TEXT);`);
   let n = 0;

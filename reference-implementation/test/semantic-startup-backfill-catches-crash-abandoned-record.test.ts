@@ -39,6 +39,7 @@ import {
   semanticIndexBackfillForManifest,
   semanticIndexUpsert,
 } from "../server/search-semantic.ts";
+import { SEMANTIC_C_KEY_INDEX } from "../server/postgres-semantic-key-index.ts";
 import { listDirtySearchIndexScopes } from "../server/stores/search-index-dirty-store.ts";
 import { withFixtureSourceDeclaration } from "./helpers/fixture-source-declaration.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -1222,7 +1223,8 @@ for (const kind of ["blob-flat", "sqlite-vec", "postgres"] as const) {
               for (const child of (node.Plans as Record<string, unknown>[] | undefined) ?? []) visit(child);
             };
             visit(explain.Plan);
-            const candidateIndex = nodes.find((node) => node["Index Name"] === "idx_pg_semantic_search_scope_c");
+            // A fresh schema carries only the unique C key index; the byte-ordered scope index is retired.
+            const candidateIndex = nodes.find((node) => node["Index Name"] === SEMANTIC_C_KEY_INDEX);
             assert.ok(
               candidateIndex,
               `candidate discovery uses the C-collated composite index; plan=${JSON.stringify(explain.Plan)}`

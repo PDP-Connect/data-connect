@@ -21,7 +21,7 @@ import test from "node:test";
 
 // biome-ignore lint/correctness/noUnresolvedImports: the test runner resolves this runtime fixture import outside Biome static resolution.
 import pg from "pg";
-import { postgresListExistingSemanticKeysForRecords } from "../server/postgres-search.ts";
+import { POSTGRES_EXISTING_SEMANTIC_KEYS_SQL, postgresListExistingSemanticKeysForRecords } from "../server/postgres-search.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
@@ -175,12 +175,7 @@ test("postgresListExistingSemanticKeysForRecords: scope_key is an INDEX CONDITIO
       const pool = new pg.Pool({ connectionString: url });
       try {
         const plan = await pool.query(
-          `EXPLAIN SELECT scope_key, record_key
-               FROM semantic_search_blob
-              WHERE connector_id = $1
-                AND connector_instance_id = $2
-                AND scope_key = ANY($3)
-                AND record_key = ANY($4)`,
+          `EXPLAIN ${POSTGRES_EXISTING_SEMANTIC_KEYS_SQL}`,
           [CONNECTOR_ID, CONNECTOR_INSTANCE_ID, [scopeKeyFor("content")], ["rec_00000"]]
         );
         const text = plan.rows.map((r: Record<string, string>) => r["QUERY PLAN"]).join("\n");
