@@ -31,7 +31,7 @@ Look at all six before you commit them: every data source "Synced", no error or 
 
 Known gaps:
 - The scene also declares the Apps and Activity pages, which are not shown. Activity is checked at `/activity?days=7`, because its first page holds only today's approvals and the reads are on the days before.
-- Today leads with records that carry no date of their own (a film library, a Steam profile, contacts), dated by when they arrived; Maya's group message of 1:42 pm is on Explore, lower down.
+- Today lists only what happened on the scene day, Maya's group message of 1:42 pm first. Records with no date of their own (a film library, a Steam profile, contacts) are placed by when they arrived, which the scene sets to three weeks earlier (the nine sources are added 21 days before the scene day, then each syncs once on it). YNAB rows are titled "Checking" with the bank's place as second line, not the payee: the app's own row text.
 - Explore's list of data sources cuts the Gmail row to "Gmail · sam.reyes@exa…": the app shortens a long account name there.
 - The account is named "Account" (letter A) in the lower left corner: the app's default name for a practice owner.
 
