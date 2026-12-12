@@ -1,0 +1,247 @@
+#!/usr/bin/env bash
+# Copyright The PDP-Connect Contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The launcher of a throwaway DataConnect server for the PDPP conformance suite (ADAPTER-CONTRACT.md 3.1).
+#
+#   launch up      --state DIR [--fixtures DIR] [--owner primary] [--lifetimes FILE] [--peer KIND=URL]
+#   launch env     --state DIR
+#   launch restart --state DIR [--hard]
+#   launch reset   --state DIR
+#   launch down    --state DIR
+#   launch backup | restore    (not offered: prints an "unsupported" object, exit 3)
+#
+# Each verb prints one JSON object on stdout; diagnostics go to stderr and to DIR/server.log.
+#
+# The server is this repository's own reference-implementation/server/index.ts, started the way its e2e harness starts
+# it and in the deployed posture: loopback ports, a fresh SQLite database under DIR, an owner password (every owner
+# page and approval needs the owner's sign-in), public dynamic client registration with no initial access token (the
+# default), and a fixed introspection credential for the suite.
+# Nothing here reads or writes any other DataConnect instance, and no source account is used: data arrives only from
+# --fixtures, through the product's ordinary owner routes (POST /connectors, POST /v1/ingest/:stream).
+#
+# Needs: node >= 24.15 on PATH, the repository installed (`pnpm install --frozen-lockfile`), curl, python3, setsid.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/.." && pwd)
+ri=$repo/reference-implementation
+
+die() { printf 'launch: %s\n' "$*" >&2; exit 70; }
+log() { printf 'launch: %s\n' "$*" >&2; }
+
+verb=${1:-}; shift || true
+state= fixtures= hard=0 owner=primary lifetimes=
+peers=()
+while (( $# )); do
+  case "$1" in
+    --state) state=${2:?}; shift 2 ;;
+    --fixtures) fixtures=${2:?}; shift 2 ;;
+    --owner) owner=${2:?}; shift 2 ;;
+    --lifetimes) lifetimes=${2:?}; shift 2 ;;
+    --peer) peers+=("${2:?}"); shift 2 ;;
+    --hard) hard=1; shift ;;
+    *) die "unsupported option $1" ;;
+  esac
+done
+
+case "$verb" in
+  backup|restore)
+    printf '{"error":"unsupported","verb":"%s","reason":"DataConnect has no operator backup or restore action the launcher can call through the product; restore duties are Not run."}\n' "$verb"
+    exit 3 ;;
+  up|env|restart|reset|down) ;;
+  *) die "usage: launch {up|env|restart|reset|down} --state DIR" ;;
+esac
+[[ -n "$state" ]] || die "--state DIR is required"
+mkdir -p "$state"
+state=$(cd "$state" && pwd)
+envfile=$state/launch.env
+
+free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()'; }
+secret() { python3 -I -c 'import secrets; print(secrets.token_urlsafe(32))'; }
+
+# Ports and secrets are chosen once per state directory and kept, so restart serves the same addresses.
+init_env() {
+  [[ -f "$envfile" ]] && return 0
+  local as rs
+  as=$(free_port); rs=$(free_port)
+  while [[ "$rs" == "$as" ]]; do rs=$(free_port); done
+  umask 077
+  cat > "$envfile" <<EOF
+AS_PORT=$as
+RS_PORT=$rs
+OWNER_PASSWORD=$(secret)
+INTROSPECTION_CLIENT_ID=pdpp-conformance-introspection
+INTROSPECTION_CLIENT_SECRET=$(secret)
+EOF
+}
+
+load_env() { [[ -f "$envfile" ]] || die "no instance state in $state; run up first"; . "$envfile"; }
+
+pid_alive() { [[ -f "$state/server.pid" ]] && kill -0 "$(cat "$state/server.pid")" 2> /dev/null; }
+
+start_server() {
+  load_env
+  mkdir -p "$state/data"
+  [[ -f "$ri/server/index.ts" ]] || die "no reference-implementation/server/index.ts under $repo"
+  [[ -d "$repo/node_modules" ]] || die "the repository is not installed; run: pnpm install --frozen-lockfile"
+  log "starting the server on 127.0.0.1:$AS_PORT (AS) and 127.0.0.1:$RS_PORT (RS)"
+  (
+    cd "$ri"
+    exec setsid env -i PATH="$PATH" HOME="$state" \
+      PDPP_DATA_DIR="$state/data" PDPP_DB_PATH="$state/data/pdpp.sqlite" \
+      AS_PORT="$AS_PORT" RS_PORT="$RS_PORT" PDPP_BIND_HOST=127.0.0.1 \
+      PDPP_OWNER_PASSWORD="$OWNER_PASSWORD" \
+      PDPP_RS_INTROSPECTION_CLIENT_ID="$INTROSPECTION_CLIENT_ID" \
+      PDPP_RS_INTROSPECTION_CLIENT_SECRET="$INTROSPECTION_CLIENT_SECRET" \
+      PDPP_EMBEDDING_DOWNLOAD_ALLOWED=0 PDPP_SEMANTIC_EMBEDDING_BACKEND=stub \
+      PDPP_SKIP_AUTO_SCHEDULE_ENROLLMENT=1 \
+      node --import tsx server/index.ts >> "$state/server.log" 2>&1 < /dev/null
+  ) &
+  echo $! > "$state/server.pid"
+  local i
+  for i in $(seq 1 240); do
+    if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$AS_PORT/.well-known/oauth-authorization-server" &&
+       curl -sS -o /dev/null --max-time 2 "http://127.0.0.1:$RS_PORT/.well-known/oauth-protected-resource"; then
+      log "ready after $((i / 2)) s"
+      return 0
+    fi
+    pid_alive || { tail -40 "$state/server.log" >&2; die "the server exited during start"; }
+    sleep 0.5
+  done
+  tail -40 "$state/server.log" >&2
+  die "the server did not answer its discovery documents within 120 s"
+}
+
+stop_server() {
+  local sig=${1:-TERM}
+  pid_alive || { [[ -f "$state/server.pid" ]] && mv -f "$state/server.pid" "$state/server.pid.old"; return 0; }
+  local pid; pid=$(cat "$state/server.pid")
+  # setsid made the server its own process group; signal the group so nothing is left behind.
+  kill "-$sig" -- "-$pid" 2> /dev/null || kill "-$sig" "$pid" 2> /dev/null || true
+  local i
+  for i in $(seq 1 40); do kill -0 "$pid" 2> /dev/null || break; sleep 0.25; done
+  kill -KILL -- "-$pid" 2> /dev/null || true
+  mv -f "$state/server.pid" "$state/server.pid.old"
+}
+
+as() { printf 'http://127.0.0.1:%s' "$AS_PORT"; }
+
+# The owner's credential, through the deployed owner-agent entry: the owner signs in with the password
+# (GET/POST /owner/login), a public client self-registers (POST /oauth/register, no initial access token), asks for a
+# device code (POST /oauth/device_authorization), the signed-in owner approves it (GET /device, POST /device/approve),
+# and the client redeems it (POST /oauth/token). These are the requests the product's own pages send; nothing
+# bypasses the owner's sign-in or approval. The session cookie stays in DIR/owner.cookies for the fixture load.
+jar() { printf '%s/owner.cookies' "$state"; }
+csrf_of() { python3 -I -c 'import re,sys; m=re.search(r"name=\"_csrf\" value=\"([^\"]+)\"", sys.stdin.read()); print(m.group(1) if m else "")'; }
+owner_sign_in() {
+  local page csrf code
+  page=$(curl -fsS -c "$(jar)" -b "$(jar)" "$(as)/owner/login?method=password") || die "GET /owner/login failed"
+  csrf=$(printf '%s' "$page" | csrf_of)
+  [[ -n "$csrf" ]] || die "the sign-in page carried no _csrf field"
+  code=$(curl -sS -o "$state/owner-login.out" -w '%{http_code}' -c "$(jar)" -b "$(jar)" -X POST "$(as)/owner/login" \
+    --data-urlencode "password=$OWNER_PASSWORD" --data-urlencode "_csrf=$csrf" --data-urlencode "return_to=/device")
+  [[ "$code" == 30* || "$code" == 2* ]] || die "POST /owner/login answered $code"
+  grep -q pdpp_owner_session "$(jar)" || die "the sign-in set no owner session cookie"
+}
+mint_owner_token() {
+  local client device user_code device_code token page csrf code
+  owner_sign_in
+  client=$(curl -fsS -X POST "$(as)/oauth/register" -H 'Content-Type: application/json' \
+    --data '{"client_name":"pdpp-conformance-owner-agent","redirect_uris":["http://127.0.0.1/pdpp-conformance-owner-agent"],"token_endpoint_auth_method":"none"}' |
+    python3 -I -c 'import json,sys; print(json.load(sys.stdin)["client_id"])') || die "public client registration failed"
+  device=$(curl -fsS -X POST "$(as)/oauth/device_authorization" --data-urlencode "client_id=$client") ||
+    die "device authorization failed"
+  user_code=$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["user_code"])' "$device")
+  device_code=$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["device_code"])' "$device")
+  page=$(curl -fsS -c "$(jar)" -b "$(jar)" "$(as)/device?user_code=$user_code") || die "GET /device failed"
+  csrf=$(printf '%s' "$page" | csrf_of)
+  [[ -n "$csrf" ]] || die "the device page carried no _csrf field"
+  code=$(curl -sS -o "$state/device-approve.out" -w '%{http_code}' -c "$(jar)" -b "$(jar)" -X POST "$(as)/device/approve" \
+    --data-urlencode "user_code=$user_code" --data-urlencode "_csrf=$csrf")
+  [[ "$code" == 2* || "$code" == 30* ]] || die "POST /device/approve answered $code: $(head -c 400 "$state/device-approve.out")"
+  token=$(curl -fsS -X POST "$(as)/oauth/token" --data-urlencode "client_id=$client" \
+    --data-urlencode "device_code=$device_code" --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' |
+    python3 -I -c 'import json,sys; print(json.load(sys.stdin)["access_token"])') || die "owner token redemption failed"
+  umask 077
+  printf 'OWNER_TOKEN=%s\n' "$token" >> "$envfile"
+}
+
+# Fixtures: DIR/manifest.json (a source declaration in the product's connector-manifest shape) and
+# DIR/records/<stream>.ndjson (Core RECORD envelopes). Loaded through the owner's ordinary routes only.
+load_fixtures() {
+  local dir=$1 manifest connector stream file code
+  manifest=$dir/manifest.json
+  [[ -f "$manifest" ]] || die "no manifest.json in $dir"
+  code=$(curl -sS -o "$state/fixture-manifest.out" -w '%{http_code}' -b "$(jar)" -X POST "$(as)/connectors" \
+    -H 'Content-Type: application/json' -H "Authorization: Bearer $OWNER_TOKEN" --data-binary "@$manifest")
+  [[ "$code" == 2* ]] || die "POST /connectors answered $code: $(head -c 400 "$state/fixture-manifest.out")"
+  connector=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["connector_id"])' "$manifest")
+  printf 'CONNECTOR_ID=%s\n' "$connector" >> "$envfile"
+  for file in "$dir"/records/*.ndjson; do
+    [[ -f "$file" ]] || continue
+    stream=$(basename "$file" .ndjson)
+    code=$(curl -sS -o "$state/fixture-ingest-$stream.out" -w '%{http_code}' -X POST \
+      "http://127.0.0.1:$RS_PORT/v1/ingest/$stream?connector_id=$(python3 -I -c 'import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=""))' "$connector")&collection_mode=full_refresh" \
+      -H 'Content-Type: application/x-ndjson' -H "Authorization: Bearer $OWNER_TOKEN" --data-binary "@$file")
+    [[ "$code" == 2* ]] || die "ingest of $stream answered $code: $(head -c 400 "$state/fixture-ingest-$stream.out")"
+    log "loaded $stream"
+  done
+}
+
+ready_object() {
+  load_env
+  python3 -I - "$AS_PORT" "$RS_PORT" "$(cat "$state/server.pid")" "$repo" <<'PY'
+import json, subprocess, sys
+as_port, rs_port, pid, repo = sys.argv[1:5]
+try:
+    head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip() or None
+except OSError:
+    head = None
+print(json.dumps({
+    "state": "ready",
+    "deployment": {"identity": "data-connect", "build": head, "roles": ["authorization-server", "resource-server"],
+                   "topology": "co-located-process", "components": ["reference-implementation/server/index.ts"]},
+    "env": {"AS_URL": f"http://127.0.0.1:{as_port}", "RS_URL": f"http://127.0.0.1:{rs_port}",
+            "credentials": ["OWNER_PASSWORD", "OWNER_TOKEN", "INTROSPECTION_CLIENT_ID", "INTROSPECTION_CLIENT_SECRET", "CONNECTOR_ID"]},
+    "servingInstance": f"pid:{pid}",
+}))
+PY
+}
+
+case "$verb" in
+  up)
+    pid_alive && die "an instance is already running for $state"
+    [[ "$owner" == primary ]] || die "--owner $owner: only the primary owner is offered (a second person needs the product's sign-in)"
+    [[ -z "$lifetimes" ]] || log "--lifetimes ignored: the product has no configurable grant or token lifetime"
+    (( ${#peers[@]} == 0 )) || log "--peer ignored: the product binds no suite peer at boot"
+    init_env
+    start_server
+    load_env
+    mint_owner_token
+    load_env
+    [[ -z "$fixtures" ]] || load_fixtures "$fixtures"
+    ready_object ;;
+  env)
+    load_env
+    python3 -I - "$envfile" <<'PY'
+import json, sys
+values = dict(line.rstrip("\n").split("=", 1) for line in open(sys.argv[1]) if "=" in line)
+print(json.dumps({k: values[k] for k in sorted(values)}))
+PY
+    ;;
+  restart)
+    load_env
+    if (( hard )); then stop_server KILL; else stop_server TERM; fi
+    start_server
+    ready_object ;;
+  reset)
+    stop_server TERM
+    # Keep the old store beside the state for inspection; a fresh one is made on the next up.
+    [[ -d "$state/data" ]] && mv "$state/data" "$state/data.reset-$(date -u +%Y%m%dT%H%M%SZ)"
+    [[ -f "$envfile" ]] && mv "$envfile" "$envfile.reset-$(date -u +%Y%m%dT%H%M%SZ)"
+    printf '{"state":"reset"}\n' ;;
+  down)
+    stop_server TERM
+    printf '{"state":"stopped"}\n' ;;
+esac

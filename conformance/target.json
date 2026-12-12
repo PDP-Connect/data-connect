@@ -1,0 +1,99 @@
+{
+  "$comment": "DataConnect's config for the PDPP conformance suite, in the shape of ADAPTER-CONTRACT.md section 2 (target.json). URLs come from the launcher's `up` output (env.AS_URL, env.RS_URL); credentials are env names only, filled from `launch env`. Every route below is checked against the product at the head named in suite.env (file:line in ROLE-MAP.md).",
+  "targetId": "data-connect",
+  "roles": [
+    "authorization-server",
+    "resource-server"
+  ],
+  "discoveryUrl": {
+    "authorization-server": "{AS_URL}/.well-known/oauth-authorization-server",
+    "resource-server": "{RS_URL}/.well-known/oauth-protected-resource"
+  },
+  "clients": [
+    {
+      "name": "pdpp-conformance-public",
+      "registration": "clientRegister",
+      "metadata": {
+        "client_name": "PDPP conformance client",
+        "redirect_uris": [
+          "http://127.0.0.1/pdpp-conformance/callback"
+        ],
+        "token_endpoint_auth_method": "none"
+      }
+    }
+  ],
+  "credentials": {
+    "owner": {
+      "env": "OWNER_TOKEN"
+    },
+    "introspection": {
+      "clientId": {
+        "env": "INTROSPECTION_CLIENT_ID"
+      },
+      "clientSecret": {
+        "env": "INTROSPECTION_CLIENT_SECRET"
+      }
+    },
+    "ownerPassword": {
+      "env": "OWNER_PASSWORD"
+    }
+  },
+  "ownerReadScope": {
+    "$comment": "Not a contract field (gap G7 in README.md): DataConnect scopes owner reads to one connector with this query parameter.",
+    "connector_id": {
+      "env": "CONNECTOR_ID"
+    }
+  },
+  "routes": {
+    "clientRegister": {
+      "method": "POST",
+      "path": "{AS_URL}/oauth/register",
+      "body": "{client}",
+      "returns": {
+        "clientId": "$.client_id"
+      },
+      "$comment": "Public self-registration with no initial access token: the deployed default (reference-implementation/README.md:97-101; server/routes/as-dcr.ts:259)."
+    },
+    "declarationSubmit": {
+      "method": "POST",
+      "path": "{AS_URL}/connectors",
+      "auth": {
+        "env": "OWNER_TOKEN"
+      },
+      "body": "{declaration}",
+      "$comment": "Takes a connector manifest, not a Core source declaration document (gap G6). Needs the owner's session or bearer."
+    },
+    "ingest": {
+      "method": "POST",
+      "path": "{RS_URL}/v1/ingest/{stream}?connector_id={source}&collection_mode=full_refresh",
+      "auth": {
+        "env": "OWNER_TOKEN"
+      },
+      "contentType": "application/x-ndjson",
+      "body": "{records}"
+    },
+    "grantEnd": {
+      "method": "POST",
+      "path": "{AS_URL}/grants/{grant}/revoke",
+      "auth": {
+        "env": "OWNER_TOKEN"
+      },
+      "$comment": "Ends a grant with no erase disposition; grantErase is omitted because the product has none."
+    }
+  },
+  "entry": {
+    "$comment": "The deployed client entry (ROLE-MAP.md, 'Deployed entry'): authorization code with PKCE at the AS's authorization endpoint, read from metadata. The owner signs in (owner-review.browser.json task sign-in), reviews and approves on the consent page; the AS redirects to the client's redirect_uri with code, state and iss; the client redeems the code at the token endpoint.",
+    "flow": "authorization_code",
+    "authorize": "{AS_URL}/oauth/authorize",
+    "pkce": "S256",
+    "parameters": [
+      "client_id",
+      "redirect_uri",
+      "response_type=code",
+      "code_challenge",
+      "code_challenge_method=S256",
+      "state",
+      "authorization_details"
+    ]
+  }
+}

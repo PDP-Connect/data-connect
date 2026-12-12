@@ -1,0 +1,63 @@
+{
+  "$comment": "DataConnect's answers to the suite's typed questions (ADAPTER-CONTRACT.md section 2, answers.json). A value is a product fact with its source; null means not answered yet and keeps every record selected. Paths are in this repository at the head named in suite.env.",
+  "capability:par": {
+    "value": true,
+    "source": "reference-implementation/operations/as-authorization-server-metadata/index.ts:102 (pushed_authorization_request_endpoint); reference-implementation/server/routes/as-par.ts:92"
+  },
+  "capability:refresh-tokens": {
+    "value": true,
+    "source": "reference-implementation/operations/as-authorization-server-metadata/index.ts:97 (grant_types_supported includes refresh_token)"
+  },
+  "capability:token-revocation": {
+    "value": false,
+    "source": "reference-implementation/server/metadata.ts:1372-1393: the authorization server metadata type has no revocation_endpoint member, so no RFC 7009 endpoint is advertised"
+  },
+  "capability:confidential-clients": {
+    "value": true,
+    "source": "reference-implementation/operations/as-authorization-server-metadata/index.ts:107 (token_endpoint_auth_methods_supported: none, private_key_jwt)"
+  },
+  "capability:representative-approval": { "value": null, "source": null },
+  "capability:separated-topology": { "value": null, "source": null },
+  "capability:multi-instance": { "value": null, "source": null },
+  "capability:views": { "value": null, "source": null },
+  "capability:localized-review": { "value": null, "source": null },
+  "capability:freshness": { "value": null, "source": null },
+  "capability:processing-permissions": { "value": null, "source": null },
+  "capability:extension-profiles": { "value": null, "source": null },
+  "capability:evidence-profiles": { "value": null, "source": null },
+  "capability:provider-actions": { "value": null, "source": null },
+  "capability:live-passthrough": { "value": null, "source": null },
+  "capability:multiple-http-contracts": { "value": null, "source": null },
+  "capability:non-expiring-tokens": { "value": null, "source": null },
+  "capability:multi-grant-credentials": { "value": null, "source": null },
+  "capability:expansions": { "value": null, "source": null },
+  "capability:multi-resource": { "value": null, "source": null },
+  "capability:signed-blob-redirect": { "value": null, "source": null },
+  "capability:owner-narrowing": { "value": null, "source": null },
+  "capability:declaration-retrieval": { "value": null, "source": null },
+  "capability-flags": {
+    "$comment": "The suite's current target capability flags. Where the product fact is not settled the flag is true, which keeps the duty selected (the conservative direction: a false flag removes cases).",
+    "value": {
+      "ownerTokens": true,
+      "selfExport": true,
+      "blobs": true,
+      "views": true,
+      "incrementalSync": true,
+      "singleUseGrants": true,
+      "separatedDeployment": true
+    },
+    "source": "ownerTokens: conformance/launch mints one through the device flow (reference-implementation/server/routes/as-oauth.ts:223, as-device-ui.ts:590). selfExport: provider capability owner_self_export (reference-implementation/operations/as-authorization-server-metadata/index.ts:101). blobs: reference-implementation/operations/rs-blobs-read. views: the fixture manifest declares views (reference-implementation/fixtures/seed-manifests/github.json). separatedDeployment: the resource server resolves every bearer through the authorization server's introspection endpoint over HTTP (reference-implementation/server/index.ts:1175 rsIntrospectionEndpoint). incrementalSync, singleUseGrants: not settled, kept true so their cases stay selected."
+  },
+  "deployment": {
+    "value": "test",
+    "source": "conformance/launch: a throwaway instance on loopback with a fresh SQLite store"
+  },
+  "lifetimes": {
+    "value": null,
+    "source": "The product offers no setting for grant or token lifetimes; timing duties that need a short lifetime are Not run."
+  },
+  "features-not-offered": {
+    "value": ["grant-erase-disposition", "operator-backup-restore"],
+    "source": "reference-implementation/server/routes/as-grant-revoke.ts:208 (revoke takes no disposition); conformance/launch backup|restore"
+  }
+}

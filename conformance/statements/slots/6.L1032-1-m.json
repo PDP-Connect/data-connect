@@ -1,0 +1,22 @@
+{
+  "_slot": {
+    "recordId": "6.L1032-1-m",
+    "status": "pending",
+    "reason": "Unsigned draft slot. The suite answers this record only with a signed statement (its statement slot); no run here signs or reads it. DataConnect's team writes the statement from product code, each claim with a file:line, then a second person reads it before signing.",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1032,
+    "coreText": "If it has no positive trust signal, it MUST treat the client as unverified and SHOULD display an \"unverified app\" indicator.",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.L1032-1-m"
+  ],
+  "signer": null,
+  "statement": null,
+  "issuedAt": null,
+  "expiresAt": null,
+  "subjectSha256": null,
+  "signature": null
+}

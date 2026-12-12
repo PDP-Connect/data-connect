@@ -1,0 +1,71 @@
+{
+  "$comment": "The owner's sign-in and consent pages, in the OpenID browser-task shape of ADAPTER-CONTRACT.md section 2. Selectors are what the product renders: sign-in reference-implementation/server/owner-auth.ts:402 (password input) and owner-csrf.ts:37 (_csrf); consent as-consent-ui-helpers.ts:1665, 1667, 3040-3051. The contract's closed task list has no sign-in task (gap G9). The suite's page driver (migration block B12) does not exist yet, so no run reads this file today (gap G3).",
+  "pages": [
+    {
+      "match": "*/owner/login*",
+      "tasks": [
+        {
+          "task": "sign-in",
+          "commands": [
+            [
+              "text",
+              "css",
+              "input[name='password']",
+              "{OWNER_PASSWORD}"
+            ],
+            [
+              "click",
+              "css",
+              "form[action='/owner/login'] button[type='submit']"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "match": "*/consent?*",
+      "tasks": [
+        {
+          "task": "show",
+          "commands": [
+            [
+              "wait",
+              "css",
+              "form[action='/consent/review'], form[action='/consent/approve']"
+            ]
+          ]
+        },
+        {
+          "task": "approve",
+          "commands": [
+            [
+              "click",
+              "css",
+              "#hosted-ui-request-allow button[type='submit']"
+            ],
+            [
+              "wait",
+              "css",
+              "#hosted-ui-final-review button[type='submit']"
+            ],
+            [
+              "click",
+              "css",
+              "#hosted-ui-final-review button[type='submit']"
+            ]
+          ]
+        },
+        {
+          "task": "deny",
+          "commands": [
+            [
+              "click",
+              "css",
+              "form[action='/consent/deny'] button[type='submit']"
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}

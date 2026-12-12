@@ -1,0 +1,22 @@
+{
+  "_slot": {
+    "recordId": "RS-29b",
+    "status": "pending",
+    "reason": "Unsigned draft slot. The suite answers this record only with a signed statement (its statement slot); no run here signs or reads it. DataConnect's team writes the statement from product code, each claim with a file:line, then a second person reads it before signing.",
+    "role": "resource-server",
+    "level": "normative-statement",
+    "coreLine": 2608,
+    "coreText": "Its operator does not use owner data it holds in the RS role for AI training, except under a training grant issued to it as a client.",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "RS-29b"
+  ],
+  "signer": null,
+  "statement": null,
+  "issuedAt": null,
+  "expiresAt": null,
+  "subjectSha256": null,
+  "signature": null
+}

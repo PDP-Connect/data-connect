@@ -1,0 +1,22 @@
+{
+  "_slot": {
+    "recordId": "6.12-30",
+    "status": "pending",
+    "reason": "Unsigned draft slot. The suite answers this record only with a signed statement (its statement slot); no run here signs or reads it. DataConnect's team writes the statement from product code, each claim with a file:line, then a second person reads it before signing.",
+    "role": "authorization-server",
+    "level": "must",
+    "coreLine": 1236,
+    "coreText": "The AS MUST prevent systematic differences in processing time from revealing that state.",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "6.12-30"
+  ],
+  "signer": null,
+  "statement": null,
+  "issuedAt": null,
+  "expiresAt": null,
+  "subjectSha256": null,
+  "signature": null
+}

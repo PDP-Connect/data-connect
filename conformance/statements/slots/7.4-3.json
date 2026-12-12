@@ -1,0 +1,22 @@
+{
+  "_slot": {
+    "recordId": "7.4-3",
+    "status": "pending",
+    "reason": "Unsigned draft slot. The suite answers this record only with a signed statement (its statement slot); no run here signs or reads it. DataConnect's team writes the statement from product code, each claim with a file:line, then a second person reads it before signing.",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 1429,
+    "coreText": "The identifier MUST NOT be reversible by clients: a client cannot derive the internal identifier, or another client's identifier, from it.",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "7.4-3"
+  ],
+  "signer": null,
+  "statement": null,
+  "issuedAt": null,
+  "expiresAt": null,
+  "subjectSha256": null,
+  "signature": null
+}

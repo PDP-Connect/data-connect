@@ -1,0 +1,22 @@
+{
+  "_slot": {
+    "recordId": "S10-token-security-20",
+    "status": "pending",
+    "reason": "Unsigned draft slot. The suite answers this record only with a signed statement (its statement slot); no run here signs or reads it. DataConnect's team writes the statement from product code, each claim with a file:line, then a second person reads it before signing.",
+    "role": "authorization-server",
+    "level": "must-not",
+    "coreLine": 2743,
+    "coreText": "On upgrade, an implementation MUST NOT infer family linkage for an existing bearer.",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "S10-token-security-20"
+  ],
+  "signer": null,
+  "statement": null,
+  "issuedAt": null,
+  "expiresAt": null,
+  "subjectSha256": null,
+  "signature": null
+}

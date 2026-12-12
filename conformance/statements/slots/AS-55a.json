@@ -1,0 +1,22 @@
+{
+  "_slot": {
+    "recordId": "AS-55a",
+    "status": "pending",
+    "reason": "Unsigned draft slot. The suite answers this record only with a signed statement (its statement slot); no run here signs or reads it. DataConnect's team writes the statement from product code, each claim with a file:line, then a second person reads it before signing.",
+    "role": "authorization-server",
+    "level": "normative-statement",
+    "coreLine": 2571,
+    "coreText": "Records the entry points, protected-state variants, timing method, and observation limits exercised by its authorization-privacy tests.",
+    "verdict": "DRAFT"
+  },
+  "kind": "self-signed",
+  "requirementIds": [
+    "AS-55a"
+  ],
+  "signer": null,
+  "statement": null,
+  "issuedAt": null,
+  "expiresAt": null,
+  "subjectSha256": null,
+  "signature": null
+}
