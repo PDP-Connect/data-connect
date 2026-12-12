@@ -130,6 +130,8 @@ export async function replayQueue(dir) {
       }
     }
   }
-  // The runtime requires a failed or cancelled DONE to end with a non-zero exit.
+  // The runtime requires a failed or cancelled DONE to end with a non-zero exit. Exit only after the pipe has
+  // taken every message: exiting at once cuts a long run off at the pipe's 64 KB, before its DONE.
+  await new Promise(done => process.stdout.write("", done))
   process.exit(failed ? 1 : 0)
 }

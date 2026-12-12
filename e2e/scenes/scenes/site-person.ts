@@ -776,15 +776,22 @@ export const sitePerson = defineScene({
   id: "site-person",
   pages: [
     {
-      also: ["Claude", "ChatGPT", "Codex"].map(text => ({ in: "Apps that can read your data", text })),
-      expect: "See you at seven!", heading: "Today", name: "home", path: "/",
+      // Records that carry no date of their own (a library, a profile, contacts) are dated by when they arrived, so on the
+      // day of the first sync they lead Today; Maya's message of 1:42 pm sits below them and is shown on Explore.
+      absent: ["Needs you", "The last sync stopped"],
+      also: [
+        ...["Claude", "ChatGPT", "Codex"].map(text => ({ in: "Apps that can read your data", text })),
+        { in: "New in your data", text: "Hades II" },
+      ],
+      expect: "At least 20 new records today.", heading: "Today", name: "home", path: "/",
     },
-    { expect: "YNAB", heading: "Data sources", name: "sources", path: "/data-sources" },
+    { absent: ["Needs you", "The last sync stopped"], expect: "YNAB", heading: "Data sources", name: "sources", path: "/data-sources" },
     { expect: "See you at seven!", heading: "Explore", name: "explore", path: "/explore" },
     { also: ["ChatGPT", "Codex"], expect: "Claude", heading: "Apps", name: "apps", path: "/apps" },
     {
+      // Activity opens on the most recent day, which holds only today's approvals; the reads are on the days before.
       also: ["ChatGPT read Amazon", "Codex read ChatGPT"],
-      expect: "Claude read YNAB", heading: "Activity", name: "activity", path: "/activity",
+      expect: "Claude read YNAB", heading: "Activity", name: "activity", path: "/activity?days=7",
     },
   ],
   steps: [
