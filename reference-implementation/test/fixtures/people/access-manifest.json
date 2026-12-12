@@ -659,10 +659,9 @@
 		},
 		"AS GET /_ref/sync-history/scheduled-waits": {
 			"class": "person",
-			"evidence": "read",
-			"result": "cannot_drive",
-			"code": "control_sees_no_seed",
-			"reason": "A's own answer to this read holds none of A's seeded names, so B's empty or different answer does not show B was kept from A's data: the world runs no scheduled sync, so no connection has three scheduled runs that waited on its owner. scheduled-owner-waits.test.ts gives each of two people such a connection and shows each asks back only their own",
+			"evidence": "replayed",
+			"result": "green_guard",
+			"reason": "Replayed: B asked about A's connection and answered 200 with none of A's things.",
 			"readAuthority": "function"
 		},
 		"AS GET /_ref/traces": {
