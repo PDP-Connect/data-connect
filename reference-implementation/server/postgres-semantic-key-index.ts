@@ -130,11 +130,12 @@ function lockBusy(error: unknown): boolean {
  */
 const SWAP_ATTEMPTS = 60;
 const SWAP_PAUSE_MS = 5_000;
+const pauseBeforeNextSwap = () => new Promise<void>((resolve) => setTimeout(resolve, SWAP_PAUSE_MS));
 
 /** Caller holds the derived-maintenance and shared bootstrap session locks. */
 export async function migratePostgresSemanticCKeys(
   client: SemanticKeyClient,
-  { swapAttempts = SWAP_ATTEMPTS, swapPauseMs = SWAP_PAUSE_MS }: { swapAttempts?: number; swapPauseMs?: number } = {}
+  { swapAttempts = SWAP_ATTEMPTS, swapPause = pauseBeforeNextSwap }: { swapAttempts?: number; swapPause?: () => Promise<void> } = {}
 ): Promise<SemanticKeyMaintenance> {
   // Bound a stuck build/drop, including waits for old snapshots, independently
   // of the short timeout for catalog locks. Startup does not run this function.
@@ -180,7 +181,7 @@ export async function migratePostgresSemanticCKeys(
         await client.query("ROLLBACK");
         if (!lockBusy(error)) throw error;
         if (attempt >= swapAttempts) return "lock-busy";
-        await new Promise((resolve) => setTimeout(resolve, swapPauseMs));
+        await swapPause();
       }
     }
     if (oldScope) await client.query(`DROP INDEX CONCURRENTLY ${qualify(before.schema_name, OLD_SCOPE)}`);
