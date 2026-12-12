@@ -95,12 +95,22 @@ test("semantic C keys: fresh bootstrap, busy legacy cutover, reboot, uniqueness 
       await writer.query("ROLLBACK");
     }
     // A writer that ends while the swap is retrying does not cost the run: the next try converts.
+    // The default pause runs on the session, so a bootstrap's cancel can reach it; the writer ends there.
     await writer.query("BEGIN");
     await writer.query("LOCK TABLE semantic_search_blob IN ROW EXCLUSIVE MODE");
-    assert.equal(await migratePostgresSemanticCKeys(client, {
-      swapAttempts: 3,
-      swapPause: async () => { await writer.query("ROLLBACK"); },
-    }), "converted");
+    const sleeps: string[] = [];
+    const pausing = Object.assign(Object.create(client), {
+      query: async (text: unknown, ...rest: unknown[]) => {
+        if (typeof text === "string" && text.includes("pg_sleep")) {
+          sleeps.push(text);
+          await writer.query("ROLLBACK");
+          return client.query("SELECT 1");
+        }
+        return Reflect.apply(client.query, client, [text, ...rest]);
+      },
+    }) as typeof client;
+    assert.equal(await migratePostgresSemanticCKeys(pausing, { swapAttempts: 3 }), "converted");
+    assert.deepEqual(sleeps, ["SELECT pg_sleep(5)"]);
     const converted = await names(client);
     assert.deepEqual(converted.map(r => r.name), [SEMANTIC_C_KEY_INDEX]);
     assert.equal(await migratePostgresSemanticCKeys(client), "unchanged");
@@ -134,7 +144,7 @@ test("semantic C keys: fresh bootstrap, busy legacy cutover, reboot, uniqueness 
     const scopeAndRecord = /connector_instance_id.*scope_key.*record_key/;
     for (const [sql, args, indexCond] of [
       [point, ["inst", [key], ["a-b"]], scopeAndRecord],
-      [repair, ["inst", lower, upper, key, "Ab"], /connector_instance_id.*ROW\(.*scope_key.*record_key/],
+      [repair, ["inst", lower, upper, key, "Ab"], /connector_instance_id.*ROW\([^)]*scope_key[^)]*record_key/],
       [POSTGRES_SEMANTIC_EXACT_DELETE_SQL, ["inst", lower, upper, ["a-b"], []], scopeAndRecord],
       [rangeDelete, ["inst", lower, upper], /connector_instance_id.*scope_key/],
     ] as const) {
