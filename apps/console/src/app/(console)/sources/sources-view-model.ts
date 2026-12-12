@@ -217,6 +217,8 @@ export interface SourceInstanceView {
   setupFailed: boolean;
   /** A setup that is still waiting for the person to finish it: the list shows it as "Setup unfinished". */
   setupUnfinished: boolean;
+  /** First run failed, no run ever completed, and no records are held. */
+  neverCompletedRun?: boolean;
   /** What the person must do, for grouping the "Needs you" lines the way Home does. */
   needKind: NeedKind;
   /** The last run ended in failure, so "stopped" is known and not guessed. */
@@ -680,6 +682,9 @@ export function toSourceInstanceView(
   const sourceScope = sourceScopeForSummary(summary, revoked);
   const archived = isArchivedSource(summary);
   const setupFailed = isSetupFailedSource(summary);
+  const neverCompletedRun =
+    !revoked && !archived && summary.status !== "paused" &&
+    summary.last_run?.status === "failed" && !summary.last_successful_run && recordTotal.count === 0;
   // Modality is persisted server authority. A missing heartbeat must not
   // resurrect remote Sync controls for a local-device connection.
   const isLocalDevicePush = summary.source_kind === "local_device";
@@ -827,7 +832,10 @@ export function toSourceInstanceView(
     fusedStatus,
     setupFailed,
     // A first sync that ran (and found nothing, or could not be verified) is a result, not an unfinished setup.
-    setupUnfinished: isSetupInProgressSource(summary) && !setupFailed && !summary.last_run,
+    // A first sync that failed before anything was ever copied has not set the source up either: it is listed
+    // under "Setup unfinished", not counted as an account that needs you.
+    setupUnfinished: !setupFailed && ((isSetupInProgressSource(summary) && !summary.last_run) || neverCompletedRun),
+    neverCompletedRun,
     needKind: listNeed,
     lastRunFailed: summary.last_run?.status === "failed",
     // An archived entry is listed by its whole name ("GitHub · scene-account"), with its line under it.

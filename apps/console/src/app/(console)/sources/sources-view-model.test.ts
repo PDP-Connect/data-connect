@@ -23,6 +23,7 @@ import type {
 import { deriveRenderedSourceStatus } from "../lib/source-actionability.ts";
 import {
   buildDuplicateSourceReview,
+  isActiveSourceListRow,
   buildSourcesChurnAdvisory,
   buildSourcesRuntimeAdvisory,
   collapseDuplicateFallbackSources,
@@ -1978,6 +1979,138 @@ test("duplicate source review is silent when only one account still lacks an own
   assert.deepEqual(buildDuplicateSourceReview(views), []);
 });
 
+
+test("wrong-then-right password: failed first attempt is not a second account and raises no naming prompt", () => {
+  const views = toSourcesView([
+    summary({
+      connection_added_at: "2026-12-12T10:00:00Z",
+      connection_id: "cin_failed_first",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_failed_first",
+      display_name: "Jellyfin",
+      last_run: lastRun("failed"),
+      total_records: 0,
+    }),
+    summary({
+      connection_added_at: "2026-12-12T10:05:00Z",
+      connection_id: "cin_right",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_right",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 42,
+    }),
+  ]);
+  const failed = views.find((view) => view.connectionId === "cin_failed_first");
+  assert.equal(failed?.setupUnfinished, true, "the failed first try is listed under Setup unfinished");
+  assert.equal(failed && isActiveSourceListRow(failed), false, "it is not an account that needs you");
+  assert.deepEqual(
+    views.filter(isActiveSourceListRow).map((view) => view.connectionId),
+    ["cin_right"],
+    "only the connection holding the records is shown as an account"
+  );
+  // The page builds the naming prompt from the same rows (sources-view.tsx).
+  assert.deepEqual(
+    buildDuplicateSourceReview(views.filter((view) => !view.archived && !view.setupUnfinished)),
+    [],
+    "no two-accounts naming prompt"
+  );
+});
+
+test("two real accounts that both completed runs still get the naming prompt", () => {
+  const views = toSourcesView([
+    summary({
+      connection_added_at: "2026-12-12T10:00:00Z",
+      connection_id: "cin_one",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_one",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 10,
+    }),
+    summary({
+      connection_added_at: "2026-12-12T10:05:00Z",
+      connection_id: "cin_two",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_two",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 20,
+    }),
+  ]);
+  assert.equal(views.filter(isActiveSourceListRow).length, 2);
+  const reviews = buildDuplicateSourceReview(views.filter((view) => !view.archived && !view.setupUnfinished));
+  assert.equal(reviews.length, 1);
+  assert.equal(reviews[0]?.total, 2);
+});
+
+test("a different account's failed first try stays on the page after another account succeeds", () => {
+  const views = toSourcesView([
+    summary({
+      connection_id: "cin_personal",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_personal",
+      display_name: "Jellyfin",
+      last_run: lastRun("failed"),
+      total_records: 0,
+    }),
+    summary({
+      connection_id: "cin_work",
+      connector_display_name: "Jellyfin",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_work",
+      display_name: "Jellyfin",
+      last_run: lastRun("succeeded"),
+      total_records: 42,
+    }),
+  ]);
+  const personal = views.find((view) => view.connectionId === "cin_personal");
+  assert.ok(personal, "the failed connection is still in the view");
+  assert.equal(personal.setupUnfinished, true, "it can still be continued or removed from Setup unfinished");
+});
+
+test("a removed or paused connection whose first sync failed keeps its own group", () => {
+  const [archived, paused] = toSourcesView([
+    summary({
+      connection_id: "cin_archived",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_archived",
+      last_run: lastRun("failed"),
+      source_visibility: "archived",
+      total_records: 0,
+    }),
+    summary({
+      connection_id: "cin_paused",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_paused",
+      last_run: lastRun("failed"),
+      status: "paused",
+      total_records: 0,
+    }),
+  ]);
+  assert.equal(archived?.archived, true);
+  assert.equal(archived?.setupUnfinished, false, "listed under Removed, not lost between groups");
+  assert.equal(paused?.setupUnfinished, false, "a paused connection keeps its Resume action");
+});
+
+test("a failed run on a connection that once synced is not an unfinished setup", () => {
+  const [view] = toSourcesView([
+    summary({
+      connection_id: "cin_once",
+      connector_id: "jellyfin",
+      connector_instance_id: "cin_once",
+      last_run: lastRun("failed"),
+      last_successful_run: lastRun("succeeded"),
+      total_records: 0,
+    }),
+  ]);
+  assert.equal(view?.setupUnfinished, false);
+});
 
 test("failed setup guidance stays bound to its own connection", () => {
   const rows = toSourcesView([

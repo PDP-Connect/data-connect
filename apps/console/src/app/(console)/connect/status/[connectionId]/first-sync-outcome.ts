@@ -16,7 +16,7 @@ import { manualStartNeedsInstall } from "../../../lib/connector-implementation.t
 import { classifyKnownGaps, type KnownGap } from "../../../lib/run-gaps.ts";
 import { type ScheduleFacts, scheduleState } from "../../../lib/schedule-words.ts";
 import { sourceRecordLabel } from "../../../lib/source-record-label.ts";
-import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
+import { CUT_OFF_REASON, cutOffWords, firstSyncWords as words, rejectedCredentialWords, scheduleIsArmed, stopRetriesByItself } from "../../../lib/source-status-words.ts";
 import { keptSentence, RETRY_AFTER_FAILURE_LABEL, resolveSyncCause, STOPPED_REASONS, STOPPED_SYNC, stopSentence, syncAgainLabel } from "../../../lib/sync-cause.ts";
 import { resultHref, setupHref, sourceDetailHref, sourceRecordsHref } from "./connect-status-links.ts";
 import { isRetryableAttempt } from "./connect-status-poll.ts";
@@ -406,7 +406,14 @@ function failurePresentation(
     { connector_error: facts.connectorError, error: facts.failureReason, reason },
     name ?? "the service",
   );
-  const repair = cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
+  // A first run that never completed was never signed in: a rejected credential
+  // is wrong details to check in the filled form, not a new sign-in to ask for.
+  const wrongDetails = !copyStarted && facts.hasRetainedRecords !== true && status.setup_kind === "static_secret" &&
+    (cause.credentialRejected === true || cause.newSignInAsked === true)
+    ? rejectedCredentialWords(name, status.credential.credential_kind, false, cause.credentialRejected === true)
+    : null;
+  const repair = wrongDetails ? wrongDetails.action
+    : cause.needsPerson && status.setup_kind !== "manual_upload" ? repairLabel(status) : null;
   // Only name a known cause. A retry, when admitted, is offered by its control rather than promised in the explanation.
   let note: string;
   if (cause.unavailable) {
@@ -417,7 +424,9 @@ function failurePresentation(
     note = cause.known ? describeCause(status, retryWorded(cause, name, facts)) : words.unknownStop;
   }
   // The key or sign-in was refused: that is the cause, so the heading says it instead of "Nothing was copied".
-  const rejection = cause.credentialRejected && status.setup_kind !== "manual_upload" && !copiedRecords ? credentialRejection(status, name) : null;
+  const rejection = wrongDetails
+    ? { title: wrongDetails.sentence, check: status.credential.credential_kind === "username_password" ? words.checkSignIn : words.checkKey }
+    : cause.credentialRejected && status.setup_kind !== "manual_upload" && !copiedRecords ? credentialRejection(status, name) : null;
   if (rejection) {
     note = rejection.check ?? "";
   }

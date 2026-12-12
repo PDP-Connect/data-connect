@@ -351,6 +351,23 @@ test("a rejected saved key says key and what to check; a rejected password says 
   }
 });
 
+test("a wrong password on the very first add reads as wrong details, not a new sign-in", () => {
+  const jellyfin = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "username_password" } };
+  // Both shapes the failed first sign-in arrives in. Only the connector's own
+  // refusal says "didn't accept"; a needs-reauth stop claims no cause.
+  for (const [facts, title] of [
+    [{ ...noCounts, failureReason: "connector_reported_failed", connectorError: { code: null, message: "jellyfin_auth_failed", retryable: false } }, "Jellyfin didn’t accept the sign-in."],
+    [{ ...noCounts, failureReason: "session_expired" }, "Jellyfin couldn’t sign in with the username and password."],
+  ] as const) {
+    const outcome = firstSyncOutcome(jellyfin, "Jellyfin", facts);
+    assert.equal(outcome.title, title);
+    assert.equal(outcome.note, "Check the username and password.");
+    // Back to the filled form for this connection, not a fresh sign-in.
+    assert.deepEqual(outcome.primary, { href: "/connect/static-secret/amazon?connection_id=conn_1", label: "Check and try again" });
+    assert.doesNotMatch(`${outcome.title} ${outcome.note}`, /asked for a new sign-in|Sign in again/);
+  }
+});
+
 test("a confirmed stop shows only records storage accepted, and remains distinct from an unrelated cancellation", async () => {
   for (const failureReason of ["owner_cancelled", "owner_cancel_forced"]) {
     const outcome = firstSyncOutcome(failed, "Amazon", { ...withOrders, failureReason });
@@ -746,7 +763,8 @@ test("a repair the stop needs stays the one button, and an install that must be 
   const rejected = { ...failed, setup_kind: "static_secret" as const, credential: { ...presentCredential, credential_kind: "api_key" } };
   const withRefusal = (reason: string) => firstSyncOutcome(rejected, "Amazon", { ...noCounts, failureReason: "credential_rejected", manualStart: { admitted: false, reason, until: null } });
   const invalid = withRefusal("connector_install_invalid");
-  assert.match(String((invalid.primary as { label?: string }).label), /key/i, "the key repair stays");
+  assert.equal((invalid.primary as { label?: string }).label, "Check and try again", "the key repair stays the one button");
+  assert.match(String((invalid.primary as { href?: string }).href), /static-secret/, "the repair opens the key form");
   assert.match(`${invalid.title} ${invalid.note}`, /didn’t accept (that|the) key/, "the cause stays on the page");
   assert.match(invalid.note ?? "", /DataConnect couldn’t check Amazon’s files, so it can’t sync\. Install it again\./);
   assert.equal("action" in (invalid.primary ?? {}), false, "no sync is offered");

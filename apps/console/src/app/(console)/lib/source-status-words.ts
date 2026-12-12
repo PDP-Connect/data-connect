@@ -23,6 +23,7 @@ import { allGapKinds, GAP_CONDITIONS, mainLineKinds, shareSentence } from "./not
 import { manualStartRefusalSentence, summarizeOutboxStallRemediation } from "./connection-evidence.ts";
 import { connectorReinstallWords, isConnectorNotInstalled } from "./connector-implementation.ts";
 import { projectSourceActionability } from "./source-actionability.ts";
+import { sourceRecordCount } from "./source-record-count.ts";
 import { LAST_SYNCED_LABEL } from "../sources/sources-copy.ts";
 
 /**
@@ -775,9 +776,14 @@ function failedRunAnswer(source: RefConnectorSummary, options: SourceStatusOptio
     return null;
   }
   const savedKey = savedKeyRejected(source, options, cause);
-  const sentence = savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
+  // A connection that has never completed a run was never signed in, so a rejected
+  // credential is wrong details to check, not a sign-in to redo.
+  const neverCompleted = (cause.credentialRejected === true || cause.newSignInAsked === true) && source.source_binding_kind === "static_secret" &&
+    !lastSuccessfulSync(source) && sourceRecordCount(source).count === 0;
+  const wrongDetails = neverCompleted ? rejectedCredentialWords(name, options.credentialKind, false, cause.credentialRejected === true) : null;
+  const sentence = wrongDetails ? wrongDetails.sentence : savedKey ? `${name} no longer accepts the saved key.` : cause.sentence;
   // A slow-down has no authored action; its retry is offered but optional and never needs the person.
-  const label = savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
+  const label = wrongDetails ? wrongDetails.action : savedKey ? "Enter the key again" : cause.action ?? (cause.slowDown ? RETRY_AFTER_FAILURE_LABEL : null);
   if (!cause.needsPerson && automaticRetry(source)) {
     return retryingStatus(source, options, name, false, cause.known ? sentence : undefined);
   }
@@ -1182,6 +1188,7 @@ export const firstSyncWords = {
   rejectedSignIn: (name: string | null) => name ? `${name} didn’t accept the sign-in.` : "The service didn’t accept the sign-in.",
   checkKey: "Check that all of the key was copied and that it has not expired.",
   checkSignIn: "Check the username and password.",
+  checkAndTryAgain: "Check and try again",
   pausedNote: `Nothing syncs until you resume it. ${recordsKept(DEFAULT_LANGUAGE)}`,
   disconnectedNote: `Nothing syncs until you set it up again. ${recordsKept(DEFAULT_LANGUAGE)}`,
   unavailable: (name: string | null) => name ? `We couldn’t show the ${name} result right now.` : "We couldn’t show the result right now.",
@@ -1231,6 +1238,33 @@ export const firstSyncWords = {
   connectApp: "Connect an app",
   unknownStop: "DataConnect doesn’t know why it stopped.",
 } as const;
+
+/**
+ * The one place that words a sign-in stop on a static-secret connection. A connection
+ * that worked before and later lost its sign-in is asked for a new one. A connection
+ * that has never completed a run was never signed in: the details just entered did
+ * not work, named with the form's own fields, and the action returns to that filled
+ * form. Only a refusal the service reported says it "didn't accept" them, in the
+ * existing rejectedKey / rejectedSignIn words; a plain ask for a new sign-in says
+ * only that the sign-in did not work.
+ */
+export function rejectedCredentialWords(
+  name: string | null,
+  credentialKind: string | null | undefined,
+  everCompleted: boolean,
+  rejected = false,
+): { sentence: string; action: string } {
+  const subject = name ?? "The service";
+  if (everCompleted) {
+    return { sentence: `${subject} asked for a new sign-in.`, action: firstSyncWords.signInAgain };
+  }
+  const isKey = credentialKind !== "username_password";
+  if (rejected) {
+    return { sentence: isKey ? firstSyncWords.rejectedKey(name) : firstSyncWords.rejectedSignIn(name), action: firstSyncWords.checkAndTryAgain };
+  }
+  const details = isKey ? "the key" : "the username and password";
+  return { sentence: `${subject} couldn’t sign in with ${details}.`, action: firstSyncWords.checkAndTryAgain };
+}
 export function sourcesNeedsLabel(count: number | null): string {
   return count === null ? NEEDS_YOU : `${NEEDS_YOU} · ${formatCount(count, DEFAULT_LANGUAGE)}`;
 }

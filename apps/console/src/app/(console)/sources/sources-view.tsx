@@ -294,11 +294,11 @@ function SourceRow({
   const count = instance.recordsLabel === "—" || instance.recordsLabel.includes("not checked") ? null : countWords(instance.totalRecords, { one: "record", other: "records" }, language);
   return (
     <NeedListRow menu sourceId={instance.id}>
-      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} name={instance.rowTitle}
+      <Row className="rr-s-count-row" href={instance.detailHref} showChevron={false} timeInDetails name={instance.rowTitle}
         mark={<ConnectorMark connectorId={instance.connectorId} icon={instance.icon} name={instance.displayName} />}
         second={instance.archiveLine
           ? <span className="rr-s-row__label">{instance.archiveLine}</span>
-          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
+          : <>{instance.rowLabel ? <span className="rr-s-row__label">{instance.rowLabel}</span> : null}{statusShown ? <SourceRowStatus instance={instance} lastSyncShown={Boolean(syncAge)} /> : null}{count ? <span className="rr-s-row__record-count">{count}</span> : null}</>}
         time={syncAge} />
       {manual && sourceRowMenuItems(instance, interactive).some((item) => item.kind === "sync") ?
         <Button className="rr-g-need-action" disabled={!interactive || pending} onClick={() => startSync()} tone="outlined" type="button">Sync now</Button> : null}

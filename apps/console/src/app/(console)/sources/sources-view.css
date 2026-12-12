@@ -3,8 +3,13 @@
  */
 
 .rr-s-row__last-sync {
-  white-space: nowrap;
+  /* Wraps rather than running over the status beside it at phone width. */
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
+}
+
+.rr-s-count-row .rr-g-row__time {
+  white-space: normal;
 }
 
 .rr-s-row__last-sync[data-overdue] {
@@ -569,6 +574,13 @@
   .rr-s-count-row[data-time-flow] .rr-g-row__trail {
     justify-content: flex-start;
     line-height: var(--leading-second);
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .rr-g-need-row .rr-s-row__status-when {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .rr-s-update-notice {
