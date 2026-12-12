@@ -1,0 +1,62 @@
+# PDPP conformance kit for DataConnect (thin)
+
+This directory lets the PDPP conformance suite (`PDP-Connect/pdpp`, `packages/conformance-suite`) assess DataConnect's
+authorization server and resource server. It follows the suite's thin adapter contract (ADAPTER-CONTRACT.md at the
+commit in `suite.env`): the kit holds only what DataConnect's team must supply, and the suite sends every request,
+drives every page, captures every answer and decides every result. There is no TypeScript here.
+
+| File | Contract category | What it holds |
+| --- | --- | --- |
+| `answers.json` | answers | Product facts the suite asks for, each with its source line; `null` is unanswered and keeps every record selected. |
+| `target.json` | config | Discovery URLs, the client to register, credential env names, route templates for owner actions Core leaves to the product, and the deployed client entry. |
+| `launch` | launcher | `up`, `env`, `restart`, `reset`, `down` of a throwaway server; `backup` and `restore` are refused. One JSON object on stdout per verb. |
+| `owner-review.browser.json` | on-screen script | The owner's sign-in and consent pages: selectors for `sign-in`, `show`, `approve`, `deny`. |
+| `statements/slots/*.json` | signed statements | 32 unsigned draft slots, one per statement record of the two roles. Nothing here is signed; no run reads them. |
+| `expected.json` | expected results | Per record: the verdict and reason code of the measured run (written from `MEASURED.md`'s run). |
+| `run.sh`, `suite.env` | | The one command, and the suite commit it targets. |
+| `ROLE-MAP.md`, `PREDICTION.md`, `MEASURED.md` | | Roles and the deployed entry; the prediction written before the first run; the measured run and its reading. |
+
+## Run it
+
+```sh
+conformance/run.sh --out /abs/empty/dir --suite /path/to/pdpp/packages/conformance-suite --shim /path/to/shim
+```
+
+`--suite` is a PDPP checkout at `PDPP_SUITE_COMMIT` with `pnpm install --frozen-lockfile --filter
+@pdpp/conformance-suite...` done. The product is this checkout; `run.sh` installs its dependencies on first use. The
+run needs no account, no network after installing, and touches no other DataConnect instance: `launch up` starts
+`reference-implementation/server/index.ts` on loopback ports with a fresh SQLite store under the run directory, an
+owner password the launcher generates, and the fixture records only.
+
+`--shim` is needed until the suite reads a thin kit itself (gap G1). The stand-in runner used for `MEASURED.md` is
+not part of this kit; its four files are described in `MEASURED.md`.
+
+## The deployed entry
+
+The suite must enter DataConnect the way a real install is entered (ROLE-MAP.md, "Deployed entry"): a public client
+registers itself, sends the owner to `/oauth/authorize` with PKCE, the owner signs in and approves on the consent
+page, and the client redeems the code at `/oauth/token`. The kit obtains no client grant any other way. The launcher
+obtains one credential, the owner's own bearer, through the owner's sign-in and device-approval pages, to load the
+fixture records through the owner's ingest route and for the suite's owner reads.
+
+## Gaps
+
+Each is a mechanism the contract names that the suite (or the contract) does not have yet, or a product limit. The
+kit files are written in the contract's shape regardless; `MEASURED.md` counts the records each gap leaves Not run.
+
+| # | Gap | Owner | Effect today |
+| --- | --- | --- | --- |
+| G1 | `pdpp-conformance run --launcher --target` (migration block B1) and the six JSON schemas are not built. | suite | A stand-in runner calls `launch`, turns `target.json` and `answers.json` into the suite's current generic HTTP target and `init` worksheet, runs the current CLI, then the admissions check. |
+| G2 | The case families (`authorization`, `tokens`, `resources`) are built only by kit TypeScript today; the suite does not yet build them from metadata, route templates and browser tasks (blocks B6, B7, B8, B11). | suite | Every family-only record is Not run naming the missing family. This is most of both roles. |
+| G3 | The page driver (block B12) does not exist, so `owner-review.browser.json` is not executed. | suite | No grant is issued through the deployed entry; every case that needs a grant is Not run. |
+| G4 | Suite-built fixtures for `launch up --fixtures` (block B10) do not exist. | suite | The stand-in passes DataConnect's own GitHub seed manifest (`reference-implementation/fixtures/seed-manifests/github.json`) and four synthetic records. |
+| G5 | Provenance tagging of every evidence row (contract 5.2) is not built. | suite | Passes on the generic HTTP target carry untagged rows; promotion check P1 would refuse them until tagged. |
+| G6 | `declarationSubmit` here takes a connector manifest, not a Core source declaration document. | product / contract | Declaration-admission cases cannot submit the suite's own declaration. |
+| G7 | DataConnect scopes owner reads to one connector with `connector_id`; the contract has no field for an owner-read scope parameter (`target.json` `ownerReadScope`). | contract | The stand-in passes it as the suite's `ownerReadParams`. |
+| G8 | Client role: the contract drives a client only through browser tasks (`app.browser.json`); `@pdpp/cli` and `@pdpp/mcp-server` have no page. | contract | Client role not measured; plan count only. |
+| G9 | The contract's closed list of browser tasks has no `sign-in` task, and every deployed DataConnect owner page needs one. | contract | `owner-review.browser.json` adds `sign-in`; the suite would need to accept it. |
+| G10 | The route-template executor (block B8) is not built; also, the `ownerToken` template is one request, while DataConnect's owner bearer comes from a sign-in plus device approval (several requests and two pages). | suite / contract | The launcher obtains the owner bearer at `up` through those pages and exports it as `OWNER_TOKEN`. |
+| G11 | A second owner (`up --owner second`) needs a second person, which DataConnect admits only through its People sign-in. | product / kit | Cross-subject cases are Not run. |
+| G12 | Statements are unsigned drafts (signing is the team's act, never the kit builder's). | team | 27 required statement slots stay pending. |
+| G13 | DataConnect has no setting for grant or token lifetimes, and no backup or restore action. | product | Timing duties that need a short lifetime, and restore duties, are Not run. |
+| G14 | `expected.json` has no published schema yet (block B1). | suite | Written in the shape of the suite's current `check-expectations` file. |
