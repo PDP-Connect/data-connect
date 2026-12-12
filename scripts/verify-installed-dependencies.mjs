@@ -44,6 +44,7 @@ export const CACHED_PATHS = [
   "pdpp-runtime/node_modules",
   "pdpp-runtime/.install-stamp",
   "apps/console/node_modules",
+  "apps/site/node_modules",
   "packages/collector-runtime/node_modules",
   "packages/connector-protocol/node_modules",
   "packages/local-collector/node_modules",
