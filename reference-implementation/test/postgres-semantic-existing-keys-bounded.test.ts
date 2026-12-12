@@ -23,6 +23,7 @@ import test from "node:test";
 import pg from "pg";
 import { POSTGRES_EXISTING_SEMANTIC_KEYS_SQL, postgresListExistingSemanticKeysForRecords } from "../server/postgres-search.ts";
 import { bootstrapPostgresSchema, closePostgresStorage, initPostgresStorage } from "../server/postgres-storage.ts";
+import { SEMANTIC_C_KEY_INDEX } from "../server/postgres-semantic-key-index.ts";
 import { withTemporaryPostgresDatabase } from "./helpers/postgres-temp-database.ts";
 import { configuredPostgresTestUrl } from "./helpers/postgres-test-urls.ts";
 
@@ -189,8 +190,9 @@ test("postgresListExistingSemanticKeysForRecords: scope_key is an INDEX CONDITIO
         );
         const text = plan.rows.map((r: Record<string, string>) => r["QUERY PLAN"]).join("\n");
         const indexCond = text.split("\n").find((l) => l.includes("Index Cond")) ?? "";
+        assert.ok(text.includes(`using ${SEMANTIC_C_KEY_INDEX} on semantic_search_blob`), `the semantic key index serves the lookup. Plan was:\n${text}`);
         assert.ok(
-          indexCond.includes("scope_key") && indexCond.includes("record_key"),
+          ["connector_instance_id", "scope_key", "record_key"].every((column) => indexCond.includes(column)),
           `scope_key and record_key must be part of the Index Cond, or Postgres scans every row for the instance. Plan was:\n${text}`
         );
       } finally {
