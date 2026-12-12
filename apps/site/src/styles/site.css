@@ -371,8 +371,8 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   margin-top: var(--scale-32);
 }
 
-/* The variant built with SITE_STAR_BELOW=1: on a phone "Star on GitHub" is under the stage, not among the buttons. */
-.site-open[data-star-below] [data-star="row"] {
+/* On a phone "Star on GitHub" is under the stage, not among the buttons. */
+.site-open [data-star="row"] {
   display: none;
 }
 
@@ -744,7 +744,7 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   margin-left: calc(var(--scale-6) * -1);
 }
 
-/* "in development" on an early card's foot line moves to the next line whole rather than splitting. */
+/* The dot and "in development" on an early card's foot line move to the next line together: the line breaks before the dot, never after it or inside the words. */
 .site-from__status {
   white-space: nowrap;
 }
@@ -1725,10 +1725,44 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
   }
 }
 
+/* ---------------------------------------------------------------- Below 1100: the phone layout of the opening's card and marks */
+
+@media not all and (min-width: 1100px) {
+  /* The marks an answer did not use rest faded, so the ones it used stand out. */
+  .site-tile:not([data-awake="true"]) .site-tile__body,
+  .site-stage__tiles[data-density="few"] .site-tile:not([data-awake="true"]) .site-tile__body {
+    filter: saturate(var(--site-tile-phone-colour));
+    opacity: var(--site-tile-phone-rest);
+  }
+
+  /* Each count has its own line: the count, then its mark and label. The three counts stand one under another. */
+  .site-stats {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .site-stats__item {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    column-gap: var(--scale-12);
+  }
+
+  .site-stats__figure {
+    order: -1;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .site-tile__body {
+      transition: none;
+    }
+  }
+}
+
 /* ---------------------------------------------------------------- 1100 and up: the tiles rest around the card */
 
 @media (min-width: 1100px) {
-  .site-open[data-star-below] [data-star="row"] {
+  .site-open [data-star="row"] {
     display: inline-flex;
   }
 

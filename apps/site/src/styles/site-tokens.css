@@ -108,6 +108,9 @@
   --site-tile-few-rest: 0.92;
   --site-tile-few-colour: 1;
   --site-tile-few-drift: 2;
+  /* On a phone, below 1100px, the marks an answer did not use are faded so the ones it used stand out. */
+  --site-tile-phone-rest: 0.45;
+  --site-tile-phone-colour: 0.6;
   /* On a phone, marks per row: nine sit as five and four, never eight and one. */
   --site-tile-few-per-row: 5;
   --site-client-tile: 44px;
@@ -163,6 +166,7 @@
   --site-tile-rest-near: 0.66;
   --site-tile-rest-colour: 0.25;
   --site-tile-few-rest: 0.8;
+  --site-tile-phone-rest: 0.4;
   --site-chip-dev-mark: 0.5;
   --site-chip-dev-saturation: 0.25;
 

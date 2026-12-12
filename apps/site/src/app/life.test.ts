@@ -111,7 +111,7 @@ test("an early card says it is in development in its foot line, and nothing else
   const page = readFileSync(join(HERE, "page.tsx"), "utf8");
   // There is no "Early" tag beside the asker any more: the foot line carries the words, from the one place they are written.
   assert.equal(page.includes("site-early"), false);
-  assert.match(page, /moment\.early \? <> · <span className="site-from__status">\{IN_DEVELOPMENT\}<\/span><\/> : null/);
+  assert.match(page, /moment\.early \? <> <span className="site-from__status">· \{IN_DEVELOPMENT\}<\/span><\/> : null/);
   assert.equal(IN_DEVELOPMENT, "in development");
   // The page reads the flag once and takes its cards from momentsWithEarly; it names no early card itself.
   assert.deepEqual(page.match(/EARLY_MOMENTS|SITE_EARLY_CARDS/g), ["SITE_EARLY_CARDS", "SITE_EARLY_CARDS"]);

@@ -166,7 +166,7 @@ function MomentCard({ moment }: { moment: StageMoment }) {
         </span>
         <span>
           From {listOf(moment.sources.map((source) => source.name))}
-          {moment.early ? <> · <span className="site-from__status">{IN_DEVELOPMENT}</span></> : null}
+          {moment.early ? <> <span className="site-from__status">· {IN_DEVELOPMENT}</span></> : null}
         </span>
       </p>
     </article>
@@ -187,8 +187,6 @@ export default async function Page() {
   // without it the rotation is exactly those six.
   const moments = momentsWithEarly(process.env.SITE_EARLY_CARDS, await stageMoments());
   const slice = sliceView();
-  // SITE_STAR_BELOW=1, read at build time: a variant of the opening for comparison. On a phone "Star on GitHub" moves from the buttons to under the stage.
-  const starBelow = process.env.SITE_STAR_BELOW === "1";
 
   return (
     <div className="site-page">
@@ -222,7 +220,7 @@ export default async function Page() {
       </header>
 
       <main id="top">
-        <section aria-labelledby="open-title" className="site-open" data-star-below={starBelow ? "" : undefined}>
+        <section aria-labelledby="open-title" className="site-open">
           <div className="site-open__text">
             <h1 className="site-display" id="open-title">
               Your AI, meet <span className="site-ink">your life.</span>
@@ -256,14 +254,12 @@ export default async function Page() {
               tiles={STAGE_SERVICES.map((source) => ({ id: source.id, mark: <Tile source={source} /> }))}
             />
           </figure>
-          {starBelow ? (
-            <p className="site-open__star">
-              <a className={buttonVariants({ className: "site-cta", variant: "ghost" })} href={REPO}>
-                <GitHubMark />
-                Star on GitHub
-              </a>
-            </p>
-          ) : null}
+          <p className="site-open__star">
+            <a className={buttonVariants({ className: "site-cta", variant: "ghost" })} href={REPO}>
+              <GitHubMark />
+              Star on GitHub
+            </a>
+          </p>
         </section>
 
         <section aria-labelledby="sources-title" className="site-section" id="sources">
