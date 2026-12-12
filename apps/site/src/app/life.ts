@@ -179,8 +179,8 @@ export interface StageMoment {
   /** Nights of sleep in hours, with the late-order nights marked. */
   readonly nights?: readonly { readonly hours: number; readonly late: boolean }[];
   readonly stats?: readonly { readonly figure: string; readonly unit: string; readonly source: Source }[];
-  /** A card for a data source that is not offered yet: it carries an "Early" tag (see EARLY_MOMENTS). */
-  readonly early?: true;
+  /** A card for data sources that are not offered yet: it carries an "Early" tag and joins the rotation only on request (see EARLY_MOMENTS). */
+  readonly early?: { readonly flag: string; readonly after: string };
 }
 
 // DESIGN PROPS: these six moments are written by hand for the design; they move to e2e/scenes/scenes/site-person.ts, with
@@ -268,7 +268,7 @@ export const DESIGN_MOMENTS: readonly StageMoment[] = [
 export const EARLY_MOMENTS: readonly StageMoment[] = [
   {
     ask: "Why am I so tired lately?",
-    early: true,
+    early: { after: "play", flag: "sleep" },
     key: "sleep",
     message: "You sleep 52 minutes less on nights you order dinner after 10. That has happened nine times since September.",
     nights: [
@@ -283,7 +283,7 @@ export const EARLY_MOMENTS: readonly StageMoment[] = [
   },
   {
     ask: "Where did I leave off yesterday?",
-    early: true,
+    early: { after: "work", flag: "work" },
     key: "early-work",
     message: "In Claude Code you got the importer passing, except dates. The failing test is parse_iso_week, and your open pull request still needs it.",
     rows: [
@@ -295,3 +295,15 @@ export const EARLY_MOMENTS: readonly StageMoment[] = [
     who: "Sam asked Codex",
   },
 ];
+
+/**
+ * The cards in the rotation. `flag` is the build's SITE_EARLY_CARDS: a comma list of early cards ("sleep", "work"), each
+ * joining after the card it names. With no flag the rotation is exactly DESIGN_MOMENTS. A word that names no early card
+ * is an error, so a typo cannot quietly leave a card out of a picture.
+ */
+export function momentsWithEarly(flag: string | undefined): readonly StageMoment[] {
+  const wanted = (flag ?? "").split(",").map((word) => word.trim()).filter(Boolean);
+  const unknown = wanted.filter((word) => !EARLY_MOMENTS.some((moment) => moment.early?.flag === word));
+  if (unknown.length > 0) throw new Error(`SITE_EARLY_CARDS: no early card named ${unknown.join(", ")}`);
+  return DESIGN_MOMENTS.flatMap((moment) => [moment, ...EARLY_MOMENTS.filter((early) => early.early?.after === moment.key && wanted.includes(early.early.flag))]);
+}

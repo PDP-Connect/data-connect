@@ -551,6 +551,18 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   font-weight: var(--weight-label);
 }
 
+/* The app has no shared tag for an early data source (it writes "Early" in muted text); this is a plain outline in the app's tokens. */
+.site-early {
+  display: inline-block;
+  margin-inline-start: var(--scale-8);
+  padding-inline: var(--scale-8);
+  border: var(--site-hair) solid var(--border);
+  border-radius: var(--radius-control);
+  color: var(--muted-foreground);
+  font-size: var(--text-small);
+  font-weight: var(--weight-label);
+}
+
 .site-moment__ask {
   align-self: flex-end;
   max-width: var(--site-bubble-share);

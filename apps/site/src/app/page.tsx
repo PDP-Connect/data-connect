@@ -17,7 +17,7 @@ import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
 import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
-import { CLIENT_GROUPS, DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE, type Source, type StageMoment } from "./life.ts";
+import { CLIENT_GROUPS, LIFE_AREAS, momentsWithEarly, SAME_SERVICE, type Source, type StageMoment } from "./life.ts";
 import { LiveCatalog } from "./live-catalog.tsx";
 import { sliceView } from "./moments.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
@@ -113,7 +113,10 @@ function Tile({ source }: { source: Source }) {
 function MomentCard({ moment }: { moment: StageMoment }) {
   return (
     <article className="site-moment">
-      <p className="site-moment__who">{moment.who}</p>
+      <p className="site-moment__who">
+        {moment.who}
+        {moment.early ? <span className="site-early">Early</span> : null}
+      </p>
       {moment.ask ? <p className="site-moment__ask">{moment.ask}</p> : null}
       <p className="site-moment__message">{moment.message}</p>
       {moment.nights ? (
@@ -179,7 +182,8 @@ function Fact({ children, title }: { children: ReactNode; title: string }) {
 }
 
 export default function Page() {
-  const moments = DESIGN_MOMENTS;
+  // SITE_EARLY_CARDS is read at build time, for pictures only; without it the rotation is the six cards.
+  const moments = momentsWithEarly(process.env.SITE_EARLY_CARDS);
   const slice = sliceView();
 
   return (

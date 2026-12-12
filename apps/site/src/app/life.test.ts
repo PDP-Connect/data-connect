@@ -12,7 +12,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
 import { readCatalog, wallState } from "./catalog.ts";
-import { DESIGN_MOMENTS, EARLY_MOMENTS, LIFE_AREAS, type StageMoment, SAME_SERVICE } from "./life.ts";
+import { DESIGN_MOMENTS, EARLY_MOMENTS, LIFE_AREAS, momentsWithEarly, type StageMoment, SAME_SERVICE } from "./life.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 const SHIPPED = join(HERE, "../../../../reference-implementation/test/fixtures/shipped-manifests/connectors");
@@ -88,4 +88,21 @@ test("the stage rotates six cards in order, each with its own key and tab, and n
   assert.deepEqual(EARLY_MOMENTS.filter((moment) => !moment.early), []);
   // Early cards need not be offered: no mark wakes for them, and this file does not hold them to the rule above.
   assert.deepEqual(DESIGN_MOMENTS.map((moment) => moment.key).filter((key) => EARLY_MOMENTS.some((early) => early.key === key)), []);
+});
+
+test("early cards join the rotation only when asked, after the card they name, and a typo is an error", () => {
+  const tabs = (flag: string | undefined) => momentsWithEarly(flag).map((moment) => moment.key);
+  assert.deepEqual(momentsWithEarly(undefined), DESIGN_MOMENTS);
+  assert.deepEqual(momentsWithEarly(""), DESIGN_MOMENTS);
+  assert.deepEqual(tabs("sleep"), ["friends", "play", "sleep", "money", "memory", "year", "work"]);
+  assert.deepEqual(tabs("work"), ["friends", "play", "money", "memory", "year", "work", "early-work"]);
+  assert.deepEqual(tabs("work, sleep"), ["friends", "play", "sleep", "money", "memory", "year", "work", "early-work"]);
+  assert.throws(() => momentsWithEarly("slep"), /no early card named slep/);
+});
+
+test("an early card shows its tag and nothing else in the page names an early card", () => {
+  const page = readFileSync(join(HERE, "page.tsx"), "utf8");
+  assert.match(page, /moment\.early \? <span className="site-early">Early<\/span>/);
+  // The page reads the flag once and takes its cards from momentsWithEarly; it names no early card itself.
+  assert.deepEqual(page.match(/EARLY_MOMENTS|SITE_EARLY_CARDS/g), ["SITE_EARLY_CARDS", "SITE_EARLY_CARDS"]);
 });
