@@ -686,9 +686,11 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   border-top: var(--site-frame-border);
 }
 
+/* The figure sits above its label. Packed to the top, so the three figures stand on one line however far a label wraps. */
 .site-stats__item {
   display: flex;
   flex-direction: column-reverse;
+  justify-content: flex-end;
   gap: var(--scale-2);
 }
 
@@ -704,7 +706,7 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
 
 .site-stats__unit {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--scale-6);
   color: var(--muted-foreground);
   font-size: var(--text-small);
