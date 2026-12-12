@@ -1,0 +1,12 @@
+identity targetVersion: expected sha256:a6bff78900e4deb838379cee7e0e7a3c81e80b57a4492d414f4674457c95a5cd, got sha256:315da33dac650dbabb2cfe49a422b9125d4f6925ce9bb461b677e55f206dccf7
+/home/pdpp/.tmp/after-vana/kitproof-1212/suite/packages/conformance-suite/scripts/check-expectations.ts:168
+    throw new Error(`${differences} differences from the pinned results. Review each change before updating.`);
+          ^
+
+Error: 1 differences from the pinned results. Review each change before updating.
+    at <anonymous> (/home/pdpp/.tmp/after-vana/kitproof-1212/suite/packages/conformance-suite/scripts/check-expectations.ts:168:11)
+    at #evaluateSync (node:internal/modules/esm/module_job:702:24)
+    at ModuleJobSync.run (node:internal/modules/esm/module_job:687:25)
+    at node:internal/modules/esm/loader:698:42
+
+Node.js v26.14.0

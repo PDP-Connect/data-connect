@@ -1,0 +1,100 @@
+{
+  "legacy:RS-13/self-export-supported": {
+    "outcome": "not-run",
+    "runId": "7d8ff80e-31da-4cb8-890c-5cc89af5cd90",
+    "finishedAt": "2026-12-12T06:58:29.320Z",
+    "kind": "http-exchange",
+    "assertion": "An owner token reads the owner's own records through the client query endpoints without a client grant.",
+    "detail": "Metadata that identifies the assessed resource at its own URL.",
+    "exchanges": [
+      {
+        "request": {
+          "method": "GET",
+          "url": "http://127.0.0.1:59705/.well-known/oauth-protected-resource",
+          "headers": {}
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "connection": "<redacted>",
+            "content-length": "<redacted>",
+            "content-type": "application/json",
+            "date": "<redacted>",
+            "pdpp-reference-revision": "<redacted>",
+            "pdpp-version": "<redacted>",
+            "request-id": "<redacted>"
+          },
+          "body": "{\"pdpp_core_query_base\":\"<string>\",\"resource\":\"<string>\",\"<fields>\":[[\"<string>\"],[\"<string>\"],\"<string>\",true,[\"<string>\",\"<string>\"],\"<string>\",{\"<fields>\":[{\"<fields>\":[\"<string>\"]},\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",{\"<fields>\":[\"<string>\",true,\"<string>\"]},true]},{\"<fields>\":[{\"<fields>\":[false,true,true,\"<number>\",\"<string>\",\"<number>\",true,true,\"<string>\",{\"<fields>\":[\"<string>\",\"<string>\",true,\"<string>\"]}]},{\"scope\":\"<string>\",\"<fields>\":[[\"<string>\",\"<string>\"],{\"<fields>\":[true,true]},{\"<fields>\":[true,true,false,\"<string>\",\"<number>\",\"<number>\",[\"<number>\",\"<number>\",\"<number>\",\"<number>\",\"<number>\",\"<number>\"]]},\"<string>\",{\"<fields>\":[\"<string>\",[\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\"],\"<string>\",true,\"<string>\",\"<string>\",\"<string>\"]},[\"<string>\",\"<string>\",\"<string>\",\"<string>\"],{\"<fields>\":[\"<string>\",\"<string>\"]},{\"<fields>\":[\"<number>\",\"<number>\"]},{\"<fields>\":[\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\"]},\"<string>\",true,\"<string>\",{\"<fields>\":[\"<string>\",\"<string>\"]}]}]}]}"
+        },
+        "wire": {
+          "request": {
+            "target": "/.well-known/oauth-protected-resource",
+            "headers": {}
+          },
+          "response": {
+            "headers": {
+              "connection": "close",
+              "content-length": "2722",
+              "content-type": "application/json; charset=utf-8",
+              "date": "Sat, 12 Dec 2026 06:58:29 GMT",
+              "pdpp-reference-revision": "pdpp-reference@0.1.0+7862783bd3c1",
+              "pdpp-version": "2026-04-06",
+              "request-id": "req_028c258a597f12d6"
+            },
+            "body": "{\"authorization_servers\":[\"http://127.0.0.1:38807\"],\"bearer_methods_supported\":[\"header\"],\"pdpp_core_query_base\":\"http://localhost:59705/v1\",\"pdpp_provider_connect_version\":\"draft-2026-04-16\",\"pdpp_self_export_supported\":true,\"pdpp_token_kinds_supported\":[\"owner\",\"client\"],\"resource\":\"http://localhost:59705\",\"resource_name\":\"DataConnect Resource Server\",\"pdpp_discovery_hints\":{\"aggregate\":{\"endpoint_template\":\"/v1/streams/{stream}/aggregate\"},\"blob_indirection\":\"data.blob_ref.fetch_url\",\"changes_since_bootstrap\":\"beginning\",\"connectors_endpoint\":\"/v1/connectors\",\"query_base\":\"/v1\",\"schema_endpoint\":\"/v1/schema\",\"streams_endpoint_template\":\"/v1/streams/{stream}\",\"search\":{\"endpoint\":\"/v1/search\",\"filter_requires_single_stream\":true,\"scope_param\":\"streams[]\"},\"owner_polyfill_requires_source_kind_connector\":true},\"capabilities\":{\"lexical_retrieval\":{\"count_supported\":false,\"cross_stream\":true,\"cursor_supported\":true,\"default_limit\":25,\"endpoint\":\"/v1/search\",\"max_limit\":100,\"snippets\":true,\"supported\":true,\"index_state\":\"stale\",\"score\":{\"kind\":\"bm25\",\"order\":\"lower_is_better\",\"supported\":true,\"value_semantics\":\"implementation_relative\"}},\"client_event_subscriptions\":{\"authority_kinds_supported\":[\"client_grant\",\"trusted_owner_agent\"],\"callback_url\":{\"https_required\":true,\"localhost_exception\":true},\"delivery\":{\"after_commit\":true,\"at_least_once\":true,\"coalescing\":false,\"dead_letter_state\":\"disabled_failure\",\"max_attempts\":6,\"response_window_seconds\":10,\"retry_schedule_seconds\":[30,120,600,3600,21600,86400]},\"endpoint\":\"/v1/event-subscriptions\",\"envelope\":{\"content_type\":\"application/cloudevents+json; charset=utf-8\",\"fields\":[\"specversion\",\"pdppversion\",\"id\",\"type\",\"source\",\"time\",\"data\"],\"format\":\"cloudevents+json\",\"no_record_bodies\":true,\"pdppversion\":\"1\",\"specversion\":\"1.0\",\"subscription_id_location\":\"data.subscription_id\"},\"event_types\":[\"pdpp.subscription.verify\",\"pdpp.subscription.test\",\"pdpp.records.changed\",\"pdpp.grant.revoked\"],\"hint_cursor\":{\"cursor_field\":\"data.changes_since\",\"read_endpoint_template\":\"/v1/streams/{stream}/records?changes_since={cursor}\"},\"limits\":{\"callback_url_max_bytes\":2048,\"response_snippet_capture_bytes\":512},\"scope\":\"reference_implementation\",\"signing\":{\"algorithm\":\"HMAC-SHA256\",\"id_header\":\"webhook-id\",\"profile\":\"standard-webhooks\",\"secret_payload_encoding\":\"base64\",\"secret_prefix\":\"whsec_\",\"signature_encoding\":\"v1,<base64>\",\"signature_header\":\"webhook-signature\",\"signed_payload\":\"{webhook-id}.{webhook-timestamp}.{body}\",\"timestamp_header\":\"webhook-timestamp\"},\"stability\":\"reference_extension\",\"supported\":true,\"transport\":\"https_webhook\",\"verification\":{\"challenge_event_type\":\"pdpp.subscription.verify\",\"handshake\":\"post_with_challenge_echo\"}}}}",
+            "bodySha256": "37a8bde34e1d8bc13981235e01bae51010de8b822508c67a6fa0a66550239a04"
+          }
+        }
+      }
+    ]
+  },
+  "legacy:RS-16/protected-resource-metadata-published": {
+    "outcome": "fail",
+    "runId": "7d8ff80e-31da-4cb8-890c-5cc89af5cd90",
+    "finishedAt": "2026-12-12T06:58:29.320Z",
+    "kind": "http-exchange",
+    "assertion": "RFC 9728 protected resource metadata is published with `resource` and the four pdpp_ members.",
+    "detail": "Protected resource metadata is missing a required PDPP member or carries an invalid value.",
+    "exchanges": [
+      {
+        "request": {
+          "method": "GET",
+          "url": "http://127.0.0.1:59705/.well-known/oauth-protected-resource",
+          "headers": {}
+        },
+        "response": {
+          "status": 200,
+          "headers": {
+            "connection": "<redacted>",
+            "content-length": "<redacted>",
+            "content-type": "application/json",
+            "date": "<redacted>",
+            "pdpp-reference-revision": "<redacted>",
+            "pdpp-version": "<redacted>",
+            "request-id": "<redacted>"
+          },
+          "body": "{\"pdpp_core_query_base\":\"<string>\",\"resource\":\"<string>\",\"<fields>\":[[\"<string>\"],[\"<string>\"],\"<string>\",true,[\"<string>\",\"<string>\"],\"<string>\",{\"<fields>\":[{\"<fields>\":[\"<string>\"]},\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",{\"<fields>\":[\"<string>\",true,\"<string>\"]},true]},{\"<fields>\":[{\"<fields>\":[false,true,true,\"<number>\",\"<string>\",\"<number>\",true,true,\"<string>\",{\"<fields>\":[\"<string>\",\"<string>\",true,\"<string>\"]}]},{\"scope\":\"<string>\",\"<fields>\":[[\"<string>\",\"<string>\"],{\"<fields>\":[true,true]},{\"<fields>\":[true,true,false,\"<string>\",\"<number>\",\"<number>\",[\"<number>\",\"<number>\",\"<number>\",\"<number>\",\"<number>\",\"<number>\"]]},\"<string>\",{\"<fields>\":[\"<string>\",[\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\"],\"<string>\",true,\"<string>\",\"<string>\",\"<string>\"]},[\"<string>\",\"<string>\",\"<string>\",\"<string>\"],{\"<fields>\":[\"<string>\",\"<string>\"]},{\"<fields>\":[\"<number>\",\"<number>\"]},{\"<fields>\":[\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\",\"<string>\"]},\"<string>\",true,\"<string>\",{\"<fields>\":[\"<string>\",\"<string>\"]}]}]}]}"
+        },
+        "wire": {
+          "request": {
+            "target": "/.well-known/oauth-protected-resource",
+            "headers": {}
+          },
+          "response": {
+            "headers": {
+              "connection": "close",
+              "content-length": "2722",
+              "content-type": "application/json; charset=utf-8",
+              "date": "Sat, 12 Dec 2026 06:58:29 GMT",
+              "pdpp-reference-revision": "pdpp-reference@0.1.0+7862783bd3c1",
+              "pdpp-version": "2026-04-06",
+              "request-id": "req_9c99f4939d924673"
+            },
+            "body": "{\"authorization_servers\":[\"http://127.0.0.1:38807\"],\"bearer_methods_supported\":[\"header\"],\"pdpp_core_query_base\":\"http://localhost:59705/v1\",\"pdpp_provider_connect_version\":\"draft-2026-04-16\",\"pdpp_self_export_supported\":true,\"pdpp_token_kinds_supported\":[\"owner\",\"client\"],\"resource\":\"http://localhost:59705\",\"resource_name\":\"DataConnect Resource Server\",\"pdpp_discovery_hints\":{\"aggregate\":{\"endpoint_template\":\"/v1/streams/{stream}/aggregate\"},\"blob_indirection\":\"data.blob_ref.fetch_url\",\"changes_since_bootstrap\":\"beginning\",\"connectors_endpoint\":\"/v1/connectors\",\"query_base\":\"/v1\",\"schema_endpoint\":\"/v1/schema\",\"streams_endpoint_template\":\"/v1/streams/{stream}\",\"search\":{\"endpoint\":\"/v1/search\",\"filter_requires_single_stream\":true,\"scope_param\":\"streams[]\"},\"owner_polyfill_requires_source_kind_connector\":true},\"capabilities\":{\"lexical_retrieval\":{\"count_supported\":false,\"cross_stream\":true,\"cursor_supported\":true,\"default_limit\":25,\"endpoint\":\"/v1/search\",\"max_limit\":100,\"snippets\":true,\"supported\":true,\"index_state\":\"stale\",\"score\":{\"kind\":\"bm25\",\"order\":\"lower_is_better\",\"supported\":true,\"value_semantics\":\"implementation_relative\"}},\"client_event_subscriptions\":{\"authority_kinds_supported\":[\"client_grant\",\"trusted_owner_agent\"],\"callback_url\":{\"https_required\":true,\"localhost_exception\":true},\"delivery\":{\"after_commit\":true,\"at_least_once\":true,\"coalescing\":false,\"dead_letter_state\":\"disabled_failure\",\"max_attempts\":6,\"response_window_seconds\":10,\"retry_schedule_seconds\":[30,120,600,3600,21600,86400]},\"endpoint\":\"/v1/event-subscriptions\",\"envelope\":{\"content_type\":\"application/cloudevents+json; charset=utf-8\",\"fields\":[\"specversion\",\"pdppversion\",\"id\",\"type\",\"source\",\"time\",\"data\"],\"format\":\"cloudevents+json\",\"no_record_bodies\":true,\"pdppversion\":\"1\",\"specversion\":\"1.0\",\"subscription_id_location\":\"data.subscription_id\"},\"event_types\":[\"pdpp.subscription.verify\",\"pdpp.subscription.test\",\"pdpp.records.changed\",\"pdpp.grant.revoked\"],\"hint_cursor\":{\"cursor_field\":\"data.changes_since\",\"read_endpoint_template\":\"/v1/streams/{stream}/records?changes_since={cursor}\"},\"limits\":{\"callback_url_max_bytes\":2048,\"response_snippet_capture_bytes\":512},\"scope\":\"reference_implementation\",\"signing\":{\"algorithm\":\"HMAC-SHA256\",\"id_header\":\"webhook-id\",\"profile\":\"standard-webhooks\",\"secret_payload_encoding\":\"base64\",\"secret_prefix\":\"whsec_\",\"signature_encoding\":\"v1,<base64>\",\"signature_header\":\"webhook-signature\",\"signed_payload\":\"{webhook-id}.{webhook-timestamp}.{body}\",\"timestamp_header\":\"webhook-timestamp\"},\"stability\":\"reference_extension\",\"supported\":true,\"transport\":\"https_webhook\",\"verification\":{\"challenge_event_type\":\"pdpp.subscription.verify\",\"handshake\":\"post_with_challenge_echo\"}}}}",
+            "bodySha256": "37a8bde34e1d8bc13981235e01bae51010de8b822508c67a6fa0a66550239a04"
+          }
+        }
+      }
+    ]
+  }
+}

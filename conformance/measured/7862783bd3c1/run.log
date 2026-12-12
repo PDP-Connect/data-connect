@@ -1,0 +1,69 @@
+start 2026-12-12T06:57:24Z
+kit 7862783bd3c11ffe3490559d00f417297f171289
+! Corepack is about to download https://registry.npmjs.org/pnpm/-/pnpm-12.26.0.tgz
+Downloading the pnpm 12.26.0 binary for linux-x64...
+node v26.14.0
+pnpm 12.26.0
+Installing DataConnect dependencies (pnpm install --frozen-lockfile)...
+2026-12-12T06:58:16Z shim: launch up
+2026-12-12T06:58:22Z shim: writing the per-run target config
+2026-12-12T06:58:22Z shim: worksheets from answers.json (suite init)
+2026-12-12T06:58:26Z shim: suite run
+2026-12-12T06:58:34Z shim: suite exit 1
+2026-12-12T06:58:35Z shim: admissions exit 2
+authorization-server: required 718, satisfied 0, missing 690, pending statements 25, other party 1, excluded 2, registered eligible False
+  verdicts (required records): {'not-run': 715, 'uncovered': 2, 'not-applicable': 1}
+  missing  306  control:families.authorization
+  missing  154  control:families.tokens
+  missing   91  control:lifecycleDeployment
+  missing   52  control:selectionFixture
+  missing   22  fixture:completed-observation
+  missing   14  control:capability:token-revocation
+  missing   13  control:owner-review
+  missing    6  control:submitDeclarationDocument
+  missing    5  control:owner-review + control:selectionFixture
+  missing    5  control:separatedIntrospectionFixture
+  missing    3  control:identities
+  missing    2  input:capability:par
+  missing    2  control:selectionFixture + fixture:completed-observation
+  missing    2  control:issueRefreshableGrant + fixture:issued-client-token-response + fixture:staged-wildcard-selection
+  missing    2  control:issueRefreshableGrant + fixture:issued-client-token-response
+  missing    1  control:submitDeclaration + control:submitDeclarationDocument
+  missing    1  input:core-query-base
+  missing    1  control:widenView
+  missing    1  control:offerUrlHostedClientIdentity
+  missing    1  control:identities + control:owner-review + input:capability:par + input:statement-list
+  missing    1  control:separatedIntrospectionFixture + fixture:issued-client-token-response
+  missing    1  control:resourceSelection + control:selectionFixture + fixture:seeded-streams
+  missing    1  control:renderLocalizedConsent
+  missing    1  control:renderLocalizedConsent + control:selectionFixture
+  missing    1  fixture:staged-wildcard-selection
+resource-server: required 430, satisfied 0, missing 424, pending statements 2, other party 0, excluded 4, registered eligible False
+  verdicts (required records): {'not-run': 423, 'uncovered': 4, 'fail': 3}
+  missing  318  control:families.resources
+  missing   24  fixture:completed-observation
+  missing   11  control:issueGrant
+  missing   10  control:seed
+  missing   10  control:openProviderAction
+  missing    7  control:families.tokens
+  missing    5  control:resourceReferenceFixture
+  missing    3  control:seed + fixture:completed-observation
+  missing    3  control:seed + control:sparseProjectionFixture
+  missing    3  control:separatedIntrospectionFixture
+  missing    3  input:capability:signed-blob-redirect
+  missing    2  input:capability:live-passthrough
+  missing    2  control:sparseProjectionFixture
+  missing    2  input:capability:evidence-profiles
+  missing    2  control:blobFixture
+  missing    2  violation
+  missing    2  input:capability:multi-instance
+  missing    1  control:issueGrant + control:seed + control:sparseProjectionFixture
+  missing    1  control:seed + fixture:completed-observation + fixture:disposable-owner-records + fixture:seeded-streams
+  missing    1  control:evidenceBindingFixture
+  missing    1  control:identities
+  missing    1  input:capability:provenance-policy
+  missing    1  control:grantWithSchemaVersion + control:separatedIntrospectionFixture
+  missing    1  control:lifecycleDeployment
+  missing    1  input:role-manifest
+client: required 241 (plan only; not measured in this run)
+end 2026-12-12T06:58:37Z exit 1

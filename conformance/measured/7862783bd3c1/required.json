@@ -1,0 +1,32 @@
+{
+ "authorization-server": {
+  "entries": 792,
+  "required": 718,
+  "requiredByKind": {
+   "cases": 689,
+   "statement-slot": 25,
+   "not-tested": 2,
+   "scoped": 1,
+   "declared": 1
+  }
+ },
+ "resource-server": {
+  "entries": 460,
+  "required": 430,
+  "requiredByKind": {
+   "cases": 423,
+   "not-tested": 4,
+   "statement-slot": 2,
+   "aggregate": 1
+  }
+ },
+ "client": {
+  "entries": 278,
+  "required": 241,
+  "requiredByKind": {
+   "cases": 187,
+   "statement-slot": 50,
+   "not-tested": 4
+  }
+ }
+}
