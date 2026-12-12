@@ -151,11 +151,23 @@
   padding-inline-start: var(--gap-inline);
 }
 
-/* Name, count, check and the exclude button sit on one line: a row with a logo
-   must not drop its count below the name (baseline alignment did). */
-.explore-page .rr-x-facet-row,
+/* Reserve columns for the row actions; only the name may wrap. */
+.explore-page .rr-x-facet-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.explore-page .rr-x-facet-row:has(> .rr-x-source-disclosure) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
 .explore-page .rr-x-facet {
   align-items: center;
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+}
+.explore-page .rr-x-facet__check,
+.explore-page .rr-x-facet__n {
+  flex-shrink: 0;
 }
 
 .explore-page .rr-x-facet__check {
@@ -459,7 +471,7 @@
   min-width: 0;
 }
 
-.explore-page .rr-x-facet__identity > span,
+.explore-page .rr-x-facet__identity > .rr-x-facet__title,
 .explore-page .rr-x-facet__name--source > .rr-x-facet__label {
   display: block;
   max-width: 100%;
@@ -469,8 +481,11 @@
 }
 
 .explore-page .rr-x-facet__account {
+  display: block;
   color: var(--muted-foreground);
   font-size: var(--text-small);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .explore-page .rr-x-source-disclosure {

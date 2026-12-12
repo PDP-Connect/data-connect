@@ -1734,9 +1734,9 @@ function connectionsFacetRestartHref(explorePath: string): string {
 }
 
 function exploreSourceAccount(label: string) {
-  // Existing labels use an em dash, or a spaced hyphen before an email account.
+  // Account labels use either a display separator or a spaced hyphen before an email.
   // Never split a service's ordinary hyphenated name.
-  const match = /^(.+?) — (.+)$|^(.+?) - (\S+@\S+)$/.exec(label);
+  const match = /^(.+?) (?:—|·) (.+)$|^(.+?) - (\S+@\S+)$/.exec(label);
   return match ? { name: match[1] ?? match[3] ?? label, account: match[2] ?? match[4] ?? "" } : undefined;
 }
 

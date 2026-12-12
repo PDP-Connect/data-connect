@@ -13,3 +13,14 @@ test("Explore facet names wrap instead of ending in an ellipsis", () => {
   assert.match(rule, /overflow:\s*visible/);
   assert.match(rule, /overflow-wrap:\s*anywhere/);
 });
+
+test("the facet's disclosure and exclude action get their own fixed columns", () => {
+  const css = readFileSync(new URL("./explore-page.css", import.meta.url), "utf8");
+  const grid = css.match(/\.explore-page \.rr-x-facet-row\s*\{([^}]*)\}/)?.[1] ?? "";
+  const disclosure = css.match(/\.rr-x-facet-row:has\(> \.rr-x-source-disclosure\)\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(grid, /display:\s*grid/);
+  assert.match(disclosure, /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto\s+auto/);
+  const account = css.match(/\.explore-page \.rr-x-facet__account\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(account, /overflow-wrap:\s*anywhere/);
+  assert.match(account, /white-space:\s*normal/);
+});
