@@ -123,8 +123,19 @@ function lockBusy(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === "55P03";
 }
 
+/**
+ * The swap needs a moment with no open writer on the table. Sync writes are short, so free moments
+ * are common, but a single try can land on a busy one and then waits for the next night's window.
+ * Retry NOWAIT, never queue: about five minutes of tries per run.
+ */
+const SWAP_ATTEMPTS = 60;
+const SWAP_PAUSE_MS = 5_000;
+
 /** Caller holds the derived-maintenance and shared bootstrap session locks. */
-export async function migratePostgresSemanticCKeys(client: SemanticKeyClient): Promise<SemanticKeyMaintenance> {
+export async function migratePostgresSemanticCKeys(
+  client: SemanticKeyClient,
+  { swapAttempts = SWAP_ATTEMPTS, swapPauseMs = SWAP_PAUSE_MS }: { swapAttempts?: number; swapPauseMs?: number } = {}
+): Promise<SemanticKeyMaintenance> {
   // Bound a stuck build/drop, including waits for old snapshots, independently
   // of the short timeout for catalog locks. Startup does not run this function.
   await client.query("SET statement_timeout = '2h'");
@@ -153,20 +164,24 @@ export async function migratePostgresSemanticCKeys(client: SemanticKeyClient): P
 
     // A lock queued behind a writer can stall unrelated new readers. Never
     // join that queue: take NOWAIT and change identity + PK in one transaction.
-    await client.query("BEGIN");
-    try {
-      await client.query(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE NOWAIT`);
-      if (!(await hasPostgresSemanticCKeyIndex(client))) throw new Error("Semantic C key index is not usable");
-      const state = await readLegacyState(client);
-      if (state.replica_mode === "d" || state.primary_identity) {
-        await client.query(`ALTER TABLE ${table} REPLICA IDENTITY USING INDEX ${SEMANTIC_C_KEY_INDEX}`);
+    for (let attempt = 1; ; attempt += 1) {
+      await client.query("BEGIN");
+      try {
+        await client.query(`LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE NOWAIT`);
+        if (!(await hasPostgresSemanticCKeyIndex(client))) throw new Error("Semantic C key index is not usable");
+        const state = await readLegacyState(client);
+        if (state.replica_mode === "d" || state.primary_identity) {
+          await client.query(`ALTER TABLE ${table} REPLICA IDENTITY USING INDEX ${SEMANTIC_C_KEY_INDEX}`);
+        }
+        if (state.primary_present) await client.query(`ALTER TABLE ${table} DROP CONSTRAINT ${OLD_PRIMARY}`);
+        await client.query("COMMIT");
+        break;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        if (!lockBusy(error)) throw error;
+        if (attempt >= swapAttempts) return "lock-busy";
+        await new Promise((resolve) => setTimeout(resolve, swapPauseMs));
       }
-      if (state.primary_present) await client.query(`ALTER TABLE ${table} DROP CONSTRAINT ${OLD_PRIMARY}`);
-      await client.query("COMMIT");
-    } catch (error) {
-      await client.query("ROLLBACK");
-      if (lockBusy(error)) return "lock-busy";
-      throw error;
     }
     if (oldScope) await client.query(`DROP INDEX CONCURRENTLY ${qualify(before.schema_name, OLD_SCOPE)}`);
     return "converted";

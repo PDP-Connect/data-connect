@@ -72,12 +72,19 @@ test("semantic C keys: fresh bootstrap, busy legacy cutover, reboot, uniqueness 
     await writer.query("BEGIN");
     await writer.query("LOCK TABLE semantic_search_blob IN ROW EXCLUSIVE MODE");
     try {
-      assert.equal(await migratePostgresSemanticCKeys(client), "lock-busy");
+      assert.equal(await migratePostgresSemanticCKeys(client, { swapAttempts: 3, swapPauseMs: 10 }), "lock-busy");
       assert.deepEqual((await names(client)).map(r => r.name), [...oldNames, SEMANTIC_C_KEY_INDEX].sort());
     } finally {
       await writer.query("ROLLBACK");
     }
-    assert.equal(await migratePostgresSemanticCKeys(client), "converted");
+    // A writer that ends while the swap is retrying does not cost the run: the next try converts.
+    await writer.query("BEGIN");
+    await writer.query("LOCK TABLE semantic_search_blob IN ROW EXCLUSIVE MODE");
+    const writerEnds = new Promise<void>((resolve, reject) => {
+      setTimeout(() => writer.query("ROLLBACK").then(() => resolve(), reject), 300);
+    });
+    assert.equal(await migratePostgresSemanticCKeys(client, { swapAttempts: 200, swapPauseMs: 25 }), "converted");
+    await writerEnds;
     const converted = await names(client);
     assert.deepEqual(converted.map(r => r.name), [SEMANTIC_C_KEY_INDEX]);
     assert.equal(await migratePostgresSemanticCKeys(client), "unchanged");
