@@ -7,11 +7,17 @@
 
 import builtCatalog from "../../public/catalog.json";
 import { readCatalog, type WallTier, wallState } from "./catalog.ts";
-import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
+import { LIFE_AREAS, type LifeArea, SAME_SERVICE } from "./life.ts";
 
 export const BUILT_CATALOG = readCatalog(builtCatalog);
 
 export const BUILT_WALL = wallState(BUILT_CATALOG, LIFE_AREAS, SAME_SERVICE);
+
+/** The wall's areas as built: only the services the catalog lists, and no area left empty. LIFE_AREAS keeps the grouping. */
+export const wallAreas = (areas: readonly LifeArea[], tiers: Readonly<Record<string, WallTier>>): LifeArea[] =>
+  areas.map((area) => ({ ...area, sources: area.sources.filter((source) => tiers[source.id] !== undefined) })).filter((area) => area.sources.length > 0);
+
+export const BUILT_AREAS = wallAreas(LIFE_AREAS, BUILT_WALL.tiers);
 
 /** A count of services from the catalog, marked so the live catalog can change it. */
 export function Count({ tier }: { tier: WallTier }) {

@@ -16,7 +16,7 @@ import { Row, RowGroup } from "../../../console/src/app/(console)/components/row
 import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
-import { BUILT_CATALOG, BUILT_WALL, Count } from "./built-catalog.tsx";
+import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count } from "./built-catalog.tsx";
 import { CLIENT_GROUPS, DESIGN_MOMENTS, LIFE_AREAS, SAME_SERVICE, STAGE_TILES, type Source, type StageMoment } from "./life.ts";
 import { LiveCatalog } from "./live-catalog.tsx";
 import { type MomentView, momentViews, sliceView } from "./moments.ts";
@@ -297,7 +297,7 @@ export default async function Page() {
             </p>
           </div>
           <ul className="site-areas">
-            {LIFE_AREAS.map((area) => (
+            {BUILT_AREAS.map((area) => (
               <li className="site-area" key={area.key}>
                 <h3 className="site-area__title">{area.title}</h3>
                 <p className="site-area__line">{area.line}</p>

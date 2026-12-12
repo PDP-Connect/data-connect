@@ -37,7 +37,7 @@ export interface WallExtra {
 }
 
 export interface WallState {
-  /** Every wall service's tier, by its id. */
+  /** The tier of every wall service the catalog lists, by its id. A wall service the catalog has no connector for is absent: it is neither shown nor counted. */
   readonly tiers: Readonly<Record<string, WallTier>>;
   /** Services in the catalog the wall does not know yet. */
   readonly extras: readonly WallExtra[];
@@ -103,7 +103,8 @@ export const serviceName = (name: string): string => name.replace(/\s*\([^)]*\)/
 /**
  * What the catalog says about each service on the wall. A service takes the best tier of its connectors; it is
  * offered when the app's own rule (isConnectorTierShownInAdd, early features off) offers that tier, which today means
- * supported only, never preview; a wall service the catalog lacks is in development. A connector neither on the wall
+ * supported only, never preview. A wall service the catalog has no connector for is not in `tiers` at all: the wall
+ * shows only what the catalog lists, and a service returns by itself when a catalog lists it. A connector neither on the wall
  * nor in sameService is matched by name to a wall service (another way to collect it), else it is an extra service.
  */
 export function wallState(catalog: Catalog, areas: readonly WallArea[], sameService: Readonly<Record<string, string>>): WallState {
@@ -121,7 +122,7 @@ export function wallState(catalog: Catalog, areas: readonly WallArea[], sameServ
     const extra = extras.get(name.toLowerCase());
     extras.set(name.toLowerCase(), extra ? { ...extra, tier: best(extra.tier, connector.tier) } : { key: connector.key, name, tier: connector.tier });
   }
-  const tiers: Record<string, WallTier> = Object.fromEntries(ids.map((id) => [id, wallTier(found.get(id))]));
+  const tiers: Record<string, WallTier> = Object.fromEntries(ids.filter((id) => found.has(id)).map((id) => [id, wallTier(found.get(id))]));
   const extraList = [...extras.values()].map((extra) => ({ key: extra.key, name: extra.name, tier: wallTier(extra.tier) }));
   const all = [...Object.values(tiers), ...extraList.map((extra) => extra.tier)];
   return {

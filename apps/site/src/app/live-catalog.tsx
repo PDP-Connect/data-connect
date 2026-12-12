@@ -4,9 +4,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The wall of services, kept current. The page is built with every chip, its status and both counts in the HTML;
-// this file reads /catalog.json once and, when the published catalog is newer, sets each chip's status, adds the
-// services the page does not know to the "New" card, and sets every count. It also fills the wall in once as it
-// comes into view, the legend counting the chips that are in. With no script, or if the fetch fails, the built
+// this file reads /catalog.json once and, when the published catalog is newer, sets each chip's status, drops the chip
+// of a service the catalog does not list, adds the services the page does not show to the "New" card, and sets every
+// count. It also fills the wall in once as it comes into view, the legend counting the chips that are in. With no script, or if the fetch fails, the built
 // page stands. With reduced motion, or the wall already on screen, nothing is ever hidden or counted up.
 
 import { useEffect, useRef } from "react";
@@ -100,14 +100,27 @@ export function LiveCatalog({ areas, builtAt, sameService }: { areas: readonly W
         const live = readCatalog(raw);
         if (!isNewer(live, { generated_at: builtAt })) return;
         const state = wallState(live, areas, sameService);
+        // The wall shows only what the catalog lists: a chip for a service the live catalog lacks goes, and an area left
+        // with no chip goes with it. The "New" card's own chips are not the wall's and stay.
         for (const chip of chips()) {
+          if (fresh?.contains(chip)) continue;
           const tier = chip.dataset.key ? state.tiers[chip.dataset.key] : undefined;
           if (tier) chip.dataset.tier = tier;
+          else chip.remove();
         }
+        for (const area of list.querySelectorAll<HTMLElement>(".site-area:not([data-area]):not(.site-area--more)")) {
+          area.hidden = area.querySelector(".site-chip[data-key]") === null;
+        }
+        // Services the page does not show yet: wall services the built catalog lacked, and services the wall does not know.
+        const names = new Map(areas.flatMap((area) => area.sources.map((source) => [source.id, source.name] as const)));
+        const shown = new Set(chips().map((chip) => chip.dataset.key));
+        const arrivals = [
+          ...Object.entries(state.tiers).filter(([key]) => !shown.has(key)).map(([key, tier]) => ({ key, name: names.get(key) ?? key, tier })),
+          ...state.extras,
+        ];
         const target = fresh?.querySelector(".site-area__sources");
-        const known = new Set(chips().map((chip) => chip.dataset.key));
-        for (const extra of state.extras) {
-          if (!target || !template.current || known.has(extra.key)) continue;
+        for (const extra of arrivals) {
+          if (!target || !template.current || shown.has(extra.key)) continue;
           const chip = template.current.content.firstElementChild?.cloneNode(true);
           if (!(chip instanceof HTMLElement)) continue;
           chip.dataset.key = extra.key;
@@ -119,7 +132,7 @@ export function LiveCatalog({ areas, builtAt, sameService }: { areas: readonly W
           if (phase === "done") chip.setAttribute("data-fresh", "");
           target.append(chip);
         }
-        if (fresh && state.extras.length > 0) fresh.hidden = false;
+        if (fresh && arrivals.length > 0) fresh.hidden = false;
         setCounts(elsewhere(), final());
         if (phase === "done") setCounts(legend(), final());
       })

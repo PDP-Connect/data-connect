@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { type Catalog, countsAt, fillStep, isNewer, readCatalog, serviceName, trimCatalog, wallState } from "./catalog.ts";
 import { isConnectorTierShownInAdd } from "../../../console/src/app/(console)/lib/source-setup-development.ts";
+import { wallAreas } from "./built-catalog.tsx";
 import { LIFE_AREAS, SAME_SERVICE } from "./life.ts";
 
 const BUILT = readCatalog(JSON.parse(readFileSync(new URL("../../public/catalog.json", import.meta.url), "utf8")));
@@ -46,14 +47,34 @@ test("serviceName drops the way of collecting", () => {
   assert.equal(serviceName("Character.AI"), "Character.AI");
 });
 
-test("today's catalog: 12 services a person can add, 47 in development, nothing unplaced", () => {
+test("the wall places every catalog service once, and counts exactly the chips it shows", () => {
   const state = wallState(BUILT, LIFE_AREAS, SAME_SERVICE);
-  assert.deepEqual(state.extras, []);
-  assert.deepEqual(state.counts, { development: 47, offered: 12 });
-  // A service takes its best connector, and preview is not offered: Oura's browser connector is a preview.
-  assert.equal(state.tiers.oura, "development");
-  // A wall service the catalog lacks is in development.
-  assert.equal(state.tiers.signal, "development");
+  // Each connector alone is one service: a wall service, or an extra the wall does not know.
+  const placed = BUILT.connectors.map((connector) => {
+    const alone = wallState({ ...BUILT, connectors: [connector] }, LIFE_AREAS, SAME_SERVICE);
+    assert.equal(Object.keys(alone.tiers).length + alone.extras.length, 1, connector.key);
+    return Object.keys(alone.tiers)[0] ?? `extra:${alone.extras[0]?.key}`;
+  });
+  assert.equal(Object.keys(state.tiers).length + state.extras.length, new Set(placed).size);
+  // Counts are the chips of each kind: the built wall's chips, plus the services the wall does not know.
+  const chips = wallAreas(LIFE_AREAS, state.tiers).flatMap((area) => area.sources.map((source) => state.tiers[source.id]));
+  assert.equal(chips.length, Object.keys(state.tiers).length);
+  const count = (tier: "offered" | "development") => [...chips, ...state.extras.map((extra) => extra.tier)].filter((value) => value === tier).length;
+  assert.deepEqual(state.counts, { development: count("development"), offered: count("offered") });
+});
+
+test("a wall service the catalog has no connector for is neither shown nor counted, and returns when a catalog lists it", () => {
+  const wall = [{ sources: [{ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }] }];
+  const only = (...keys: string[]): Catalog => ({ ...BUILT, connectors: keys.map((key) => ({ key, name: key, tier: "supported" as const })) });
+  const without = wallState(only("alpha"), wall, {});
+  assert.deepEqual(without.tiers, { alpha: "offered" });
+  assert.deepEqual(without.counts, { development: 0, offered: 1 });
+  const withBoth = wallState(only("alpha", "beta"), wall, {});
+  assert.deepEqual(withBoth.tiers, { alpha: "offered", beta: "offered" });
+  assert.deepEqual(withBoth.counts, { development: 0, offered: 2 });
+  // The grouping stays: an area keeps its unlisted services in LIFE_AREAS and shows only the listed ones, and an area with none is not shown.
+  const areas = [{ key: "a", line: "", sources: wall[0]?.sources ?? [], title: "A" }, { key: "b", line: "", sources: [{ id: "gamma", name: "Gamma" }], title: "B" }];
+  assert.deepEqual(wallAreas(areas, without.tiers).map((area) => [area.key, area.sources.map((source) => source.id)]), [["a", ["alpha"]]]);
 });
 
 test("a live catalog that adds a service, promotes one and adds a second way to collect Fitbit", () => {
