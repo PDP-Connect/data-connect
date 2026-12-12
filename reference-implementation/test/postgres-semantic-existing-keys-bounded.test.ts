@@ -174,12 +174,13 @@ test("postgresListExistingSemanticKeysForRecords: scope_key is an INDEX CONDITIO
 
       const pool = new pg.Pool({ connectionString: url });
       try {
-        // Plan against analyzed rows from several connections: an empty table's plan does not
-        // show what the planner chooses on real data.
+        // Plan against an analyzed connection that holds many rows. When PostgreSQL 16 expects about
+        // one row for the connection, the scope and record conditions save nothing and it keeps only
+        // connector_instance_id in the Index Cond, which says nothing about a real connection.
         await pool.query(
           `INSERT INTO semantic_search_blob (connector_id, connector_instance_id, scope_key, record_key, embedding)
-           SELECT $1, 'other-' || (n % 20), $2, 'r' || n, '[0.1, 0.2]' FROM generate_series(1, 2000) n`,
-          [CONNECTOR_ID, scopeKeyFor("content")]
+           SELECT $1, $2, $3, 'r' || n, '[0.1, 0.2]' FROM generate_series(1, 2000) n`,
+          [CONNECTOR_ID, CONNECTOR_INSTANCE_ID, scopeKeyFor("content")]
         );
         await pool.query("ANALYZE semantic_search_blob");
         const plan = await pool.query(
