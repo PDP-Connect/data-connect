@@ -135,6 +135,19 @@ export const LIFE_AREAS: readonly LifeArea[] = [
   },
 ];
 
+/**
+ * The kinds of thing the opening sentence promises, each with the wall services that hold it. The page writes the
+ * sentence from this list, and life.test.ts fails when none of a kind's services is offered today, so the sentence
+ * cannot promise a kind of data a new person cannot get.
+ */
+export const OPENING_KINDS: readonly { readonly words: string; readonly services: readonly string[] }[] = [
+  { services: ["gmail"], words: "email" },
+  { services: ["groupme", "whatsapp", "imessage", "discord_browser", "slack"], words: "group chats" },
+  { services: ["ynab", "chase", "usaa"], words: "money" },
+  { services: ["amazon", "doordash", "uber", "wholefoods", "heb", "shopify"], words: "orders" },
+  { services: ["chatgpt", "anthropic", "perplexity"], words: "AI chats" },
+];
+
 /** A second way to collect the same service; the wall shows the service once. */
 export const SAME_SERVICE: Readonly<Record<string, string>> = {
   anthropic_live: "anthropic",
@@ -291,7 +304,7 @@ export const EARLY_MOMENTS: readonly StageMoment[] = [
       { id: "github", source: "GitHub", text: "#42 Importer: handle ISO weeks", when: "Open" },
     ],
     sources: [source("claude_code", "Claude Code"), source("github", "GitHub")],
-    tab: "Work",
+    tab: "Code",
     who: "Sam asked Codex",
   },
 ];

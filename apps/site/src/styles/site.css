@@ -355,6 +355,14 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   text-wrap: balance;
 }
 
+/* The opening's second sentence, the two counts: a line of its own under the first, in the app's body size. */
+.site-open__count {
+  display: block;
+  margin-top: var(--scale-8);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+}
+
 .site-open__acts {
   display: flex;
   flex-wrap: wrap;
@@ -444,6 +452,12 @@ html:not([data-theme="dark"]) .site-window__shot[data-shot="dark"] {
   box-shadow: var(--site-shadow-awake);
   filter: none;
   opacity: 1;
+}
+
+/* A few marks are all available today, so they rest clearly and in full colour at every width. */
+.site-stage__tiles[data-density="few"] .site-tile:not([data-awake="true"]) .site-tile__body {
+  filter: saturate(var(--site-tile-few-colour));
+  opacity: var(--site-tile-few-rest);
 }
 
 .site-tile .pdpp-connector-icon {
@@ -1777,11 +1791,6 @@ html[data-theme="dark"] .site-client__picture[data-ink="true"] {
 
   .site-stage__tiles[data-density="few"] .site-tile[data-size="1"] { width: var(--site-tile-few-1); height: var(--site-tile-few-1); }
   .site-stage__tiles[data-density="few"] .site-tile[data-size="2"] { width: var(--site-tile-few-2); height: var(--site-tile-few-2); }
-
-  .site-stage__tiles[data-density="few"] .site-tile:not([data-awake="true"]) .site-tile__body {
-    filter: saturate(var(--site-tile-few-colour));
-    opacity: var(--site-tile-few-rest);
-  }
 
   .site-stage__card {
     width: min(var(--site-stage-card), var(--site-stage-card-share));

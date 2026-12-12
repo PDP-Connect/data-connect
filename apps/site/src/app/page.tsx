@@ -17,7 +17,7 @@ import { CLIENT_MARKS, CLIENT_PICTURES } from "./client-marks.ts";
 import { CopyButton } from "./copy-button.tsx";
 import { DownloadLink } from "./download-link.tsx";
 import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
-import { CLIENT_GROUPS, LIFE_AREAS, momentsWithEarly, SAME_SERVICE, type Source, type StageMoment } from "./life.ts";
+import { CLIENT_GROUPS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, SAME_SERVICE, type Source, type StageMoment } from "./life.ts";
 import { LiveCatalog } from "./live-catalog.tsx";
 import { sliceView } from "./moments.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
@@ -224,8 +224,11 @@ export default function Page() {
               Your AI, meet <span className="site-ink">your life.</span>
             </h1>
             <p className="site-lede site-open__lede">
-              DataConnect gathers your messages, health, money, music and code from <Count tier="offered" /> services onto your own computer, so ChatGPT, Claude or any AI
-              you choose can finally work with all of it.
+              DataConnect gathers your {listOf(OPENING_KINDS.map((kind) => kind.words))} onto your own computer, so ChatGPT, Claude or any AI you choose can
+              finally work with all of it.{" "}
+              <span className="site-open__count">
+                It works with <Count tier="offered" /> services today; <Count tier="development" /> more are in development.
+              </span>
             </p>
             <p className="site-open__acts">
               <DownloadLink className={buttonVariants({ className: "site-cta" })} />

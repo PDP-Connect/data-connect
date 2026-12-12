@@ -12,7 +12,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
 import { readCatalog, wallState } from "./catalog.ts";
-import { DESIGN_MOMENTS, EARLY_MOMENTS, LIFE_AREAS, momentsWithEarly, type StageMoment, SAME_SERVICE } from "./life.ts";
+import { DESIGN_MOMENTS, EARLY_MOMENTS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, type StageMoment, SAME_SERVICE } from "./life.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 const SHIPPED = join(HERE, "../../../../reference-implementation/test/fixtures/shipped-manifests/connectors");
@@ -56,7 +56,7 @@ test("the numbers in the page's copy are the catalog's", () => {
   const page = readFileSync(join(HERE, "page.tsx"), "utf8");
   assert.deepEqual(page.match(/\b\d+\s+(?:services|sources)\b/g), null);
   assert.equal(page.match(/<Count tier="offered" \/>/g)?.length, 2);
-  assert.equal(page.match(/<Count tier="development" \/>/g)?.length, 1);
+  assert.equal(page.match(/<Count tier="development" \/>/g)?.length, 2);
 });
 
 test("every shipped connector is on the wall, or is a second way to collect a source that is", () => {
@@ -105,4 +105,11 @@ test("an early card shows its tag and nothing else in the page names an early ca
   assert.match(page, /moment\.early \? <span className="site-early">Early<\/span>/);
   // The page reads the flag once and takes its cards from momentsWithEarly; it names no early card itself.
   assert.deepEqual(page.match(/EARLY_MOMENTS|SITE_EARLY_CARDS/g), ["SITE_EARLY_CARDS", "SITE_EARLY_CARDS"]);
+});
+
+test("every kind of data the opening sentence names is held by a service offered today", () => {
+  for (const kind of OPENING_KINDS) {
+    assert.deepEqual(kind.services.filter((id) => !shown.includes(id)), [], `"${kind.words}" names a service the wall does not have`);
+    assert.ok(kind.services.some((id) => BUILT_WALL.tiers[id] === "offered"), `the opening sentence promises "${kind.words}", and no service that holds it is offered today`);
+  }
 });
