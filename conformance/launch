@@ -101,8 +101,8 @@ start_server() {
   echo $! > "$state/server.pid"
   local i
   for i in $(seq 1 240); do
-    if curl -fsS -o /dev/null --max-time 2 "http://127.0.0.1:$AS_PORT/.well-known/oauth-authorization-server" &&
-       curl -sS -o /dev/null --max-time 2 "http://127.0.0.1:$RS_PORT/.well-known/oauth-protected-resource"; then
+    if curl -fs -o /dev/null --max-time 2 "http://127.0.0.1:$AS_PORT/.well-known/oauth-authorization-server" &&
+       curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$RS_PORT/.well-known/oauth-protected-resource"; then
       log "ready after $((i / 2)) s"
       return 0
     fi
