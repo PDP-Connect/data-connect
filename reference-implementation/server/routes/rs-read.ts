@@ -490,6 +490,7 @@ export interface MountRsReadContext {
     err: unknown,
     param?: string | null
   ) => Promise<unknown>;
+  readonly negotiateCoreVersion: MiddlewareHandler;
   readonly requireCoreEndpointToken: MiddlewareHandler;
   readonly requireToken: MiddlewareHandler;
   resolveGrantManifest: (tokenInfo: TokenInfo, opts: unknown) => Promise<ResolvedManifest>;
@@ -1784,6 +1785,7 @@ export function mountRsStreamsList(app: AppLike, ctx: MountRsReadContext): void 
   app.get(
     "/v1/streams",
     { contract: "listStreams" },
+    ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     async (req: RouteRequest, res: RouteResponse) => {
@@ -1869,6 +1871,7 @@ export function mountRsStreamDetail(app: AppLike, ctx: MountRsReadContext): void
   app.get(
     "/v1/streams/:stream",
     { contract: "getStreamMetadata" },
+    ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     async (req: RouteRequest, res: RouteResponse) => {
@@ -2230,6 +2233,7 @@ export function mountRsRecordsList(app: AppLike, ctx: MountRsReadContext): void 
   app.get(
     "/v1/streams/:stream/records",
     { contract: "listRecords" },
+    ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     async (req: RouteRequest, res: RouteResponse) => {
@@ -2415,6 +2419,7 @@ export function mountRsRecordDetail(app: AppLike, ctx: MountRsReadContext): void
   app.get(
     "/v1/streams/:stream/records/:id",
     { contract: "getRecord" },
+    ctx.negotiateCoreVersion,
     pairwiseSelectorPrelude(ctx, safePairwiseDetailError),
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
@@ -3212,6 +3217,7 @@ export function mountRsBlobRead(app: AppLike, ctx: MountRsReadContext): void {
   app.get(
     "/v1/blobs/:blob_id",
     { contract: "getBlob" },
+    ctx.negotiateCoreVersion,
     ctx.requireToken,
     ctx.requireCoreEndpointToken,
     async (req: RouteRequest, res: RouteResponse) => {

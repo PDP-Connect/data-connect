@@ -2693,6 +2693,27 @@ function requireClient(req: ReqLike, res: ResLike, next: () => void) {
   next();
 }
 
+function negotiateCoreVersion(req: ReqLike, res: ResLike, next: () => void) {
+  const requestedVersion = req.headers?.["pdpp-version"];
+  const coreVersion = "0.1";
+  // Clients may still send the date advertised by earlier reference servers.
+  const legacyVersion = "2026-04-06";
+  if (
+    requestedVersion !== undefined &&
+    requestedVersion !== coreVersion &&
+    requestedVersion !== legacyVersion
+  ) {
+    return pdppError(
+      res,
+      400,
+      "unsupported_version",
+      `PDPP-Version '${requestedVersion}' is not supported. Send ${coreVersion} or ${legacyVersion}, or omit the header.`
+    );
+  }
+  res.setHeader("PDPP-Version", coreVersion);
+  next();
+}
+
 function requireCoreEndpointToken(req: ReqLike, res: ResLike, next: () => void) {
   if (req.tokenInfo?.pdpp_token_kind === "mcp_package") {
     return pdppError(res, 403, "permission_error", "Grant package token cannot access a Core endpoint");
@@ -7874,7 +7895,7 @@ function buildRsApp(opts: ServerOpts = {}) {
   };
 
   app.use(((
-    req: ReqLike & { headers: Record<string, string | string[] | undefined> },
+    req: ReqLike,
     res: ResLike & { locals: Record<string, unknown> },
     next: () => void
   ) => {
@@ -7883,27 +7904,6 @@ function buildRsApp(opts: ServerOpts = {}) {
       (req as ReqLike & { get: (name: string) => string | undefined }).get("Request-Id") || generateSpineId("req")
     );
     setReferenceRevisionHeader(res, referenceRevision);
-    // PDPP-Version negotiation
-    const requestedVersion = req.headers["pdpp-version"];
-    const coreVersion = "0.1";
-    // Clients may still send the date advertised by earlier reference servers.
-    const legacyVersion = "2026-04-06";
-    if (
-      requestedVersion !== undefined &&
-      requestedVersion !== coreVersion &&
-      requestedVersion !== legacyVersion
-    ) {
-      return pdppError(
-        res,
-        400,
-        "unsupported_version",
-        `PDPP-Version '${requestedVersion}' is not supported. Send ${coreVersion} or ${legacyVersion}, or omit the header.`
-      );
-    }
-    // The Core query base is /v1. Discovery and MCP are outside that contract.
-    if (req.path?.startsWith("/v1/")) {
-      res.setHeader("PDPP-Version", coreVersion);
-    }
     const metadataUrl = resolveTrustedProtectedResourceMetadataUrl(
       req as Parameters<typeof resolveTrustedProtectedResourceMetadataUrl>[0],
       trustedResourceBase(req),
@@ -8044,6 +8044,7 @@ function buildRsApp(opts: ServerOpts = {}) {
           batchId: batch.batchId,
         });
     },
+    negotiateCoreVersion,
     pdppError,
     persistContentAddressedBlob,
     putSyncState,
@@ -8246,6 +8247,7 @@ function buildRsApp(opts: ServerOpts = {}) {
     listAllStreams,
     listRegisteredConnectorIds,
     listStreamsAcrossBindings,
+    negotiateCoreVersion,
     opts,
     projectBindingForWire,
     queryRecordsAcrossBindings,
