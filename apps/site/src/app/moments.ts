@@ -1,59 +1,65 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// The moments the range section shows, from SAM_MOMENTS: what an assistant says to Sam, what started it, and
-// the records it read, drawn from the records named by recordIds. At most two rows are shown, one per service
-// first, newest first; the rest are counted.
+// The moments the opening shows, from SAM_MOMENTS: what an assistant says to Sam, what started it, and the
+// records it read, drawn from the records named by recordIds. Each row is the app's own row for a record.
+// By default a moment shows the newest record of each service first, up to its limit, newest first; a moment
+// that names its `show` records shows exactly those.
 
 import { SAM_MOMENTS, type SamMoment, type SamSliceMoment } from "../../../../e2e/scenes/scenes/site-person.ts";
+import type { StageMoment } from "./life.ts";
 import { connectorIdOf, displayNameOf, type SamRow, samRows } from "./sam-rows.ts";
 
 export type Assistant = "ChatGPT" | "Claude";
 
-/**
- * Which assistant says each moment. The scene does not choose; the page does, and mixes them. The weekly check
- * names Claude: Claude's scheduled tasks can use custom connectors (FACTS F177).
- */
+/** Which assistant says each moment. The scene does not choose; the page does, and mixes them. */
 const ASSISTANT_OF: Readonly<Record<string, Assistant>> = {
+  friends: "Claude",
+  paid: "ChatGPT",
+  play: "ChatGPT",
   "switch-assistants": "Claude",
-  "weekly-note": "Claude",
   "what-it-was": "ChatGPT",
-  "who-owes": "ChatGPT",
+  "your-year": "Claude",
 };
 
-/** Why each moment needs DataConnect, in one plain sentence. No stronger than the facts (FACTS F174 to F177). */
-const WHY: Readonly<Record<string, string>> = {
-  "switch-assistants": "Your ChatGPT history comes with you to Claude.",
-  "weekly-note": "Amazon, Uber and Venmo in one note. No single app has all three.",
-  "what-it-was": "Your bank shows only \u201CAMZN Mktp\u201D. DataConnect adds what was in each order.",
-  "who-owes": "Payments between friends live in Venmo. DataConnect lets your assistant read them.",
+/** The stage's own key and tab for each moment. The early cards name the key of the card they follow (life.ts, EARLY_MOMENTS). */
+const STAGE_OF: Readonly<Record<string, { readonly key: string; readonly tab: string }>> = {
+  friends: { key: "friends", tab: "Friends" },
+  paid: { key: "work", tab: "Work" },
+  play: { key: "play", tab: "Play" },
+  "switch-assistants": { key: "memory", tab: "Memory" },
+  "what-it-was": { key: "money", tab: "Money" },
+  "your-year": { key: "year", tab: "Your year" },
 };
 
 export interface MomentView {
-  /** One sentence under the picture. */
-  readonly why: string;
   readonly key: string;
   readonly title: string;
+  readonly ask?: string;
   readonly assistant: Assistant;
   readonly message: string;
   readonly startedBy: SamMoment["startedBy"];
   /** Every service the message read, in order, for the marks. */
   readonly services: readonly { readonly connectorId: string; readonly name: string }[];
   readonly rows: readonly SamRow[];
+  /** Counts the card shows as figures. */
+  readonly stats: readonly { readonly figure: string; readonly unit: string; readonly connectorId: string; readonly name: string }[];
   /** Records read beyond the rows shown. */
   readonly more: number;
 }
 
 const MAX_ROWS = 2;
+/** Moments that show three rows by default. */
+const THREE_ROWS = new Set(["friends", "play"]);
 const newestFirst = (a: SamRow, b: SamRow): number => b.day.localeCompare(a.day);
 
-/** Up to two rows: the newest of each service first, then the newest of the rest; shown newest first. */
-function chooseRows(all: readonly SamRow[]): SamRow[] {
+/** Up to `limit` rows: the newest of each service first, then the newest of the rest; shown newest first. */
+function chooseRows(all: readonly SamRow[], limit: number): SamRow[] {
   const newest = [...all].sort(newestFirst);
   const picked: SamRow[] = [];
   for (const row of newest) if (!picked.some((p) => p.connectorId === row.connectorId)) picked.push(row);
   for (const row of newest) if (!picked.includes(row)) picked.push(row);
-  return picked.slice(0, MAX_ROWS).sort(newestFirst);
+  return picked.slice(0, limit).sort(newestFirst);
 }
 
 const isMessage = (moment: SamMoment | SamSliceMoment): moment is SamMoment => moment.key !== "slice";
@@ -62,20 +68,44 @@ export async function momentViews(): Promise<MomentView[]> {
   return Promise.all(SAM_MOMENTS.filter(isMessage).map(async (moment) => {
     const assistant = ASSISTANT_OF[moment.key];
     if (!assistant) throw new Error(`No assistant chosen for moment ${moment.key}`);
-    const all = await samRows(moment.recordIds);
-    const rows = chooseRows(all);
+    // A moment that names its rows shows exactly those, in its order; one that names none shows the usual choice.
+    const rows = moment.show
+      ? await samRows(moment.show)
+      : chooseRows(await samRows(moment.recordIds), THREE_ROWS.has(moment.key) ? 3 : MAX_ROWS);
     return {
+      ask: moment.ask,
       assistant,
       key: moment.key,
       message: moment.message,
-      more: all.length - rows.length,
+      more: moment.recordIds.length - rows.length,
       rows,
       services: moment.sources.map((name) => ({ connectorId: connectorIdOf(name), name })),
       startedBy: moment.startedBy,
+      stats: (moment.stats ?? []).map((stat) => ({ connectorId: stat.connector, figure: stat.figure, name: displayNameOf(stat.connector), unit: stat.unit })),
       title: moment.title,
-      why: WHY[moment.key] ?? "",
     };
   }));
+}
+
+/** A moment from Sam's records, in the stage's shape: the app's rows, each with its amount (as the app writes it) and date. */
+function stageMoment(view: MomentView): StageMoment {
+  const stage = STAGE_OF[view.key];
+  if (!stage) throw new Error(`No tab chosen for moment ${view.key}`);
+  return {
+    ask: view.ask,
+    key: stage.key,
+    message: view.message,
+    rows: view.rows.length > 0 ? view.rows.map((row) => ({ id: row.connectorId, source: row.source, text: row.name, when: row.amount ? `${row.amount} · ${row.date}` : row.date })) : undefined,
+    sources: view.services.map((service) => ({ id: service.connectorId, name: service.name })),
+    stats: view.stats.length > 0 ? view.stats.map((stat) => ({ figure: stat.figure, source: { id: stat.connectorId, name: stat.name }, unit: stat.unit })) : undefined,
+    tab: stage.tab,
+    who: view.startedBy === "an-hour-before-dinner" ? `${view.assistant}, an hour before dinner` : `Sam asked ${view.assistant}`,
+  };
+}
+
+/** The six cards of the opening, in the stage's shape, all drawn from Sam's records. */
+export async function stageMoments(): Promise<StageMoment[]> {
+  return (await momentViews()).map(stageMoment);
 }
 
 /** The approval Sam gave: not a message. */

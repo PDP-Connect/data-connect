@@ -12,7 +12,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
 import { readCatalog, wallState } from "./catalog.ts";
-import { DESIGN_MOMENTS, EARLY_MOMENTS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, type StageMoment, SAME_SERVICE } from "./life.ts";
+import { EARLY_MOMENTS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, type StageMoment, SAME_SERVICE } from "./life.ts";
+import { stageMoments } from "./moments.ts";
 
 const HERE = dirname(new URL(import.meta.url).pathname);
 const SHIPPED = join(HERE, "../../../../reference-implementation/test/fixtures/shipped-manifests/connectors");
@@ -32,8 +33,8 @@ const named = (moment: StageMoment): string[] => [
   ...(moment.stats ?? []).map((stat) => stat.source.id),
 ];
 
-test("every source on the page is a connector with a manifest", () => {
-  const ids = [...shown, ...STAGE_SERVICES.map((source) => source.id), ...[...DESIGN_MOMENTS, ...EARLY_MOMENTS].flatMap(named)];
+test("every source on the page is a connector with a manifest", async () => {
+  const ids = [...shown, ...STAGE_SERVICES.map((source) => source.id), ...[...(await stageMoments()), ...EARLY_MOMENTS].flatMap(named)];
   assert.deepEqual(ids.filter((id) => !known.has(id)), []);
 });
 
@@ -72,32 +73,34 @@ test("the marks around the opening's card are exactly the wall's offered service
   assert.equal(STAGE_SERVICES.length, BUILT_WALL.counts.offered - BUILT_WALL.extras.filter((extra) => extra.tier === "offered").length);
 });
 
-test("every service the stage's six cards name is offered today and has a mark on the stage", () => {
+test("every service the stage's six cards name is offered today and has a mark on the stage", async () => {
   const marks = STAGE_SERVICES.map((source) => source.id);
-  for (const moment of DESIGN_MOMENTS) {
+  for (const moment of await stageMoments()) {
     const ids = named(moment);
     assert.deepEqual(ids.filter((id) => BUILT_WALL.tiers[id] !== "offered"), [], `${moment.tab}: named a service the catalog does not offer`);
     assert.deepEqual(ids.filter((id) => !marks.includes(id)), [], `${moment.tab}: named a service with no mark to wake`);
   }
 });
 
-test("the stage rotates six cards in order, each with its own key and tab, and none is an early card", () => {
-  assert.deepEqual(DESIGN_MOMENTS.map((moment) => moment.tab), ["Friends", "Play", "Money", "Memory", "Your year", "Work"]);
-  assert.equal(new Set(DESIGN_MOMENTS.map((moment) => moment.key)).size, DESIGN_MOMENTS.length);
-  assert.deepEqual(DESIGN_MOMENTS.filter((moment) => moment.early), []);
+test("the stage rotates six cards in order, each with its own key and tab, and none is an early card", async () => {
+  const cards = await stageMoments();
+  assert.deepEqual(cards.map((moment) => moment.tab), ["Friends", "Play", "Money", "Memory", "Your year", "Work"]);
+  assert.equal(new Set(cards.map((moment) => moment.key)).size, cards.length);
+  assert.deepEqual(cards.filter((moment) => moment.early), []);
   assert.deepEqual(EARLY_MOMENTS.filter((moment) => !moment.early), []);
   // Early cards need not be offered: no mark wakes for them, and this file does not hold them to the rule above.
-  assert.deepEqual(DESIGN_MOMENTS.map((moment) => moment.key).filter((key) => EARLY_MOMENTS.some((early) => early.key === key)), []);
+  assert.deepEqual(cards.map((moment) => moment.key).filter((key) => EARLY_MOMENTS.some((early) => early.key === key)), []);
 });
 
-test("early cards join the rotation only when asked, after the card they name, and a typo is an error", () => {
-  const tabs = (flag: string | undefined) => momentsWithEarly(flag).map((moment) => moment.key);
-  assert.deepEqual(momentsWithEarly(undefined), DESIGN_MOMENTS);
-  assert.deepEqual(momentsWithEarly(""), DESIGN_MOMENTS);
+test("early cards join the rotation only when asked, after the card they name, and a typo is an error", async () => {
+  const cards = await stageMoments();
+  const tabs = (flag: string | undefined) => momentsWithEarly(flag, cards).map((moment) => moment.key);
+  assert.deepEqual(momentsWithEarly(undefined, cards), cards);
+  assert.deepEqual(momentsWithEarly("", cards), cards);
   assert.deepEqual(tabs("sleep"), ["friends", "play", "sleep", "money", "memory", "year", "work"]);
   assert.deepEqual(tabs("work"), ["friends", "play", "money", "memory", "year", "work", "early-work"]);
   assert.deepEqual(tabs("work, sleep"), ["friends", "play", "sleep", "money", "memory", "year", "work", "early-work"]);
-  assert.throws(() => momentsWithEarly("slep"), /no early card named slep/);
+  assert.throws(() => momentsWithEarly("slep", cards), /no early card named slep/);
 });
 
 test("an early card shows its tag and nothing else in the page names an early card", () => {

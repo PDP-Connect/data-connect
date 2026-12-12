@@ -16,8 +16,11 @@ test("a row shows nothing its source's manifest does not declare: the rows are t
 });
 
 test("the sources the page draws declare the fields the app names rows from", () => {
-  assert.ok(declaredFields("venmo", "transactions").includes("title"), "Venmo's pending manifest declares a title");
-  assert.ok(declaredFields("chase", "transactions").includes("name"));
+  assert.ok(declaredFields("ynab", "transactions").includes("account_name"));
+  assert.ok(declaredFields("gmail", "messages").includes("subject"));
+  assert.ok(declaredFields("groupme", "group_messages").includes("text"));
+  // Apple Contacts' manifest is named "apple-contacts", its folder "apple_contacts": the fields are found by the folder.
+  assert.ok(declaredFields("apple_contacts", "contacts").includes("display_name"));
   assert.ok(declaredFields("amazon", "orders").includes("order_total_cents"));
 });
 

@@ -196,86 +196,6 @@ export interface StageMoment {
   readonly early?: { readonly flag: string; readonly after: string };
 }
 
-// DESIGN PROPS: these six moments are written by hand for the design; they move to e2e/scenes/scenes/site-person.ts, with
-// tests, before release. Every service a card names must be offered today and have a mark on the stage (life.test.ts).
-export const DESIGN_MOMENTS: readonly StageMoment[] = [
-  {
-    key: "friends",
-    message: "Dinner with Maya at 7. She just signed up for her first marathon, and her birthday is Saturday.",
-    rows: [
-      { id: "gmail", source: "Gmail", text: "Your table at Nopa, 7:00 pm", when: "Today" },
-      { id: "groupme", source: "GroupMe", text: "Maya: I DID IT. Portland Marathon, October!!", when: "Tue" },
-      { id: "apple_contacts", source: "Apple Contacts", text: "Maya Chen \u00B7 birthday Nov 21", when: "" },
-    ],
-    sources: [source("gmail", "Gmail"), source("groupme", "GroupMe"), source("apple_contacts", "Apple Contacts")],
-    tab: "Friends",
-    // TRUTH GATE: a message the assistant starts needs one assistant tested end to end.
-    who: "Claude, an hour before dinner",
-  },
-  {
-    ask: "What should I play next?",
-    key: "play",
-    message: "You put 140 hours into Hades and have never opened Hades II, which you already own. You saved four Reddit threads about it.",
-    rows: [
-      { id: "steam", source: "Steam", text: "Hades \u00B7 140 hours played", when: "" },
-      { id: "steam", source: "Steam", text: "Hades II \u00B7 never played", when: "" },
-      { id: "reddit", source: "Reddit", text: "Saved: Hades II, what to know before you start", when: "Oct 30" },
-    ],
-    sources: [source("steam", "Steam"), source("reddit", "Reddit")],
-    tab: "Play",
-    who: "Sam asked ChatGPT",
-  },
-  {
-    ask: "What was that $412.89 Amazon charge?",
-    key: "money",
-    message: "The $412.89 from AMZN Mktp on Nov 4 was a queen mattress and a mattress protector.",
-    rows: [
-      { id: "ynab", source: "YNAB", text: "Amazon \u00B7 Checking", when: "-$412.89 \u00B7 Nov\u00A04" },
-      { id: "amazon", source: "Amazon", text: "Queen Mattress, 10 Inch Medium Firm Memory Foam, Bed in a Box", when: "Nov\u00A03" },
-    ],
-    sources: [source("ynab", "YNAB"), source("amazon", "Amazon")],
-    tab: "Money",
-    who: "Sam asked ChatGPT",
-  },
-  {
-    ask: "Which apartment did I pick, and why?",
-    key: "memory",
-    message: "In June you and ChatGPT picked Riverbend, for the in-unit laundry.",
-    rows: [
-      { id: "gmail", source: "Gmail", text: "Your lease for Riverbend", when: "Jun\u00A018" },
-      { id: "chatgpt", source: "ChatGPT", text: "Comparing two Portland apartments", when: "Jun\u00A014" },
-    ],
-    sources: [source("chatgpt", "ChatGPT"), source("gmail", "Gmail")],
-    tab: "Memory",
-    who: "Sam asked Claude",
-  },
-  {
-    ask: "What did my year look like?",
-    key: "year",
-    message: "You had 412 chats with ChatGPT, watched 73 films and sent 640 messages to your group chats. The weeks you asked ChatGPT most were the weeks you watched least.",
-    sources: [source("chatgpt", "ChatGPT"), source("jellyfin", "Jellyfin"), source("groupme", "GroupMe")],
-    stats: [
-      { figure: "412", source: source("chatgpt", "ChatGPT"), unit: "chats" },
-      { figure: "73", source: source("jellyfin", "Jellyfin"), unit: "films" },
-      { figure: "640", source: source("groupme", "GroupMe"), unit: "messages" },
-    ],
-    tab: "Your year",
-    who: "Sam asked Claude",
-  },
-  {
-    ask: "Has everyone paid me for October?",
-    key: "work",
-    message: "Two of October\u2019s three invoices are paid. Henderson\u2019s $2,400 has not arrived; you sent it on the 14th.",
-    rows: [
-      { id: "gmail", source: "Gmail", text: "Invoice 1042, Henderson & Co., $2,400", when: "Oct 14" },
-      { id: "ynab", source: "YNAB", text: "Brightline Studio +$1,800", when: "Oct 22" },
-    ],
-    sources: [source("gmail", "Gmail"), source("ynab", "YNAB")],
-    tab: "Work",
-    who: "Sam asked ChatGPT",
-  },
-];
-
 // The two earlier cards, kept word for word. They name data sources that are not offered yet, so no mark wakes for
 // them. They reach the page only in a build with SITE_EARLY_CARDS set (for pictures), each with an "Early" tag.
 export const EARLY_MOMENTS: readonly StageMoment[] = [
@@ -310,13 +230,13 @@ export const EARLY_MOMENTS: readonly StageMoment[] = [
 ];
 
 /**
- * The cards in the rotation. `flag` is the build's SITE_EARLY_CARDS: a comma list of early cards ("sleep", "work"), each
- * joining after the card it names. With no flag the rotation is exactly DESIGN_MOMENTS. A word that names no early card
- * is an error, so a typo cannot quietly leave a card out of a picture.
+ * The cards in the rotation. `cards` are the six drawn from the practice person's records (moments.ts). `flag` is the build's
+ * SITE_EARLY_CARDS: a comma list of early cards ("sleep", "work"), each joining after the card it names. With no flag the rotation
+ * is exactly `cards`. A word that names no early card is an error, so a typo cannot quietly leave a card out of a picture.
  */
-export function momentsWithEarly(flag: string | undefined): readonly StageMoment[] {
+export function momentsWithEarly(flag: string | undefined, cards: readonly StageMoment[]): readonly StageMoment[] {
   const wanted = (flag ?? "").split(",").map((word) => word.trim()).filter(Boolean);
   const unknown = wanted.filter((word) => !EARLY_MOMENTS.some((moment) => moment.early?.flag === word));
   if (unknown.length > 0) throw new Error(`SITE_EARLY_CARDS: no early card named ${unknown.join(", ")}`);
-  return DESIGN_MOMENTS.flatMap((moment) => [moment, ...EARLY_MOMENTS.filter((early) => early.early?.after === moment.key && wanted.includes(early.early.flag))]);
+  return cards.flatMap((moment) => [moment, ...EARLY_MOMENTS.filter((early) => early.early?.after === moment.key && wanted.includes(early.early.flag))]);
 }

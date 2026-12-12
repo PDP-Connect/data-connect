@@ -19,7 +19,7 @@ import { DownloadLink } from "./download-link.tsx";
 import { BUILT_AREAS, BUILT_CATALOG, BUILT_WALL, Count, STAGE_SERVICES } from "./built-catalog.tsx";
 import { CLIENT_GROUPS, LIFE_AREAS, momentsWithEarly, OPENING_KINDS, SAME_SERVICE, type Source, type StageMoment } from "./life.ts";
 import { LiveCatalog } from "./live-catalog.tsx";
-import { sliceView } from "./moments.ts";
+import { sliceView, stageMoments } from "./moments.ts";
 import { PaintCanvas } from "./paint-canvas.tsx";
 import { Stage } from "./stage.tsx";
 import { ThemeToggle } from "./theme-toggle.tsx";
@@ -38,7 +38,7 @@ const APP_VIEWS = [
     title: "Today",
   },
   {
-    alt: "DataConnect’s Explore page: Sam’s messages, orders, runs, songs and chats on one timeline with a search box.",
+    alt: "DataConnect’s Explore page: Sam’s emails, group messages, transactions, orders and chats on one timeline with a search box.",
     body: "Messages, orders, workouts and chats from every service on one timeline you can search.",
     key: "explore",
     title: "Everything, searchable",
@@ -181,9 +181,10 @@ function Fact({ children, title }: { children: ReactNode; title: string }) {
   );
 }
 
-export default function Page() {
-  // SITE_EARLY_CARDS is read at build time, for pictures only; without it the rotation is the six cards.
-  const moments = momentsWithEarly(process.env.SITE_EARLY_CARDS);
+export default async function Page() {
+  // The six cards are drawn from the practice person's records (moments.ts). SITE_EARLY_CARDS is read at build time, for pictures only;
+  // without it the rotation is exactly those six.
+  const moments = momentsWithEarly(process.env.SITE_EARLY_CARDS, await stageMoments());
   const slice = sliceView();
 
   return (

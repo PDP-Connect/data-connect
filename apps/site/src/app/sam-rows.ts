@@ -7,7 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
+import { manifestConnectorKey, presentTimelineRecords } from "@pdpp/operator-ui/explore/explore-data-assembler";
 import { SAM_SOURCES } from "../../../../e2e/scenes/scenes/site-person.ts";
 import { exploreRecordRow, exploreRecordSecond } from "../../../console/src/app/(console)/explore/explore-presentation.ts";
 import { recordTimeValue } from "../../../console/src/app/(console)/explore/record-calendar-day.ts";
@@ -36,11 +36,10 @@ export const dollars = (cents: number): string =>
   `$${(Math.abs(cents) / 100).toLocaleString("en-US", { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`;
 
 const SHIPPED = "../../reference-implementation/test/fixtures/shipped-manifests/connectors";
-const PENDING = "src/pending-manifests";
-/** Where each source's manifest is read from. Venmo's is the not-yet-published one (see pending-manifests/venmo.json). */
-const manifestPath = (connector: string): string =>
-  connector === "venmo" ? path.join(process.cwd(), PENDING, "venmo.json") : path.join(process.cwd(), SHIPPED, connector, "manifest.json");
-const MANIFESTS: Manifest[] = SAM_SOURCES.map((source) => JSON.parse(readFileSync(manifestPath(source.connector), "utf8")) as Manifest);
+const MANIFESTS: Manifest[] = SAM_SOURCES.map((source) => JSON.parse(readFileSync(path.join(process.cwd(), SHIPPED, source.connector, "manifest.json"), "utf8")) as Manifest);
+/** The name each manifest gives its connector (the app matches records to manifests by it; it can differ from the folder name, as "apple-contacts" does). */
+const MANIFEST_KEYS: string[] = MANIFESTS.map((manifest) => manifestConnectorKey(manifest));
+const keyOf = (connector: string): string => MANIFEST_KEYS[SAM_SOURCES.findIndex((source) => source.connector === connector)] ?? connector;
 
 /** A week and more after the scene's last day, so the app writes every record as a date and none as "2 days ago". */
 const NOW = Date.parse("2026-12-01T12:00:00Z");
@@ -54,7 +53,7 @@ for (const source of SAM_SOURCES) {
   for (const stream of source.streams) {
     for (const record of stream.records) {
       INDEX.set(record.key, { connector: source.connector, data: record.data, stream: stream.stream });
-      const name = `${source.connector}/${stream.stream}`;
+      const name = `${keyOf(source.connector)}/${stream.stream}`;
       BY_STREAM.set(name, [...(BY_STREAM.get(name) ?? []), { data: record.data, key: record.key }]);
     }
   }
@@ -74,7 +73,7 @@ export function displayNameOf(connectorId: string): string {
 
 /** The fields a source's manifest declares for a stream. */
 export function declaredFields(connector: string, stream: string): string[] {
-  const manifest = MANIFESTS.find((candidate) => (candidate.connector_key ?? candidate.connector_id.split("/").at(-1)) === connector);
+  const manifest = MANIFESTS[SAM_SOURCES.findIndex((source) => source.connector === connector)];
   return Object.keys(manifest?.streams?.find((candidate) => candidate.name === stream)?.schema?.properties ?? {});
 }
 
@@ -86,39 +85,39 @@ const projected = (connector: string, stream: string, data: Data): Data => {
 /** Stand-in for the data source the console passes in: the manifests, and a lookup of a stream's records by one field. */
 const dataSource = {
   listConnectorManifests: async () => MANIFESTS,
-  queryRecords: async (connector: string, stream: string, options: { filter?: Record<string, string>; limit?: number }) => {
+  queryRecords: async (manifestKey: string, stream: string, options: { filter?: Record<string, string>; limit?: number }) => {
     const [[field, value] = []] = Object.entries(options.filter ?? {});
-    const found = (BY_STREAM.get(`${connector}/${stream}`) ?? []).filter((record) => field !== undefined && record.data[field] === value);
+    const found = (BY_STREAM.get(`${manifestKey}/${stream}`) ?? []).filter((record) => field !== undefined && record.data[field] === value);
+    const connector = SAM_SOURCES[MANIFEST_KEYS.indexOf(manifestKey)]?.connector ?? manifestKey;
     return { data: found.slice(0, options.limit ?? 1).map((record) => ({ data: projected(connector, stream, record.data), key: record.key })) };
   },
 };
 
 /**
- * The rows for these record ids, in order; a record with no row of its own (a chat message) is left out.
+ * The rows for these record ids, one per record, in the app's own order of presentation.
  * `onlyDeclared` (the default) hands the app only the fields the manifest declares, so a row can never show another.
  */
 export async function samRows(ids: readonly string[], onlyDeclared = true): Promise<SamRow[]> {
-  const wanted = ids
-    .map((id) => {
-      const found = INDEX.get(id);
-      if (!found) throw new Error(`No record ${id} in Sam's sources`);
-      return { ...found, id };
-    })
-    .filter((record) => record.stream !== "messages");
+  const wanted = ids.map((id) => {
+    const found = INDEX.get(id);
+    if (!found) throw new Error(`No record ${id} in Sam's sources`);
+    return { ...found, id };
+  });
   const sources = SAM_SOURCES.map((source) => ({
     connection_id: source.connector,
     connector_display_name: source.displayName,
-    connector_id: source.connector,
+    connector_id: keyOf(source.connector),
     connector_instance_id: source.connector,
     display_name: source.displayName,
     membership_state: "complete" as const,
     streams: source.streams.map((stream) => stream.stream),
   }));
   const timeline = wanted.map((record) => ({
-    connector_id: record.connector,
+    connector_id: keyOf(record.connector),
     connector_instance_id: record.connector,
     data: onlyDeclared ? projected(record.connector, record.stream, record.data) : record.data,
-    emitted_at: "2026-11-20T00:00:00Z",
+    // A record with no date of its own shows the day it was copied: the scene's day.
+    emitted_at: "2026-11-20T20:00:00Z",
     object: "timeline_record" as const,
     record_key: record.id,
     stream: record.stream,
@@ -129,7 +128,8 @@ export async function samRows(ids: readonly string[], onlyDeclared = true): Prom
     const row = exploreRecordRow({ ...entry, displayAt }, NOW, ZONE, LANGUAGE);
     return {
       amount: entry.preview?.amount && entry.preview.amountHasCurrency !== false ? entry.preview.amount : "",
-      connectorId: entry.connectorId,
+      // The scene's own name for the connector (the folder name the marks are drawn from), not the manifest's.
+      connectorId: INDEX.get(entry.recordId)?.connector ?? entry.connectorId,
       date: row.time,
       day: displayAt,
       key: entry.recordId,
